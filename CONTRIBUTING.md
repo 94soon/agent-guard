@@ -21,6 +21,27 @@ organized, how CI runs them and how to read the results.
 | Deployment and service integration | `make smoke-test`, archive/Homebrew validation, opt-in `make test-pleno-integration` | Real scanner/tool dependencies, installation and configured service boundaries |
 | Authenticated host E2E | Separate Claude/Codex host-dispatch verification | Host loads and invokes the installed adapter; direct CLI calls or selecting a host environment variable do not establish this |
 
+## Test levels
+
+`tests/levels.tsv` gives every `tests/*.sh` suite except the harness
+`tests/run.sh` one line: the suite file name, its level and its time budget in
+seconds (`budget_seconds`). The level says what a suite starts:
+
+| Level | A suite at this level |
+| --- | --- |
+| `unit` | Calls shell functions, jq or awk programs or Rust logic directly, without a hook; shell functions are pulled out with `tests/helpers/extract-functions.sh` and sourced |
+| `integration` | Starts `agent-guard hook-*`, `tests/helpers/agent-guard-personal` or `hooks/launch.sh` once per case |
+| `e2e` | Goes through real Git hooks, an installation, plugin management or a smoke test: several processes and real tools |
+| `meta` | Checks the repository or its CI scripts themselves, such as `ci-scope.sh`, `release-flow.sh`, `repo-rules.sh` and `mutation-*.sh` |
+
+Judge a suite by what it runs, not by the words in it: a hook input that holds
+`git commit` as data is still `integration`. A new suite gets its line in
+`tests/levels.tsv` in the same change; `tests/repo-rules.sh` fails on a suite
+without a line, a line without a file, an unknown level, a budget that is not
+a whole number of seconds and a repeated line. The budget starts at 1.5 times
+the suite's time in a CI run, rounded up, or at the level default (`unit` 30,
+`integration` 120, `e2e` 300, `meta` 60) for a suite that run did not time.
+
 ## Test-only environment variables
 
 The hook launcher and the CLI read these so that tests can isolate warning
@@ -37,9 +58,9 @@ the current user with mode `0700`.
 
 ## Direct contracts
 
-The `test-unit` recipe in the `Makefile` is the list of direct contract
-suites, and each suite prints its own pass count; `tests/repo-rules.sh`
-fails when a `tests/unit-*.sh` file is missing from that recipe.
+The `test-unit` recipe in the `Makefile` runs every `unit` line of
+`tests/levels.tsv` (see [Test levels](#test-levels)), and each suite prints its
+own pass count.
 
 The suites extract the named functions from the CLI's source layout, reject
 missing or duplicate definitions and invalid shell syntax, and source only

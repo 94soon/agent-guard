@@ -8,7 +8,7 @@ help:
 	@printf '\n'
 	@printf '  make help          Show this list (default).\n'
 	@printf '  make test          Run the test suite (uses a mock gitleaks).\n'
-	@printf '  make test-unit     Run fast direct contracts (the suites this recipe lists).\n'
+	@printf '  make test-unit     Run fast direct contracts (the unit suites in tests/levels.tsv).\n'
 	@printf '  make test-pleno-integration  Run opt-in tests against a real pleno endpoint.\n'
 	@printf '  make smoke-test    Run real git/jq/gitleaks end-to-end checks.\n'
 	@printf '  make submission-check  Validate plugin disclosures and marketplace metadata.\n'
@@ -18,17 +18,7 @@ test:
 	@tests/run.sh
 
 test-unit:
-	@sh tests/unit-core.sh
-	@sh tests/unit-framing.sh
-	@sh tests/unit-deny-path.sh
-	@sh tests/unit-probe.sh
-	@sh tests/unit-watchdog.sh
-	@sh tests/unit-audit-retention.sh
-	@sh tests/unit-status-label.sh
-	@sh tests/redaction-plan.sh
-	@sh tests/unit-nul-redaction.sh
-	@sh tests/unit-quoted-words.sh
-	@sh tests/unit-token-records.sh
+	@for suite in $$(awk -F'\t' '$$2 == "unit" { print "tests/" $$1 }' tests/levels.tsv); do sh "$$suite" || exit 1; done
 
 test-pleno-integration:
 	@tests/run-pleno-integration.sh
