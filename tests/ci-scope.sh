@@ -540,13 +540,16 @@ printf '%s\n' "$off_job" | grep -Fq 'runs-on: ubuntu-24.04' \
 printf '%s\n' "$off_job" | grep -Fxq '    name: Unusable helper equals unset in the same tree' \
   && printf '%s\n' "$off_job" | grep -Fxq '    timeout-minutes: 20' \
   || fail 'the helper-off job is named for what it compares, with the original time limit'
-printf '%s\n' "$off_job" | grep -Fxq '          fetch-depth: 2' \
-  && printf '%s\n' "$off_job" | grep -Fxq '        run: sh .github/scripts/helper-call-sites.sh HEAD^1 HEAD >> "$GITHUB_OUTPUT"' \
-  || fail 'the helper-off job asks the call-site script about the merge parent'
-printf '%s\n' "$off_job" | grep -Fq 'git worktree add --detach base-checkout HEAD^1' \
+# The job runs only daily and at release, where HEAD^1 is just the last
+# commit: the base must be the latest stable release tag.
+printf '%s\n' "$off_job" | grep -Fxq '          fetch-depth: 0' \
+  && printf '%s\n' "$off_job" | grep -Fq "git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude '*-rc*'" \
+  && printf '%s\n' "$off_job" | grep -Fq 'helper-call-sites.sh "$base" HEAD' \
+  || fail 'the helper-off job asks the call-site script about the latest stable release'
+printf '%s\n' "$off_job" | grep -Fq 'git worktree add --detach base-checkout "$SITES_BASE"' \
   && printf '%s\n' "$off_job" | grep -Fq 'compare-off.sh "$RUNNER_TEMP/official/gitleaks" "$GITHUB_WORKSPACE/base-checkout" "$SITES_SCOPE"' \
-  && ! printf '%s\n' "$off_job" | grep -Fq 'pull_request.base.sha' \
-  || fail 'the helper-off comparison base is the merge parent'
+  && ! printf '%s\n' "$off_job" | grep -Fq 'HEAD^1' \
+  || fail 'the helper-off comparison base is the latest stable release, not HEAD^1'
 printf '%s\n' "$off_job" | grep -Fxq '              sh bench/gitleaks-helper/compare-off.sh "$RUNNER_TEMP/official/gitleaks"' \
   && printf '%s\n' "$off_job" | grep -Fq 'exit 1' \
   || fail 'the helper-off comparison runs without a base when untouched and fails without an answer'
