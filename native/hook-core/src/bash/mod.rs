@@ -9,6 +9,12 @@
 //! | shell                                 | Rust                  |
 //! |---------------------------------------|-----------------------|
 //! | `check_bash_command`, the live probe  | `live_probe_block`    |
+//! | `scan_shell_command_text` (a miss), `gitleaks_scan`'s finding | `scan::miss`, `scan::finding_text` |
+//! | `gitleaks_clean_cache_store`          | `scan::store_clean`   |
+//! | `gitleaks_clean_cache_key`, `_hit`    | `clean_cache_key`, `clean_cache_entry_hit` (main.rs) |
+//! | `plain_absolute_path`                 | `scan::plain_absolute_path` |
+
+pub(crate) mod scan;
 
 // The CLI's `info "$PROGRAM: blocked the live PreToolUse probe"; exit 2` for a
 // command that holds the sentinel setup uses to prove PreToolUse is dispatched.

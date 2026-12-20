@@ -194,6 +194,11 @@ jobs:
       - name: The Bash engine ends the calls it answers as the CLI does
         if: steps.build.outputs.built == 'true'
         run: sh tests/native-hook-bash-engine.sh "$PWD/plugins/agent-guard"
+      # The same core scans a Bash command's text and shares the CLI's
+      # clean-verdict cache.
+      - name: The Bash engine scans a command as the CLI does
+        if: steps.build.outputs.built == 'true'
+        run: sh tests/native-hook-bash-scan.sh "$PWD/plugins/agent-guard"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always() && steps.build.outputs.built == 'true'
         with:

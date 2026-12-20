@@ -1263,7 +1263,7 @@ case $parse_call in
   *'if !matches!(tool, Some("Read" | "Write" | "Edit" | "Bash")) {'*'return Err("tool");'*'if tool == Some("Bash") {'*'return bash_call(obj, tool_input);'*)
     case $core_run in
       *'return Err("bash-proven")'*) bad "$pc_label" ;;
-      *'if let Call::Bash { text, workdir } = &call {'*'bash_patterns_clear('*'state_dir_ok('*'Call::Bash { text, .. } => {'*'deny_path_caches_present('*'clean_cache_hit('*'commit('*)
+      *'if let Call::Bash { text, workdir } = &call {'*'bash_patterns_clear('*'state_dir_ok('*'Call::Bash { text, .. } => {'*'deny_path_caches_present('*'clean_cache_entry_hit('*'commit('*)
         ok "$pc_label" ;;
       *) bad "$pc_label" ;;
     esac

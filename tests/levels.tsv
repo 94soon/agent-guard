@@ -81,6 +81,7 @@ mutation-check.sh	meta	3
 mutation-groups.sh	meta	2
 mutation-verdicts.sh	meta	3
 native-hook-bash-engine.sh	e2e	300
+native-hook-bash-scan.sh	e2e	300
 native-hook-differential.sh	e2e	300
 native-hook-pin.sh	e2e	300
 native-hook-prune.sh	e2e	300
