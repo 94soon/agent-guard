@@ -21,6 +21,27 @@ organized, how CI runs them and how to read the results.
 | Deployment and service integration | `make smoke-test`, archive/Homebrew validation, opt-in `make test-pleno-integration` | Real scanner/tool dependencies, installation and configured service boundaries |
 | Authenticated host E2E | Separate Claude/Codex host-dispatch verification | Host loads and invokes the installed adapter; direct CLI calls or selecting a host environment variable do not establish this |
 
+## Test levels
+
+`tests/levels.tsv` gives every `tests/*.sh` suite except the harness
+`tests/run.sh` one line: the suite file name, its level and its time budget in
+seconds (`budget_seconds`). The level says what a suite starts:
+
+| Level | A suite at this level |
+| --- | --- |
+| `unit` | Calls shell functions, jq or awk programs or Rust logic directly, without a hook; shell functions are pulled out with `tests/helpers/extract-functions.sh` and sourced |
+| `integration` | Starts `agent-guard hook-*`, `tests/helpers/agent-guard-personal` or `hooks/launch.sh` once per case |
+| `e2e` | Goes through real Git hooks, an installation, plugin management or a smoke test: several processes and real tools |
+| `meta` | Checks the repository or its CI scripts themselves, such as `ci-scope.sh`, `release-flow.sh`, `repo-rules.sh` and `mutation-*.sh` |
+
+Judge a suite by what it runs, not by the words in it: a hook input that holds
+`git commit` as data is still `integration`. A new suite gets its line in
+`tests/levels.tsv` in the same change; `tests/repo-rules.sh` fails on a suite
+without a line, a line without a file, an unknown level, a budget that is not
+a whole number of seconds and a repeated line. The budget starts at 1.5 times
+the suite's time in a CI run, rounded up, or at the level default (`unit` 30,
+`integration` 120, `e2e` 300, `meta` 60) for a suite that run did not time.
+
 ## Test-only environment variables
 
 The hook launcher and the CLI read these so that tests can isolate warning
@@ -37,9 +58,9 @@ the current user with mode `0700`.
 
 ## Direct contracts
 
-The `test-unit` recipe in the `Makefile` is the list of direct contract
-suites, and each suite prints its own pass count; `tests/repo-rules.sh`
-fails when a `tests/unit-*.sh` file is missing from that recipe.
+The `test-unit` recipe in the `Makefile` runs every `unit` line of
+`tests/levels.tsv` (see [Test levels](#test-levels)), and each suite prints its
+own pass count.
 
 The suites extract the named functions from the CLI's source layout, reject
 missing or duplicate definitions and invalid shell syntax, and source only
@@ -277,28 +298,10 @@ and the test stops at that row.
 When you change a listed rule, update its mutation so that it still applies.
 When a review finds a loosened copy of a rule that passes the suite, add the
 missing test row and the mutant. Never weaken a mutant to make it pass. The
-`Rule mutation check` workflow runs on pull requests that touch the bin, the
-list or a listed test; `tests/run.sh` checks that the workflow lists every
-test file the list names, and that each `old` still occurs exactly once.
-
-A pull request runs only the mutants that
-`.github/scripts/mutation-select.sh` selects for its change: those inside a
-shell function, or a top-level assignment of a literal, that the change edits
-(on either side of the diff), those whose listed test, or a file such a test
-names by path, changed, and new or edited entries of the list. A change to
-the checker, the selector, the workflow (beyond its pull request paths),
-shared test code (`tests/helpers/`, `tests/*.py`, the scanner stub), the deny
-patterns, other code under `bin/`, or other top-level code of a mutated file
-selects every mutant, and so does a selection that fails. A function is a
-`NAME()` line whose text through a later `}` or `)` line, and the text
-between it and the previous function, both parse as complete shell code, so
-a definition inside a string or here-document is not one. A literal is a
-plain word, a single-quoted string, or a double-quoted one whose only
-expansions are `$NAME`. Mutants in a function the change only calls, or that
-reads a changed literal, are not selected; release verification runs every
-group, six at a time. There is no nightly mutation run. `sh tests/mutation-select.sh` tests the
-selector. Release PRs run none, since release verification
-dispatches every group at the same SHA.
+`Rule mutation check` workflow runs every group nightly and in release
+verification, six at a time, not on pull requests; `tests/run.sh` checks that
+the workflow lists every test file the list names, and that each `old` still
+occurs exactly once.
 
 ## Red, green, then refactor
 
@@ -331,14 +334,16 @@ push of an ordinary PR merge reuses the newest CI run at that PR's head when
 it succeeded and its `tested-tree` artifact (the tree of the merge commit the
 run checked out, recorded only when its suites ran) equals the pushed tree;
 otherwise it runs every suite on Linux only, under `Main subset test` names.
-There is no nightly run: it skipped a `main` that had not changed, so it
+There is no nightly test run: it skipped a `main` that had not changed, so it
 repeated on macOS what the push had already run on Linux, and every tool the
 Linux jobs install is pinned by checksum. OS checks run before a release, not
 for each pull request or push: the macOS legs, Native platform artifacts and
 the warm gitleaks helper's macOS job run only in release verification (or a
 manual dispatch). Any failed lookup runs everything. Plugin Validation and HOL scan
 have the same triggers but own different checks; they are not duplicate suite
-runs. The release workflow relies on the existing check names and does not
+runs. The heavy workflows listed under
+[Checks that do not run on pull requests](#checks-that-do-not-run-on-pull-requests)
+run daily and in release verification instead. The release workflow relies on the existing check names and does not
 rerun the suite itself. The required check/workflow mapping lives in
 `.github/release-checks.tsv`; dispatch and publication both read it.
 The release candidate runs the full matrix once. Publication reuses those
@@ -354,21 +359,17 @@ a time), no longer shared with other repositories, so it caps itself below
 the account limit: the macOS legs are a job of their own that runs four at a
 time (one runner stays free for release verification), the rule mutation
 groups run six at a time, and Native platform artifacts runs its macOS jobs one
-after another. The Experimental native redactor workflow runs on pull
-requests and manual runs only; its macOS developer tools job runs on release
-PRs.
+after another.
 
-Native platform artifacts (`native-platforms.yml`) runs only when dispatched,
-never for a pull request or a push to `main`. Release verification dispatches
+Native platform artifacts (`native-platforms.yml`) runs daily and when
+dispatched, never for a pull request or a push to `main`. Release verification dispatches
 it at the release PR's SHA, or at the merge commit when the reviewed tree
 differs, and publication downloads the artifacts and the hook core from that
 run (`scripts/prepare-native-release.sh` accepts a dispatch on `main` or on a
 release branch). Its check, and the warm gitleaks helper's
 `Warm gitleaks helper (macos-15)` check, are in `.github/release-checks.tsv`,
-so publication needs both at the release SHA. The helper workflow still runs
-its Linux job on a push to `main`; its push run has no macOS job, so release
-verification dispatches it even though it has a push trigger. A pull request
-runs the helper's macOS job only when it changes the helper itself.
+so publication needs both at the release SHA. The helper workflow runs daily
+and when dispatched, never for a pull request or a push to `main`.
 
 | Check | Coverage |
 | --- | --- |
@@ -381,7 +382,7 @@ runs the helper's macOS job only when it changes the helper itself.
 | Lint | ShellCheck on tracked shell scripts and actionlint on workflows |
 | Plugin Layout | Codex, Claude, marketplaces, release archive, and submission metadata |
 | HOL Plugin Scanner | Independent plugin scanner |
-| Rule mutations fail a test (group) | Each hand-written rule mutant fails a listed test; a pull request that changes the CLI, the mutation list, the checker or test code runs the groups holding its selected mutants, and release verification dispatches every group at the release SHA |
+| Rule mutations fail a test (group) | Each hand-written rule mutant fails a listed test; every group runs daily, and release verification dispatches every group at the release SHA |
 
 Only the Linux scanner job (partition 4) and the Linux Codex navigation job
 install the pinned, checksum-verified real scanner, the second for the rule
@@ -389,6 +390,34 @@ suites that run after its partition; every partition other than 4 uses the
 suite's mock. No cache is used: downloading the small
 pinned archive keeps checksum verification at the point of use. Plugin Layout
 runs the validator's `--all` mode; submission validation stays separate.
+
+## Checks that do not run on pull requests
+
+These workflows run daily and when dispatched, so a pull request that touches
+the files below does not get them automatically. Before merging such a pull
+request, dispatch the workflow on its branch and read the result:
+
+```sh
+gh workflow run <file> -R github.com/94soon/agent-guard --ref <branch>
+```
+
+A dispatch on a branch runs every job on that branch's head, the same as the
+daily run, and starts no other workflow.
+
+| Workflow file | Files it covers |
+| --- | --- |
+| `mutation-check.yml` | `plugins/agent-guard/bin/agent-guard`, `plugins/agent-guard/bin/lib/`, `plugins/agent-guard/config/`, `tests/mutations.json`, `tests/mutation-check.sh`, and any test, helper or fixture a listed test runs (`tests/*.sh`, `tests/*.py`, `tests/helpers/`, `tests/fixtures/`) |
+| `legacy-tools.yml` | `plugins/agent-guard/`, `tests/helpers/`, `tests/fixtures/`, and the jq 1.6 and awk tests it runs (`tests/unit-nul-redaction.sh`, `tests/printenv-argument-contract.sh`, `tests/policy-pack*.sh`, `tests/unit-audit-retention.sh`, `tests/post-tool-serialization-recovery.sh`, `tests/redaction-wrapped-values.sh`, `tests/key-name-masking.sh`, `tests/assignment-leftmost.sh`) |
+| `native-redaction.yml` | `native/`, `bench/native/`, `scripts/devtools.sh`, `scripts/build-hook-core.sh`, `scripts/bump-release-version.sh`, `plugins/agent-guard/bin/agent-guard`, `plugins/agent-guard/bin/lib/`, `plugins/agent-guard/hooks/launch.sh`, `plugins/agent-guard/config/`, `tests/` |
+| `gitleaks-helper.yml` | `native/gitleaks-helper/`, `scripts/build-gitleaks-helper.sh`, `scripts/gitleaks-helper-notices.sh`, `bench/gitleaks-helper/compare-off.sh`, `.github/scripts/gitleaks-helper-scope.sh`, `.github/scripts/helper-call-sites.sh`, `plugins/agent-guard/bin/agent-guard`, `plugins/agent-guard/bin/lib/`, `plugins/agent-guard/config/gitleaks.toml`, `tests/gitleaks-helper*.sh`, `tests/fixtures/` |
+| `native-platforms.yml` | `native/`, `scripts/build-native-artifact.sh`, `scripts/build-gitleaks-helper.sh`, `scripts/build-hook-core.sh`, `scripts/install-native-test-tools.sh`, `plugins/agent-guard/`, and the install and packaging tests it runs (`tests/native-*.sh`, `tests/native-hook-*.sh`, `tests/gitleaks-helper*.sh`, `tests/packaged-performance-gate.sh`, `tests/tempdir-failure.sh`, `tests/bootstrap-update.sh`) |
+| `performance.yml` | The packaged performance jobs: `bench/native/`, `native/devtools/`, `scripts/build-native-artifact.sh`, `scripts/install-native-test-tools.sh`, `plugins/agent-guard/.claude-plugin/plugin.json`, `.github/workflows/performance.yml`, `.github/scripts/performance-scope.sh`. A pull request still runs the shell instruction count job. |
+| `hol-plugin-scanner.yml` | The plugin tree. A pull request still runs it; dispatch it to scan another branch. |
+
+None of these workflows reads the ref beyond checking it out. `gitleaks-helper.yml`
+compares the tree with the merge base of the latest stable release tag and
+`HEAD`, so a dispatch on a branch sees every call-site change since that
+release.
 
 ## One dispatch and one approval
 
@@ -471,9 +500,10 @@ alone does not change the issue identity.
 ## Test partitions
 
 `tests/run.sh` without `AGENT_GUARD_TEST_SHARD` runs every partition in
-order. CI runs them all on Linux for every PR and on both operating systems
-for main pushes and PRs whose source branch starts with `release/`. Other PRs
-also run the macOS partitions on their own runners. Fixtures stay
+order. CI runs them all on Linux for every PR, except that a PR from a
+`release/` branch skips them. The macOS partitions run, each on a runner of
+its own, only in release verification, manual runs and other pushes; PRs and
+ordinary PR-merge pushes to main run Linux only (`.github/scripts/ci-scope.sh`). Fixtures stay
 local to each partition, and moved groups initialize their own repositories,
 configuration and sessions.
 

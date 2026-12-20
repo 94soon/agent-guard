@@ -117,6 +117,16 @@ row "single capital word" "${sw}: ${BAD_SINGLE}" "${sw}: ${M}"
 row "random capitals and digits" "${tw}: ${UPPER20}" "${tw}: ${M}"
 row "name with a digit then a capital" "${K_UPPER_SK}: ${BAD_DIGIT_TAIL}" "${K_UPPER_SK}: ${M}"
 row "name with a lowercase word" "${K_UPPER_SK}: ${BAD_LOWER}" "${K_UPPER_SK}: ${M}"
+# $1 count: that many random capitals, A to P.
+rand_up() { rand_hex "$1" | cut -c1-"$1" | tr 0-9a-f A-P; }
+PW=$(printf '%s%s' pass word)
+UP_PAIR="$(rand_up 8)_$(rand_up 8)"
+UP_LONG="$(rand_up 23)_$(rand_up 24)"
+UP_WORDS=$(printf '%s_%s_%s' CORRECT HORSE BATTERY)
+AK="api_$(printf '%s' key)"
+row "random capital pair under a password name" "$(up "$PW")=${UP_PAIR}" "$(up "$PW")=${M}"
+row "48 capitals under an api name" "${AK}=${UP_LONG}" "${AK}=${M}"
+row "capital words under a password field" "  ${PW}: ${UP_WORDS}" "  ${PW}: ${M}"
 row "random lowercase and digits" "  ${K_SK}: ${MIXED20}${nl}x-${MIXED20}-y" "  ${K_SK}: ${M}${nl}x-${M}-y"
 for host in claude codex; do
   AGENT_GUARD_KEY_NAME_REDACT=on
@@ -138,11 +148,14 @@ row "a kebab-case name is masked alone and kept inside longer names" "$b_text" "
 row "a camelCase name is masked alone and kept in a template path" \
   "  ${tw}: ${CAMEL}${nl}  secretName: {{ .Values.${CAMEL}.secretName }}${nl}${CAMEL}:" \
   "  ${tw}: ${M}${nl}  secretName: {{ .Values.${CAMEL}.secretName }}${nl}${M}:"
-row "a three-word name is masked alone and kept in a default" \
+row "a three-word name is masked alone and in a shell default" \
   "runtime_${tw}_${sw}=${KB3}${nl}${ENV_LONG}=\"\${${ENV_LONG}:-${KB3}}\"${nl}  existingSecret: ${KB3}" \
-  "runtime_${tw}_${sw}=${M}${nl}${ENV_LONG}=\"\${${ENV_LONG}:-${KB3}}\"${nl}  existingSecret: ${M}"
+  "runtime_${tw}_${sw}=${M}${nl}${ENV_LONG}=\"\${${ENV_LONG}:-${M}}\"${nl}  existingSecret: ${M}"
+# Controls: a random string without digits is masked inside a path too.
+RANDOM_LETTERS=$(rand_up 24 | tr A-P a-p)
+row "a long digit-free value is masked inside a path" \
+  "  ${PW}: ${RANDOM_LETTERS}${nl}/tmp/${RANDOM_LETTERS}.json" "  ${PW}: ${M}${nl}/tmp/${M}.json"
 # Controls: a password-shaped value is masked in every place it stands alone.
-PW=$(printf '%s%s' pass word)
 WEAK=$(printf '%s%s' sword fish)
 PP=$(printf '%s-%s' correct horse)
 row "a weak password is masked in an assignment and in prose" \
@@ -150,6 +163,8 @@ row "a weak password is masked in an assignment and in prose" \
 row "a passphrase is masked alone and kept inside a longer name" \
   "  ${PW}: ${PP}${nl}\"${PP}\"${nl}https://user:${PP}@host/x${nl}(${PP})${nl}see ${PP}.${nl}%3A${PP}%40${nl}\\n${PP}${nl}${PP}-backup${nl}${PP}.bak${nl}my-${PP}" \
   "  ${PW}: ${M}${nl}\"${M}\"${nl}https://user:${M}@host/x${nl}(${M})${nl}see ${M}.${nl}%3A${M}%40${nl}\\n${M}${nl}${PP}-backup${nl}${PP}.bak${nl}my-${PP}"
+row "a passphrase is masked in a shell default" \
+  "  ${PW}: ${PP}${nl}\${X:-${PP}}" "  ${PW}: ${M}${nl}\${X:-${M}}"
 SHA_PLAIN=$(rand_hex 20)
 row "a commit id in an assignment is masked where it is repeated" \
   "api_${tw}=${SHA_PLAIN}${nl}see ${SHA_PLAIN}" "api_${tw}=${M}${nl}see ${M}"
@@ -198,7 +213,10 @@ c_unit "the same match at a line start" "${BRANCH}: ${SHA40}${nl}${LAST}: ${SHA4
   "${LAST}: ${SHA40}" "$SHA40" $GAK kept
 c_unit "a remote branch and an arrow" "origin/${BRANCH} => ${SHA40}" "${LAST} => ${SHA40}" \
   "$SHA40" $GAK dropped
-c_unit "a URL path" "GET /oauth/${tw}: ${SHA40}" "${tw}: ${SHA40}" "$SHA40" $GAK kept
+c_unit "a URL path" "GET /oauth/${LAST}: ${SHA40}" "${LAST}: ${SHA40}" "$SHA40" $GAK kept
+NS="${AK}=${SHA40}"
+c_unit "a namespaced key assignment" "fix/${NS}" "$NS" "$SHA40" $GAK kept
+c_unit "a colon with no space" "${BRANCH}:${SHA40}" "${LAST}:${SHA40}" "$SHA40" $GAK kept
 c_unit "another rule" "${BRANCH}: ${SHA40}" "${LAST}: ${SHA40}" "$SHA40" other-rule kept
 c_unit "a 39 character id" "${BRANCH}: ${SHA39}" "${LAST}: ${SHA39}" "$SHA39" $GAK kept
 c_unit "an uppercase id" "${BRANCH}: ${SHA40_UP}" "${LAST}: ${SHA40_UP}" "$SHA40_UP" $GAK kept

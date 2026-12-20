@@ -289,7 +289,7 @@ reject target false
 printf 'ok - dry run candidate cannot authorize real publication\n'
 
 mkdir -p "$case_dir/evidence/packaged-performance" "$case_dir/evidence/instruction-count"
-jq -n --arg head "$head" '{workflow_runs:[{head_sha:$head,id:1,status:"completed"}]}' > "$case_dir/performance.json"
+jq -n --arg head "$head" '{workflow_runs:[{head_sha:$head,id:1,status:"completed",event:"workflow_dispatch"},{head_sha:$head,id:2,status:"queued",event:"workflow_run"}]}' > "$case_dir/performance.json"
 for artifact in packaged-performance instruction-count; do
   printf 'passed\n' > "$case_dir/evidence/$artifact/verdict.txt"
 done
@@ -364,19 +364,15 @@ awk '/^      - name: Dispatch candidate verification/ { on = 1; next } on && /^ 
 ) || fail 'the publish fallback dispatch step runs'
 grep -Fxq 'workflow run performance.yml --ref main' "$case_dir/dispatch.log" || fail 'fallback measures the merge commit'
 cut -f1 "$ROOT/.github/release-checks.tsv" | sort -u | while IFS= read -r workflow; do
-  if awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on' "$ROOT/.github/workflows/$workflow" | grep -Eq '^  push:' \
-    && [ "$workflow" != gitleaks-helper.yml ]; then
+  if awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on' "$ROOT/.github/workflows/$workflow" | grep -Eq '^  push:'; then
     if grep -Fq "workflow run $workflow " "$case_dir/dispatch.log"; then fail "push-triggered $workflow is not dispatched again"; fi
   else
     grep -Fxq "workflow run $workflow --ref main" "$case_dir/dispatch.log" || fail "fallback dispatches $workflow, which has no push trigger"
   fi
 done
-# The macOS qualification of a release runs only where release verification
-# dispatches it: native platforms has no push trigger, so the loop above
-# dispatches it, and the helper's push run is Linux only, so it is dispatched
-# although it has one. Both must be required checks.
+# Both native workflows must be dispatched on the exact source SHA.
 grep -Fxq 'workflow run native-platforms.yml --ref main' "$case_dir/dispatch.log" || fail 'fallback dispatches native platforms'
-grep -Fxq 'workflow run gitleaks-helper.yml --ref main' "$case_dir/dispatch.log" || fail 'fallback dispatches the warm gitleaks helper, whose push run has no macOS job'
+grep -Fxq 'workflow run gitleaks-helper.yml --ref main' "$case_dir/dispatch.log" || fail 'fallback dispatches the warm gitleaks helper'
 requires() { # $1 manifest, $2 workflow, $3 check name
   grep -Fxq -- "$(printf '%s\t%s' "$2" "$3")" "$1"
 }
@@ -387,20 +383,6 @@ grep -Fv 'Native platform artifacts' "$ROOT/.github/release-checks.tsv" > "$case
 grep -Fv 'Warm gitleaks helper (macos-15)' "$ROOT/.github/release-checks.tsv" > "$case_dir/tsv-no-helper"
 if requires "$case_dir/tsv-no-native" native-platforms.yml 'Native platform artifacts'; then fail 'control: the manifest without native platforms still requires it'; fi
 if requires "$case_dir/tsv-no-helper" gitleaks-helper.yml 'Warm gitleaks helper (macos-15)'; then fail 'control: the manifest without the helper still requires it'; fi
-# Must fail: without the helper exception its push trigger hides it from the
-# dispatch, so its macOS check would never report on the merge commit.
-awk '/\[ "\$workflow" != gitleaks-helper.yml \] \\$/ { skip = 1; next } skip && /^ *&& awk/ { sub(/&& awk/, "if awk"); skip = 0 } { print }' \
-  "$case_dir/dispatch-step.sh" > "$case_dir/dispatch-step-no-exception.sh"
-if cmp -s "$case_dir/dispatch-step.sh" "$case_dir/dispatch-step-no-exception.sh"; then fail 'control: the helper exception was not found to remove'; fi
-cp "$case_dir/dispatch.log" "$case_dir/dispatch.expected"
-(
-  cd "$pub"
-  : > "$case_dir/dispatch.log"
-  MODE=publish SOURCE_SHA="$(git rev-parse HEAD)" RELEASE_SHA="$(git rev-parse HEAD)" RELEASE_BRANCH=main bash "$case_dir/dispatch-step-no-exception.sh" > /dev/null
-) || fail 'the dispatch step without the helper exception runs'
-if grep -Fxq 'workflow run gitleaks-helper.yml --ref main' "$case_dir/dispatch.log"; then fail 'control: the helper is dispatched without its exception'; fi
-grep -Fxq 'workflow run native-platforms.yml --ref main' "$case_dir/dispatch.log" || fail 'control: native platforms is dispatched either way'
-cp "$case_dir/dispatch.expected" "$case_dir/dispatch.log"
 printf 'ok - release verification dispatches native platforms and the helper macOS check\n'
 grep -Fxq 'workflow run mutation-check.yml --ref main' "$case_dir/dispatch.log" || fail 'fallback dispatches the mutation check'
 # A retried publication does not dispatch a workflow that already passed there.

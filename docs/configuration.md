@@ -240,11 +240,13 @@ return status 0 with no response. See [Output masking coverage](integrations.md#
   (`` `${prefix}${suffix}` ``) holds no literal and stays readable whatever
   this setting is.
   gitleaks findings are masked regardless.
-  A value that is an environment variable name (capitals and underscores, as
-  in a Secret data key named after the variable it fills) names a value and
-  stays readable. A digit-free name made of letters and `.`, `_` or `-` is
-  masked where it stands alone, but not where a longer identifier, path or
-  branch name contains it (`my-` before it, `-backup` after it).
+  A value that is an environment variable name (capitals and underscores
+  ending in a word such as `KEY`, `TOKEN`, `NAME` or `URL`, as in a Secret
+  data key named after the variable it fills) names a value and stays
+  readable. A digit-free name made of letters and `.`, `_` or `-`, with no run
+  of more than 16 letters, is masked where it stands alone (including after the
+  `:-` of a shell default), but not where a longer identifier, path or branch
+  name contains it (`my-` before it, `-backup` after it).
   `AGENT_GUARD_KEY_NAME_REDACT=on` turns this exemption and the two above off, so the left-hand
   column is masked again as it was before; any value other than unset, empty
   or `off` counts as `on` (including `0` and `false`). The prompt guard uses

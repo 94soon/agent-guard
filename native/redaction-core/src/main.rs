@@ -127,6 +127,10 @@ fn glue_before(before: &[char]) -> bool {
     let Some(&c) = before.last() else {
         return false;
     };
+    // The `:-` of a shell default ends a name.
+    if before.ends_with(&[':', '-']) {
+        return false;
+    }
     let prev = before.len().checked_sub(2).map(|i| before[i]);
     if name_char(c) || c == '-' {
         let escape = c.is_ascii_alphabetic() && prev == Some('\\');

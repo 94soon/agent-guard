@@ -85,12 +85,13 @@ bounded=$(jq -nc --arg l "$L" '[{literal: $l, replacement: "[REDACTED]", bounded
 check 'a bounded literal is replaced only where no name character touches it' \
   "$(jq -nc --arg l "$L" --arg w "$W" '[
     "a \($l) b", "\($l)-\($w)", "feat/\($l)-9a", "x.\($l).y", "\($l).",
-    "\"\($l)\"", "%3A\($l)%40", "\\n\($l)", "\($l)\($l)", "\($l) \($l)"]')" \
+    "\"\($l)\"", "%3A\($l)%40", "\\n\($l)", "\($l)\($l)", "\($l) \($l)",
+    "${X:-\($l)}"]')" \
   "$bounded" \
   "$(jq -nc --arg l "$L" --arg w "$W" '[
     "a [REDACTED] b", "\($l)-\($w)", "feat/\($l)-9a", "x.\($l).y", "[REDACTED].",
     "\"[REDACTED]\"", "%3A[REDACTED]%40", "\\n[REDACTED]", "\($l)\($l)",
-    "[REDACTED] [REDACTED]"]')"
+    "[REDACTED] [REDACTED]", "${X:-[REDACTED]}"]')"
 check 'a plain literal beside a bounded one replaces everywhere' \
   "$(jq -nc --arg l "$L" --arg w "$W" '["\($l)-\($w)"]')" \
   "$(jq -nc --arg l "$L" '[$l, {literal: $l, replacement: "[REDACTED]", bounded: true}]')" \

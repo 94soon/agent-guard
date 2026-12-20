@@ -1119,12 +1119,13 @@ secretish_env_values() {
     }
     # An environment variable name (a Secret data key named after the
     # variable it fills) names a value; it is not one. Capitals, at least one
-    # underscore, and at most two digits closing a word; any lowercase
-    # letter, a word that starts with a digit or a longer digit run keeps
-    # masking. AGENT_GUARD_KEY_NAME_REDACT turns this exemption off.
+    # underscore, at most two digits closing a word, and a last word that
+    # says what the variable holds: capitals alone can spell a passphrase or a
+    # random value. AGENT_GUARD_KEY_NAME_REDACT turns this exemption off.
     function env_name_value(value) {
       return length(value) <= 64 \
-          && value ~ /^[A-Z]+[0-9]?[0-9]?(_[A-Z]+[0-9]?[0-9]?)+$/
+          && value ~ /^[A-Z]+[0-9]?[0-9]?(_[A-Z]+[0-9]?[0-9]?)+$/ \
+          && value ~ /_(KEY|TOKEN|SECRET|PASSWORD|PASS|PWD|NAME|ID|USER|USERNAME|URL|URI|HOST|PORT|DSN|ENDPOINT|REGION|ARN)$/
     }
     # A value another tool already masked (`gh auth status` prints
     # `ghu_****`) carries no credential. Only the exact shapes below: a known
@@ -1205,9 +1206,13 @@ secretish_env_values() {
     # passphrase) is masked where it stands alone, but not inside a longer
     # identifier, path or branch name: the bundle settles it, and each
     # redactor replaces it only where no identifier character touches it.
-    function bounded_literal(value) {
-      return !key_name_redact && length(value) <= 80 \
-          && value ~ /^[A-Za-z]+([._-][A-Za-z]+)*$/
+    # A run of more than 16 letters is a random string rather than a word.
+    function bounded_literal(value,   i, n, run) {
+      if (key_name_redact || length(value) > 80 \
+          || value !~ /^[A-Za-z]+([._-][A-Za-z]+)*$/) return 0
+      n = split(value, run, /[._-]/)
+      for (i = 1; i <= n; i++) if (length(run[i]) > 16) return 0
+      return 1
     }
     function emit_record(value) {
       if (main_reading) {
@@ -3334,10 +3339,11 @@ redact_tool_response_json() {
     # Whether a name character touches an occurrence: $t is up to three
     # characters before it, or up to two after it. A dot joins only when a
     # word character is on its other side, so a sentence-ending period does
-    # not. `\n` (a backslash and a letter) and a percent escape end a name.
+    # not. `\n` (a backslash and a letter), a percent escape and the `:-` of
+    # a shell default end a name.
     def glue_before($t):
       ($t[-1:]) as $c
-      | if $c == "" then false
+      | if $c == "" or $t[-2:] == ":-" then false
         elif ($c | test("^[A-Za-z0-9_-]$"))
         then ((($c | test("^[A-Za-z]$")) and $t[-2:-1] == "\\")
               or (($t | length) == 3 and ($t | test("^%[0-9A-Fa-f]{2}$")))
@@ -4542,4 +4548,4 @@ redact_tool_output_response() {
   return 0
 }
 
-AG_LIB_VERSION=3.22.2
+AG_LIB_VERSION=3.22.3

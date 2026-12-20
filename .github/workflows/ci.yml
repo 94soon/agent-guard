@@ -3,8 +3,8 @@ name: CI
 on:
   workflow_dispatch:
   pull_request:
-  # An ordinary merge runs Linux only, so the macOS legs run on release merges
-  # and on manual runs, which include release verification at the release SHA.
+  # Reuse the PR checks on an identical ordinary merge. Otherwise an ordinary
+  # merge runs Linux only, and release verification also runs macOS.
   # There is no nightly run: it skipped a main that had not changed, so it
   # tested only commits a push had already run on Linux, and macOS is checked
   # before a release only (about 2.6 runner hours a day).
@@ -102,6 +102,7 @@ jobs:
           sh .github/scripts/ci-scope.sh "$EVENT_NAME" "$HEAD_REF" "$ORDINARY" < "$RUNNER_TEMP/changed" >> "$GITHUB_OUTPUT"
 
       - name: Scan for secrets
+        if: needs.release-evidence.outputs.reuse != 'true'
         uses: ./
         with:
           paths: "."
@@ -171,7 +172,7 @@ jobs:
         # which gives full cross-OS coverage on main and release PRs. The
         # macOS/darwin archive has a different checksum than the pin above, so
         # the real-gitleaks + smoke steps are scoped to Linux only.
-        if: runner.os == 'Linux' && (matrix.bundle == 'scanner' || matrix.bundle == 'navigation-codex') && needs.secret-guard.outputs.tests == 'true'
+        if: runner.os == 'Linux' && (matrix.part != '' || matrix.bundle == 'navigation-codex') && needs.secret-guard.outputs.tests == 'true'
         run: |
           set -euo pipefail
           archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
@@ -191,6 +192,7 @@ jobs:
         if: needs.secret-guard.outputs.tests == 'true'
         env:
           TEST_PARTITIONS: ${{ matrix.shards }}
+          AGENT_GUARD_TEST_PART: ${{ matrix.part }}
           AGENT_GUARD_TEST_NAVIGATION_HOST: ${{ matrix.navigation_host }}
           # On Linux the gitleaks rule suites are a step of the Codex navigation
           # job (below), so partition 4 leaves them to it.
@@ -304,13 +306,13 @@ jobs:
           REUSED: ${{ needs.release-evidence.outputs.reuse }}
           EVIDENCE_RESULT: ${{ needs.release-evidence.result }}
         run: |
-          if [ "$LONG_INPUT_RESULT" != success ]; then
-            echo "::error::large hook inputs finished with: $LONG_INPUT_RESULT" >&2
-            exit 1
-          fi
           if [ "$REUSED" = true ] && [ "$EVIDENCE_RESULT" = success ]; then
             echo 'Required checks passed on the identical tested tree'
             exit 0
+          fi
+          if [ "$LONG_INPUT_RESULT" != success ]; then
+            echo "::error::large hook inputs finished with: $LONG_INPUT_RESULT" >&2
+            exit 1
           fi
           if [ "$SHARDS_RESULT" != success ]; then
             echo "::error::test shards finished with: $SHARDS_RESULT" >&2
@@ -323,10 +325,24 @@ jobs:
             exit 1
           fi
 
+  scanner:
+    # Branch protection requires this name. A failed or missing Linux part
+    # must fail the required check, including the parts outside the main one.
+    name: CLI, scanner and output (ubuntu-latest)
+    needs: [test-shard, release-evidence]
+    if: ${{ !cancelled() && needs.release-evidence.outputs.reuse != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require all Linux test shards to pass
+        env:
+          SHARDS_RESULT: ${{ needs.test-shard.result }}
+        run: test "$SHARDS_RESULT" = success
+
   long-input:
     name: Large hook inputs (${{ matrix.awk }})
-    needs: secret-guard
-    if: ${{ !cancelled() && needs.secret-guard.result == 'success' }}
+    needs: [secret-guard, release-evidence]
+    if: ${{ !cancelled() && needs.secret-guard.result == 'success' && needs.release-evidence.outputs.reuse != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     strategy:

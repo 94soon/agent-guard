@@ -75,10 +75,11 @@ check 'empty line creates no mapping'
 L="runtime-$(printf '%s%s' tok en)"
 W=$(printf '%s%s' sec ret)
 printf '%s' "$(printf '%s\n' "a $L b" "$L-$W" "feat/$L-9a" "x.$L.y" "$L." \
-  "\"$L\"" "%3A$L%40" "\\n$L" "$L$L" "$L $L")" >"$CASE/input"
+  "\"$L\"" "%3A$L%40" "\\n$L" "$L$L" "$L $L" "\${X:-$L}")" >"$CASE/input"
 printf 'B%s\036\n' "$L" >"$CASE/secrets"
 printf '%s' "$(printf '%s\n' 'a [REDACTED] b' "$L-$W" "feat/$L-9a" "x.$L.y" '[REDACTED].' \
-  '"[REDACTED]"' '%3A[REDACTED]%40' '\n[REDACTED]' "$L$L" '[REDACTED] [REDACTED]')" >"$CASE/expected"
+  '"[REDACTED]"' '%3A[REDACTED]%40' '\n[REDACTED]' "$L$L" '[REDACTED] [REDACTED]' \
+  '${X:-[REDACTED]}')" >"$CASE/expected"
 check 'bounded record skips glued occurrences'
 
 printf '%s' "$L-$W" >"$CASE/input"

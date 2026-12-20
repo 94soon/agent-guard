@@ -105,18 +105,8 @@ jq -e '
   and ((map(.id) | unique | length) == length)
 ' "$LIST" >/dev/null || die "invalid mutation list: $LIST"
 
-for mutated_rel in $(jq -r '[.[].file // empty] | unique | .[]' "$LIST"); do
-  # The workflow names the code modules by one glob.
-  case $mutated_rel in
-    plugins/agent-guard/bin/lib/*) path_line="      - 'plugins/agent-guard/bin/lib/**'" ;;
-    *) path_line="      - $mutated_rel" ;;
-  esac
-  grep -qxF "$path_line" "$WORKFLOW" || die "$mutated_rel is missing from the paths of $WORKFLOW"
-done
 for test_path in $(jq -r '[.[].tests[]] | unique | .[]' "$LIST"); do
   [ -f "$ROOT/$test_path" ] || die "listed test does not exist: $test_path"
-  # The workflow runs only when a listed test changes, so it must list each.
-  grep -qxF "      - $test_path" "$WORKFLOW" || die "$test_path is missing from the paths of $WORKFLOW"
 done
 
 if [ "$lint" -eq 2 ]; then
@@ -143,15 +133,15 @@ if [ "$lint" -eq 1 ]; then
   done
   covered=$(for g in $groups; do group_ids "$g" || exit 1; done | sort) || die "cannot compute the groups"
   [ "$covered" = "$(jq -r '.[].id' "$LIST" | sort)" ] || die "the workflow groups do not cover every mutation exactly once"
-  # A pull request runs only the mutations of the functions it changes, so an
-  # edit elsewhere that breaks another mutation's anchor must fail here.
+  # Validate every anchor before the nightly and release matrix starts.
   for mutated_rel in $(jq -r --arg bin "$BIN_REL" '[.[] | .file // $bin] | unique | .[]' "$LIST"); do
+    [ -f "$ROOT/$mutated_rel" ] && [ ! -L "$ROOT/$mutated_rel" ] || die "mutated file is not a regular file: $mutated_rel"
     stale=$(jq -r --rawfile text "$ROOT/$mutated_rel" --arg f "$mutated_rel" --arg bin "$BIN_REL" '
       .[] | select((.file // $bin) == $f) | . as $m | select(($text | split($m.old) | length) != 2) | .id' "$LIST") \
       || die "cannot count the old texts in $mutated_rel"
     [ -z "$stale" ] || die "old text does not occur exactly once in $mutated_rel: $(printf '%s ' $stale)"
   done
-  printf 'mutation-check: list and workflow paths are valid (%s mutations)\n' "$(jq length "$LIST")"
+  printf 'mutation-check: list and workflow groups are valid (%s mutations)\n' "$(jq length "$LIST")"
   exit 0
 fi
 
