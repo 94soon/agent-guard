@@ -7649,17 +7649,17 @@ JQ_SETTLE_EXTENTS='def overlap_from_before($e):
 
 # A commit id after a branch name that holds a credential word is what
 # generic-api-key reads as a key and its value. Drop such a finding only
-# when its match is a hyphenated branch slug with a spaced separator, and
-# every occurrence of it in the scanned text follows a conventional branch
-# prefix; `key=id`, `key:id`, a URL path or any other occurrence keeps the
-# finding.
+# when its match is a hyphenated branch slug with a spaced separator (the
+# scanner may add one closing character after the id), and every occurrence
+# of it in the scanned text follows a conventional branch prefix; `key=id`,
+# `key:id`, a URL path or any other occurrence keeps the finding.
 JQ_REF_NAMED_COMMIT='def git_ref_tail:
       test("(^|[^A-Za-z0-9_./-])((refs/(heads|tags|remotes/[A-Za-z0-9_.-]+)/)|((origin|upstream)/))?(feat|feature|fix|bugfix|hotfix|chore|release|docs|refactor|test|tests|ci|perf|build|style|revert)/([A-Za-z0-9_.-]+/)*$");
     def ref_named_commit($s):
       .RuleID == "generic-api-key"
       and ((.Secret // "") | test("^([0-9a-f]{40}|[0-9a-f]{64})$"))
       and ((.Match // "") as $m
-           | ($m | test("^[A-Za-z0-9.]+(-[A-Za-z0-9.]+)+(: |, | -> | => )[0-9a-f]+$"))
+           | ($m | test("^[A-Za-z0-9.]+(-[A-Za-z0-9.]+)+(: |, | -> | => )[0-9a-f]+[ \u0027\";.,)]?$"))
              and (($s | split($m)) as $p
                   | ($p | length) > 1
                     and all(range(0; ($p | length) - 1);

@@ -216,6 +216,13 @@ c_unit "a remote branch and an arrow" "origin/${BRANCH} => ${SHA40}" "${LAST} =>
 c_unit "a URL path" "GET /oauth/${LAST}: ${SHA40}" "${LAST}: ${SHA40}" "$SHA40" $GAK kept
 NS="${AK}=${SHA40}"
 c_unit "a namespaced key assignment" "fix/${NS}" "$NS" "$SHA40" $GAK kept
+c_unit "a branch name, an id and a message in parentheses" "${BRANCH}: ${SHA40} (msg)" \
+  "${LAST}: ${SHA40} " "$SHA40" $GAK dropped
+c_unit "a branch name, an id and a period" "${BRANCH}: ${SHA40}." "${LAST}: ${SHA40}." \
+  "$SHA40" $GAK dropped
+c_unit "a namespaced key assignment and a semicolon" "fix/${NS};" "${NS};" "$SHA40" $GAK kept
+c_unit "a namespaced key assignment and a space" "ci/github_${tw}=${SHA40} " \
+  "github_${tw}=${SHA40} " "$SHA40" $GAK kept
 c_unit "a colon with no space" "${BRANCH}:${SHA40}" "${LAST}:${SHA40}" "$SHA40" $GAK kept
 c_unit "another rule" "${BRANCH}: ${SHA40}" "${LAST}: ${SHA40}" "$SHA40" other-rule kept
 c_unit "a 39 character id" "${BRANCH}: ${SHA39}" "${LAST}: ${SHA39}" "$SHA39" $GAK kept
@@ -234,6 +241,7 @@ else
   export AGENT_GUARD_GITLEAKS_BIN=$GITLEAKS
   row "a commit id after a branch name and a colon" \
     "${BRANCH}: ${SHA_E2E}${nl}Head: ${SHA_E2E}" ""
+  row "a commit id followed by a message" "${BRANCH}: ${SHA_E2E} (msg)" ""
   row "a commit id after a remote branch" "origin/${BRANCH} => ${SHA_E2E}" ""
   row "an assignment keeps the id masked everywhere" \
     "${BRANCH}: ${SHA_E2E}${nl}runtime_${tw}_head=${SHA_E2E}${nl}Head: ${SHA_E2E}" \
