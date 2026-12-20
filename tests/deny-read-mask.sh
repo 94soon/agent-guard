@@ -253,11 +253,9 @@ agent-guard: no masked view: the masked view still contains secret-like text
 "
 done
 
-printf '#!/bin/sh\n[ "${1:-}" = stdin ] && exit 7\nexec "%s" "$@"\n' "$MOCK_GITLEAKS" >"$CASE/gitleaks-fails-scans"
-chmod +x "$CASE/gitleaks-fails-scans"
 for infra in open closed; do
   hook claude mask "$(jq -nc --arg p "$W/$DOT" --arg s "deny-mask-scan-$infra-$$" '{tool_name:"Read",tool_input:{file_path:$p},session_id:$s}')" \
-    AGENT_GUARD_GITLEAKS_BIN="$CASE/gitleaks-fails-scans" AGENT_GUARD_INFRA_FAILURE_MODE="$infra"
+    AGENT_GUARD_TEST_GITLEAKS_MODE=fail AGENT_GUARD_TEST_GITLEAKS_EXIT=7 AGENT_GUARD_INFRA_FAILURE_MODE="$infra"
   expect_reason "a rescan that cannot run refuses the view (infra $infra)" \
     "agent-guard: blocked sensitive file access: $W/$DOT
 agent-guard: no masked view: the secret scanner could not check the masked view
