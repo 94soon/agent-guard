@@ -46,5 +46,30 @@ if "$devtools" cli-differential \
   exit 1
 fi
 "$jq" -e '.different_cases == ["weakened-rule"]' "$out/weakened-differential.json" >/dev/null
+# Two more controls, each a candidate copy that differs from the baseline in one
+# byte: one character of the message a block ends with, and one value of an
+# audit record. Each must be reported on its own case, and on that case alone.
+one_byte_control() {
+  name=$1 file=$2 from=$3 to=$4
+  cp -R "$out/plugin" "$out/$name"
+  awk -v from="$from" -v to="$to" '{ i = index($0, from); if (i) $0 = substr($0, 1, i - 1) to substr($0, i + length(from)); print }' \
+    "$out/plugin/$file" >"$out/$name/$file"
+  [ "$(wc -c <"$out/plugin/$file")" -eq "$(wc -c <"$out/$name/$file")" ] \
+    && [ "$(cmp -l "$out/plugin/$file" "$out/$name/$file" | wc -l | tr -d ' ')" -eq 1 ] \
+    || { echo "::error::the $name control could not change exactly one byte of $file"; exit 1; }
+  printf '[{"name": "%s", "steps": [{"args": ["hook-pre-tool"], "input": {"hook_event_name": "PreToolUse", "session_id": "parity", "cwd": "{{REPO}}", "tool_name": "Bash", "tool_input": {"command": "printenv"}}}]}]\n' \
+    "$name" >"$out/$name-corpus.json"
+  if "$devtools" cli-differential \
+    --baseline "$out/plugin/bin/agent-guard" --candidate "$out/$name/bin/agent-guard" \
+    --scanner "$scanner" --entry manifest --candidate-native --native-allow Bash \
+    --corpus "$out/$name-corpus.json" --out "$out/$name-differential.json" 2>/dev/null; then
+    echo "::error::the $name control found no difference: a one-byte change is no longer reported"
+    exit 1
+  fi
+  "$jq" -e --arg name "$name" '.different_cases == [$name]' "$out/$name-differential.json" >/dev/null \
+    || { echo "::error::the $name control was not reported on its own case alone"; exit 1; }
+}
+one_byte_control message-char bin/agent-guard 'or sends a secret value' 'or sends a secret valuf'
+one_byte_control audit-field bin/agent-guard 'started pending null 0 null' 'started pendinh null 0 null'
 python3 -I native/hook-core/bash_oracle.py "$out/plugin" "$scanner" "$jq" "$oracle" >"$out/bash-oracle.json"
 "$jq" -c 'del(.violations)' "$out/bash-oracle.json"

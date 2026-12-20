@@ -24,6 +24,8 @@ on:
       - tests/bash-fn-golden.sh
       - tests/fixtures/**
       - tests/helpers/**
+      # Its Bash hook inputs are seeds of the differential (bash_parity.py).
+      - tests/run.sh
   schedule:
     - cron: '17 19 * * *'
   workflow_dispatch:

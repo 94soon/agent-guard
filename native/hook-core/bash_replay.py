@@ -24,7 +24,10 @@ touched) and from a working directory that is the sandbox's own, by its
 absolute path. Classes: same; shell-unstable (the two shell runs differ, so
 nothing is said of the core); core-allows-shell-blocks (stop: a bypass);
 core-blocks-shell-allows; text-differs (same decision, other bytes); other.
-The run fails when a command has a class other than same and shell-unstable.
+The run fails when a command has a class other than same and shell-unstable,
+and when any run ends killed (status -9 or 137): that is how
+tests/helpers/bash-replay.sh's sandbox stops a process that touches the real
+state directory.
 """
 import hashlib
 import json
@@ -40,6 +43,7 @@ import bash_parity  # noqa: E402
 
 plugin, scanner, jq, inputs, out_dir = sys.argv[1:6]
 launcher = os.path.join(plugin, "hooks", "launch.sh")
+KILLED = b"Killed: 9"
 RULE = re.compile(rb"matched (deny-[a-z-]+ (?:line [0-9]+|entry '[^']*'))|reason=([a-z_]+)")
 
 
@@ -69,6 +73,18 @@ def private(path):
 
 def text(run):
     return [run[0], run[1].decode(errors="replace"), run[2].decode(errors="replace")]
+
+
+def killed(run):
+    """tests/helpers/bash-replay.sh has the sandbox kill a process that touches the real state
+    directory. A kill of the launcher's own process shows as status -9 or 128+9; one of its child
+    processes (the CLI) is reported by the shell on standard error ("Killed: 9") and the launcher
+    then ends with a status of its own, as it ends for any failed CLI, such as 2: the same on
+    every side. Either way the run stops, since the death would otherwise be a decision like any
+    other."""
+    if run.returncode < 0 or run.returncode == 128 + 9 or KILLED in run.stderr:
+        raise RuntimeError("bash_replay: a process was killed (status %d): it touched what the sandbox "
+                           "profile guards, or something else killed it" % run.returncode)
 
 
 commands = []
@@ -107,6 +123,7 @@ def worker(index):
                                env=dict(env, AGENT_GUARD_NATIVE_HOOKS="on" if native else "off",
                                         AGENT_GUARD_NATIVE_TRACE=trace),
                                capture_output=True, timeout=60)
+            killed(r)
             try:
                 line = open(trace).read().strip().split("\n")[-1] if native else ""
             except OSError:
@@ -114,8 +131,8 @@ def worker(index):
             return (r.returncode, r.stdout, r.stderr), line
 
         # A glob command builds both deny-path regex files; the snapshot keeps them.
-        subprocess.run(["sh", launcher, "claude", "hook-pre-tool", plugin], input=bash_parity.payload("ls *.md", work),
-                       cwd=work, env=dict(env, AGENT_GUARD_NATIVE_HOOKS="off"), capture_output=True, timeout=60)
+        killed(subprocess.run(["sh", launcher, "claude", "hook-pre-tool", plugin], input=bash_parity.payload("ls *.md", work),
+                              cwd=work, env=dict(env, AGENT_GUARD_NATIVE_HOOKS="off"), capture_output=True, timeout=60))
         os.mkdir(os.path.join(base, "snapshot"))
         for part in parts:
             shutil.copytree(os.path.join(base, part), os.path.join(base, "snapshot", part), symlinks=True)

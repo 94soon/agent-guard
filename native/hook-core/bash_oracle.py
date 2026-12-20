@@ -11,10 +11,12 @@ rule) with quotes split and nested, backslashes, neighbouring UTF-8 letters,
 reproducible). Each command goes to the core first. One the core leaves to
 the CLI for its text costs nothing more; any other goes to the CLI through
 the launcher with AGENT_GUARD_NATIVE_HOOKS=off, which also fills the caches
-the core waits for, and then to the core again. A call the core answers must
+the core waits for, and then to the core again. A call the core ends with exit 0 or 2 must
 end as the CLI ends it, exit status, standard output and error byte for byte
-(an allow is the CLI's pass with status 0 and no output); any other fails the
-run, and so does a run where the core answered nothing. A command whose text
+(an allow is the CLI's pass with status 0 and no output), whatever the core
+traced; a call it ends with any other exit must write nothing to either
+output. Any other fails the run, and so does a run where the core answered
+nothing. A command whose text
 the core proved (it waits only for a cache) must also be one the CLI passes,
 unless its scan found a secret: the clean cache the core waits for is what
 covers the scan, and it would otherwise hide a wrong text proof, since the
@@ -50,6 +52,19 @@ WAITING = {"bash-scan-cache", "bash-path-cache", "bash-proven"}
 def text_reason(line):
     reason = line.split(" ")[1] if line.startswith("defer ") else ""
     return reason.startswith("bash-") and reason not in WAITING
+
+
+# The launcher takes the core's answer only when it exits 0 (allow) or 2
+# (block); any other exit hands the call to the CLI and the core's output is
+# dropped, so it must have none.
+ANSWER = (0, 2)
+
+
+def answered_differently(run, cli):
+    """Whatever the core traced: an answer ends as the CLI ends, any other exit says nothing."""
+    if run[1] in ANSWER:
+        return run[1:] != cli
+    return bool(run[2] or run[3])
 
 
 lock = threading.Lock()
@@ -88,8 +103,13 @@ def worker(index, batch):
             data = payload(command, work)
             first = ask_core(data)
             counted = {"commands": 1}
-            if text_reason(first[0]):
+            if text_reason(first[0]) and first[1] not in ANSWER:
                 counted["text"] = 1
+                if first[2] or first[3]:
+                    with lock:
+                        violations.append({"command": command, "core": first[0], "status": first[1],
+                                           "stdout": first[2].decode(errors="replace")[:300],
+                                           "stderr": first[3].decode(errors="replace")[:300]})
             else:
                 cli = ask_cli(data)
                 status, out, err = cli
@@ -100,11 +120,12 @@ def worker(index, batch):
                 lines = [first[0], second[0]]
                 proven = [line for line in lines if line.split(" ")[:2][-1] in WAITING or line == "allow"]
                 answered = [line for line in lines if line == "allow" or line.startswith("defer bash-proven")]
-                # A call the core answered ended its own way: the CLI's way is the one.
-                differs = [r[0] for r in (first, second) if r[0] and not r[0].startswith("defer ") and r[1:] != cli]
+                # A call the core ended with 0 or 2 ended its own way, whatever it
+                # traced: the CLI's way is the one. Any other exit has no output.
+                differs = [r[0] or "no-trace" for r in (first, second) if answered_differently(r, cli)]
                 counted["proven"] = int(bool(proven))
                 counted["answered"] = int(bool(answered))
-                counted["compared"] = int(any(r[0] and not r[0].startswith("defer ") for r in (first, second)))
+                counted["compared"] = int(any(r[1] in ANSWER for r in (first, second)))
                 scan_block = status == 2 and not out and SECRET_BLOCK in err
                 if (answered and not clean) or (proven and not clean and not scan_block) or differs:
                     with lock:

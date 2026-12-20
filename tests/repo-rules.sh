@@ -238,9 +238,10 @@ fi
 fixture_git() { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$@"; }
 PRISTINE=$CASE/pristine
 mkdir "$PRISTINE"
-# tests/ is most of the tree and no rule reads it beyond these files.
+# tests/ is most of the tree and no rule reads it beyond these files (the
+# fixtures' JSON files are the seeds check_bash_parity hashes).
 (cd "$ROOT" && { git ls-files -z -- . ':(exclude)tests'
-  git ls-files -z -- 'tests/*.sh' tests/levels.tsv tests/fixtures/handback-bot-mail.json tests/fixtures/bash-fn/SOURCES \
+  git ls-files -z -- 'tests/*.sh' tests/levels.tsv 'tests/fixtures/*.json' tests/fixtures/bash-fn/SOURCES \
     tests/helpers/bash-parity-sources.sh tests/helpers/extract-functions.sh; } | tar --null -T - -cf -) | tar -xf - -C "$PRISTINE" || { not_ok 'copy the tracked tree'; exit 1; }
 fixture_git "$PRISTINE" init -q && fixture_git "$PRISTINE" add -A || { not_ok 'index the copy'; exit 1; }
 if check_all "$PRISTINE" >"$CASE/out" 2>&1; then ok 'an unchanged copy passes'; else not_ok 'an unchanged copy passes'; sed 's/^/  /' "$CASE/out"; fi
@@ -291,6 +292,10 @@ control 'a Bash check library changed without the golden tables' 'bash-parity: t
 control 'a deny pattern added without the golden tables' 'bash-parity: the Bash check shell code changed' append plugins/agent-guard/config/deny-bash-patterns.txt '# changed'
 control 'a Bash function of the CLI changed without the golden tables' 'bash-parity: the Bash check shell code changed' \
   replace_text plugins/agent-guard/bin/agent-guard '  [ -n "$cmd" ] || return 0' '  [ -n "$cmd" ] || return 1'
+control 'a fixture command changed without the golden tables' 'bash-parity: the Bash check shell code changed' \
+  replace_text tests/fixtures/bash-star-stand-in.json 'grep -r --include' 'grep -R --include'
+control 'a run.sh Bash command changed without the golden tables' 'bash-parity: the Bash check shell code changed' \
+  replace_text tests/run.sh '"command":"awk 1 /tmp/.env"}}' '"command":"awk 2 /tmp/.env"}}'
 msg=$(printf '%s\n' "$PROMPT_MESSAGES" | sed -n '1s/^[^|]*|[^|]*|//p')
 break_message() { for f in $(grep -rlF -- "$msg" plugins/agent-guard/bin); do replace_text "$f" "$msg" 'message removed'; done; }
 control 'a prompt quoting a message the CLI no longer prints' "prompt-message: plugins/agent-guard/bin no longer has: $msg" break_message
