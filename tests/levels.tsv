@@ -53,6 +53,7 @@ gitleaks-probe-zombie.sh	integration	17
 gitleaks-resolution.sh	integration	113
 gitleaksignore-scope.sh	integration	197
 handback-values.sh	integration	407
+heavy-scope.sh	meta	3
 heredoc-body-text.sh	integration	95
 homebrew-tap.sh	meta	2
 hook-extract-signal.sh	integration	449

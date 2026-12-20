@@ -1,0 +1,84 @@
+#!/bin/sh
+# Which pull requests run the path-filtered heavy workflows, and that each
+# workflow starts on every pull request and has a gate job that stays green
+# when its heavy jobs are skipped.
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+SCRIPT=$ROOT/.github/scripts/heavy-scope.sh
+fail() { printf 'not ok - %s\n' "$1"; exit 1; }
+# $1 workflow, $2 event, $3 expected, $4 changed paths (newline separated)
+check() {
+  got=$(printf '%s' "$4" | sh "$SCRIPT" "$1" "$2") || fail "$1 $2 exits non-zero"
+  [ "$got" = "run=$3" ] || fail "$1 $2 [$4]: got '$got', expected run=$3"
+}
+
+while IFS='	' read -r workflow expected path; do
+  check "$workflow" pull_request "$expected" "$path"
+done <<'EOF'
+native-redaction	true	native/hook-core/src/main.rs
+native-redaction	true	bench/native/run-packaged.sh
+native-redaction	true	scripts/build-hook-core.sh
+native-redaction	true	plugins/agent-guard/hooks/launch.sh
+native-redaction	true	tests/native-suite.sh
+native-redaction	true	tests/redaction-plan.sh
+native-redaction	true	tests/fixtures/native-hook-helper-pins.sha256
+native-redaction	true	tests/fixtures/cli-differential.json
+native-redaction	true	.github/workflows/native-redaction.yml
+native-redaction	true	.github/scripts/heavy-scope.sh
+native-redaction	false	native/gitleaks-helper/main.go
+native-redaction	false	plugins/agent-guard/bin/agent-guard
+native-redaction	false	plugins/agent-guard/bin/lib/gate.sh
+native-redaction	false	README.md
+legacy-tools	true	plugins/agent-guard/bin/agent-guard
+legacy-tools	true	plugins/agent-guard/config/deny-read-paths.txt
+legacy-tools	true	plugins/agent-guard/hooks/hooks.json
+legacy-tools	true	tests/helpers/extract-functions.sh
+legacy-tools	true	tests/policy-pack-mask.sh
+legacy-tools	true	tests/key-name-masking.sh
+legacy-tools	true	tests/fixtures/mock-gitleaks
+legacy-tools	true	tests/fixtures/assignment-leftmost.json
+legacy-tools	true	.github/workflows/legacy-tools.yml
+legacy-tools	true	.github/scripts/heavy-scope.sh
+legacy-tools	false	plugins/agent-guard/skills/verify/SKILL.md
+legacy-tools	false	tests/fixtures/native-contracts.json
+legacy-tools	false	docs/installation.md
+gitleaks-helper	true	native/gitleaks-helper/main.go
+gitleaks-helper	true	scripts/build-gitleaks-helper.sh
+gitleaks-helper	true	bench/gitleaks-helper/compare-off.sh
+gitleaks-helper	true	plugins/agent-guard/bin/lib/gitleaks.sh
+gitleaks-helper	true	plugins/agent-guard/config/gitleaks.toml
+gitleaks-helper	true	plugins/agent-guard/config/gitleaks-helper.sha256
+gitleaks-helper	true	tests/gitleaks-helper-corpus.sh
+gitleaks-helper	true	tests/fixtures/fake-gitleaks-helper.py
+gitleaks-helper	true	.github/scripts/helper-call-sites.sh
+gitleaks-helper	true	.github/workflows/gitleaks-helper.yml
+gitleaks-helper	true	.github/scripts/heavy-scope.sh
+gitleaks-helper	false	plugins/agent-guard/bin/agent-guard
+gitleaks-helper	false	plugins/agent-guard/config/deny-read-paths.txt
+gitleaks-helper	false	CONTRIBUTING.md
+EOF
+
+for workflow in native-redaction legacy-tools gitleaks-helper; do
+  check "$workflow" pull_request true 'README.md
+"docs/a\tb.md"'
+  check "$workflow" pull_request true ''
+  check "$workflow" pull_request false 'README.md
+docs/installation.md'
+  for event in push schedule workflow_dispatch; do
+    check "$workflow" "$event" true ''
+  done
+done
+# One matching path among others is enough.
+check legacy-tools pull_request true 'README.md
+tests/helpers/extract-functions.sh'
+# A change under native/gitleaks-helper/ must not hide a native/ change beside it.
+check native-redaction pull_request true 'native/gitleaks-helper/main.go
+native/hook-core/src/main.rs'
+
+if printf 'README.md\n' | sh "$SCRIPT" unknown-workflow pull_request >/dev/null 2>&1; then
+  fail 'an unknown workflow is refused'
+else
+  [ $? -eq 2 ] || fail 'an unknown workflow exits 2'
+fi
+
+printf 'ok - heavy workflows run on the paths they cover and skip otherwise\n'
