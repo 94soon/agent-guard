@@ -63,7 +63,12 @@ case " $* " in
   *"/jobs?"*) id=${2#*/runs/}; cat "$STUB_STATE/jobs-${id%%/*}.json" | emit ;;
   *"status=action_required"*) echo '{"workflow_runs":[]}' | emit ;;
   *" workflow run "*) touch "$STUB_STATE/dispatched" ;;
-  *" pr checks "*) echo '[{"bucket":"pass"}]' | emit ;;
+  # The first $STUB_CHECKS_EMPTY reads of each pull request fail like gh does
+  # before any check exists.
+  *" pr checks "*)
+    n=$(( $(cat "$STUB_STATE/checks-$3" 2>/dev/null || echo 0) + 1 )); echo "$n" >"$STUB_STATE/checks-$3"
+    [ "$n" -gt "${STUB_CHECKS_EMPTY:-0}" ] || { echo "no checks reported" >&2; exit 1; }
+    echo '[{"bucket":"pass"}]' | emit ;;
   *" pr view "*) echo '{"headRefOid":"headsha"}' | emit ;;
   *" pr merge 900 "*) touch "$STUB_STATE/merged" ;;
   *" pr merge "*) ;;
@@ -158,6 +163,11 @@ check 'a failed test job is not rerun' 1 'did not fail from a runner shortage (S
 
 reset_state 'completed success'
 check 'a publish run that never starts halts' 1 'the publish run did not start' sh "$release" patch
+
+reset_state 'completed success'
+check 'checks that appear late are waited for' 0 'tag: v3.22.2' env STUB_CHECKS_EMPTY=3 STUB_PUBLISH=1 sh "$release" patch
+reset_state 'completed success'
+check 'checks that never appear halt' 1 'no checks were reported for 94soon/agent-guard#900' env STUB_CHECKS_EMPTY=99 STUB_PUBLISH=1 sh "$release" patch
 
 forbidden='^(workflow run|pr merge|run rerun)'
 printf 'changed\n' >"$repo/plugins/agent-guard/bin/agent-guard"

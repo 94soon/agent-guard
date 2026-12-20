@@ -59,17 +59,22 @@ wait_for_run() {
 }
 
 # wait_for_checks REPO NUMBER [gh pr checks options]: wait until every listed
-# check of a pull request passes.
+# check of a pull request passes. Checks appear a few seconds after a pull
+# request or an approval, so an empty list counts as pending for 10 polls.
 wait_for_checks() {
   checks_repo=$1 checks_pr=$2
   shift 2
   deadline=$(( $(date +%s) + TIMEOUT ))
+  empty=0
   while :; do
     buckets=$(gh pr checks "$checks_pr" -R "$checks_repo" "$@" --json bucket --jq '[.[].bucket] | unique | join(" ")' || true)
     case $buckets in
       pass) return 0 ;;
       pass\ pending | pending) ;;
-      *) halt "checks of $checks_repo#$checks_pr are not passing (buckets: ${buckets:-none})" ;;
+      '')
+        empty=$((empty + 1))
+        [ "$empty" -le 10 ] || halt "no checks were reported for $checks_repo#$checks_pr" ;;
+      *) halt "checks of $checks_repo#$checks_pr are not passing (buckets: $buckets)" ;;
     esac
     [ "$(date +%s)" -lt "$deadline" ] || halt "timed out waiting for the checks of $checks_repo#$checks_pr"
     sleep "$POLL"

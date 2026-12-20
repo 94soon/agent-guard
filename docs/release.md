@@ -76,6 +76,9 @@ It halts when:
 - the publish run does not start or does not succeed, there is not exactly one
   open tap pull request for the version, or a check of the tap pull request
   is not passing;
+- a pull request still has no checks after 10 polls (checks appear a few
+  seconds after a pull request or an approval, so an empty list is pending
+  until then);
 - `gh` fails to merge either pull request;
 - a run is in a state the script does not know, or a wait exceeds
   `RELEASE_TIMEOUT_SECONDS` (6 hours).
