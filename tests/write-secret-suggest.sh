@@ -277,11 +277,16 @@ heuristic() {
   [ "$(printf '%s' "$1" | "$GUARD_BIN" exec -- cat 2>/dev/null)" = "$1" ] || ph_exec=masked
 }
 P=AGENT_GUARD_REDACTED
+# Key-name masking is on so the placeholder exemption is what keeps these
+# lines: the placeholder is also an environment variable name shape.
+AGENT_GUARD_KEY_NAME_REDACT=on
+export AGENT_GUARD_KEY_NAME_REDACT
 for ph_line in "api_key = \"$P\"" "password: $P" "export SECRET_KEY=$P" "const key = \"$P\";"; do
   heuristic "$ph_line"
   check "the placeholder is left alone: $ph_line" \
     '[ "$ph_prompt" -eq 0 ] && [ "$ph_post" = kept ] && [ "$ph_exec" = kept ]'
 done
+unset AGENT_GUARD_KEY_NAME_REDACT
 PH_TOKEN=$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
 ph_n=0
 for ph_value in "${P}_$PH_TOKEN" "${PH_TOKEN}_$P" "$P$PH_TOKEN" "$PH_TOKEN$P" "$PH_TOKEN"; do
