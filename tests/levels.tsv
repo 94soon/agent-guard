@@ -34,7 +34,7 @@ exit-trap-cleanup.sh	e2e	2
 figma-file-key.sh	integration	120
 force-with-lease-sha.sh	integration	120
 framed-leaves.sh	unit	2
-gate-git-words.sh	integration	233
+gate-git-words.sh	integration	55
 gate-producer-signal.sh	integration	710
 gh-jq-option.sh	integration	35
 gh-program-segments.sh	integration	129
@@ -158,6 +158,7 @@ unit-core.sh	unit	2
 unit-deny-path-cache.sh	unit	14
 unit-deny-path.sh	unit	2
 unit-framing.sh	unit	2
+unit-gate-git-words.sh	unit	17
 unit-nul-redaction.sh	unit	2
 unit-probe.sh	unit	2
 unit-quoted-words.sh	unit	6
