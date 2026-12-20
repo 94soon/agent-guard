@@ -1,31 +1,11 @@
 name: Experimental native redactor
-# No main push run: the pull request already ran these contracts on the tree
-# it merges, and a release PR runs the macOS developer tools job; Native
-# platform artifacts builds and compares the macOS hook core on every main
-# push.
+# Run the same native contracts nightly and at the release verification SHA.
 on:
-  pull_request:
-    paths:
-      - 'native/**'
-      - 'bench/native/**'
-      - 'scripts/devtools.sh'
-      - 'scripts/build-hook-core.sh'
-      - 'scripts/bump-release-version.sh'
-      - 'plugins/agent-guard/bin/agent-guard'
-      - 'plugins/agent-guard/hooks/launch.sh'
-      - 'plugins/agent-guard/bin/lib/**'
-      - 'tests/**'
-      - 'plugins/agent-guard/config/**'
-      - '.github/workflows/ci.yml'
-      - '.github/workflows/native-redaction.yml'
+  schedule:
+    - cron: '39 17 * * *'
   workflow_dispatch:
 permissions:
   contents: read
-
-# Replace only obsolete runs of the same PR. Manual runs have unique groups.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   contracts:
@@ -159,7 +139,6 @@ jobs:
   developer-tools:
     name: Developer tools (${{ matrix.os }})
     # macOS runners queue for hours: release PRs and manual runs only.
-    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/')
     runs-on: ${{ matrix.os }}
     # The macOS native hook differential alone took 14 minutes for 371 cases
     # (2026-12-06); runner speed varies up to 2x.

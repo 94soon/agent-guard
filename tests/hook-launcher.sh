@@ -95,9 +95,14 @@ EOF
 )
 
 shells=sh
-for candidate in dash bash; do
-  command -v "$candidate" >/dev/null 2>&1 && shells="$shells $candidate"
-done
+sh_path=$(command -v sh)
+dash_path=$(command -v dash || :)
+# On systems where sh is dash, both names run the same launcher contracts.
+if [ -n "$dash_path" ] && ! [ "$dash_path" -ef "$sh_path" ]; then
+  shells="$shells dash"
+fi
+# Bash invoked as sh uses POSIX mode even when the executable is identical.
+command -v bash >/dev/null 2>&1 && shells="$shells bash"
 
 NO_JQ_PATH="$CASE/no-jq-path"
 mkdir -p "$NO_JQ_PATH"

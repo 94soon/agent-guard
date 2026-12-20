@@ -208,10 +208,9 @@ run_expect 0 "CI records completed suite timings and warns on job time budget" s
 run_expect 0 "every suite runs in exactly one partition and the suites moved to balance the macOS jobs stay where they were measured" sh "$ROOT/tests/partition-membership.sh"
 run_expect 0 "core function contracts" sh "$ROOT/tests/unit-core.sh"
 run_expect 0 "no awk or jq program reaches Linux's limit on one argument" sh "$ROOT/tests/argv-program-size.sh"
-run_expect 0 "rule mutation list and its workflow paths are valid" sh "$ROOT/tests/mutation-check.sh" --lint
+run_expect 0 "rule mutation list and workflow groups are valid" sh "$ROOT/tests/mutation-check.sh" --lint
 run_expect 0 "mutation workflow groups cover every mutation exactly once" sh "$ROOT/tests/mutation-groups.sh"
 run_expect 0 "only a failing row catches a mutant, and a caught test stops at that row" sh "$ROOT/tests/mutation-verdicts.sh"
-run_expect 0 "a pull request runs the mutants of the functions it changes, and every mutant when that is unknown" sh "$ROOT/tests/mutation-select.sh"
 run_expect 0 "framing producer contracts" sh "$ROOT/tests/unit-framing.sh"
 run_expect 0 "deny-path character producer contracts" sh "$ROOT/tests/unit-deny-path.sh"
 run_expect 0 "probe eligibility contracts" sh "$ROOT/tests/unit-probe.sh"
@@ -224,18 +223,21 @@ suite_shards=$(sed -n 's/^if in_shard \([0-9]*\); then$/\1/p' "$ROOT/tests/run.s
 # covers every shard (5 once per navigation host) and both hosts.
 ci_scope=$(sh "$ROOT/.github/scripts/ci-scope.sh" push main < /dev/null)
 ci_shards=
+ci_scanner_parts=
 ci_navigation_hosts=
 for ci_list in include macos; do
   ci_include=$(printf '%s\n' "$ci_scope" | sed -n "s/^$ci_list=//p")
   ci_shards="$ci_shards$ci_list: $(printf '%s\n' "$ci_include" | jq -r '.[].shards' | tr ' ' '\n' | sort | tr '\n' ' ')"
+  ci_scanner_parts="$ci_scanner_parts$ci_list: $(printf '%s\n' "$ci_include" | jq -r '.[] | select(.shards == "4") | .part // "full"' | sort | tr '\n' ' ')"
   ci_navigation_hosts="$ci_navigation_hosts$ci_list: $(printf '%s\n' "$ci_include" | jq -r '.[].navigation_host // empty' | sort | tr '\n' ' ')"
 done
 if [ -n "$suite_shards" ] && [ "$suite_shards" = '1 2 3 4 5 6 7 8 9 ' ] \
-  && [ "$ci_shards" = 'include: 1 2 3 4 5 5 6 7 8 9 macos: 1 2 3 4 5 5 6 7 8 ' ] \
+  && [ "$ci_shards" = 'include: 1 2 3 4 4 4 5 5 6 7 8 9 macos: 1 2 3 4 5 5 6 7 8 ' ] \
+  && [ "$ci_scanner_parts" = 'include: 1 2 3 macos: full ' ] \
   && [ "$ci_navigation_hosts" = 'include: claude codex macos: claude codex ' ]; then
   ok "every test shard and navigation host runs in the CI matrix"
 else
-  not_ok "every test shard and navigation host runs in the CI matrix (suite: $suite_shards; ci.yml: $ci_shards; navigation hosts: $ci_navigation_hosts)"
+  not_ok "every test shard and navigation host runs in the CI matrix (suite: $suite_shards; ci.yml: $ci_shards; scanner parts: $ci_scanner_parts; navigation hosts: $ci_navigation_hosts)"
 fi
 
 setup_shell_skill="$PLUGIN_ROOT/skills/setup-shell/SKILL.md"
@@ -6240,17 +6242,19 @@ shellcd_case() {
   esac
 }
 
+# Both host envelopes exercise the same parser after the cwd is extracted.
 for sc_host in claude codex; do
-  for sc_command in \
-    'cd ../b && git commit -m x' \
-    'cd ../b; git commit -m x' \
-    'git status && cd ../b && git commit -m x' \
-    'cd ../b 2>/dev/null && git commit -m x' \
-    '(cd ../b && git commit -m x)'
-  do
-    shellcd_case "$sc_host" secret 2 "$sc_command"
-    shellcd_case "$sc_host" clean 0 "$sc_command"
-  done
+  shellcd_case "$sc_host" secret 2 'cd ../b && git commit -m x'
+  shellcd_case "$sc_host" clean 0 'cd ../b && git commit -m x'
+done
+for sc_command in \
+  'cd ../b; git commit -m x' \
+  'git status && cd ../b && git commit -m x' \
+  'cd ../b 2>/dev/null && git commit -m x' \
+  '(cd ../b && git commit -m x)'
+do
+  shellcd_case codex secret 2 "$sc_command"
+  shellcd_case codex clean 0 "$sc_command"
 done
 # A pathspec after the cd resolves against the new directory.
 shellcd_case claude secret 2 'cd ../b/sub && git commit -m x ../settings.conf'
@@ -6271,21 +6275,22 @@ shellcd_case claude secret U2 'cd $SC_UNSET_DIR && git commit -m x'
 # quoting after the first `/` does not stop the expansion.
 mkdir "$SHELLCD_ROOT/b/my dir"
 for sc_host in claude codex; do
-  for sc_command in \
-    'cd ~ && git commit -m x' \
-    'cd ~/sub && git commit -m x ../settings.conf' \
-    'cd ~/"my dir" && git commit -m x' \
-    'cd ~/s"u"b && git commit -m x ../settings.conf' \
-    'cd /tmp && cd ~ && git commit -m x' \
-    'SC_X=1 cd ~ && git commit -m x' \
-    'SC_X=1; cd ~ && git commit -m x' \
-    'cd ~ && git commit -m x && git push --dry-run origin main'
-  do
-    shellcd_case "$sc_host" secret 2 "$sc_command"
-    shellcd_case "$sc_host" clean 0 "$sc_command"
-  done
-  shellcd_case "$sc_host" clean 0 'cd ~/sub && git push --dry-run origin main'
+  shellcd_case "$sc_host" secret 2 'cd ~ && git commit -m x'
+  shellcd_case "$sc_host" clean 0 'cd ~ && git commit -m x'
 done
+for sc_command in \
+  'cd ~/sub && git commit -m x ../settings.conf' \
+  'cd ~/"my dir" && git commit -m x' \
+  'cd ~/s"u"b && git commit -m x ../settings.conf' \
+  'cd /tmp && cd ~ && git commit -m x' \
+  'SC_X=1 cd ~ && git commit -m x' \
+  'SC_X=1; cd ~ && git commit -m x' \
+  'cd ~ && git commit -m x && git push --dry-run origin main'
+do
+  shellcd_case claude secret 2 "$sc_command"
+  shellcd_case claude clean 0 "$sc_command"
+done
+shellcd_case codex clean 0 'cd ~/sub && git push --dry-run origin main'
 rmdir "$SHELLCD_ROOT/b/my dir"
 # A quoted or escaped tilde is a literal directory in a, here a link back to
 # a, so following HOME instead would scan b while the commit lands in a.
@@ -6790,9 +6795,8 @@ if in_part 1; then
 run_expect 0 "a hook field reader reads from a private file, and one that did not finish follows the policy" \
   sh "$ROOT/tests/hook-extract-unit.sh"
 fi
-if in_part 3; then
-# Linux only, and about 2 minutes there: every forked process of 34 hook calls
-# is killed in turn.
+if in_part 2; then
+# Linux only: every forked process of 34 hook calls is killed in turn.
 run_expect 0 "no killed process of a hook call lets it through unchecked, for Claude and Codex" \
   sh "$ROOT/tests/hook-extract-signal.sh"
 fi
@@ -8961,9 +8965,8 @@ else
 fi
 
 fi # end of part 1, first span
-# The scanner groups below are self-contained suites; parts 2 (the readiness
-# cache, over 9 minutes alone) and 3 split them so the native redactor jobs stay
-# well under their time limit.
+# The scanner groups below are self-contained suites. Parts 2 and 3 split the
+# real-process checks to balance the scanner jobs.
 if in_part 3; then
 run_expect 0 "direct scan dependency statuses and recovery" \
   "$REAL_SH" "$ROOT/tests/direct-scan-status.sh"
