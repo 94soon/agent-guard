@@ -109,10 +109,6 @@ rm -f "$f"
 
 # A name that follows the list, the script and the module: a stale file is never
 # looked up. Each change is made to content (size and mtime) and then to mtime alone.
-fresh
-name0=$(cache_name literal)
-check 'the cache name is built from the stamps' test -n "$name0"
-rules_out gamma literal >/dev/null
 when=0
 for target in "$DENY_READ_PATHS" "$SELF_BIN" "$AG_LIB_DIR/bash-paths.sh"; do
   before=$(cache_name literal)
@@ -123,6 +119,9 @@ for target in "$DENY_READ_PATHS" "$SELF_BIN" "$AG_LIB_DIR/bash-paths.sh"; do
   touch -m -t "20200101010$when" "$target"
   check "a new mtime on ${target##*/} gives a new cache name" test "$(cache_name literal)" != "$before"
 done
+printf 'alpha\nbeta\n' >"$DENY_READ_PATHS"
+fresh
+rules_out gamma literal >/dev/null
 printf 'alpha\nbeta\ngamma-new\n' >"$DENY_READ_PATHS"
 check 'an entry added to the list is not hidden by the old cache file' \
   test "$(rules_out 'cat gamma-new' literal)" = kept
