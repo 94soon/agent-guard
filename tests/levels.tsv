@@ -19,7 +19,7 @@ deny-pattern-data-words.sh	integration	14
 deny-read-mask-allow.sh	integration	105
 deny-read-mask-rules.sh	integration	81
 deny-read-mask.sh	integration	32
-deny-rule-characters.sh	integration	561
+deny-rule-characters.sh	integration	60
 dequoted-word-boundary.sh	integration	53
 devtools.sh	integration	120
 direct-scan-status.sh	integration	2
@@ -82,6 +82,7 @@ message-value-prose.sh	integration	626
 mutation-check.sh	meta	3
 mutation-groups.sh	meta	2
 mutation-verdicts.sh	meta	3
+native-hook-bash-engine.sh	e2e	300
 native-hook-differential.sh	e2e	300
 native-hook-pin.sh	e2e	300
 native-hook-prune.sh	e2e	300
@@ -160,6 +161,7 @@ unit-audit-retention.sh	unit	2
 unit-core.sh	unit	2
 unit-deny-path-cache.sh	unit	14
 unit-deny-path.sh	unit	2
+unit-deny-rule-characters.sh	unit	30
 unit-framing.sh	unit	2
 unit-gate-git-words.sh	unit	17
 unit-nul-redaction.sh	unit	2

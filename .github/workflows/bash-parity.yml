@@ -66,7 +66,7 @@ jobs:
       STRIDE: ${{ github.event_name == 'pull_request' && '12' || inputs.stride || '1' }}
       GENERATED: ${{ github.event_name == 'pull_request' && '40' || inputs.generated || '1000' }}
       ORACLE: ${{ github.event_name == 'pull_request' && '2000' || inputs.oracle || '100000' }}
-      AGENT_GUARD_CORE_FEATURES: ${{ inputs.core_features }}
+      CORE_FEATURES: ${{ inputs.core_features }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -86,7 +86,7 @@ jobs:
           # Exit 3: bin/agent-guard or bin/lib changed since the core was
           # reviewed against them, so this SHA has no core to compare.
           status=0
-          sh scripts/build-hook-core.sh aarch64-apple-darwin plugins/agent-guard/libexec || status=$?
+          sh scripts/build-hook-core.sh aarch64-apple-darwin plugins/agent-guard/libexec "$CORE_FEATURES" || status=$?
           if [ "$status" -eq 3 ]; then
             echo '::warning::bin/agent-guard or bin/lib changed since the native hook core was reviewed; no core built, so no Bash differential for this SHA'
             echo 'built=false' >> "$GITHUB_OUTPUT"

@@ -3859,7 +3859,8 @@
     "old": "      ?:*'['*|0:*'?'*) return 0 ;;\n",
     "new": "      ?:*'['*|0:*'?'*) return 1 ;;\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -3869,7 +3870,8 @@
     "old": "    tfe_verdict=$(deny_rules_by_character tree \"$tfe_real\" \"/$tfe_path\" 2>/dev/null) \\\n      && [ \"$tfe_verdict\" = clear ] || exit 1\n",
     "new": "",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -3879,7 +3881,8 @@
     "old": "    dec_rest=$dec_split dec_lines=1\n",
     "new": "    :\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -3889,7 +3892,8 @@
     "old": "  [ \"${dec_ascii_pins-0}\" -eq 0 ] && ! text_is_printable_ascii \"$1\"\n}",
     "new": "  return 1\n}",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -3899,7 +3903,8 @@
     "old": "    for (r = 1; r <= 3; r++) {",
     "new": "    for (r = 1; r <= 1; r++) {",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -3909,7 +3914,8 @@
     "old": "      if (P[i + 1] != \".\" && (length(c) > 1 || c >= \"\\200\")) return 1\n",
     "new": "",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -3919,7 +3925,8 @@
     "old": "    esac\n  fi\n  return 2\n}",
     "new": "    esac\n  fi\n  return 1\n}",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -3929,7 +3936,8 @@
     "old": "      else if (dirs && k > kn && S[s] == \"/\" && s > 1 && (s > 2 || S[1] != \"/\")) return 1\n",
     "new": "      else if (0 && k > kn && S[s] == \"/\" && s > 1 && (s > 2 || S[1] != \"/\")) return 1\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -3939,7 +3947,8 @@
     "old": "      if (c >= lo && c <= hi) hit = 1\n",
     "new": "      if (c == lo || c == hi) hit = 1\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -3949,7 +3958,8 @@
     "old": "    if (b >= \"\\302\" && b <= \"\\337\") return utf8_tail(c) ? 2 : 0\n",
     "new": "    if (b >= \"\\302\" && b <= \"\\337\") return 0\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -3959,7 +3969,8 @@
     "old": "      ?:*'['*|0:*'?'*) return 0 ;;\n",
     "new": "      0:*'['*|0:*'?'*) return 0 ;;\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -3969,7 +3980,8 @@
     "old": "  if dwm_verdict=$(deny_rules_by_character path \"$1\" 2>/dev/null); then",
     "new": "  dwm_verdict=$(deny_rules_by_character path \"$1\" 2>/dev/null)\n  if :; then",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -3979,7 +3991,8 @@
     "old": "  [ \"$dec_failed\" -eq 0 ] || return 2\n  converted=$dprf_out\n",
     "new": "  converted=$dprf_out\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -3989,7 +4002,8 @@
     "old": "          sx_c=\"($sx_char_literal|$sx_bytes)\"\n",
     "new": "          :\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -3999,7 +4013,8 @@
     "old": "          sx_bytes='(\\?|\\*|\\[[^]]+\\]){'$dec_bytes'}'\n",
     "new": "          sx_bytes='(\\?|\\[[^]]+\\]){'$dec_bytes'}'\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4008,7 +4023,8 @@
     "old": "      if [ \"$DENY_SCAN_FAILED\" -eq 1 ]; then\n",
     "new": "      if false; then\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4018,7 +4034,8 @@
     "old": "  [ \"$sx_reading\" -eq 1 ] || dec_ascii_pins=1\n",
     "new": "  [ \"$sx_reading\" -ge 1 ] || dec_ascii_pins=1\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4028,7 +4045,8 @@
     "old": "        if (P[i + 1] == \".\" && m - i > 4) return 1\n",
     "new": "        if (P[i + 1] == \".\" && m - i > 99) return 1\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4038,7 +4056,8 @@
     "old": "  matches_deny_path \"$1\" && [ \"$DENY_SCAN_FAILED\" -eq 0 ]\n",
     "new": "  matches_deny_path \"$1\"\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4048,7 +4067,8 @@
     "old": "  DENY_SCAN_FAILED=1\n  return 0\n}",
     "new": "  DENY_SCAN_FAILED=1\n  return 1\n}",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4058,7 +4078,8 @@
     "old": "          if (!(lo in CLASS)) return 1\n",
     "new": "          if (!(lo in CLASS)) return 0\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4068,7 +4089,8 @@
     "old": "        if [ \"$dec_bytes\" -gt 1 ] && [ \"$sx_reading\" -eq 3 ]; then\n          sx_bytes=",
     "new": "        if [ \"$dec_bytes\" -gt 1 ] && [ \"$sx_reading\" -eq 3 ]; then\n          sx_char_literal=${sx_c#?}; sx_char_literal=${sx_char_literal%?}\n          sx_bytes=",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4078,7 +4100,8 @@
     "old": "    sx_close=\"${sx_part:+|$sx_part})?$sx_close\"\n",
     "new": "    sx_close=\")?$sx_close\"\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4088,7 +4111,8 @@
     "old": "    sx_out=\"$sx_out${sx_part:+|$sx_part})?\"\n",
     "new": "    sx_out=\"$sx_out)?\"\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4098,7 +4122,8 @@
     "old": "    if [ -n \"$sca_part\" ]; then\n",
     "new": "    if false; then\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4108,7 +4133,8 @@
     "old": "  [ \"$dec_failed\" -eq 0 ] || return 2\n  [ -n \"$sx_out\" ] || return 0\n",
     "new": "  [ \"$dec_failed\" -eq 0 ] || return 0\n  [ -n \"$sx_out\" ] || return 0\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4117,7 +4143,8 @@
     "old": "    [ \"$uo_status\" -ne 2 ] || exit 2\n    [ \"$uo_status\" -ne 3 ] || exit 3\n",
     "new": "    [ \"$uo_status\" -ne 3 ] || exit 3\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4127,7 +4154,8 @@
     "old": "        [ \"$uo_status\" -ne 2 ] || exit 2\n        [ \"$uo_status\" -ne 3 ] || uo_unknown=1\n",
     "new": "        [ \"$uo_status\" -ne 3 ] || uo_unknown=1\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4137,7 +4165,8 @@
     "old": "      [ \"$DENY_SCAN_FAILED\" -eq 0 ] || exit 2\n",
     "new": "",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4147,7 +4176,8 @@
     "old": "        if (P[i + 1] == \"=\") return 1\n",
     "new": "        if (P[i + 1] == \"=\") return 0\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4157,7 +4187,8 @@
     "old": "    [ \"$?\" -ne 2 ] || exit 1\n    kv_values=\n",
     "new": "    kv_values=\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4167,7 +4198,8 @@
     "old": "          if (P[i + 1] != \".\" || m - i > 4) return 1\n",
     "new": "          if (P[i + 1] == \".\" && m - i > 4) return 1\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {

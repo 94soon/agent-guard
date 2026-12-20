@@ -29,6 +29,8 @@ jobs:
           cargo +1.85.1 fmt --manifest-path native/hook-core/Cargo.toml --check
           cargo +1.85.1 clippy --manifest-path native/hook-core/Cargo.toml --locked --all-targets -- -D warnings
           cargo +1.85.1 test --manifest-path native/hook-core/Cargo.toml --locked
+          cargo +1.85.1 clippy --manifest-path native/hook-core/Cargo.toml --locked --all-targets --features bash-engine -- -D warnings
+          cargo +1.85.1 test --manifest-path native/hook-core/Cargo.toml --locked --features bash-engine
       - name: Pin reference jq
         run: |
           curl -fL https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-amd64 -o "$RUNNER_TEMP/jq"
