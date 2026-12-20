@@ -796,11 +796,11 @@ pack_decisions = [
     # An output exception only removes findings, which the core never answers:
     # it defers each output that holds one, and the CLI decides.
     ("pack-allow-output", {"p.json": pack([allow_output("{{HEX}}")])}, {},
-     [post(bash_said(generic_text), "defer scan-finding", "allow"),
-      post(bash_said(generic_text + "token {{TOKEN}}\n"), "defer scan-finding", RW),
+     [post(bash_said(generic_text), "defer probe-finding", "allow"),
+      post(bash_said(generic_text + "token {{TOKEN}}\n"), "defer probe-finding", RW),
       post(bash_said("nothing\n"), "allow"), post(po(read_out(cust)), "allow")]),
     ("pack-allow-output-not-exact", {"p.json": pack([allow_output("{{HEX}}0")])}, {},
-     [post(bash_said(generic_text), "defer scan-finding", RW), post(bash_said("nothing\n"), "allow")]),
+     [post(bash_said(generic_text), "defer probe-finding", RW), post(bash_said("nothing\n"), "allow")]),
     ("pack-allow-other-path", {"p.json": pack([allow_secret("generic-api-key", "{{HEX}}", path="docs/*.md")])}, {},
      [pre(wr(generic_text), excepted, B)]),
     ("pack-allow-secret-real-token", {"p.json": pack([allow_secret("generic-api-key", "{{HEX}}")])}, {},

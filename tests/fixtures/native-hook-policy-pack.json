@@ -3422,7 +3422,7 @@
       "interrupted": false
      }
     },
-    "native": "defer scan-finding",
+    "native": "defer probe-finding",
     "expect": "allow"
    },
    {
@@ -3443,7 +3443,7 @@
       "interrupted": false
      }
     },
-    "native": "defer scan-finding",
+    "native": "defer probe-finding",
     "expect": "rewrite-output"
    },
    {
@@ -3540,7 +3540,7 @@
       "interrupted": false
      }
     },
-    "native": "defer scan-finding",
+    "native": "defer probe-finding",
     "expect": "rewrite-output"
    },
    {
