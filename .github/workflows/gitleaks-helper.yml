@@ -86,11 +86,13 @@ jobs:
     # unset, including its process counts (strace counts the programs). That
     # comparison cannot see helper code that adds work to both states, so when
     # the tested commit touches the helper call sites the default path is also
-    # compared with the base, the latest stable release tag, so that every
-    # call-site change since the previous release is seen: everything for the
-    # helper functions, programs and forks only for a function that merely
-    # calls the wrapper. Only a missing
-    # helper path is tried as unusable.
+    # compared with the base, the merge base of the latest stable release tag
+    # and HEAD, so that every call-site change since the previous release is
+    # seen: everything for the helper functions, programs and forks only for a
+    # function that merely calls the wrapper. A release tag is a commit beside
+    # main that adds the hook core, so describing HEAD skips it, and the
+    # tag commit itself has a different tree. Only a missing helper path is
+    # tried as unusable.
     name: Unusable helper equals unset in the same tree
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -112,7 +114,9 @@ jobs:
         id: sites
         run: |
           set -eu
-          base=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude '*-rc*')
+          tag=$(git tag --list 'v*' --sort=-version:refname \
+            | grep -E '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' | head -n1)
+          base=$(git merge-base "$tag" HEAD)
           printf 'base=%s\n' "$base" >> "$GITHUB_OUTPUT"
           sh .github/scripts/helper-call-sites.sh "$base" HEAD >> "$GITHUB_OUTPUT"
       - name: Compare unset and unusable helper states, and the base when call sites changed

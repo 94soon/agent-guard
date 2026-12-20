@@ -541,9 +541,12 @@ printf '%s\n' "$off_job" | grep -Fxq '    name: Unusable helper equals unset in 
   && printf '%s\n' "$off_job" | grep -Fxq '    timeout-minutes: 20' \
   || fail 'the helper-off job is named for what it compares, with the original time limit'
 # The job runs only daily and at release, where HEAD^1 is just the last
-# commit: the base must be the latest stable release tag.
+# commit: the base must be the merge base of the latest stable release tag.
+# Release tags sit beside main, so git describe would stop at an older tag.
 printf '%s\n' "$off_job" | grep -Fxq '          fetch-depth: 0' \
-  && printf '%s\n' "$off_job" | grep -Fq "git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude '*-rc*'" \
+  && printf '%s\n' "$off_job" | grep -Fq 'base=$(git merge-base "$tag" HEAD)' \
+  && printf '%s\n' "$off_job" | grep -Fq "git tag --list 'v*' --sort=-version:refname" \
+  && ! printf '%s\n' "$off_job" | grep -Fq 'git describe' \
   && printf '%s\n' "$off_job" | grep -Fq 'helper-call-sites.sh "$base" HEAD' \
   || fail 'the helper-off job asks the call-site script about the latest stable release'
 printf '%s\n' "$off_job" | grep -Fq 'git worktree add --detach base-checkout "$SITES_BASE"' \
