@@ -1117,6 +1117,15 @@ secretish_env_values() {
       if (length(value) > 253 || value !~ /^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$/) return 0
       return !credential_shaped(value)
     }
+    # An environment variable name (a Secret data key named after the
+    # variable it fills) names a value; it is not one. Capitals, at least one
+    # underscore, and at most two digits closing a word; any lowercase
+    # letter, a word that starts with a digit or a longer digit run keeps
+    # masking. AGENT_GUARD_KEY_NAME_REDACT turns this exemption off.
+    function env_name_value(value) {
+      return length(value) <= 64 \
+          && value ~ /^[A-Z]+[0-9]?[0-9]?(_[A-Z]+[0-9]?[0-9]?)+$/
+    }
     # A value another tool already masked (`gh auth status` prints
     # `ghu_****`) carries no credential. Only the exact shapes below: a known
     # vendor prefix followed by nothing but mask characters, `<redacted>`, or a
@@ -1874,6 +1883,7 @@ secretish_env_values() {
           refused_span = substr(raw, end + 1) "\n" leaf_tail
         }
         if (secret_object_name(assignment, value)) return 0
+        if (!key_name_redact && env_name_value(value)) return 0
         # The placeholder does not hide a value later on the line, which the
         # old reading blocked the prompt for.
         # A spaced angle that is refused still has its value words after it
@@ -2002,6 +2012,7 @@ secretish_env_values() {
         if (member_reference(assignment, value, substr(raw, length(token) + 1, 1), substr(raw, length(token) + 1))) return 0
         if (keyword_expression(assignment, value, substr(raw, length(token) + 1))) return 0
         if (secret_object_name(assignment, value)) return 0
+        if (!key_name_redact && env_name_value(value)) return 0
         if (looks_like_reference(value, assignment, leading)) return 0
         if (bare_variable_reference(value)) return 0
         if (version_reference(assignment, value)) return 0

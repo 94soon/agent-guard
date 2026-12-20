@@ -5844,6 +5844,8 @@ fi
 # it goes where there is room: see CONTRIBUTING.md#test-partitions.
 run_expect 0 "a field value that repeats the field name is code on both hosts; config literals stay masked" \
   sh "$ROOT/tests/key-name-masking.sh"
+run_expect 0 "token and secret names stay readable; credential values stay masked" \
+  env AGENT_GUARD_TEST_REAL_GITLEAKS="$REAL_GITLEAKS" sh "$ROOT/tests/token-name-values.sh"
 
 
 fi # end of shard 3

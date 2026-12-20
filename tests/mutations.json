@@ -9041,5 +9041,15 @@
     "tests": [
       "tests/write-secret-suggest.sh"
     ]
+  },
+  {
+    "id": "env-name-value-strict-off",
+    "rule": "env_name_value: an environment variable name stays masked when key-name masking is on",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "        if (!key_name_redact && env_name_value(value)) return 0\n        if (looks_like_reference(value, assignment, leading)) return 0",
+    "new": "        if (env_name_value(value)) return 0\n        if (looks_like_reference(value, assignment, leading)) return 0",
+    "tests": [
+      "tests/token-name-values.sh"
+    ]
   }
 ]
