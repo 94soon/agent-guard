@@ -1,0 +1,80 @@
+# Releasing Agent Guard
+
+`scripts/release.sh` runs a release from the first check to the Homebrew tap
+merge. It stops with a non-zero exit and a one-line reason as soon as anything
+differs from what is described here. A person or an agent can run it. When it
+stops, do not work around it: fix the cause, or ask the maintainer.
+
+```sh
+scripts/release.sh patch --preflight   # checks only, changes nothing
+scripts/release.sh patch               # a full release
+```
+
+The argument is `patch` or `minor`. A major release is not done with this
+script. Run it from a checkout of the current `main`, with `gh` signed in to an
+account that can approve workflow runs and merge pull requests in this
+repository and in `JeongJaeSoon/homebrew-tap`. It also needs `jq` and `shasum`.
+
+## What the script does
+
+1. **Preflight.** It checks that no `release.yml` run is active (a release or a
+   publish), that this checkout is at the current `main`, that the `ci.yml` run
+   on that commit succeeded, that `shasum -a 256 -c
+   native/hook-core/reviewed-cli.sha256` reports OK for every line, and that no
+   release pull request is open.
+2. **Dispatch.** It starts `release.yml` on `main` with the bump and prints the
+   run URL.
+3. **Wait.** If the run fails, the script looks at the check runs that
+   `release.yml` dispatched on the release branch. A job that was cancelled
+   without ever getting a runner is rerun with `gh run rerun --failed`. Once
+   those runs pass, it reruns the failed jobs of the release run. It does this
+   at most twice.
+4. **Release pull request.** It approves the workflow runs of the bot's pull
+   request that wait in `action_required`, waits for the required checks, and
+   squash merges with `--match-head-commit` set to the head it first saw.
+5. **Publish.** Merging starts a second `release.yml` run that builds the
+   release, makes the tag and opens a pull request on the Homebrew tap. The
+   script waits for it, then squash merges the tap pull request with
+   `--match-head-commit`.
+6. **Result.** It prints the tag, the release URL and the publish conclusion,
+   then stops. Updating this machine (`brew upgrade`, plugin update) is a
+   separate step.
+
+The script never pushes a branch, never creates or moves a tag, and never reads
+a secret. The workflow makes the tag and holds the secrets. Do not merge
+anything else to `main` while the publish run is active. The workflow refuses
+to publish if `main` moved.
+
+## When the script halts
+
+It halts when:
+
+- the bump is not `patch` or `minor`, or an option is unknown;
+- a `release.yml` run is already active, or a release pull request is already
+  open;
+- the checkout is not the current `main`, the `main` CI run is not a success,
+  or a pinned hash does not match;
+- a job failed for a reason other than a missing runner. The message names the
+  job;
+- the release run still fails after two reruns, or fails without opening
+  exactly one release pull request;
+- the release pull request was not opened by the workflow bot, has an
+  unexpected branch, has required checks that are not passing, or its head
+  changed after the script first saw it;
+- the publish run does not succeed, or there is not exactly one open tap pull
+  request for the version;
+- a run is in a state the script does not know, or a wait exceeds
+  `RELEASE_TIMEOUT_SECONDS` (6 hours).
+
+After a halt, look at the run or pull request the message names. Restarting the
+script is safe only when no release run is active and no release pull request
+is open. If a release pull request is already merged, check the publish run in
+the Actions tab before doing anything else.
+
+## What to check afterwards
+
+- The tag `vX.Y.Z` exists and the GitHub release is published, not a draft.
+- The release notes match the version entry in `CHANGELOG.md`.
+- The publish run is green, and the tap pull request is merged.
+- The release has the archive, its `.sha256`, `agent-guard.rb` and the native
+  assets.
