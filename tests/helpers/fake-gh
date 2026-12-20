@@ -1,0 +1,21 @@
+#!/bin/sh
+# Test stand-in for gh. Records its arguments and answers from the rule files
+# in $FAKE_RESPONSES (see tests/fixtures/github-api/README.txt). Rule file lines:
+#   match <glob over the arguments joined by spaces>
+#   status <exit code, default 0>
+#   body <file printed on stdout, relative to the rule directory>
+[ -z "${FAKE_CALL_LOG:-}" ] || printf '%s\n' "$*" >>"$FAKE_CALL_LOG"
+args="$*"
+for rule in "${FAKE_RESPONSES:-/nonexistent}"/*.rule; do
+  [ -f "$rule" ] || continue
+  pattern=$(sed -n 's/^match //p' "$rule")
+  case $args in
+    $pattern)
+      body=$(sed -n 's/^body //p' "$rule")
+      [ -z "$body" ] || cat "$FAKE_RESPONSES/$body"
+      status=$(sed -n 's/^status //p' "$rule")
+      exit "${status:-0}" ;;
+  esac
+done
+printf 'fake-gh: no rule for: %s\n' "$args" >&2
+exit 97

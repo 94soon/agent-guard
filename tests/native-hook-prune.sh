@@ -46,7 +46,8 @@ call() {
     AGENT_GUARD_NATIVE_HOOKS=on AGENT_GUARD_NATIVE_TRACE="$work/trace" \
     sh "$src/hooks/launch.sh" claude hook-pre-tool "$src") >"$work/out" 2>"$work/err"
   status=$?
-  trace=$(cat "$work/trace" 2>/dev/null)
+  # The core ends its answer line with its build (core-<short commit>).
+  trace=$(sed 's/ core-[0-9a-z-]*$//' "$work/trace" 2>/dev/null)
   count=$(events)
   if [ "$status" -eq 0 ] && [ ! -s "$work/out" ] && [ ! -s "$work/err" ] && [ "$trace" = "$2" ] && [ "$count" = "$3" ]; then
     echo "ok - $1 ($2, $3 events)"
