@@ -6,28 +6,8 @@ on:
 permissions:
   contents: read
 jobs:
-  evidence:
-    # A main push skips the jobs its PR run already passed on the same tree.
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: read
-      contents: read
-      pull-requests: read
-    outputs:
-      reuse: ${{ steps.tested.outputs.reuse }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - id: tested
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: sh .github/scripts/reuse-tested-tree.sh legacy-tools.yml >> "$GITHUB_OUTPUT"
   contracts:
     name: Legacy jq and awk contracts
-    needs: evidence
-    if: ${{ !cancelled() && needs.evidence.outputs.reuse != 'true' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     steps:
@@ -63,8 +43,6 @@ jobs:
     # Separate job: installing gawk repoints the awk alternative, which would
     # change the awk the contracts job above runs on.
     name: Same assignments on mawk, gawk and busybox awk
-    needs: evidence
-    if: ${{ !cancelled() && needs.evidence.outputs.reuse != 'true' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     steps:
@@ -98,8 +76,6 @@ jobs:
     # minutes on a slow runner and the job was cancelled. Same limit, one
     # runner each.
     name: Key-name masking hooks on mawk
-    needs: evidence
-    if: ${{ !cancelled() && needs.evidence.outputs.reuse != 'true' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     steps:
