@@ -471,9 +471,10 @@ alone does not change the issue identity.
 ## Test partitions
 
 `tests/run.sh` without `AGENT_GUARD_TEST_SHARD` runs every partition in
-order. CI runs them all on Linux for every PR and on both operating systems
-for main pushes and PRs whose source branch starts with `release/`. Other PRs
-also run the macOS partitions on their own runners. Fixtures stay
+order. CI runs them all on Linux for every PR, except that a PR from a
+`release/` branch skips them. The macOS partitions run, each on a runner of
+its own, only in release verification, manual runs and other pushes; PRs and
+ordinary PR-merge pushes to main run Linux only (`.github/scripts/ci-scope.sh`). Fixtures stay
 local to each partition, and moved groups initialize their own repositories,
 configuration and sessions.
 
