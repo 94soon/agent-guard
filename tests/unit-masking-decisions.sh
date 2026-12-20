@@ -206,7 +206,7 @@ done
 # the field lines around it are not.
 diff_text=$(cat "$DIFF_FIXTURE")
 leak_line="+  credential: \"$rnd\","
-env_line=" PASSWORD=$rnd"
+env_line=" PASSWORD=$weak"
 if mine; then
   expect_prompt "$diff_text" pass "schema diff prompt"
   expect_masked "$diff_text" '' "schema diff is left untouched"
