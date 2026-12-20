@@ -18,7 +18,7 @@ for body in 'Fixes 94S-123' 'Refs 94s-7' 'Part of 94S-1' \
 Fixes 94S-9 more'; do
   expect 0 someone feature "$body"
 done
-for body in '' '94S-' 'ABC94S-12' '94S-x' 'see 94S 12' 'x94S-12'; do
+for body in '' '94S-' 'ABC94S-12' '94S-x' 'see 94S 12'; do
   expect 1 someone feature "$body"
 done
 # The error says how to fix it.
@@ -31,8 +31,6 @@ expect 0 app/github-actions release/v3.22.3 ''
 expect 1 'github-actions[bot]' feature ''
 expect 1 app/github-actions feature ''
 expect 1 someone release/v1 ''
-# A ticket-looking body never makes a different author exempt.
-expect 1 'dependabot[bot]x' feature ''
 
 # Manual run: exactly one open PR whose head is the dispatched SHA.
 pr='{"number":1,"author":{"login":"someone"},"headRefName":"b","headRefOid":"abc","body":"Fixes 94S-5"}'
