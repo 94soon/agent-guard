@@ -42,8 +42,7 @@ unset AI_AGENT AGENT_GUARD_DENY_READ_MODE AGENT_GUARD_TRACKED_FILE_EXCEPTION
 lead=${shells# }
 lead=${lead%% *}
 
-cp "$RULES" "$CASE/deny"
-export AGENT_GUARD_DENY_READ_PATHS="$CASE/deny"
+export AGENT_GUARD_DENY_READ_PATHS="$RULES"
 # A repository whose own directory has a two-byte character in its name,
 # with two committed files.
 printf 'placeholder\n' >"$BOX/list.txt"
@@ -199,7 +198,7 @@ first=$(printf '%s%s' first-fake -Kd52mQ) second=$(printf '%s%s' second-fake -Wp
 mkdir "$CASE/values"
 printf 'ONE=%s\n' "$first" >"$CASE/values/$listed"
 printf 'TWO=%s\n' "$second" >"$CASE/values/$other"
-{ cat "$CASE/deny"; printf '%s\n' "$listed"; } >"$CASE/deny-values"
+{ cat "$RULES"; printf '%s\n' "$listed"; } >"$CASE/deny-values"
 for match in match no-match; do
   [ "$match" = match ] || : >"$CASE/no-match"
   shown=$(
