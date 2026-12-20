@@ -161,6 +161,7 @@ unit-deny-path.sh	unit	2
 unit-deny-rule-characters.sh	unit	30
 unit-framing.sh	unit	2
 unit-gate-git-words.sh	unit	17
+unit-masking-decisions.sh	unit	30
 unit-nul-redaction.sh	unit	2
 unit-probe.sh	unit	2
 unit-quoted-words.sh	unit	6

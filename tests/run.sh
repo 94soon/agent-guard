@@ -6059,6 +6059,8 @@ run_expect 0 "a commit concluding a merge scans only lines new to every parent; 
 # (1357 seconds, 271 of them outside the timed suites); about 6 minutes.
 # The other two moved from partition 3, which reached 21 minutes; about 4
 # minutes. tests/partition-membership.sh keeps all three here.
+run_expect 0 "the detector passes and keeps hand-back reports and key-name fields that name no value, and blocks and masks real values" \
+  sh "$ROOT/tests/unit-masking-decisions.sh"
 run_expect 0 "hand-back reports that name credential settings without values pass, real values still block" \
   sh "$ROOT/tests/handback-values.sh"
 run_expect 0 "every tool a shipped PreToolUse matcher sends reaches a check" \
