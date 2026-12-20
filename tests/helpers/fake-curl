@@ -1,21 +1,18 @@
 #!/bin/sh
 # Test stand-in for curl. Records its arguments and answers from the rule files
-# in $FAKE_RESPONSES (see tests/fixtures/github-api/README.md). Rule file lines:
+# in $FAKE_RESPONSES (see tests/fixtures/github-api/README.txt). Rule file lines:
 #   match <glob over the arguments joined by spaces>
-#   status <HTTP status, default 200>
-#   exit <curl exit code with no output, e.g. 7 for a refused connection>
+#   exit <curl exit code with no output, e.g. 22 for an HTTP error under -f>
 #   body <file written to -o FILE, or to stdout, relative to the rule directory>
 #   redirect <URL printed for -w '%{redirect_url}'>
-# Only -o, -w '%{http_code}', -w '%{redirect_url}' and -f (alone or in a cluster
-# such as -fsSL) act.
+# Only -o and -w '%{redirect_url}' act; the other options are only matched.
 [ -z "${FAKE_CALL_LOG:-}" ] || printf '%s\n' "$*" >>"$FAKE_CALL_LOG"
 args="$*"
-out= format= fail=
+out= format=
 while [ "$#" -gt 0 ]; do
   case $1 in
     -o) out=$2; shift ;;
     -w) format=$2; shift ;;
-    --fail|-f*|-[!-]*f*) fail=1 ;;
   esac
   shift
 done
@@ -26,18 +23,12 @@ for rule in "${FAKE_RESPONSES:-/nonexistent}"/*.rule; do
     $pattern)
       code=$(sed -n 's/^exit //p' "$rule")
       [ -z "$code" ] || exit "$code"
-      status=$(sed -n 's/^status //p' "$rule")
-      status=${status:-200}
       body=$(sed -n 's/^body //p' "$rule")
-      if [ "$status" -ge 400 ] && [ -n "$fail" ]; then exit 22; fi
-      if [ -n "$body" ]; then
-        if [ -n "$out" ]; then cat "$FAKE_RESPONSES/$body" >"$out"; else cat "$FAKE_RESPONSES/$body"; fi
-      elif [ -n "$out" ]; then : >"$out"
+      if [ -n "$out" ]; then
+        if [ -n "$body" ]; then cat "$FAKE_RESPONSES/$body" >"$out"; else : >"$out"; fi
+      elif [ -n "$body" ]; then cat "$FAKE_RESPONSES/$body"
       fi
-      case $format in
-        '%{http_code}') printf '%s' "$status" ;;
-        '%{redirect_url}') sed -n 's/^redirect //p' "$rule" | tr -d '\n' ;;
-      esac
+      [ "$format" != '%{redirect_url}' ] || sed -n 's/^redirect //p' "$rule" | tr -d '\n'
       exit 0 ;;
   esac
 done
