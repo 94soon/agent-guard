@@ -31,8 +31,9 @@ repository and in `JeongJaeSoon/homebrew-tap`. It also needs `jq` and `shasum`.
 3. **Wait.** If the run fails, the script waits until every check run that
    `release.yml` dispatched on the release branch has finished. It treats a
    failure as a runner shortage only when a job was cancelled with no steps
-   (it never got a runner) and every other failed job is the aggregate `Test`
-   job failing only in its "Require every test shard to pass" step. It checks
+   (it never got a runner) and every other failed job is an aggregate `Test`
+   job that failed or was cancelled with only its "Require every test shard to
+   pass" step failing. It checks
    every failed run first, then reruns them with `gh run rerun --failed`. Once
    they pass, it reruns the failed jobs of the release run. It does this at
    most twice.

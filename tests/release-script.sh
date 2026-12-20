@@ -129,11 +129,13 @@ reset_state() {
   printf 'completed failure\n' >"$STUB_STATE/run-1101"
   printf 'in_progress \ncompleted success\n' >"$STUB_STATE/run-1102"
 }
-# Runner shortage: a leaf job cancelled with no steps, and the aggregate test
-# job failing only in its final step.
+# Runner shortage (CI run 50129522063): a leaf job cancelled with no steps, and
+# the aggregate test jobs ending failure or cancelled with only their final
+# step failing.
 shortage='{"jobs":[
   {"name":"Shard","conclusion":"cancelled","steps":[]},
   {"name":"Test (ubuntu-latest)","conclusion":"failure","steps":[{"name":"Set up job","conclusion":"success"},{"name":"Require every test shard to pass","conclusion":"failure"}]},
+  {"name":"Test (macos-latest)","conclusion":"cancelled","steps":[{"name":"Set up job","conclusion":"success"},{"name":"Require every test shard to pass","conclusion":"failure"},{"name":"Complete job","conclusion":"success"}]},
   {"name":"Lint","conclusion":"success","steps":[{"name":"Set up job","conclusion":"success"}]},
   {"name":"Docs","conclusion":"skipped","steps":[]}]}'
 

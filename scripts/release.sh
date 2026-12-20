@@ -166,12 +166,13 @@ while wait_for_run "$run"; [ "$conclusion" != success ]; do
   done
   [ -n "$failed" ] || halt "release run $run failed but every candidate run passed"
   # Runner shortage leaves a leaf job cancelled with no steps. The aggregate
-  # test job then fails only in its "Require every test shard to pass" step.
-  # Anything else is a real failure. Classify every run before any rerun.
+  # test job then ends failure or cancelled, with only its "Require every test
+  # shard to pass" step failing. Anything else is a real failure. Classify
+  # every run before any rerun.
   for id in $failed; do
     verdict=$(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" --jq '
       def starved: .conclusion == "cancelled" and (.steps | length) == 0;
-      def aggregate: .conclusion == "failure"
+      def aggregate: (.conclusion == "failure" or .conclusion == "cancelled")
         and ([.steps[] | select(.conclusion == "failure") | .name] == ["Require every test shard to pass"]);
       [.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")] as $bad
       | "\([$bad[] | select(starved)] | length) \([$bad[] | select(starved or aggregate | not) | .name] | join(", "))"')
