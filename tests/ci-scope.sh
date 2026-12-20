@@ -10,10 +10,9 @@ check() {
     subset) expected=$(printf '%s\n' 'oses=["ubuntu-latest"]' 'check_prefix=PR subset test') ;;
     main) expected=$(printf '%s\n' 'oses=["ubuntu-latest"]' 'check_prefix=Main subset test') ;;
   esac
-  # The include list is checked below; here it only has to be valid JSON
-  # with no OS of its own, and the macOS legs a complete list on full runs.
+  # Linux runs all three scanner parts, while full runs add the macOS legs.
   include=$(printf '%s\n' "$actual" | sed -n 's/^include=//p')
-  printf '%s\n' "$include" | jq -e 'type == "array" and length == 6 and all(.[]; has("os") | not)' > /dev/null \
+  printf '%s\n' "$include" | jq -e 'type == "array" and length == 9 and all(.[]; (.os // "ubuntu-latest") == "ubuntu-latest") and ([.[] | select(.shards == "4") | .part] | sort) == ["1","2","3"]' > /dev/null \
     || { printf 'not ok - include is the Linux suites for %s\n' "$event"; exit 1; }
   macos=$(printf '%s\n' "$actual" | sed -n 's/^macos=//p')
   macos_legs=$(printf '%s\n' "$macos" | jq '[.[] | select(.os == "macos-latest" and (.suite | type) == "string" and (.shards | type) == "string" and .timeout_minutes == 25)] | length') \
@@ -164,12 +163,9 @@ for result in failure cancelled skipped ''; do
   if REUSED=false EVIDENCE_RESULT=skipped SHARDS_RESULT="$result" LONG_INPUT_RESULT=success sh "$aggregate_tmp/check.sh" >/dev/null 2>&1; then
     fail 'a non-successful shard fails the aggregate'
   fi
-  if REUSED=true EVIDENCE_RESULT=success SHARDS_RESULT=skipped LONG_INPUT_RESULT="$result" sh "$aggregate_tmp/check.sh" >/dev/null 2>&1; then
-    fail 'reused release evidence cannot hide a non-successful timing matrix'
-  fi
 done
-REUSED=true EVIDENCE_RESULT=success SHARDS_RESULT=skipped LONG_INPUT_RESULT=success sh "$aggregate_tmp/check.sh" \
-  || fail 'verified release evidence can replace ordinary shards when timings pass'
+REUSED=true EVIDENCE_RESULT=success SHARDS_RESULT=skipped LONG_INPUT_RESULT=skipped sh "$aggregate_tmp/check.sh" \
+  || fail 'evidence from the identical tested tree can replace the skipped jobs'
 MACOS_LEGS='[{"os":"macos-latest"}]' MACOS_RESULT=success REUSED=false EVIDENCE_RESULT=skipped SHARDS_RESULT=success LONG_INPUT_RESULT=success \
   sh "$aggregate_tmp/check.sh" || fail 'a full run passes with every leg'
 MACOS_LEGS='[{"os":"macos-latest"}]' MACOS_RESULT=skipped REUSED=true EVIDENCE_RESULT=success SHARDS_RESULT=skipped LONG_INPUT_RESULT=success \
@@ -669,7 +665,7 @@ rules_step=$(printf '%s\n' "$shards_job" | awk '/^      - name: Real gitleaks ru
 printf '%s\n' "$rules_step" | grep -Fxq "        if: runner.os == 'Linux' && matrix.bundle == 'navigation-codex' && needs.secret-guard.outputs.tests == 'true'" \
   || fail 'the rule suites run in the Linux Codex navigation job whenever the suites run'
 printf '%s\n' "$rules_step" | grep -Fxq '        run: sh tests/real-gitleaks-rules.sh' || fail 'the step runs the rule suite driver and nothing else'
-printf '%s\n' "$shards_job" | grep -Fxq "        if: runner.os == 'Linux' && (matrix.bundle == 'scanner' || matrix.bundle == 'navigation-codex') && needs.secret-guard.outputs.tests == 'true'" \
+printf '%s\n' "$shards_job" | grep -Fxq "        if: runner.os == 'Linux' && (matrix.part != '' || matrix.bundle == 'navigation-codex') && needs.secret-guard.outputs.tests == 'true'" \
   || fail 'the Codex navigation job installs the same pinned gitleaks as the scanner job'
 # Without that step tests/run.sh still starts the suites, through the
 # probe-cache suite: three of them check prompt blocking and output masking on

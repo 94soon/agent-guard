@@ -224,18 +224,21 @@ suite_shards=$(sed -n 's/^if in_shard \([0-9]*\); then$/\1/p' "$ROOT/tests/run.s
 # covers every shard (5 once per navigation host) and both hosts.
 ci_scope=$(sh "$ROOT/.github/scripts/ci-scope.sh" push main < /dev/null)
 ci_shards=
+ci_scanner_parts=
 ci_navigation_hosts=
 for ci_list in include macos; do
   ci_include=$(printf '%s\n' "$ci_scope" | sed -n "s/^$ci_list=//p")
   ci_shards="$ci_shards$ci_list: $(printf '%s\n' "$ci_include" | jq -r '.[].shards' | tr ' ' '\n' | sort | tr '\n' ' ')"
+  ci_scanner_parts="$ci_scanner_parts$ci_list: $(printf '%s\n' "$ci_include" | jq -r '.[] | select(.shards == "4") | .part // "full"' | sort | tr '\n' ' ')"
   ci_navigation_hosts="$ci_navigation_hosts$ci_list: $(printf '%s\n' "$ci_include" | jq -r '.[].navigation_host // empty' | sort | tr '\n' ' ')"
 done
 if [ -n "$suite_shards" ] && [ "$suite_shards" = '1 2 3 4 5 6 7 8 9 ' ] \
-  && [ "$ci_shards" = 'include: 1 2 3 4 5 5 6 7 8 9 macos: 1 2 3 4 5 5 6 7 8 ' ] \
+  && [ "$ci_shards" = 'include: 1 2 3 4 4 4 5 5 6 7 8 9 macos: 1 2 3 4 5 5 6 7 8 ' ] \
+  && [ "$ci_scanner_parts" = 'include: 1 2 3 macos: full ' ] \
   && [ "$ci_navigation_hosts" = 'include: claude codex macos: claude codex ' ]; then
   ok "every test shard and navigation host runs in the CI matrix"
 else
-  not_ok "every test shard and navigation host runs in the CI matrix (suite: $suite_shards; ci.yml: $ci_shards; navigation hosts: $ci_navigation_hosts)"
+  not_ok "every test shard and navigation host runs in the CI matrix (suite: $suite_shards; ci.yml: $ci_shards; scanner parts: $ci_scanner_parts; navigation hosts: $ci_navigation_hosts)"
 fi
 
 setup_shell_skill="$PLUGIN_ROOT/skills/setup-shell/SKILL.md"
@@ -6789,9 +6792,8 @@ if in_part 1; then
 run_expect 0 "a hook field reader reads from a private file, and one that did not finish follows the policy" \
   sh "$ROOT/tests/hook-extract-unit.sh"
 fi
-if in_part 3; then
-# Linux only, and about 2 minutes there: every forked process of 34 hook calls
-# is killed in turn.
+if in_part 2; then
+# Linux only: every forked process of 34 hook calls is killed in turn.
 run_expect 0 "no killed process of a hook call lets it through unchecked, for Claude and Codex" \
   sh "$ROOT/tests/hook-extract-signal.sh"
 fi
@@ -8960,9 +8962,8 @@ else
 fi
 
 fi # end of part 1, first span
-# The scanner groups below are self-contained suites; parts 2 (the readiness
-# cache, over 9 minutes alone) and 3 split them so the native redactor jobs stay
-# well under their time limit.
+# The scanner groups below are self-contained suites. Parts 2 and 3 split the
+# real-process checks to balance the scanner jobs.
 if in_part 3; then
 run_expect 0 "direct scan dependency statuses and recovery" \
   "$REAL_SH" "$ROOT/tests/direct-scan-status.sh"
