@@ -4,10 +4,19 @@ name: Warm gitleaks helper
 # checks it links exactly the modules of the official gitleaks release, and
 # runs its failure-path, host and differential tests against that official
 # release.
+#
+# The workflow starts on every pull request so the required gate always
+# reports; the jobs skip when nothing they cover changed
+# (.github/scripts/heavy-scope.sh). A pull request runs the Linux leg, and the
+# macOS leg only when the helper itself changes (gitleaks-helper-scope.sh).
 on:
   schedule:
     - cron: '47 17 * * *'
   workflow_dispatch:
+  pull_request:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 env:
@@ -20,16 +29,58 @@ jobs:
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.pick.outputs.matrix }}
+      run: ${{ steps.heavy.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          # A pull request checks out its merge commit; its first parent is the base.
+          fetch-depth: 2
           persist-credentials: false
+      - name: List the changed paths
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed"
+          else
+            : > "$RUNNER_TEMP/changed"
+          fi
       - name: Choose platforms
         id: pick
-        run: sh .github/scripts/gitleaks-helper-scope.sh "$GITHUB_EVENT_NAME" < /dev/null >> "$GITHUB_OUTPUT"
+        run: sh .github/scripts/gitleaks-helper-scope.sh "$GITHUB_EVENT_NAME" < "$RUNNER_TEMP/changed" >> "$GITHUB_OUTPUT"
+      - name: Decide whether the jobs run
+        id: heavy
+        run: sh .github/scripts/heavy-scope.sh gitleaks-helper "$GITHUB_EVENT_NAME" < "$RUNNER_TEMP/changed" >> "$GITHUB_OUTPUT"
+  gate:
+    # Branch protection requires this name. It passes when the jobs ran and
+    # passed, or when the scope skipped them all; a skipped job alone looks
+    # the same as one skipped by a failure before it.
+    name: Gitleaks helper gate
+    needs: [scope, helper, off-state]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require the jobs the scope selected
+        env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
+          RUN: ${{ needs.scope.outputs.run }}
+          RESULTS: ${{ needs.helper.result }} ${{ needs.off-state.result }}
+        run: |
+          if [ "$SCOPE_RESULT" != success ]; then
+            echo "::error::scope finished with: $SCOPE_RESULT" >&2
+            exit 1
+          fi
+          want=skipped
+          [ "$RUN" != true ] || want=success
+          for result in $RESULTS; do
+            if [ "$result" != "$want" ]; then
+              echo "::error::expected $want for every job (run=$RUN), got: $RESULTS" >&2
+              exit 1
+            fi
+          done
   helper:
     name: Warm gitleaks helper (${{ matrix.os }})
     needs: scope
+    if: needs.scope.outputs.run == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -94,6 +145,8 @@ jobs:
     # tag commit itself has a different tree. Only a missing helper path is
     # tried as unusable.
     name: Unusable helper equals unset in the same tree
+    needs: scope
+    if: needs.scope.outputs.run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

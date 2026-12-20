@@ -113,7 +113,14 @@ triggers() { awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on && /^  [a-
 trigger_tmp=$(mktemp -d)
 for workflow in mutation-check native-redaction gitleaks-helper legacy-tools native-platforms; do
   file="$ROOT/.github/workflows/$workflow.yml"
-  [ "$(triggers "$file")" = 'schedule workflow_dispatch ' ] || fail "$workflow runs on schedule and dispatch only"
+  # The path-filtered ones also start on a pull request (heavy-scope.sh), and
+  # native-redaction on a main push.
+  case "$workflow" in
+    native-redaction) want='schedule workflow_dispatch pull_request push ' ;;
+    gitleaks-helper|legacy-tools) want='schedule workflow_dispatch pull_request ' ;;
+    *) want='schedule workflow_dispatch ' ;;
+  esac
+  [ "$(triggers "$file")" = "$want" ] || fail "$workflow runs on $want only"
   [ "$(grep -c '^    - cron:' "$file")" -eq 1 ] || fail "$workflow has one daily schedule"
   grep -F 'for file in ' "$ROOT/.github/workflows/performance.yml" | grep -Fwq "$workflow.yml" \
     || fail "failures of $workflow reach the issue writer"
@@ -530,8 +537,8 @@ helper_case pull_request ubuntu-24.04 'docs/native/gitleaks-helper/notes.md'
 helper_case pull_request ubuntu-24.04 ''
 helper_wf="$ROOT/.github/workflows/gitleaks-helper.yml"
 grep -Fq 'matrix: ${{ fromJSON(needs.scope.outputs.matrix) }}' "$helper_wf" \
-  && grep -Fq 'sh .github/scripts/gitleaks-helper-scope.sh "$GITHUB_EVENT_NAME" < /dev/null >> "$GITHUB_OUTPUT"' "$helper_wf" \
-  || fail 'the helper runs both platforms on schedule and dispatch'
+  && grep -Fq 'sh .github/scripts/gitleaks-helper-scope.sh "$GITHUB_EVENT_NAME" < "$RUNNER_TEMP/changed" >> "$GITHUB_OUTPUT"' "$helper_wf" \
+  || fail 'the helper picks its platforms from the changed paths'
 # The off-state comparison puts an unusable helper beside the unset state in
 # one tree, and adds the base only when the diff touches the helper call sites.
 off_job=$(awk '/^  off-state:/ { on = 1 } on' "$helper_wf")

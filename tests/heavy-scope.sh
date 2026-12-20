@@ -81,4 +81,16 @@ else
   [ $? -eq 2 ] || fail 'an unknown workflow exits 2'
 fi
 
-printf 'ok - heavy workflows run on the paths they cover and skip otherwise\n'
+# Every heavy workflow starts on each pull request (a path filter would leave
+# its required check pending) and ends in one gate that runs even when the
+# scope or a heavy job failed.
+for workflow in native-redaction legacy-tools gitleaks-helper; do
+  wf=$ROOT/.github/workflows/$workflow.yml
+  on=$(awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on' "$wf")
+  printf '%s\n' "$on" | grep -Fxq '  pull_request:' || fail "$workflow.yml does not start on pull requests"
+  if printf '%s\n' "$on" | grep -Eq '^    (paths|paths-ignore):'; then
+    fail "$workflow.yml filters a trigger by path"
+  fi
+  [ "$(grep -c '^    if: always()$' "$wf")" -eq 1 ] || fail "$workflow.yml has no single always() gate"
+done
+printf 'ok - heavy workflows run on the paths they cover, skip otherwise and end in a gate\n'
