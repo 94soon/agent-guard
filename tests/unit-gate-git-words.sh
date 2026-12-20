@@ -28,7 +28,6 @@ SOURCE=${AGENT_GUARD_UNIT_SOURCE:-"$ROOT/plugins/agent-guard/bin/agent-guard"}
 ROWS=$ROOT/tests/fixtures/gate-git-words.json
 CASE=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-unit-gate-words.XXXXXX") || exit 1
 trap 'rm -rf "$CASE"' 0 HUP INT TERM
-command -v jq >/dev/null 2>&1 || { echo 'ok - skipped, no jq'; exit 0; }
 command -v git >/dev/null 2>&1 || { echo 'ok - skipped, no git'; exit 0; }
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 # A row that needs one sets it. The hook reads these for a default-value word.

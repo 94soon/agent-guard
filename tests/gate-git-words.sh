@@ -38,7 +38,6 @@ unset TOOL AGX AGY
 # repository to run, whatever hooks path the caller's configuration names.
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 command -v git >/dev/null 2>&1 || { echo 'ok - skipped, no git'; exit 0; }
-command -v jq >/dev/null 2>&1 || { echo 'ok - skipped, no jq'; exit 0; }
 
 # CLEAN has one clean staged file. DIRTY has a staged file the stand-in
 # scanner flags, so a row that reaches the staged scan is blocked by it.
