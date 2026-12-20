@@ -11087,25 +11087,53 @@ redact_plaintext_framed() {
   text=$1
   secret_file=$2
   printf '%s' "$text" | LC_ALL=C awk -v secret_file="$secret_file" '
-    function add_mapping(literal, replacement, contextual, key) {
-      key = contextual ":" length(literal) ":" literal \
+    function add_mapping(literal, replacement, contextual, bounded, key) {
+      key = contextual ":" bounded ":" length(literal) ":" literal \
         ":" length(replacement) ":" replacement
       if (length(literal) > 0 && !seen[key]) {
         seen[key] = 1
         lit[++count] = literal
         rep[count] = replacement
         ctx[count] = contextual
+        bnd[count] = bounded
       }
     }
     function consume_record(value, tag, payload) {
       tag = substr(value, 1, 1)
       payload = substr(value, 2)
-      if (tag == "S") add_mapping(payload, "[REDACTED]", 0)
+      if (tag == "S") {
+        plain_lit[payload] = 1
+        add_mapping(payload, "[REDACTED]", 0, 0)
+      } else if (tag == "B") add_mapping(payload, "[REDACTED]", 0, 1)
       else if (tag == "L") pending_literal = payload
       else if (tag == "R") {
-        add_mapping(pending_literal, payload, 1)
+        add_mapping(pending_literal, payload, 1, 0)
         pending_literal = ""
       }
+    }
+    # The bounded rule of redact_tool_response_json, on bytes: before is up to
+    # three bytes ahead of an occurrence, after up to two bytes behind it.
+    function glue_before(before,   n, c, p) {
+      n = length(before)
+      if (n == 0) return 0
+      c = substr(before, n, 1)
+      p = (n >= 2) ? substr(before, n - 1, 1) : ""
+      if (c ~ /[A-Za-z0-9_-]/) {
+        if (c ~ /[A-Za-z]/ && p == "\\") return 0
+        if (n == 3 && before ~ /^%[0-9A-Fa-f][0-9A-Fa-f]$/) return 0
+        return 1
+      }
+      return c == "." && p ~ /^[A-Za-z0-9_]$/
+    }
+    function glue_after(after,   c) {
+      c = substr(after, 1, 1)
+      if (c ~ /^[A-Za-z0-9_-]$/) return 1
+      return c == "." && substr(after, 2, 1) ~ /^[A-Za-z0-9_]$/
+    }
+    function glued(text_before, text_after,   n) {
+      n = length(text_before)
+      if (n > 3) text_before = substr(text_before, n - 2)
+      return glue_before(text_before) || glue_after(text_after)
     }
     function feed_framed(line, i, ch, n, pieces) {
       record_ended_at_boundary = 0
@@ -11153,6 +11181,7 @@ redact_plaintext_framed() {
         value = lit[i]
         replacement = rep[i]
         contextual = ctx[i]
+        bounded = bnd[i]
         j = i - 1
         while (j >= 1 &&
                (ctx[j] < contextual ||
@@ -11161,11 +11190,13 @@ redact_plaintext_framed() {
           lit[j + 1] = lit[j]
           rep[j + 1] = rep[j]
           ctx[j + 1] = ctx[j]
+          bnd[j + 1] = bnd[j]
           j--
         }
         lit[j + 1] = value
         rep[j + 1] = replacement
         ctx[j + 1] = contextual
+        bnd[j + 1] = bounded
       }
     }
     { buf = (NR == 1 ? $0 : buf ORS $0) }
@@ -11176,11 +11207,19 @@ redact_plaintext_framed() {
         value = lit[i]
         replacement = rep[i]
         contextual = ctx[i]
+        # A plain record of the same literal wins over a bounded one.
+        bounded = bnd[i] && !(value in plain_lit)
         out = ""
+        previous = ""
         at = index(buf, value)
         while (at > 0) {
           after = substr(buf, at + length(value), 1)
-          if (!contextual || after == "" || after == ORS ||
+          if (bounded) {
+            out = out substr(buf, 1, at - 1) \
+              (glued(previous substr(buf, 1, at - 1),
+                     substr(buf, at + length(value), 2)) ? value : replacement)
+            previous = value
+          } else if (!contextual || after == "" || after == ORS ||
               after ~ /[ \t,;]/)
             out = out substr(buf, 1, at - 1) replacement
           else
@@ -11210,6 +11249,9 @@ redact_plaintext_literal() {
     | jq -c '
         map(if type == "string"
             then ["S" + .]
+            elif type == "object" and .bounded == true
+                 and (.literal | type) == "string"
+            then ["B" + .literal]
             elif (type == "object"
                   and (.literal | type) == "string"
                   and (.replacement | type) == "string")

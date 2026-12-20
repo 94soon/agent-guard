@@ -69,4 +69,20 @@ printf 'visible' >"$CASE/input"
 printf '\n' >"$CASE/secrets"
 printf 'visible' >"$CASE/expected"
 check 'empty line creates no mapping'
+# B records are replaced only where no name character touches them; an S
+# record of the same literal replaces everywhere. The words are joined here so
+# this file holds no credential-shaped line.
+L="runtime-$(printf '%s%s' tok en)"
+W=$(printf '%s%s' sec ret)
+printf '%s' "$(printf '%s\n' "a $L b" "$L-$W" "feat/$L-9a" "x.$L.y" "$L." \
+  "\"$L\"" "%3A$L%40" "\\n$L" "$L$L" "$L $L")" >"$CASE/input"
+printf 'B%s\036\n' "$L" >"$CASE/secrets"
+printf '%s' "$(printf '%s\n' 'a [REDACTED] b' "$L-$W" "feat/$L-9a" "x.$L.y" '[REDACTED].' \
+  '"[REDACTED]"' '%3A[REDACTED]%40' '\n[REDACTED]' "$L$L" '[REDACTED] [REDACTED]')" >"$CASE/expected"
+check 'bounded record skips glued occurrences'
+
+printf '%s' "$L-$W" >"$CASE/input"
+printf 'B%s\036S%s\036\n' "$L" "$L" >"$CASE/secrets"
+printf '[REDACTED]-%s' "$W" >"$CASE/expected"
+check 'plain record of the same literal replaces everywhere'
 printf 'passed: %s plaintext byte contracts\n' "$count"

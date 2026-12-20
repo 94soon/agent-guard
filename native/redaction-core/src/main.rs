@@ -7,6 +7,7 @@ struct Spec {
     literal: String,
     replacement: String,
     contextual: bool,
+    bounded: bool,
     length: usize,
     order: usize,
 }
@@ -115,6 +116,64 @@ fn replace_context(text: &str, spec: &Spec) -> String {
     out
 }
 
+// Whether a name character touches an occurrence, as redact_tool_response_json's
+// glue_before and glue_after read it: `before` is up to three characters
+// ahead of the occurrence and `after` up to two behind it.
+fn name_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+fn glue_before(before: &[char]) -> bool {
+    let Some(&c) = before.last() else {
+        return false;
+    };
+    let prev = before.len().checked_sub(2).map(|i| before[i]);
+    if name_char(c) || c == '-' {
+        let escape = c.is_ascii_alphabetic() && prev == Some('\\');
+        let percent = before.len() == 3
+            && before[0] == '%'
+            && before[1].is_ascii_hexdigit()
+            && before[2].is_ascii_hexdigit();
+        !(escape || percent)
+    } else {
+        c == '.' && prev.is_some_and(name_char)
+    }
+}
+
+fn glue_after(after: &[char]) -> bool {
+    match after.first() {
+        Some(&c) if name_char(c) || c == '-' => true,
+        Some('.') => after.get(1).is_some_and(|&c| name_char(c)),
+        _ => false,
+    }
+}
+
+fn replace_bounded(text: &str, spec: &Spec) -> String {
+    let parts: Vec<&str> = text.split(&spec.literal).collect();
+    let last = parts.len() - 1;
+    let mut out = parts[0].to_owned();
+    for k in 1..=last {
+        // Context comes from the original text: the previous occurrence is
+        // part of it, the replacement just written is not.
+        let mut before: Vec<char> = parts[k - 1].chars().rev().take(3).collect();
+        if k > 1 {
+            before.extend(spec.literal.chars().rev().take(3 - before.len()));
+        }
+        before.reverse();
+        let mut after: Vec<char> = parts[k].chars().take(2).collect();
+        if k < last {
+            after.extend(spec.literal.chars().take(2 - after.len()));
+        }
+        out.push_str(if glue_before(&before) || glue_after(&after) {
+            &spec.literal
+        } else {
+            &spec.replacement
+        });
+        out.push_str(parts[k]);
+    }
+    out
+}
+
 fn walk<'a>(value: &'a mut Value, path: &mut Vec<Step<'a>>, specs: &[Spec], whole: bool) {
     match value {
         Value::Object(o) => {
@@ -150,6 +209,8 @@ fn walk<'a>(value: &'a mut Value, path: &mut Vec<Step<'a>>, specs: &[Spec], whol
                 if !spec.literal.is_empty() && s.contains(&spec.literal) {
                     *s = if spec.contextual {
                         replace_context(s, spec)
+                    } else if spec.bounded {
+                        replace_bounded(s, spec)
                     } else {
                         s.replace(&spec.literal, &spec.replacement)
                     };
@@ -169,13 +230,18 @@ fn redact(mut request: Value) -> Result<Value, ()> {
     let inputs = request.get("secrets").and_then(Value::as_array).ok_or(())?;
     let mut specs = Vec::new();
     for (order, input) in inputs.iter().enumerate() {
-        let (literal, replacement, contextual) = match input {
-            Value::String(s) => (s.as_str(), MASK, false),
+        let (literal, replacement, contextual, bounded) = match input {
+            Value::String(s) => (s.as_str(), MASK, false, false),
             Value::Object(o) => match (
                 o.get("literal").and_then(Value::as_str),
                 o.get("replacement").and_then(Value::as_str),
             ) {
-                (Some(l), Some(r)) => (l, r, o.get("contextual") == Some(&Value::Bool(true))),
+                (Some(l), Some(r)) => (
+                    l,
+                    r,
+                    o.get("contextual") == Some(&Value::Bool(true)),
+                    o.get("bounded") == Some(&Value::Bool(true)),
+                ),
                 _ => continue,
             },
             _ => continue,
@@ -184,6 +250,7 @@ fn redact(mut request: Value) -> Result<Value, ()> {
             literal: literal.to_owned(),
             replacement: replacement.to_owned(),
             contextual,
+            bounded,
             length: literal.chars().count(),
             order,
         });

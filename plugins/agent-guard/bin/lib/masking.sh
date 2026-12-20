@@ -3318,6 +3318,33 @@ redact_tool_response_json() {
             then (. + {contextual: (.contextual == true)})
             else empty
             end);
+    # Whether a name character touches an occurrence: $t is up to three
+    # characters before it, or up to two after it. A dot joins only when a
+    # word character is on its other side, so a sentence-ending period does
+    # not. `\n` (a backslash and a letter) and a percent escape end a name.
+    def glue_before($t):
+      ($t[-1:]) as $c
+      | if $c == "" then false
+        elif ($c | test("^[A-Za-z0-9_-]$"))
+        then ((($c | test("^[A-Za-z]$")) and $t[-2:-1] == "\\")
+              or (($t | length) == 3 and ($t | test("^%[0-9A-Fa-f]{2}$")))
+              | not)
+        elif $c == "." then ($t[-2:-1] | test("^[A-Za-z0-9_]$"))
+        else false end;
+    def glue_after($t):
+      ($t[:1]) as $c
+      | if $c == "" then false
+        elif ($c | test("^[A-Za-z0-9_-]$")) then true
+        elif $c == "." then ($t[1:2] | test("^[A-Za-z0-9_]$"))
+        else false end;
+    def bounded_replace($l; $r):
+      (. / $l) as $p
+      | ($p | length) as $n
+      | reduce range(1; $n) as $k ($p[0];
+          (if $k == 1 then $p[0][-3:] else ($l + $p[$k - 1])[-3:] end) as $before
+          | (if $k == $n - 1 then $p[$k][:2] else ($p[$k] + $l)[:2] end) as $after
+          | . + (if glue_before($before) or glue_after($after) then $l else $r end)
+            + $p[$k]);
     def context_replace($literal; $replacement):
       if contains($literal)
       then (. / $literal) as $parts
@@ -3342,7 +3369,8 @@ redact_tool_response_json() {
           end)
       | reduce $plan.ordinary[] as $x (.;
         if ($x.literal | length) > 0 and contains($x.literal)
-        then ((. / $x.literal) | join($x.replacement))
+        then (if $x.bounded == true then bounded_replace($x.literal; $x.replacement)
+              else ((. / $x.literal) | join($x.replacement)) end)
         else .
         end);
     (specs($secrets)) as $specs
