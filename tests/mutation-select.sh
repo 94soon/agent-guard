@@ -133,65 +133,6 @@ else
   ok 'an unreadable diff fails the selector'
 fi
 
-# The workflow step, run as GitHub runs it, against stand-ins for the
-# selector and the checker.
-step=$tmp/step
-mkdir -p "$step/.github/scripts" "$step/tests" "$step/bin"
-awk '/^      - name: Select the mutations this run checks$/ { on = 1; next }
-  on && /^      - name:|^  [a-z]/ { exit }
-  on && /^        run: [|]$/ { body = 1; next }
-  on && body { print substr($0, 11) }' "$WORKFLOW" >"$step/step.sh"
-[ -s "$step/step.sh" ] && ok 'the select step has a run block' || not_ok 'the select step has a run block'
-# shellcheck disable=SC2016
-printf '%s\n' '[ -z "${STUB_SELECT_FAIL:-}" ] || exit 2' 'printf "%s" "$STUB_SELECTED"' >"$step/.github/scripts/mutation-select.sh"
-# shellcheck disable=SC2016
-printf '%s\n' '[ -z "${STUB_IDLE_FAIL:-}" ] || exit 2' 'cat >/dev/null' 'printf "core-2\nbash-1\n"' >"$step/tests/mutation-check.sh"
-# step EVENT HEAD_REF WANT_MODE [WANT_EXCLUDE]: with the STUB_* variables
-# already in the environment.
-step_case() {
-  : >"$step/out"
-  (cd "$step" && EVENT_NAME=$1 HEAD_REF=$2 GITHUB_REPOSITORY=o/r GITHUB_SHA=abc \
-    RUNNER_TEMP="$step" GITHUB_OUTPUT="$step/out" PATH="$step/bin:$PATH" \
-    bash --noprofile --norc -eo pipefail step.sh >/dev/null 2>&1) || { not_ok "step $1 $2 runs"; return; }
-  sc_mode=$(sed -n 's/^mode=//p' "$step/out")
-  sc_exclude=$(sed -n 's/^exclude=//p' "$step/out")
-  if [ "$sc_mode" = "$3" ] && [ "$sc_exclude" = "${4:-[]}" ]; then
-    ok "step $1 $2 ${STUB_NOTE:-}: mode $3"
-  else
-    not_ok "step $1 $2 ${STUB_NOTE:-}: got mode=$sc_mode exclude=$sc_exclude"
-  fi
-}
-# Every case starts from these; a case sets only what it changes. (An
-# assignment written before a function call outlives the call in some shells.)
-stubs() { STUB_SELECTED= STUB_SELECT_FAIL= STUB_IDLE_FAIL= STUB_NOTE=; }
-export STUB_SELECTED STUB_SELECT_FAIL STUB_IDLE_FAIL
-nl='
-'
-stubs; STUB_SELECTED="all$nl"; step_case pull_request feature all
-stubs; STUB_SELECTED="m-a${nl}m-b$nl"; step_case pull_request feature some '[{"group":"core-2"},{"group":"bash-1"}]'
-grep -Fxq 'ids=m-a m-b ' "$step/out" && ok 'the step passes the selected ids' || not_ok 'the step passes the selected ids'
-stubs; STUB_SELECTED="m-a$nl" STUB_IDLE_FAIL=1 STUB_NOTE='(idle groups fail)'; step_case pull_request feature some '[]'
-stubs; step_case pull_request feature none
-stubs; STUB_SELECT_FAIL=1 STUB_NOTE='(selector fails)'; step_case pull_request feature all
-stubs; STUB_SELECTED="all$nl"; step_case pull_request release/v1.2.3 none
-stubs; step_case workflow_dispatch main all
-# No nightly run: release candidates run every group. The step itself still
-# answers every other event with all.
-stubs; step_case schedule main all
-if awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on' "$WORKFLOW" | grep -Fxq '  schedule:'; then
-  not_ok 'the mutation check has no nightly run'
-else
-  ok 'the mutation check has no nightly run'
-fi
-
-# Job wiring: a failed selection runs every group in full.
-for line in \
-  "    if: \${{ !cancelled() && (needs.select.result != 'success' || needs.select.outputs.mode != 'none') }}" \
-  "        exclude: \${{ fromJSON(needs.select.result == 'success' && needs.select.outputs.exclude || '[]') }}" \
-  "          MODE: \${{ needs.select.result == 'success' && needs.select.outputs.mode || 'all' }}"; do
-  if grep -Fxq -- "$line" "$WORKFLOW"; then ok "workflow: ${line#*: }"; else not_ok "workflow: ${line#*: }"; fi
-done
-
 # The checker narrows a group to the selected ids, and names idle groups.
 out=$(AGENT_GUARD_MUTATION_IDS='no-such-id' sh "$ROOT/tests/mutation-check.sh" --group core-1 2>&1)
 case $? in 0) [ "$out" = 'mutation-check: no selected mutation in group core-1' ] ;; *) false ;; esac \

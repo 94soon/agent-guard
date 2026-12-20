@@ -115,8 +115,8 @@ for workflow in mutation-check native-redaction gitleaks-helper legacy-tools nat
   file="$ROOT/.github/workflows/$workflow.yml"
   [ "$(triggers "$file")" = 'schedule workflow_dispatch ' ] || fail "$workflow runs on schedule and dispatch only"
   [ "$(grep -c '^    - cron:' "$file")" -eq 1 ] || fail "$workflow has one daily schedule"
-  name=$(sed -n 's/^name: //p' "$file")
-  grep -Fxq "      - $name" "$ROOT/.github/workflows/performance.yml" || fail "failures of $workflow reach the issue writer"
+  grep -F 'for file in ' "$ROOT/.github/workflows/performance.yml" | grep -Fwq "$workflow.yml" \
+    || fail "failures of $workflow reach the issue writer"
 done
 # CI has no nightly run either: a main push covers its Linux checks and the
 # macOS legs belong to release verification (about 2.6 runner hours a day).
@@ -244,10 +244,43 @@ perf_case pull_request false false ''
 [ "$(grep -c 'issues: write' "$perf")" -eq 1 ] || fail 'one job writes issues'
 notify=$(awk '/^  notify:/ { on = 1 } on' "$perf")
 printf '%s\n' "$notify" | grep -Fq 'issues: write' || fail 'notify job holds the issue permission'
-printf '%s\n' "$notify" | grep -Fq "github.event.workflow_run.head_repository.full_name == github.repository" || fail 'notify accepts heavy results only from this repository'
-printf '%s\n' "$notify" | grep -Fq "github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch'" || fail 'notify accepts only daily and dispatched heavy results'
-printf '%s\n' "$notify" | grep -Fq 'if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then' || fail 'notify opens issues for heavy run failures'
-printf '%s\n' "$notify" | grep -Fq "if: github.event_name != 'workflow_run'" || fail 'notify uses local evidence only for its own measurements'
+printf '%s\n' "$notify" | grep -Fq 'select(.head_repository.full_name == $repo' || fail 'notify accepts heavy results only from this repository'
+printf '%s\n' "$notify" | grep -Fq '.event == "workflow_dispatch" or (.event == "schedule" and $file != "performance.yml")' || fail 'notify accepts only daily and dispatched heavy results'
+printf '%s\n' "$notify" | grep -Fq "if [ \"\$EVENT_SCHEDULE\" = '13 */2 * * *' ]; then" || fail 'a separate schedule reports heavy run failures'
+printf '%s\n' "$notify" | grep -Fq "if: github.event.schedule != '13 */2 * * *'" || fail 'notify avoids downloading evidence from other runs'
+watch=$(mktemp -d)
+trap 'rm -rf "$watch"' 0
+printf '%s\n' "$notify" | awk '/^          if \[ "\$EVENT_SCHEDULE"/ { on = 1 }
+  on { print substr($0, 11) } on && /^          fi$/ { exit }' > "$watch/step.sh"
+[ -s "$watch/step.sh" ] || fail 'the issue schedule has a run block'
+cat > "$watch/gh" <<'EOF'
+#!/bin/sh
+case "$*" in
+  *'actions/workflows/mutation-check.yml/runs'*)
+    jq -nc '[{workflow_runs: (
+      {head_repository:{full_name:"fixture/guard"}, event:"workflow_dispatch",
+       conclusion:"failure", name:"Rule mutation check", head_sha:"fixture", run_attempt:1}
+      | [(. + {id:23}), (. + {id:24}),
+         (. + {id:25,event:"pull_request"}),
+         (. + {id:26,head_repository:{full_name:"foreign/guard"}}),
+         (. + {id:27,conclusion:"success"})]
+    )}]' ;;
+  *actions/workflows/*/runs*) printf '%s\n' '[{"workflow_runs":[]}]' ;;
+  *fixture/guard/issues*)
+    printf '%s\n' '[[{"user":{"login":"github-actions[bot]"},"body":"<!-- agent-guard-ci-run:24/1 -->"}]]' ;;
+  "issue create"*) cat "$RUNNER_TEMP/issue.md" >> "$RUNNER_TEMP/posted" ;;
+  *) exit 2 ;;
+esac
+EOF
+printf '#!/bin/sh\necho 2026-01-01T00:00:00Z\n' > "$watch/date"
+chmod +x "$watch/gh" "$watch/date"
+PATH="$watch:$PATH" EVENT_SCHEDULE='13 */2 * * *' REPO=fixture/guard GITHUB_SERVER_URL=https://example.invalid \
+  RUNNER_TEMP="$watch" bash -eo pipefail "$watch/step.sh" || fail 'the issue-only schedule runs with fixture data'
+[ "$(grep -c '^실행: ' "$watch/posted")" -eq 1 ] \
+  && grep -Fq 'https://example.invalid/fixture/guard/actions/runs/23' "$watch/posted" \
+  || fail 'only a new failed dispatch from this repository opens an issue'
+rm -rf "$watch"
+trap - 0
 # continue-on-error would turn a failed measurement into success for needs.*.result.
 if awk '/^jobs:/ { on = 1 } /^  notify:/ { on = 0 } on' "$perf" | grep -Fq 'continue-on-error'; then
   fail 'measurement failures reach notify'
@@ -298,10 +331,10 @@ printf '%s\n' "$shell_gate" | grep -Fq "if: failure() && steps.count.outcome == 
   && printf '%s\n' "$shell_gate" | grep -Fq 'sudo timeout --kill-after=5 55 apt-get' \
   && printf '%s\n' "$shell_gate" | grep -Fq 'timeout-minutes: 10' \
   || fail 'the shell gate reports a run that never measured and reuses the valgrind cache'
-printf '%s\n' "$shell_gate" | grep -Fxq "    if: github.event_name != 'workflow_run'" || fail 'the shell gate runs only on measurement events'
+printf '%s\n' "$shell_gate" | grep -Fxq "    if: github.event.schedule != '13 */2 * * *'" || fail 'the shell gate runs only on measurement events'
 if printf '%s\n' "$shell_gate" | grep -Eq '^    needs:|continue-on-error'; then fail 'the required shell gate reports independently'; fi
 awk '/^  build:$/ { on = 1; next } on && /^  [a-z-]+:$/ { exit } on' "$perf" \
-  | grep -Fxq "    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'" \
+  | grep -Fxq "    if: github.event.schedule == '23 17 * * *' || github.event_name == 'workflow_dispatch'" \
   || fail 'packaged measurement runs only on the daily and dispatched runs'
 # Each step after the scope decision measures only when the change reaches the
 # measured path; the setup-failure report and the evidence upload still run

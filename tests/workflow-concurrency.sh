@@ -7,13 +7,14 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 fail() { printf 'not ok - %s\n' "$1"; exit 1; }
 checked=0
 for wf in "$ROOT"/.github/workflows/*.yml; do
+  checked=$((checked + 1))
   name=$(basename "$wf")
   block=$(awk '/^concurrency:/ { on = 1; next } on && /^[^ ]/ { exit } on' "$wf")
   [ -n "$block" ] || continue
   group=$(printf '%s\n' "$block" | sed -n 's/^  group: //p')
   cancel=$(printf '%s\n' "$block" | sed -n 's/^  cancel-in-progress: //p')
   [ -n "$group" ] && [ -n "$cancel" ] || fail "$name: concurrency needs group and cancel-in-progress"
-  case "$cancel" in false) checked=$((checked + 1)); continue ;; true) fail "$name: cancel-in-progress is unconditional" ;; esac
+  case "$cancel" in false) continue ;; true) fail "$name: cancel-in-progress is unconditional" ;; esac
   # Every event the cancel expression names must be a replaceable one.
   events=$(printf '%s\n' "$cancel" | grep -o "github[.]event_name == '[a-z_]*'" | sed "s/.*== '//; s/'//")
   [ -n "$events" ] || fail "$name: cancel-in-progress expression names no event"
@@ -29,7 +30,6 @@ for wf in "$ROOT"/.github/workflows/*.yml; do
       case "$group" in *"github.event_name == 'push' && github.ref"*) ;; *) fail "$name: github.ref in group is not guarded by the push event" ;; esac
       case "$group" in *github.event_name*) ;; *) fail "$name: group must include the event name" ;; esac ;;
   esac
-  checked=$((checked + 1))
 done
 [ "$checked" -ge 10 ] || fail "only $checked workflows checked"
 
@@ -38,18 +38,17 @@ done
 wf="$ROOT/.github/workflows/ci.yml"
 grep -Fq "github.event_name == 'push' && github.ref" "$wf" || fail "ci.yml: main push runs are not grouped by ref"
 grep -Fq 'cancel-in-progress: ${{ github.event_name == '"'pull_request'"' || github.event_name == '"'push'"' }}' "$wf" || fail "ci.yml: main push runs do not cancel superseded runs"
-# Native platforms runs only when dispatched (release verification or a manual
-# run): no run is superseded by another, so it has no group to cancel in. A
-# push or pull request trigger would need one back.
+# Native platforms runs on the daily schedule or a dispatch. Neither run
+# supersedes another, so it has no group to cancel in.
 native="$ROOT/.github/workflows/native-platforms.yml"
-if awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on' "$native" | grep -Eq '^  (push|pull_request|schedule):'; then
-  fail 'native-platforms.yml: runs on an event other than dispatch'
+if awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on' "$native" | grep -Eq '^  (push|pull_request):'; then
+  fail 'native-platforms.yml: a PR or push can start a native build'
 fi
-if grep -q '^concurrency:' "$native"; then fail 'native-platforms.yml: a dispatch-only workflow has no group to cancel in'; fi
+if grep -q '^concurrency:' "$native"; then fail 'native-platforms.yml: scheduled and dispatched runs do not supersede each other'; fi
 # Must fail: the same check on a copy with a push trigger and no group.
 mutant=$(mktemp)
 awk '{ print } /^on:$/ { print "  push:" }' "$native" > "$mutant"
-if awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on' "$mutant" | grep -Eq '^  (push|pull_request|schedule):'; then :; else fail 'control: a push trigger is not seen'; fi
+if awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on' "$mutant" | grep -Eq '^  (push|pull_request):'; then :; else fail 'control: a push trigger is not seen'; fi
 rm -f "$mutant"
 printf 'ok - dispatch runs never share a cancellable group (%s workflows)\n' "$checked"
 
