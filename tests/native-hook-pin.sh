@@ -39,9 +39,9 @@ build_status() {
   esac
   # A cargo that records the call: only a build past the pin reaches it.
   mkdir -p "$work/build-$1/stub"
-  printf '#!/bin/sh\n: >"%s"\nexit 42\n' "$work/build-$1/cargo-called" >"$work/build-$1/stub/cargo"
+  printf '#!/bin/sh\necho "$*" >"%s"\nexit 42\n' "$work/build-$1/cargo-called" >"$work/build-$1/stub/cargo"
   chmod 755 "$work/build-$1/stub/cargo"
-  PATH="$work/build-$1/stub:$PATH" sh "$work/build-$1/scripts/build-hook-core.sh" aarch64-apple-darwin "$work/build-$1/out" >/dev/null 2>&1
+  PATH="$work/build-$1/stub:$PATH" sh "$work/build-$1/scripts/build-hook-core.sh" aarch64-apple-darwin "$work/build-$1/out" ${2:+"$2"} >/dev/null 2>&1
   echo $?
 }
 for build_case in lib-changed lib-added; do
@@ -60,6 +60,15 @@ else
   echo "not ok - build-unchanged: the pin of the reviewed files lets the build go on" >&2
   fail=1
 fi
+# The release paths pass no features; a third argument builds with them.
+status=$(build_status feature bash-engine)
+if ! grep -q -e '--features' "$work/build-unchanged/cargo-called" \
+    && grep -q -e '--features bash-engine' "$work/build-feature/cargo-called"; then
+  echo "ok - build-feature: only a build asked for features gets them"
+else
+  echo "not ok - build-feature: only a build asked for features gets them (cargo got: $(cat "$work/build-unchanged/cargo-called") / $(cat "$work/build-feature/cargo-called" 2>/dev/null))" >&2
+  fail=1
+fi
 mkdir -p "$work/home" "$work/state" "$work/tmp" "$work/repo"
 chmod 700 "$work/state" "$work/tmp"
 printf 'plain\n' >"$work/repo/notes.txt"
@@ -72,6 +81,13 @@ run() {
     AGENT_GUARD_NATIVE_HOOKS="$2" AGENT_GUARD_NATIVE_TRACE="$work/trace" ${3:+"$3"} \
     sh "$work/$1/hooks/launch.sh" claude hook-pre-tool "$work/$1") >"$work/out.$2" 2>"$work/err.$2"
   echo $? >"$work/status.$2"
+  # The core ends its answer line with the build it is (core-<short commit>):
+  # check that, then leave the answer alone for the comparisons below.
+  if [ -e "$work/trace" ]; then
+    tail -n 1 "$work/trace" | grep -Eq ' core-[0-9a-z]+$' \
+      || { echo "not ok - run $1 $2: the trace names no core: $(cat "$work/trace")" >&2; fail=1; }
+    sed 's/ core-[0-9a-z-]*$//' "$work/trace" >"$work/trace.answer" && mv "$work/trace.answer" "$work/trace"
+  fi
 }
 # check PLUGIN REASON [NAME=VALUE]
 check() {
@@ -168,7 +184,8 @@ done
 # n, and on arm s it does not run, so either arm leaves one audit event. The
 # arm follows the start millisecond, so the call repeats until both occur
 # (40 calls on one arm: 2^-39). The timing writer runs after the answer, and
-# its record is the call's last write.
+# its record is the call's last write. The record's reason names the core
+# (core-<short commit>), which is how a measurement tells builds apart.
 payload=$(bash_payload 'ls -la && wc -l notes.txt')
 events() { ls "$work/state/agent-guard" | grep -c '^event-'; }
 records() { cat "$work/state/agent-guard"/hook-timing-*.log 2>/dev/null | grep -c '^3	'; }
@@ -187,7 +204,7 @@ while [ "$tries" -lt 40 ] && { [ -z "$arm_n" ] || [ -z "$arm_s" ]; }; do
   done
   record=$(cat "$work/state/agent-guard"/hook-timing-*.log | grep '^3	' | tail -n 1)
   case $arm_status:$(wc -c <"$work/out.arm" | tr -d ' '):$(wc -c <"$work/err.arm" | tr -d ' '):$(($(events) - ev0)):$(printf '%s\n' "$record" | cut -f 5,8,9,10) in
-    "0:0:0:1:native	Bash	n	allow") arm_n=1 ;;
+    "0:0:0:1:native	Bash	n	allow core-"[0-9a-z]*) arm_n=1 ;;
     "0:0:0:1:shell	Bash	s	-") arm_s=1 ;;
     *) arm_bad="$arm_bad ($arm_status, $(($(events) - ev0)) events, $(printf '%s\n' "$record" | cut -f 5,8,9,10 | tr '\t' ' '))" ;;
   esac

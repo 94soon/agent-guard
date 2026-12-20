@@ -168,7 +168,8 @@ def worker(index, batch):
             subprocess.run([core, plugin, "claude", "hook-pre-tool"], input=data, cwd=work,
                            env=dict(env, AGENT_GUARD_NATIVE_TRACE=trace), capture_output=True, timeout=10)
             try:
-                return open(trace).read().strip().split("\n")[-1]
+                # The answer line ends with the core's build (core-<short commit>).
+                return open(trace).read().strip().split("\n")[-1].rsplit(" core-", 1)[0]
             except OSError:
                 return ""
 
