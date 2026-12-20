@@ -1,3 +1,13 @@
+## v3.22.3 - 2026-12-20
+
+- docs(contributing): 테스트 파티션 CI 범위를 ci-scope.sh에 맞춘다 (#904)
+- docs(contributing): nightly 설명을 테스트 실행으로 좁힌다 (#903)
+- chore(release): v3.22.2 (#899)
+- feat(release): 릴리스 절차를 scripts/release.sh와 체크리스트로 정리한다 (#900)
+- 문서·프롬프트 규칙을 tests/repo-rules.sh로 검사하고 틀린 개수·중복 문장을 지운다 (#902)
+- fix(redact): 출력 전체를 가릴 때 비밀 발견이 아닌 실제 원인(크기 초과 등)을 알린다 (#898)
+- docs: v3.22.x 동작에 맞춰 native core·검색 패턴 예외 문장을 고친다 (#897)
+
 ## v3.22.2 - 2026-12-20
 
 - fix(redact): 출력 전체를 가릴 때 비밀 발견이 아닌 실제 원인(크기 초과 등)을 알린다 (#898)

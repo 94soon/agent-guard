@@ -10,6 +10,16 @@ plugin-validation.yml	Plugin Layout
 hol-plugin-scanner.yml	HOL Plugin Scanner
 native-platforms.yml	Native platform artifacts
 gitleaks-helper.yml	Warm gitleaks helper (macos-15)
+gitleaks-helper.yml	Warm gitleaks helper (ubuntu-24.04)
+gitleaks-helper.yml	Unusable helper equals unset in the same tree
+legacy-tools.yml	Legacy jq and awk contracts
+legacy-tools.yml	Same assignments on mawk, gawk and busybox awk
+legacy-tools.yml	Key-name masking hooks on mawk
+native-redaction.yml	Native redactor contracts
+native-redaction.yml	Native scanner partition (part 2)
+native-redaction.yml	Native scanner partition (part 3)
+native-redaction.yml	Native hook core tests (aarch64 Linux)
+native-redaction.yml	Developer tools (macos-latest)
 ci.yml	Core, host adapters and Git (partition 6) (macos-latest)
 ci.yml	Command policies (partition 7) (macos-latest)
 ci.yml	Command policies (partition 8) (macos-latest)

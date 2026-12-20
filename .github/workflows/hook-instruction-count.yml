@@ -14,17 +14,6 @@ on:
       - 'bench/instruction-count/**'
       - 'bench/process-count/fake-gitleaks.c'
       - '.github/workflows/hook-instruction-count.yml'
-  # Caches made on a PR run are visible to that PR only; a main run with the
-  # same paths stores the valgrind packages where every PR can restore them.
-  push:
-    branches: [main]
-    paths:
-      - 'plugins/agent-guard/bin/agent-guard'
-      - 'plugins/agent-guard/bin/lib/**'
-      - 'plugins/agent-guard/config/**'
-      - 'bench/instruction-count/**'
-      - 'bench/process-count/fake-gitleaks.c'
-      - '.github/workflows/hook-instruction-count.yml'
 permissions:
   contents: read
 concurrency:
