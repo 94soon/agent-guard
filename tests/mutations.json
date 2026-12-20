@@ -8370,6 +8370,24 @@
     ]
   },
   {
+    "id": "personal-exception-output-tool-ignored",
+    "rule": "personal exceptions: an output exception applies only to the tools its scope names",
+    "old": "    select(.check == $check and ($check != \"output\" or any(.scope.tools[]; . == $tool)))",
+    "new": "    select(.check == $check and ($check != \"output\" or true))",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
+    "id": "personal-exception-output-audit-failure-kept",
+    "rule": "personal exceptions: an output exception whose use cannot be recorded takes nothing",
+    "old": "personal_exception_audit output \"$por_used\" allow || por_used='[]'",
+    "new": "personal_exception_audit output \"$por_used\" allow || :",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
     "id": "bash-assign-bare-name",
     "rule": "assignment-only segments: a quoted or escaped name runs a command, not an assignment",
     "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
