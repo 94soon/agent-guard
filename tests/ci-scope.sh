@@ -116,8 +116,8 @@ for workflow in mutation-check native-redaction gitleaks-helper legacy-tools nat
   # The path-filtered ones also start on a pull request (heavy-scope.sh), and
   # native-redaction on a main push.
   case "$workflow" in
-    native-redaction) want='schedule workflow_dispatch pull_request push ' ;;
-    gitleaks-helper|legacy-tools) want='schedule workflow_dispatch pull_request ' ;;
+    native-redaction|gitleaks-helper) want='schedule workflow_dispatch pull_request push ' ;;
+    legacy-tools) want='schedule workflow_dispatch pull_request ' ;;
     *) want='schedule workflow_dispatch ' ;;
   esac
   [ "$(triggers "$file")" = "$want" ] || fail "$workflow runs on $want only"
