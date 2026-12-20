@@ -42,24 +42,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - name: Require the jobs the scope selected
         env:
           SCOPE_RESULT: ${{ needs.scope.result }}
           RUN: ${{ needs.scope.outputs.run }}
           RESULTS: ${{ needs.contracts.result }} ${{ needs.awk-implementations.result }} ${{ needs.key-name-hooks.result }}
-        run: |
-          if [ "$SCOPE_RESULT" != success ]; then
-            echo "::error::scope finished with: $SCOPE_RESULT" >&2
-            exit 1
-          fi
-          want=skipped
-          [ "$RUN" != true ] || want=success
-          for result in $RESULTS; do
-            if [ "$result" != "$want" ]; then
-              echo "::error::expected $want for every job (run=$RUN), got: $RESULTS" >&2
-              exit 1
-            fi
-          done
+        run: sh .github/scripts/heavy-gate.sh
   contracts:
     name: Legacy jq and awk contracts
     needs: scope

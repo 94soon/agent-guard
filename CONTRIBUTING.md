@@ -369,9 +369,9 @@ differs, and publication downloads the artifacts and the hook core from that
 run (`scripts/prepare-native-release.sh` accepts a dispatch on `main` or on a
 release branch). Its check, and the warm gitleaks helper's
 `Warm gitleaks helper (macos-15)` check, are in `.github/release-checks.tsv`,
-so publication needs both at the release SHA. The helper workflow runs daily
-and when dispatched, and on a pull request that changes what it covers (see
-[Path-filtered checks](#path-filtered-checks)); never for a push to `main`.
+so publication needs both at the release SHA. The helper workflow runs daily,
+on a push to `main` (Linux leg), when dispatched, and on a pull request that changes what it covers (see
+[Path-filtered checks](#path-filtered-checks)).
 
 | Check | Coverage |
 | --- | --- |
@@ -406,9 +406,9 @@ pass, and passes when the scope skipped them all: `Native redactor gate`,
 
 | Workflow file | Runs on a pull request that changes | Otherwise runs |
 | --- | --- | --- |
-| `native-redaction.yml` | `native/` except `native/gitleaks-helper/`, `bench/native/`, `scripts/devtools.sh`, `scripts/build-hook-core.sh`, `scripts/bump-release-version.sh`, `plugins/agent-guard/hooks/launch.sh`, `tests/native-*.sh`, `tests/devtools.sh`, `tests/redaction-plan.sh`, `tests/fixtures/native-*`, `tests/fixtures/cli-differential.json`, the workflow and `heavy-scope.sh` | On `main` after the merge, daily and in release verification. `plugins/agent-guard/bin/agent-guard` and `bin/lib/` are left out on purpose: most merged pull requests change them, and one that changes behaviour usually changes `native/` too. Fix a failure on `main` before the next pull request. |
+| `native-redaction.yml` | `native/` except `native/gitleaks-helper/`, `bench/native/`, `scripts/devtools.sh`, `scripts/build-hook-core.sh`, `scripts/bump-release-version.sh`, `plugins/agent-guard/hooks/launch.sh`, `tests/native-*.sh`, `tests/devtools.sh`, `tests/redaction-plan.sh`, `tests/fixtures/native-*`, `tests/fixtures/cli-differential.json`, `tests/fixtures/masking-fixture-hashes.json`, `tests/selected-bash-locations.json`, `tests/audit-log.sh`, `tests/helpers/`, `plugins/agent-guard/config/deny-read-paths.txt`, `deny-bash-patterns.txt` and `gitleaks.toml`, `.github/workflows/ci.yml` (the jobs read the scanner version and checksum from it), the workflow and `heavy-scope.sh` | On `main` after the merge, daily and in release verification. `plugins/agent-guard/bin/agent-guard`, `bin/lib/` and `tests/run.sh` are left out on purpose: most merged pull requests change them, and one that changes behaviour usually changes `native/` too. Fix a failure on `main` before the next pull request. |
 | `legacy-tools.yml` | `plugins/agent-guard/bin/`, `config/` and `hooks/`, `tests/helpers/`, the jq 1.6 and awk tests it runs (`tests/unit-nul-redaction.sh`, `tests/printenv-argument-contract.sh`, `tests/policy-pack*.sh`, `tests/unit-audit-retention.sh`, `tests/post-tool-serialization-recovery.sh`, `tests/redaction-wrapped-values.sh`, `tests/key-name-masking.sh`, `tests/assignment-leftmost.sh`) and the fixtures they read, the workflow and `heavy-scope.sh` | Daily and in release verification |
-| `gitleaks-helper.yml` | `native/gitleaks-helper/`, `scripts/build-gitleaks-helper.sh`, `scripts/gitleaks-helper-notices.sh`, `bench/gitleaks-helper/`, `plugins/agent-guard/bin/lib/gitleaks.sh`, `plugins/agent-guard/config/gitleaks.toml`, `plugins/agent-guard/config/gitleaks-helper.sha256`, `tests/gitleaks-helper*.sh`, `tests/fixtures/fake-gitleaks-helper.py`, `.github/scripts/gitleaks-helper-scope.sh`, `.github/scripts/helper-call-sites.sh`, the workflow and `heavy-scope.sh`. A pull request runs the Linux leg, and the macOS leg only when the helper itself changes. | Daily and in release verification, both platforms |
+| `gitleaks-helper.yml` | `native/gitleaks-helper/`, `scripts/build-gitleaks-helper.sh`, `scripts/gitleaks-helper-notices.sh`, `bench/gitleaks-helper/`, `plugins/agent-guard/bin/agent-guard`, `plugins/agent-guard/bin/lib/`, `plugins/agent-guard/config/gitleaks.toml`, `plugins/agent-guard/config/gitleaks-helper.sha256`, `tests/gitleaks-helper*.sh`, `tests/helpers/`, `tests/fixtures/fake-gitleaks-helper.py`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `.github/scripts/gitleaks-helper-scope.sh`, `.github/scripts/helper-call-sites.sh`, the workflow and `heavy-scope.sh`. A pull request runs the Linux leg, and the macOS leg only when the helper itself changes. `tests/run.sh` and `tests/fixtures/` as a whole are left out on purpose: most merged pull requests change them. | On a push to `main` (Linux leg), daily and in release verification, both platforms |
 
 The workflows below never run on a pull request, so a pull request that touches
 the files below does not get them automatically. Before merging such a pull

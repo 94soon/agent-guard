@@ -24,9 +24,18 @@ native-redaction	true	tests/redaction-plan.sh
 native-redaction	true	tests/fixtures/native-hook-helper-pins.sha256
 native-redaction	true	tests/fixtures/cli-differential.json
 native-redaction	true	.github/workflows/native-redaction.yml
+native-redaction	true	.github/workflows/ci.yml
 native-redaction	true	.github/scripts/heavy-scope.sh
+native-redaction	true	plugins/agent-guard/config/deny-read-paths.txt
+native-redaction	true	plugins/agent-guard/config/deny-bash-patterns.txt
+native-redaction	true	plugins/agent-guard/config/gitleaks.toml
+native-redaction	true	tests/fixtures/masking-fixture-hashes.json
+native-redaction	true	tests/selected-bash-locations.json
+native-redaction	true	tests/helpers/extract-functions.sh
+native-redaction	true	tests/audit-log.sh
 native-redaction	false	native/gitleaks-helper/main.go
 native-redaction	false	plugins/agent-guard/bin/agent-guard
+native-redaction	false	tests/run.sh
 native-redaction	false	plugins/agent-guard/bin/lib/gate.sh
 native-redaction	false	README.md
 legacy-tools	true	plugins/agent-guard/bin/agent-guard
@@ -53,8 +62,14 @@ gitleaks-helper	true	tests/fixtures/fake-gitleaks-helper.py
 gitleaks-helper	true	.github/scripts/helper-call-sites.sh
 gitleaks-helper	true	.github/workflows/gitleaks-helper.yml
 gitleaks-helper	true	.github/scripts/heavy-scope.sh
-gitleaks-helper	false	plugins/agent-guard/bin/agent-guard
+gitleaks-helper	true	plugins/agent-guard/bin/agent-guard
+gitleaks-helper	true	plugins/agent-guard/bin/lib/gate.sh
+gitleaks-helper	true	tests/helpers/extract-functions.sh
+gitleaks-helper	true	LICENSE
+gitleaks-helper	true	THIRD_PARTY_NOTICES.md
 gitleaks-helper	false	plugins/agent-guard/config/deny-read-paths.txt
+gitleaks-helper	false	tests/run.sh
+gitleaks-helper	false	tests/fixtures/native-contracts.json
 gitleaks-helper	false	CONTRIBUTING.md
 EOF
 
@@ -92,5 +107,21 @@ for workflow in native-redaction legacy-tools gitleaks-helper; do
     fail "$workflow.yml filters a trigger by path"
   fi
   [ "$(grep -c '^    if: always()$' "$wf")" -eq 1 ] || fail "$workflow.yml has no single always() gate"
+  grep -Fq 'run: sh .github/scripts/heavy-gate.sh' "$wf" || fail "$workflow.yml gate does not run heavy-gate.sh"
 done
+# The gate: every result combination of the scope and the heavy jobs.
+gate() { # $1 expected (pass|fail), $2 scope result, $3 run, $4 job results
+  if SCOPE_RESULT=$2 RUN=$3 RESULTS=$4 sh "$ROOT/.github/scripts/heavy-gate.sh" >/dev/null 2>&1; then got=pass; else got=fail; fi
+  [ "$got" = "$1" ] || fail "gate scope=$2 run=$3 jobs=[$4]: got $got, expected $1"
+}
+gate pass success true 'success success'
+gate fail success true 'success failure'
+gate fail success true 'success cancelled'
+gate fail success true 'success skipped'
+gate pass success false 'skipped skipped'
+gate fail success false 'skipped success'
+gate fail failure true 'success success'
+gate fail failure false 'skipped skipped'
+gate fail cancelled false 'skipped skipped'
+
 printf 'ok - heavy workflows run on the paths they cover, skip otherwise and end in a gate\n'

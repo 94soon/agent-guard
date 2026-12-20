@@ -11,10 +11,12 @@
 # safely) run the workflow.
 #
 # Not listed on purpose: plugins/agent-guard/bin/agent-guard and bin/lib for
-# native-redaction. Most merged pull requests touch them, so listing them
-# would run its 12 minute job on almost every pull request; the workflow runs
-# on main after the merge instead, and a behaviour change usually changes
-# native/ as well.
+# native-redaction, and tests/run.sh for native-redaction and gitleaks-helper
+# and tests/fixtures/ as a whole for gitleaks-helper. Most merged pull
+# requests touch them, so listing them would run these long jobs on almost
+# every pull request; the workflows run on main after the merge instead
+# (push and workflow_dispatch run every job), and a behaviour change usually
+# changes native/ as well.
 set -eu
 # Match bytes, not characters: git prints a name that is not valid UTF-8 as
 # raw bytes, which a UTF-8 locale's '.' would not match.
@@ -26,11 +28,11 @@ case "${1:?workflow name required}" in
   native-redaction)
     # native/gitleaks-helper/ belongs to gitleaks-helper.
     skip='^native/gitleaks-helper/'
-    paths="native/.+|bench/native/.+|scripts/(devtools|build-hook-core|bump-release-version)\.sh|plugins/agent-guard/hooks/launch\.sh|tests/(native-[^/]+\.sh|devtools\.sh|redaction-plan\.sh)|tests/fixtures/(native-[^/]+|cli-differential\.json)|\.github/workflows/native-redaction\.yml|$self" ;;
+    paths="native/.+|bench/native/.+|scripts/(devtools|build-hook-core|bump-release-version)\.sh|plugins/agent-guard/hooks/launch\.sh|plugins/agent-guard/config/(deny-read-paths|deny-bash-patterns)\.txt|plugins/agent-guard/config/gitleaks\.toml|tests/(native-[^/]+\.sh|devtools\.sh|redaction-plan\.sh|audit-log\.sh|selected-bash-locations\.json)|tests/helpers/.+|tests/fixtures/(native-[^/]+|cli-differential\.json|masking-fixture-hashes\.json)|\.github/workflows/(native-redaction|ci)\.yml|$self" ;;
   legacy-tools)
     paths="plugins/agent-guard/(bin|config|hooks)/.+|tests/helpers/.+|tests/(unit-nul-redaction|printenv-argument-contract|policy-pack[^/]*|unit-audit-retention|post-tool-serialization-recovery|redaction-wrapped-values|key-name-masking|assignment-leftmost)\.sh|tests/fixtures/(mock-gitleaks|redaction-wrapped-values\.json|key-name-masking\.json|key-name-masking-diff\.txt|assignment-leftmost\.json)|\.github/workflows/legacy-tools\.yml|$self" ;;
   gitleaks-helper)
-    paths="native/gitleaks-helper/.+|scripts/(build-gitleaks-helper|gitleaks-helper-notices)\.sh|bench/gitleaks-helper/.+|plugins/agent-guard/bin/lib/gitleaks\.sh|plugins/agent-guard/config/(gitleaks\.toml|gitleaks-helper\.sha256)|tests/gitleaks-helper[^/]*\.sh|tests/fixtures/fake-gitleaks-helper\.py|\.github/scripts/(gitleaks-helper-scope|helper-call-sites)\.sh|\.github/workflows/gitleaks-helper\.yml|$self" ;;
+    paths="native/gitleaks-helper/.+|scripts/(build-gitleaks-helper|gitleaks-helper-notices)\.sh|bench/gitleaks-helper/.+|plugins/agent-guard/bin/(agent-guard|lib/.+)|plugins/agent-guard/config/(gitleaks\.toml|gitleaks-helper\.sha256)|tests/gitleaks-helper[^/]*\.sh|tests/helpers/.+|LICENSE|THIRD_PARTY_NOTICES\.md|tests/fixtures/fake-gitleaks-helper\.py|\.github/scripts/(gitleaks-helper-scope|helper-call-sites)\.sh|\.github/workflows/gitleaks-helper\.yml|$self" ;;
   *) echo "unknown workflow: $1" >&2; exit 2 ;;
 esac
 
