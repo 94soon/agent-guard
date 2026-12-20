@@ -453,3 +453,8 @@ jobs:
         env:
           SHELLCHECK_OPTS: --severity=error
         run: actionlint -color
+
+      - name: Repository document and prompt rules
+        # Here and not in tests/run.sh: a documentation-only pull request skips
+        # the suites, and these rules are mostly about documents.
+        run: sh tests/repo-rules.sh

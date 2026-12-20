@@ -1,27 +1,22 @@
 # Contributing to Agent Guard
 
 Read [AGENTS.md](AGENTS.md) first: it defines the layer boundaries, the
-minimum-complexity ladder and the documentation language rules. This guide
-covers how the tests are organized, how CI runs them and how to read the
-results.
-
-Run `tests/run.sh` (or `make test`) before declaring a change complete. A
-count of passing assertions is an inventory check, **not a code-coverage
-percentage**. The execution partitions below are scheduling units, not
-security tiers or test-pyramid layers.
+minimum-complexity ladder, the checks to run before a change is complete and
+the documentation language rules. This guide covers how the tests are
+organized, how CI runs them and how to read the results.
 
 ## Test layers
 
 | Layer | Existing entry points | What they establish |
 | --- | --- | --- |
-| Static and packaging | ShellCheck, actionlint, plugin/layout and submission validators | Shell/workflow errors and packaging contracts |
-| Direct function contracts | `make test-unit`; see the [inventory](#direct-contract-inventory) below | Extracted production bodies without CLI startup |
-| Focused failure regressions | `prompt-assignment-failure.sh`, `exec-raw-probe-failure.sh`, `exec-framing-boundary.sh` | Prompt direct/host-policy regressions 34; raw exec regressions 7; bounded exec framing regressions 24. These are separate from the direct function contract total |
-| Scanner report validation | `tests/scanner-report.sh` | Eight CLI checks: empty/whitespace/malformed/non-array reports and scanner failure stay fail-closed; clean arrays and precise findings retain their output |
+| Static and packaging | ShellCheck, actionlint, `tests/repo-rules.sh`, plugin/layout and submission validators | Shell/workflow errors, packaging contracts, and the document and prompt rules that `tests/repo-rules.sh` checks |
+| Direct function contracts | `make test-unit`; see [Direct contracts](#direct-contracts) below | Extracted production bodies without CLI startup |
+| Focused failure regressions | `prompt-assignment-failure.sh`, `exec-raw-probe-failure.sh`, `exec-framing-boundary.sh` | Prompt direct/host-policy, raw exec and bounded exec framing regressions |
+| Scanner report validation | `tests/scanner-report.sh` | CLI checks: empty/whitespace/malformed/non-array reports and scanner failure stay fail-closed; clean arrays and precise findings retain their output |
 | Narrow component comparisons | `tests/framed-leaves.sh` | Framing fast path versus byte-decoder reference, escaping, byte boundaries and explicit detector expectations |
-| awk implementation comparison | `tests/assignment-leftmost.sh` (partition 1; `legacy-tools.yml` requires mawk, gawk and busybox awk) | 16 fixture lines with more than one assignment: detector values and Claude/Codex PostToolUse output are the same bytes on the awk on `PATH` and on each of mawk, gawk and busybox awk that is installed. `AGENT_GUARD_TEST_REQUIRE_AWKS` turns a missing implementation into a failure. `tests/key-name-masking.sh` (partition 3) compares its detector records the same way; `legacy-tools.yml` runs its two halves in separate jobs with `AGENT_GUARD_TEST_KEY_NAME_PART=records` (all three awks required) and `=hooks` (the hook cases under mawk) |
+| awk implementation comparison | `tests/assignment-leftmost.sh` (`legacy-tools.yml` requires mawk, gawk and busybox awk) | 16 fixture lines with more than one assignment: detector values and Claude/Codex PostToolUse output are the same bytes on the awk on `PATH` and on each of mawk, gawk and busybox awk that is installed. `AGENT_GUARD_TEST_REQUIRE_AWKS` turns a missing implementation into a failure. `tests/key-name-masking.sh` compares its detector records the same way; `legacy-tools.yml` runs its two halves in separate jobs with `AGENT_GUARD_TEST_KEY_NAME_PART=records` (all three awks required) and `=hooks` (the hook cases under mawk) |
 | CLI contracts | `tests/deny-read-mask*.sh`, `source-module-prose.sh`, `hook-outcome-contract.sh`, `gitleaks-resolution.sh`, `audit-log.sh`, `redaction-wrapped-values.sh`, `policy-packs.sh` | Exit status, host payloads, diagnostics, masking and infrastructure policy through the CLI. `redaction-wrapped-values.sh` runs every row of `tests/fixtures/redaction-wrapped-values.json` through Claude and Codex PostToolUse and UserPromptSubmit. `policy-packs.sh` runs the organization layer from a copy of the plugin whose fixed path, owner and timer constants it rewrites, and checks that the unmodified CLI reads no variable that would move a layer, that the hook launcher offers the native core no call while a pack is installed, and that the launcher's pack check is the binary's line for line |
-| Plugin hook launcher | `tests/hook-launcher.sh` (partition 1) | `plugins/agent-guard/hooks/launch.sh` driven directly for Claude and Codex under `sh`, `dash` and `bash` over a fake plugin cache: authoritative complete root, deleted-root recovery through `current` or the highest complete semver sibling, no substitution for an incomplete root, closed blocks with a reason every time, once-per-session open warning, stdin pass-through and invalid-argument refusal, and the opt-in `AGENT_GUARD_HOOK_TIMING` record: no extra command while off, the record fields with no input text, the private-file checks, the UTC day files with their day cap and their age and size retention under a fixed clock, and the writer lock; and the default-on `AGENT_GUARD_NATIVE_HOOKS` hand-over with a stand-in core: no extra command while off, a missing core, another platform (a stand-in `uname`), checksum, PreToolUse calls for tools the core never answers that skip it, a 0 or 2 that answers, a deferral, crash, hang or core that cannot start that runs the binary on an unread copy of the input, a saved input that cannot be reopened, the `shasum` fallback, and no input file left. Not host dispatch |
+| Plugin hook launcher | `tests/hook-launcher.sh` | `plugins/agent-guard/hooks/launch.sh` driven directly for Claude and Codex under `sh`, `dash` and `bash` over a fake plugin cache: root selection and recovery, closed blocks with a reason, the once-per-session open warning, stdin pass-through, the opt-in `AGENT_GUARD_HOOK_TIMING` record and the default-on `AGENT_GUARD_NATIVE_HOOKS` hand-over to the native core. Not host dispatch |
 | OS/tool integration | Git fixtures in `tests/run.sh`, permission/ACL/symlink/signal cases, `pii-utf8.sh`, Linux real-gitleaks block, the rule suites of `tests/real-gitleaks-rules.sh` | Actual filesystem, Git and process behavior; Apple awk and scanner differences |
 | Deployment and service integration | `make smoke-test`, archive/Homebrew validation, opt-in `make test-pleno-integration` | Real scanner/tool dependencies, installation and configured service boundaries |
 | Authenticated host E2E | Separate Claude/Codex host-dispatch verification | Host loads and invokes the installed adapter; direct CLI calls or selecting a host environment variable do not establish this |
@@ -40,27 +35,11 @@ the current user with mode `0700`.
 | `AGENT_GUARD_SESSION_ID` | A non-empty value replaces the payload's `session_id` as the key that deduplicates notices; an empty one counts as unset. The CLI accepts only ASCII letters, digits, `.`, `_` and `-`; with any other character it keys on the host and parent process ID instead (the launcher hashes any value) |
 | `AGENT_GUARD_WARNING_DIR` | Directory of the notice markers and queued recovery notices (default `${TMPDIR:-/tmp}/agent-guard-warnings-<uid>`) |
 
-## Direct contract inventory
+## Direct contracts
 
-This table is the single reference for the complete `make test-unit` suite
-list and current counts. Verify it against the Makefile recipe and each
-script's `passed:` output; update it whenever a suite or assertion count
-changes.
-
-| Entry point (also runnable with `sh`) | Inner assertions | `tests/run.sh` partition | Contract |
-| --- | ---: | ---: | --- |
-| `tests/unit-core.sh` | 36 | 1 | Numeric version comparison (`version_newer`) and shell single-quote encoding and round trip (`sh_squote`) |
-| `tests/unit-framing.sh` | 20 | 1 | JSON and plaintext framing producers: exact RS/US/LF bytes, Unicode and invalid bytes, jq/awk failure after partial output keeps exit 23 |
-| `tests/unit-deny-path.sh` | 218 | 1 | Deny-path character producers (`sx_hex`, `sx_char`, `sx_pin`): the ASCII hex table, unsupported-input reset, pin patterns, no output and caller variables preserved |
-| `tests/unit-probe.sh` | 4 | 1 | Probe eligibility |
-| `tests/unit-watchdog.sh` | 2 | 1 | Timer cancellation waits for the child on scanner success and failure |
-| `tests/unit-status-label.sh` | 22 | 1 | Status-label classification |
-| `tests/redaction-plan.sh` | 13 | 4 | Replacement ordering, context and output budgets |
-| `tests/unit-audit-retention.sh` | 18 | 1 | Portable audit filename and retention rules, and retention in batches |
-| `tests/unit-nul-redaction.sh` | 3 | 1 | NUL-only masking on supported jq versions |
-| `tests/unit-quoted-words.sh` | 16 | 1 | The shell gate skips the quote-removal pass only for texts the pass returns unchanged |
-| `tests/unit-token-records.sh` | 7 | 1 | Output token records (`detect_output_secret_records`): JWT records, then bearer records, for JWT-only, bearer-only, both, neither, malformed and large output |
-| **Total: 11 suites** | **351** | | |
+The `test-unit` recipe in the `Makefile` is the list of direct contract
+suites, and each suite prints its own pass count; `tests/repo-rules.sh`
+fails when a `tests/unit-*.sh` file is missing from that recipe.
 
 The suites extract the named functions from the CLI's source layout, reject
 missing or duplicate definitions and invalid shell syntax, and source only
@@ -83,11 +62,8 @@ integration suite. Each suite contributes one outer assertion, regardless of
 its inner count. To investigate one partition, use
 `AGENT_GUARD_TEST_SHARD=2 tests/run.sh`; this is a local diagnostic, not a
 substitute for the complete CI gates. A real scanner on PATH enables
-additional integration assertions; CI requires them and the smoke test on its
-Linux scanner job, and other partitions use synthetic scanner fixtures. The
-suites that check the rules of `gitleaks.toml` run through
-`tests/real-gitleaks-rules.sh`, which partition 4 starts unless the workflow
-runs it as a step (see "Test partitions").
+additional integration assertions (see "Test partitions" for where CI runs
+them).
 
 The full suite includes subprocess, file-mode and process-cleanup cases. Keep
 HOME, warning/session state, Git repositories and output files isolated. Do
@@ -96,9 +72,10 @@ replace a real OS boundary with a mock merely to shorten the suite.
 
 ## Coverage limits
 
-There is no automatic line or branch coverage collector or percentage gate.
-Assertion inventory comparisons detect omitted or duplicated cases, but do not prove
-every branch ran or every security behavior was asserted.
+There is no automatic line or branch coverage collector or percentage gate. A
+count of passing assertions is not a coverage percentage: it detects omitted
+or duplicated cases, but does not prove every branch ran or every security
+behavior was asserted.
 
 A coverage experiment must state its exact interpreter, source files,
 denominator and exclusions. A Bash-instrumented run cannot replace the normal
@@ -325,7 +302,7 @@ For a bug or behavior change:
 A setting that reverts a behavior change, or keeps earlier behavior available,
 states its removal condition in the pull request that adds it. List it under
 [Compatibility and hardening switches](docs/configuration.md#compatibility-and-hardening-switches),
-not among the policy settings, and add its row to
+not among the policy settings; `tests/repo-rules.sh` requires its row in
 [Unrecognized values](docs/configuration.md#unrecognized-values).
 
 ## CI checks
@@ -626,7 +603,8 @@ time alone does not establish lower billed cost.
 
 ## Measurements
 
-Benchmark tools live under `bench/`. Do not commit generated reports, raw
-measurement output, or goal and plan notes: write them to the ignored
-`bench/local/` directory, a release asset or a CI artifact. Update the
-relevant guide instead of adding one document per PR.
+Benchmark tools live under `bench/`. Reports, raw measurement output and plan
+notes go to the ignored `bench/local/` directory, a release asset or a CI
+artifact, and a change updates an existing guide instead of adding one:
+`tests/repo-rules.sh` rejects a Markdown file outside its list and tracked
+files under `bench/local/` or `bench/results/`.
