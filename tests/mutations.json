@@ -9051,5 +9051,24 @@
     "tests": [
       "tests/token-name-values.sh"
     ]
+  },
+  {
+    "id": "bounded-plain-wins",
+    "rule": "settle_extents: a plain record of a literal wins over its bounded record",
+    "old": "elif any($plain[]; . == $b) then empty\n                   else {literal: $b",
+    "new": "else {literal: $b",
+    "tests": [
+      "tests/redaction-wrapped-values.sh"
+    ]
+  },
+  {
+    "id": "bounded-escape-boundary",
+    "rule": "glue_before: a JSON escape such as backslash-n ends a name",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "then ((($c | test(\"^[A-Za-z]$\")) and $t[-2:-1] == \"\\\\\")\n              or (($t | length) == 3",
+    "new": "then ((false)\n              or (($t | length) == 3",
+    "tests": [
+      "tests/redaction-plan.sh"
+    ]
   }
 ]

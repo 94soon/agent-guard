@@ -7617,6 +7617,9 @@ JQ_WALK='def walk(f): def w: if type == "object" then map_values(w)
 # split is used rather than indices or rindex, whose string offsets are
 # bytes, not characters, on jq 1.6. Dropping an extent that could never
 # overlap only leaves the old masking in place.
+# A bounded record (`agent_guard_bounded`) is a letters-and-joiners value the
+# redactors replace only where no identifier character touches it. A plain
+# string record for the same literal wins, and the bounded one is dropped.
 JQ_SETTLE_EXTENTS='def overlap_from_before($e):
       ($e[:1]) as $f
       | split($f) as $parts
@@ -7636,6 +7639,11 @@ JQ_SETTLE_EXTENTS='def overlap_from_before($e):
                              or index($e[-1:]) != null
                              or overlap_from_before($e))
                    then empty else $e end
+            elif type == "object" and .agent_guard_bounded == true
+            then .literal as $b
+                 | if ($b | type) != "string" then error("invalid bounded record")
+                   elif any($plain[]; . == $b) then empty
+                   else {literal: $b, replacement: "[REDACTED]", bounded: true} end
             else . end)
       | unique;'
 

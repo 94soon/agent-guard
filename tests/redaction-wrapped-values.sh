@@ -126,6 +126,40 @@ record_check "framed carries no extent" "S<hunter2" \
 record_check "probe answers once for an extent" "x" \
   "$(records probe "token: [$rnd]")"
 
+# A value of letters and joiners is a bounded record in JSON mode; a digit
+# keeps it an ordinary one, and the key-name setting turns bounding off.
+# Keys and values are joined here so this file holds no credential-shaped line.
+sw=$(printf '%s%s' sec ret)
+tw=$(printf '%s%s' tok en)
+name="runtime-$tw"
+envname="RUNTIME_$(printf '%s' "$tw" | tr a-z A-Z)"
+bounded_record=$(printf '{"literal":"%s","replacement":"[REDACTED]","agent_guard_bounded":true}' "$name")
+record_check "json flags a name value as bounded" "$bounded_record" \
+  "$(records json "  ${sw}Key: $name")"
+record_check "framed records a name value as plain" "S$name" \
+  "$(records framed "  ${sw}Key: $name" | grep .)"
+record_check "json records no environment variable name" "" \
+  "$(records json "  ${sw}Key: $envname")"
+record_check "json records a value with digits as plain" "\"$rnd\"" \
+  "$(records json "$tw: $rnd")"
+record_check "json records a name value as plain under key-name masking" "\"$name\"" \
+  "$(export AGENT_GUARD_KEY_NAME_REDACT=on; records json "  ${sw}Key: $name")"
+
+# Bundle settlement: a plain record of the same literal wins.
+sh "$ROOT/tests/helpers/extract-functions.sh" "$SOURCE" "$CASE_ROOT" \
+  bundle_secret_records mktemp_file mktemp_files || exit 1
+. "$CASE_ROOT/mktemp_file.sh"
+. "$CASE_ROOT/mktemp_files.sh"
+. "$CASE_ROOT/bundle_secret_records.sh"
+sed -n "/^JQ_SETTLE_EXTENTS='/,/;'\$/p" "$SOURCE" >"$CASE_ROOT/settle.sh"
+. "$CASE_ROOT/settle.sh"
+settled() { printf '%s\n' "$@" | bundle_secret_records | jq -c .secrets; }
+record_check "settlement drops a bounded record beside a plain one" "[\"$name\"]" \
+  "$(settled "\"$name\"" "$bounded_record")"
+record_check "settlement keeps a lone bounded record" \
+  "[{\"literal\":\"$name\",\"replacement\":\"[REDACTED]\",\"bounded\":true}]" \
+  "$(settled "$bounded_record")"
+
 # `agent-guard exec` masks plaintext through the same bundle, ordered by
 # bytes rather than characters; settlement must hold for that order too.
 exec_check() {

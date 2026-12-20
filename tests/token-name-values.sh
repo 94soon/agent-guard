@@ -127,6 +127,46 @@ for host in claude codex; do
 done
 prompt_case claude "key field with a kebab-case name" "  ${K_SK}: runtime-${tw}" 2
 
+# Fix B: a name value is masked where it stands alone and left where a longer
+# identifier, path or branch contains it.
+KB="runtime-${tw}"
+KB3="werft-${KB}"
+CAMEL="runtime${Tw}"
+b_text="  ${K_SK}: ${KB}${nl}  name: ${KB}-${sw}${nl}  key: ${KB}${nl}{{ printf \"%s-${KB}\" .Release.Name }}${nl}Branch: feat/${KB}-9a${nl}Report: reports/${KB}-9a.md"
+b_want="  ${K_SK}: ${M}${nl}  name: ${KB}-${sw}${nl}  key: ${M}${nl}{{ printf \"%s-${KB}\" .Release.Name }}${nl}Branch: feat/${KB}-9a${nl}Report: reports/${KB}-9a.md"
+row "a kebab-case name is masked alone and kept inside longer names" "$b_text" "$b_want"
+row "a camelCase name is masked alone and kept in a template path" \
+  "  ${tw}: ${CAMEL}${nl}  secretName: {{ .Values.${CAMEL}.secretName }}${nl}${CAMEL}:" \
+  "  ${tw}: ${M}${nl}  secretName: {{ .Values.${CAMEL}.secretName }}${nl}${M}:"
+row "a three-word name is masked alone and kept in a default" \
+  "runtime_${tw}_${sw}=${KB3}${nl}${ENV_LONG}=\"\${${ENV_LONG}:-${KB3}}\"${nl}  existingSecret: ${KB3}" \
+  "runtime_${tw}_${sw}=${M}${nl}${ENV_LONG}=\"\${${ENV_LONG}:-${KB3}}\"${nl}  existingSecret: ${M}"
+# Controls: a password-shaped value is masked in every place it stands alone.
+PW=$(printf '%s%s' pass word)
+WEAK=$(printf '%s%s' sword fish)
+PP=$(printf '%s-%s' correct horse)
+row "a weak password is masked in an assignment and in prose" \
+  "$(up "$PW")=${WEAK}${nl}retry with ${WEAK}" "$(up "$PW")=${M}${nl}retry with ${M}"
+row "a passphrase is masked alone and kept inside a longer name" \
+  "  ${PW}: ${PP}${nl}\"${PP}\"${nl}https://user:${PP}@host/x${nl}(${PP})${nl}see ${PP}.${nl}%3A${PP}%40${nl}\\n${PP}${nl}${PP}-backup${nl}${PP}.bak${nl}my-${PP}" \
+  "  ${PW}: ${M}${nl}\"${M}\"${nl}https://user:${M}@host/x${nl}(${M})${nl}see ${M}.${nl}%3A${M}%40${nl}\\n${M}${nl}${PP}-backup${nl}${PP}.bak${nl}my-${PP}"
+SHA_PLAIN=$(rand_hex 20)
+row "a commit id in an assignment is masked where it is repeated" \
+  "api_${tw}=${SHA_PLAIN}${nl}see ${SHA_PLAIN}" "api_${tw}=${M}${nl}see ${M}"
+for host in claude codex; do
+  AGENT_GUARD_KEY_NAME_REDACT=on
+  export AGENT_GUARD_KEY_NAME_REDACT
+  post_case "$host" "names with the key-name setting on" \
+    "  ${K_SK}: ${KB}${nl}  name: ${KB}-${sw}" "  ${K_SK}: ${M}${nl}  name: ${M}-${sw}"
+  unset AGENT_GUARD_KEY_NAME_REDACT
+done
+printf '%s\n' "$b_text" >"$CASE_ROOT/exec-in"
+if [ "$("$GUARD" exec -- cat "$CASE_ROOT/exec-in" 2>/dev/null)" = "$b_want" ]; then
+  ok "exec masks names like the hook does"
+else
+  fail "exec output differs from the hook's"
+fi
+
 # Fix C: a commit id after a conventional branch name is not a key value.
 BRANCH="feat/runtime-${tw}-9a"
 LAST="runtime-${tw}-9a"

@@ -1201,6 +1201,14 @@ secretish_env_values() {
       escaped = escape_each(value, "\"")
       return index(copy_source, escaped) ? escaped : value
     }
+    # A value made only of letters and joiners (a kebab-case name, a
+    # passphrase) is masked where it stands alone, but not inside a longer
+    # identifier, path or branch name: the bundle settles it, and each
+    # redactor replaces it only where no identifier character touches it.
+    function bounded_literal(value) {
+      return !key_name_redact && length(value) <= 80 \
+          && value ~ /^[A-Za-z]+([._-][A-Za-z]+)*$/
+    }
     function emit_record(value) {
       if (main_reading) {
         dry_found = 1
@@ -1214,6 +1222,9 @@ secretish_env_values() {
         return
       }
       if (record_mode == "framed") emit_framed(value, "S")
+      else if (bounded_literal(value))
+        print "{\"literal\":\"" json_escape(value) \
+          "\",\"replacement\":\"[REDACTED]\",\"agent_guard_bounded\":true}"
       else print "\"" json_escape(value) "\""
     }
     # A wider extent of an occurrence whose own value was already recorded
@@ -2956,7 +2967,9 @@ classify_secret_bundle() {
                  or (type == "object"
                      and (.literal | type) == "string"
                      and (.replacement | type) == "string"
-                     and ((.contextual // false) | type) == "boolean"))
+                     and ((.contextual // false) | type) == "boolean"
+                     and ((.bounded // false) | type) == "boolean"
+                     and ((.bounded == true and .contextual == true) | not)))
                 | not)
       then error("invalid secret bundle")
       elif .whole_leaf
@@ -3060,7 +3073,7 @@ detect_printenv_argument_secret_records() {
       <"$printenv_work_a" >"$printenv_work_b" 2>/dev/null \
     || ! secretish_env_values \
       <"$printenv_work_b" >"$printenv_work_a" 2>/dev/null \
-    || ! jq -sc 'reduce .[] as $probe ({}; .[$probe] = true)' \
+    || ! jq -sc 'reduce .[] as $probe ({}; .[$probe.literal? // $probe] = true)' \
       "$printenv_work_a" >"$printenv_work_b" 2>/dev/null; then
     printenv_detect_cleanup
     return 1
