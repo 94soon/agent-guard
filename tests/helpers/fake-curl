@@ -1,0 +1,36 @@
+#!/bin/sh
+# Test stand-in for curl. Records its arguments and answers from the rule files
+# in $FAKE_RESPONSES (see tests/fixtures/github-api/README.txt). Rule file lines:
+#   match <glob over the arguments joined by spaces>
+#   exit <curl exit code with no output, e.g. 22 for an HTTP error under -f>
+#   body <file written to -o FILE, or to stdout, relative to the rule directory>
+#   redirect <URL printed for -w '%{redirect_url}'>
+# Only -o and -w '%{redirect_url}' act; the other options are only matched.
+[ -z "${FAKE_CALL_LOG:-}" ] || printf '%s\n' "$*" >>"$FAKE_CALL_LOG"
+args="$*"
+out= format=
+while [ "$#" -gt 0 ]; do
+  case $1 in
+    -o) out=$2; shift ;;
+    -w) format=$2; shift ;;
+  esac
+  shift
+done
+for rule in "${FAKE_RESPONSES:-/nonexistent}"/*.rule; do
+  [ -f "$rule" ] || continue
+  pattern=$(sed -n 's/^match //p' "$rule")
+  case $args in
+    $pattern)
+      code=$(sed -n 's/^exit //p' "$rule")
+      [ -z "$code" ] || exit "$code"
+      body=$(sed -n 's/^body //p' "$rule")
+      if [ -n "$out" ]; then
+        if [ -n "$body" ]; then cat "$FAKE_RESPONSES/$body" >"$out"; else : >"$out"; fi
+      elif [ -n "$body" ]; then cat "$FAKE_RESPONSES/$body"
+      fi
+      [ "$format" != '%{redirect_url}' ] || sed -n 's/^redirect //p' "$rule" | tr -d '\n'
+      exit 0 ;;
+  esac
+done
+printf 'fake-curl: no rule for: %s\n' "$args" >&2
+exit 97

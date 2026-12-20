@@ -31,6 +31,7 @@ eval-deferred-capture.sh	integration	41
 exec-framing-boundary.sh	integration	8
 exec-raw-probe-failure.sh	integration	2
 exit-trap-cleanup.sh	e2e	2
+fake-github-tools.sh	unit	2
 figma-file-key.sh	integration	120
 force-with-lease-sha.sh	integration	120
 framed-leaves.sh	unit	2
