@@ -57,7 +57,7 @@ expect_shard() {
 }
 expect_shard 4 hook-extract-unit hook-extract-signal
 expect_shard 5 hook-launcher tracked-file-exception path-operands-only redaction-wrapped-values
-expect_shard 8 deny-path-regex-cache log-off-state-cache
+expect_shard 8 deny-path-regex-cache log-off-state-cache unit-deny-path-cache
 expect_shard 1 policy-packs
 expect_shard 3 key-name-masking gate-git-words unit-gate-git-words
 expect_shard 2 bash-path-text-data

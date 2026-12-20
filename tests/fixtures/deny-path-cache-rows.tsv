@@ -1,0 +1,19 @@
+# One Bash command per row, tab-separated: status, literal, shell-expanded, command.
+#   status          exit status of hook-pre-tool for the command
+#                   (read by tests/deny-path-regex-cache.sh)
+#   literal         "out" when the protected-path regex cache rules the raw command text out
+#   shell-expanded  the same for the shell-expanded mode; "kept" leaves the text to the
+#                   per-entry loop (both read by tests/unit-deny-path-cache.sh)
+# The quote-split row is out in both modes on its raw text and still blocks: a later
+# pass over the dequoted text finds it, not the cache.
+0	out	out	ls -la
+0	out	out	git status
+2	kept	kept	cat .env
+2	out	kept	cat .e?v
+2	out	kept	cat .en[v]
+2	kept	kept	cat ~/.aws/credentials
+2	out	kept	cat $'\x2eenv'
+2	out	out	cat .e""nv
+2	kept	kept	ls -la && cat server.pem
+0	out	out	grep -r token .
+2	kept	kept	echo .environment-notes

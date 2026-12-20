@@ -7280,6 +7280,7 @@
     "old": "\"$SELF_BIN\" \"$AG_LIB_DIR/bash-paths.sh\") || return 1",
     "new": "\"$SELF_BIN\") || return 1",
     "tests": [
+      "tests/unit-deny-path-cache.sh",
       "tests/deny-path-regex-cache.sh"
     ]
   },
@@ -7289,6 +7290,7 @@
     "old": ":L${LC_ALL:-${LC_CTYPE:-${LANG:-}}}\"",
     "new": ":L${LC_CTYPE:-${LANG:-}}\"",
     "tests": [
+      "tests/unit-deny-path-cache.sh",
       "tests/deny-path-regex-cache.sh"
     ]
   },
