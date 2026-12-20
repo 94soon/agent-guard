@@ -3,8 +3,9 @@
 //! It answers only when it can prove the shell CLI would allow the call with
 //! no output and the same state change: one finished audit event. Anything
 //! else exits 3 before any state changes, and the launcher runs the shell CLI
-//! on a second copy of the same input. It never blocks and never runs the
-//! shell itself.
+//! on a second copy of the same input. It never runs the shell itself, and a
+//! release build never blocks: only a `bash-engine` build (the port of the
+//! CLI's Bash check, see `bash/`) answers with another verdict than allow.
 //!
 //! Soundness rule for the deny-read match: every approximation errs towards
 //! "matches", which defers. Exceptions (tracked files, env templates) are not
@@ -22,6 +23,11 @@ use std::path::{Path, PathBuf};
 use std::process::exit;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+#[cfg(feature = "bash-engine")]
+mod bash;
+mod verdict;
+use verdict::Verdict;
 
 // The CLI this core was reviewed against, byte for byte, and the bundled deny
 // list it reads. A different bin/agent-guard or deny list defers every call.
@@ -246,21 +252,21 @@ fn main() {
                 unsafe { kill(-*pid, SIGKILL) };
             }
             cleanup();
-            trace("defer deadline");
+            answer_trace("defer deadline");
             exit(EXIT_DEFER);
         }
     });
     let args: Vec<OsString> = std::env::args_os().collect();
     let code = match run(&args) {
-        Ok(()) => {
-            trace("allow");
-            0
+        Ok(verdict) => {
+            answer_trace(verdict.word());
+            verdict.exit()
         }
         Err(reason) => {
             cleanup();
             match BASH_FEATURES.get() {
-                Some(features) => trace(&format!("defer {reason} feat-{features}")),
-                None => trace(&format!("defer {reason}")),
+                Some(features) => answer_trace(&format!("defer {reason} feat-{features}")),
+                None => answer_trace(&format!("defer {reason}")),
             }
             EXIT_DEFER
         }
@@ -277,6 +283,24 @@ fn cleanup() {
             let _ = fs::remove_dir(dir);
         }
     }
+}
+
+// The core that wrote a trace line: the short commit scripts/build-hook-core.sh
+// builds from ("dev" for another build), and "-bash" for a bash-engine build.
+// A timing record keeps the line, so a measurement can tell the cores apart.
+const CORE_BUILD: &str = match option_env!("AGENT_GUARD_CORE_ID") {
+    Some(id) => id,
+    None => "dev",
+};
+
+// The line that ends a call: its answer, then the core. The command is never in it.
+fn answer_trace(line: &str) {
+    let bash = if cfg!(feature = "bash-engine") {
+        "-bash"
+    } else {
+        ""
+    };
+    trace(&format!("{line} core-{CORE_BUILD}{bash}"));
 }
 
 // AGENT_GUARD_NATIVE_TRACE names an absolute file that receives one line per
@@ -342,7 +366,7 @@ fn hook_of(args: &[OsString]) -> Step<Hook> {
     Ok(Hook { host, command })
 }
 
-fn run(args: &[OsString]) -> Step<()> {
+fn run(args: &[OsString]) -> Step<Verdict> {
     let hook = hook_of(args)?;
     if !cfg!(target_os = "macos") {
         // The stat formats and probe-cache identity below are the BSD ones.
@@ -397,6 +421,8 @@ fn run(args: &[OsString]) -> Step<()> {
     rundir_reap_idle(&env.state_dir, &key, start)?;
     let gitleaks = resolve_gitleaks(&env)?;
     let (probe, version) = probe_cache_fresh(&env.state_dir, &gitleaks, start)?;
+    #[cfg_attr(not(feature = "bash-engine"), allow(unused_mut))]
+    let mut verdict = Verdict::Allow;
     match &call {
         Call::Read(leaves) => {
             for leaf in leaves {
@@ -448,10 +474,18 @@ fn run(args: &[OsString]) -> Step<()> {
             deny_path_caches_present(&env, &root)?;
             clean_cache_hit(&env, &root, text, start, uid, &probe, &version)?;
         }
+        #[cfg(feature = "bash-engine")]
+        Call::Block(stderr) => {
+            verdict = Verdict::Block {
+                stderr: stderr.clone(),
+                reason: None,
+            };
+        }
     }
-    commit(&env.state_dir, uid, start, hook)?;
+    commit(&env.state_dir, uid, start, hook, &verdict)?;
     cleanup();
-    Ok(())
+    verdict.emit(hook);
+    Ok(verdict)
 }
 
 fn now() -> Step<u64> {
@@ -572,7 +606,13 @@ enum Call {
     Post(Option<Backstop>, Option<Output>),
     // A Bash command bash_call passed: the text check_bash_command reads (the
     // command less its trailing newlines) and JV_WORKDIR, which it enters.
-    Bash { text: String, workdir: String },
+    Bash {
+        text: String,
+        workdir: String,
+    },
+    // A Bash command the engine blocks, with the stderr text of the block.
+    #[cfg(feature = "bash-engine")]
+    Block(String),
 }
 
 #[derive(Debug, PartialEq)]
@@ -877,6 +917,10 @@ fn bash_call(obj: &serde_json::Map<String, Value>, tool_input: &Value) -> Step<C
     // JV_COMMAND, read with jq -r into a substitution: trailing newlines go.
     let text = command.trim_end_matches('\n');
     let probe = live_probe_in(CLI_BIN, b"\nLIVE_PRE_TOOL_PROBE=")?;
+    #[cfg(feature = "bash-engine")]
+    if let Some(stderr) = bash::live_probe_block(text, probe) {
+        return Ok(Call::Block(stderr));
+    }
     if text.is_empty() || !bash_text_proven(text, &features, &words, probe) {
         return Err(reason);
     }
@@ -4162,6 +4206,8 @@ fn deny_read_clear(value: &str, home: &str, patterns: &[Vec<u8>]) -> Step<()> {
     Ok(())
 }
 
+// One field per audit_record argument of the CLI.
+#[allow(clippy::too_many_arguments)]
 fn audit_record(
     hook: Hook,
     run_id: &str,
@@ -4170,16 +4216,19 @@ fn audit_record(
     outcome: &str,
     exit: &str,
     duration: u64,
+    reason: Option<&str>,
 ) -> String {
     let Hook { host, command } = hook;
+    let reason = reason.map_or("null".to_string(), |word| format!("\"{word}\""));
     format!(
-        "{{\"schema\":1,\"run_id\":\"{run_id}\",\"time\":{time},\"version\":\"{CLI_VERSION}\",\"command\":\"{command}\",\"host\":\"{host}\",\"phase\":\"{phase}\",\"outcome\":\"{outcome}\",\"exit_code\":{exit},\"duration_seconds\":{duration},\"reason\":null}}\n"
+        "{{\"schema\":1,\"run_id\":\"{run_id}\",\"time\":{time},\"version\":\"{CLI_VERSION}\",\"command\":\"{command}\",\"host\":\"{host}\",\"phase\":\"{phase}\",\"outcome\":\"{outcome}\",\"exit_code\":{exit},\"duration_seconds\":{duration},\"reason\":{reason}}}\n"
     )
 }
 
-// The one state change of an allowed call: the audit event audit_begin and
-// audit_finish would leave. A failure removes the file and defers.
-fn commit(state_dir: &str, uid: u32, start: u64, hook: Hook) -> Step<()> {
+// The one state change of an answered call: the audit event audit_begin and
+// audit_finish would leave for this verdict. A failure removes the file and
+// defers.
+fn commit(state_dir: &str, uid: u32, start: u64, hook: Hook, verdict: &Verdict) -> Step<()> {
     let mut committed = COMMIT.lock().map_err(|_| "commit")?;
     if START.get().is_some_and(|start| start.elapsed() > COMMIT_BY) {
         return Err("late");
@@ -4200,15 +4249,17 @@ fn commit(state_dir: &str, uid: u32, start: u64, hook: Hook) -> Step<()> {
             return Err("audit-mode");
         }
         let end = now()?.max(start);
-        let mut text = audit_record(hook, &run_id, start, "started", "pending", "null", 0);
+        let (outcome, exit, reason) = verdict.audit();
+        let mut text = audit_record(hook, &run_id, start, "started", "pending", "null", 0, None);
         text.push_str(&audit_record(
             hook,
             &run_id,
             end,
             "finished",
-            "pass",
-            "0",
+            outcome,
+            &exit.to_string(),
             end - start,
+            reason,
         ));
         // One write and no fsync, as the CLI appends its records: nothing
         // here waits on the disk once the file exists.
@@ -4972,7 +5023,7 @@ mod tests {
         let scanned = |text: &str| match call(text) {
             Ok(Call::Scan(bytes)) => Ok(bytes),
             Ok(Call::Read(_)) => Err("read"),
-            Ok(Call::Prompt(_) | Call::Post(..) | Call::Bash { .. }) => Err("call"),
+            Ok(_) => Err("call"),
             Err(reason) => Err(reason),
         };
         assert_eq!(
@@ -5100,7 +5151,9 @@ mod tests {
             assert_eq!(of(command), Ok(code), "{command:?}");
             assert!(reason_code_shape(code), "{code}");
         }
-        // The probe word first, before any feature it holds.
+        // The probe word first, before any feature it holds. The engine
+        // blocks it instead (the_live_probe_is_blocked_by_the_engine).
+        #[cfg(not(feature = "bash-engine"))]
         assert_eq!(of(&format!("echo {probe}")), Ok("bash-word"));
         assert!(!probe.to_ascii_lowercase().contains("agent-guard"));
         // Each character class before the later ones.
@@ -5321,7 +5374,8 @@ mod tests {
         ] {
             assert!(of(command).is_err(), "{command:?}");
         }
-        assert_eq!(of(&format!("echo {probe}")), Err("bash-word"));
+        // No call of this kind: a defer, or with the engine a block.
+        assert!(of(&format!("echo {probe}")).is_err());
         // JV_WORKDIR: the first of .tool_input.workdir, .tool_input.cwd and
         // .cwd, a directory name `cd` enters as written.
         let ls = |input: Value, cwd: Value| call(input, cwd).map(|(_, workdir)| workdir);
@@ -7275,9 +7329,66 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
             command: "hook-user-prompt",
         };
         assert_eq!(
-            audit_record(hook, "1-AbC123", 1, "finished", "pass", "0", 0),
+            audit_record(hook, "1-AbC123", 1, "finished", "pass", "0", 0, None),
             format!("{{\"schema\":1,\"run_id\":\"1-AbC123\",\"time\":1,\"version\":\"{CLI_VERSION}\",\"command\":\"hook-user-prompt\",\"host\":\"codex\",\"phase\":\"finished\",\"outcome\":\"pass\",\"exit_code\":0,\"duration_seconds\":0,\"reason\":null}}\n")
         );
+        assert!(audit_record(
+            hook,
+            "1-AbC123",
+            1,
+            "finished",
+            "blocked",
+            "2",
+            0,
+            Some("secret-rule")
+        )
+        .ends_with("\"exit_code\":2,\"duration_seconds\":0,\"reason\":\"secret-rule\"}\n"));
+    }
+
+    #[test]
+    fn the_deny_object_gate_is_the_clis() {
+        let work = fresh_dir("block-json");
+        let functions = [
+            "claude_block_json_supported",
+            "semver_at_least",
+            "semver_fields",
+        ];
+        let body = "AGENT_GUARD_HOOK_HOST=claude AI_AGENT=$1\nif claude_block_json_supported; then echo yes; else echo no; fi\n";
+        let mut taken = 0;
+        for ai_agent in [
+            "claude-code_2-1-289_harness",
+            "claude-code_2-1-214_h",
+            "claude-code_2-1-214",
+            "claude-code_2-1-213_h",
+            "claude-code_2-1_h",
+            "claude-code_2-1-214-5_h",
+            "claude-code_2-1-215-_h",
+            "claude-code_2-1-215--_h",
+            "claude-code_-2-1-215_h",
+            "claude-code_2--215_h",
+            "claude-code_2-1-214000_h",
+            "claude-code_02-01-0214_h",
+            "claude-code_2-1-99999_h",
+            "claude-code_3-0-0_h",
+            "claude-code_a-1-300_h",
+            "claude-code__h",
+            "claude-code_",
+            "codex_2-1-300_h",
+            "",
+        ] {
+            let shell = cli_functions(&work, &functions, body, &[OsStr::new(ai_agent)], b"");
+            let core = verdict::block_json_supported("claude", ai_agent.as_bytes());
+            assert_eq!(core, shell == b"yes\n", "{ai_agent:?}");
+            taken += usize::from(core);
+        }
+        // Some of those are taken, some not: a gate that agreed by refusing
+        // everything would pass above.
+        assert_eq!(taken, 7);
+        assert!(!verdict::block_json_supported(
+            "codex",
+            b"claude-code_2-1-300_h"
+        ));
+        fs::remove_dir_all(&work).unwrap();
     }
 
     #[test]
