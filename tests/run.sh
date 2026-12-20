@@ -2555,18 +2555,12 @@ run_expect 2 "prompt guard dies loudly on an unsupported PII mode" \
 # concatenated documents on stdout, so a host parsing stdout as one document
 # dropped the promised warning entirely. Assert a single document that still
 # carries both facts — `grep systemMessage` alone passes on the broken shape.
-printf '%s\n' \
-  '#!/bin/sh' \
-  'case "${1:-}" in' \
-  '  version) printf "%s\\n" "8.30.1"; exit 0 ;;' \
-  '  *) exit 3 ;;' \
-  'esac' >"$MOCK_BIN/gitleaks-broken"
-chmod +x "$MOCK_BIN/gitleaks-broken"
 prompt_infra_case() { # $1 host, $2 warning dir
   printf '%s' "$prompt_guard_env_json" \
     | AGENT_GUARD_HOOK_HOST="$1" AGENT_GUARD_PROMPT_GUARD_MODE=warn \
       AGENT_GUARD_INFRA_FAILURE_MODE=open \
-      AGENT_GUARD_GITLEAKS_BIN="$MOCK_BIN/gitleaks-broken" \
+      AGENT_GUARD_GITLEAKS_BIN="$MOCK_BIN/gitleaks" \
+      AGENT_GUARD_TEST_GITLEAKS_MODE=fail AGENT_GUARD_TEST_GITLEAKS_EXIT=3 \
       AGENT_GUARD_WARNING_DIR="$2" \
       "$AG_CLI" hook-user-prompt
 }
@@ -2602,7 +2596,8 @@ fi
 # Block mode after the same infrastructure failure must not leave a stray
 # response object on stdout either: exit 2 carries the reason on stderr.
 printf '%s' "$prompt_guard_env_json" \
-  | AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_GITLEAKS_BIN="$MOCK_BIN/gitleaks-broken" \
+  | AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_GITLEAKS_BIN="$MOCK_BIN/gitleaks" \
+    AGENT_GUARD_TEST_GITLEAKS_MODE=fail AGENT_GUARD_TEST_GITLEAKS_EXIT=3 \
     AGENT_GUARD_INFRA_FAILURE_MODE=open \
     AGENT_GUARD_WARNING_DIR="$TESTTMP/prompt-warn-dir-block" \
     "$AG_CLI" hook-user-prompt >"$OUT" 2>"$ERR"
@@ -8698,18 +8693,9 @@ fi
 
 ERROR_BIN="$TMP_ROOT/error-bin"
 mkdir -p "$ERROR_BIN"
-cat > "$ERROR_BIN/gitleaks" <<'EOSH'
-#!/usr/bin/env sh
-if [ "${1:-}" = version ]; then
-  printf '%s\n' '8.30.1-error-fixture'
-  exit 0
-fi
-echo "synthetic gitleaks failure" >&2
-exit 3
-EOSH
-chmod +x "$ERROR_BIN/gitleaks"
+cp "$ROOT/tests/fixtures/mock-gitleaks" "$ERROR_BIN/gitleaks"
 
-PATH="$ERROR_BIN:$PATH" "$AG_CLI" scan-path "$CLEAN_DIR" >"$OUT" 2>"$ERR"
+PATH="$ERROR_BIN:$PATH" AGENT_GUARD_TEST_GITLEAKS_MODE=fail AGENT_GUARD_TEST_GITLEAKS_EXIT=3 "$AG_CLI" scan-path "$CLEAN_DIR" >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "scan-path fail-closes when gitleaks itself errors"
@@ -8740,7 +8726,7 @@ else
   sed 's/^/  stderr: /' "$ERR"
 fi
 
-PATH="$ERROR_BIN:$PATH" sh -c '
+PATH="$ERROR_BIN:$PATH" AGENT_GUARD_TEST_GITLEAKS_MODE=fail AGENT_GUARD_TEST_GITLEAKS_EXIT=3 sh -c '
   printf "%s" "{\"session_id\":\"scanner-error-open\",\"tool_name\":\"Write\",\"tool_input\":{\"content\":\"x\"}}" \
     | AGENT_GUARD_WARNING_DIR="'"$TESTTMP"'/scanner-error-warnings" \
       "'"$PLUGIN_ROOT"'/bin/agent-guard" hook-pre-tool
@@ -8753,7 +8739,7 @@ else
   sed 's/^/  stderr: /' "$ERR"
 fi
 
-PATH="$ERROR_BIN:$PATH" AGENT_GUARD_INFRA_FAILURE_MODE=closed sh -c '
+PATH="$ERROR_BIN:$PATH" AGENT_GUARD_TEST_GITLEAKS_MODE=fail AGENT_GUARD_TEST_GITLEAKS_EXIT=3 AGENT_GUARD_INFRA_FAILURE_MODE=closed sh -c '
   printf "%s" "{\"session_id\":\"scanner-error-closed\",\"tool_name\":\"Write\",\"tool_input\":{\"content\":\"x\"}}" \
     | AGENT_GUARD_WARNING_DIR="'"$TESTTMP"'/scanner-error-warnings" \
       "'"$PLUGIN_ROOT"'/bin/agent-guard" hook-pre-tool

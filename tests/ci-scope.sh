@@ -737,7 +737,7 @@ for rule_suite in $rule_suites; do printf 'echo "ok - stand-in"\n' >"$rules_tmp/
 printf '%s\n' 'cd / || exit 1' \
   '[ -z "${AGENT_GUARD_TEST_REAL_GITLEAKS:-}" ] || [ -x "$AGENT_GUARD_TEST_REAL_GITLEAKS" ] || { echo "not ok - scanner path"; exit 1; }' \
   'echo "ok - stand-in"' >"$rules_tmp/tree/tests/figma-file-key.sh"
-printf '#!/bin/sh\necho 8.30.1\n' >"$rules_tmp/bin/gitleaks"
+cp "$ROOT/tests/fixtures/mock-gitleaks" "$rules_tmp/bin/gitleaks"
 printf '#!/bin/sh\necho Linux\n' >"$rules_tmp/linux/uname"
 cp "$rules_tmp/bin/gitleaks" "$rules_tmp/bin/gitleaks-other"
 chmod +x "$rules_tmp/bin/gitleaks" "$rules_tmp/bin/gitleaks-other" "$rules_tmp/linux/uname"
