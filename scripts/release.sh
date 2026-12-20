@@ -65,6 +65,19 @@ newest_run() {
     --json databaseId --jq '.[0].databaseId // empty'
 }
 
+# rerun_failed ID: rerun the failed jobs of a run and wait until the run starts
+# a new attempt, so the next wait does not read the old result.
+rerun_failed() {
+  attempt=$(gh run view "$1" -R "$REPO" --json attempt --jq .attempt)
+  gh run rerun "$1" -R "$REPO" --failed
+  n=0
+  while [ "$(gh run view "$1" -R "$REPO" --json attempt --jq .attempt)" = "$attempt" ]; do
+    n=$((n + 1))
+    [ "$n" -le 10 ] || halt "run $1 did not start a new attempt"
+    sleep "$POLL"
+  done
+}
+
 # ---- 1. Preflight ----
 
 for status in queued in_progress waiting requested pending; do
@@ -123,25 +136,41 @@ while wait_for_run "$run"; [ "$conclusion" != success ]; do
   [ "$(printf '%s' "$pr" | jq length)" = 1 ] || halt "release run $run failed before it opened one release PR"
   branch=$(printf '%s' "$pr" | jq -r '.[0].headRefName')
   sha=$(printf '%s' "$pr" | jq -r '.[0].headRefOid')
-  # A candidate job that never got a runner is cancelled and has no steps.
-  # Any other unsuccessful job is a real failure.
+  # The release run stops at the first failed candidate, so the other candidate
+  # runs may still be going. Judge only after every one has finished.
   runs=$(gh run list -R "$REPO" --branch "$branch" --event workflow_dispatch --limit 100 \
-    --json databaseId,headSha,conclusion \
-    | jq -r --arg sha "$sha" '.[] | select(.headSha == $sha and .conclusion != "success") | .databaseId')
-  [ -n "$runs" ] || halt "release run $run failed but every candidate run passed"
+    --json databaseId,headSha \
+    | jq -r --arg sha "$sha" '.[] | select(.headSha == $sha) | .databaseId')
+  failed=
   for id in $runs; do
-    real=$(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" --jq \
-      '[.jobs[] | select(.conclusion != "success" and .conclusion != "skipped" and (.conclusion != "cancelled" or (.steps | length) > 0)) | .name] | join(", ")')
-    [ -z "$real" ] || halt "candidate run $id failed in: $real"
-    say "rerunning candidate run $id (jobs cancelled without a runner)"
-    gh run rerun "$id" -R "$REPO" --failed
+    wait_for_run "$id"
+    [ "$conclusion" = success ] || failed="$failed $id"
   done
-  for id in $runs; do
+  [ -n "$failed" ] || halt "release run $run failed but every candidate run passed"
+  # Runner shortage leaves a leaf job cancelled with no steps. The aggregate
+  # test job then fails only in its "Require every test shard to pass" step.
+  # Anything else is a real failure. Classify every run before any rerun.
+  for id in $failed; do
+    verdict=$(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" --jq '
+      def starved: .conclusion == "cancelled" and (.steps | length) == 0;
+      def aggregate: .conclusion == "failure"
+        and ([.steps[] | select(.conclusion == "failure") | .name] == ["Require every test shard to pass"]);
+      [.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")] as $bad
+      | "\([$bad[] | select(starved)] | length) \([$bad[] | select(starved or aggregate | not) | .name] | join(", "))"')
+    starved=${verdict%% *} real=${verdict#* }
+    [ "$starved" != 0 ] && [ -z "$real" ] \
+      || halt "candidate run $id did not fail from a runner shortage (${real:-no job was cancelled without a runner})"
+  done
+  for id in $failed; do
+    say "rerunning candidate run $id (jobs cancelled without a runner)"
+    rerun_failed "$id"
+  done
+  for id in $failed; do
     wait_for_run "$id"
     [ "$conclusion" = success ] || halt "candidate run $id failed again"
   done
   say "rerunning release run $run"
-  gh run rerun "$run" -R "$REPO" --failed
+  rerun_failed "$run"
 done
 
 # ---- 4. Release PR ----

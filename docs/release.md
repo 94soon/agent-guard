@@ -28,11 +28,14 @@ repository and in `JeongJaeSoon/homebrew-tap`. It also needs `jq` and `shasum`.
    its Homebrew tap pull request is not open.
 2. **Dispatch.** It starts `release.yml` on `main` with the bump and prints the
    run URL.
-3. **Wait.** If the run fails, the script looks at the check runs that
-   `release.yml` dispatched on the release branch. A job that was cancelled
-   without ever getting a runner is rerun with `gh run rerun --failed`. Once
-   those runs pass, it reruns the failed jobs of the release run. It does this
-   at most twice.
+3. **Wait.** If the run fails, the script waits until every check run that
+   `release.yml` dispatched on the release branch has finished. It treats a
+   failure as a runner shortage only when a job was cancelled with no steps
+   (it never got a runner) and every other failed job is the aggregate `Test`
+   job failing only in its "Require every test shard to pass" step. It checks
+   every failed run first, then reruns them with `gh run rerun --failed`. Once
+   they pass, it reruns the failed jobs of the release run. It does this at
+   most twice.
 4. **Release pull request.** It approves the workflow runs of the bot's pull
    request that wait in `action_required`, waits for the required checks, and
    squash merges with `--match-head-commit` set to the head it first saw.
@@ -61,8 +64,9 @@ It halts when:
 - the previous release is not finished: a stable release was already published
   today, the current plugin version has no GitHub release, or its tap pull
   request is still open;
-- a job failed for a reason other than a missing runner. The message names the
-  job;
+- a job failed for a reason other than a missing runner, or a failed candidate
+  run has no job that was cancelled for lack of a runner. The message names
+  the job;
 - the release run still fails after two reruns, or fails without opening
   exactly one release pull request;
 - the release pull request was not opened by the workflow bot, has an

@@ -37,18 +37,51 @@ case " $* " in
   *" run list "*" --workflow ci.yml "*) ci ${STUB_CI:-$STUB_MAIN completed success} | emit ;;
   *"commits/main"*) printf '{"sha":"%s"}' "$STUB_MAIN" | emit ;;
   *" release list "*) printf '[{"publishedAt":"%s"}]' "${STUB_PUBLISHED:-2000-01-01T00:00:00Z}" | emit ;;
+  *" release view "*" --json "*) echo '{"url":"https://example.invalid/release"}' | emit ;;
   *" release view "*) exit "${STUB_RELEASE_VIEW:-0}" ;;
+  # The rest answers a whole release from the files in $STUB_STATE. A run file
+  # holds one "status conclusion" line per view, and the last line repeats.
+  *" run list "*" --workflow release.yml "*" --event workflow_dispatch "*)
+    if [ -e "$STUB_STATE/dispatched" ]; then echo '[{"databaseId":1001}]'; else echo '[]'; fi | emit ;;
+  *" run list "*" --event pull_request "*)
+    if [ "${STUB_PUBLISH:-0}" = 1 ]; then echo '[{"databaseId":2001}]'; else echo '[]'; fi | emit ;;
+  *" run list "*" --branch "*) cat "$STUB_STATE/candidates.json" | emit ;;
+  *" run view "*)
+    id=$3
+    [ -n "$id" ] || { echo "accepts 1 arg(s), received 0" >&2; exit 1; }
+    case " $* " in
+      *" attempt "*) printf '{"attempt":%s}' "$(cat "$STUB_STATE/attempt-$id" 2>/dev/null || echo 1)" | emit ;;
+      *)
+        line=$(sed -n 1p "$STUB_STATE/run-$id")
+        [ "$(wc -l <"$STUB_STATE/run-$id")" -le 1 ] || sed -i.bak 1d "$STUB_STATE/run-$id"
+        case $line in completed*) echo "completed $id" >>"$STUB_CALLS" ;; esac
+        printf '{"status":"%s","conclusion":"%s"}' "${line%% *}" "${line#* }" | emit ;;
+    esac ;;
+  *" run rerun "*)
+    echo "completed success" >"$STUB_STATE/run-$3"
+    echo $(( $(cat "$STUB_STATE/attempt-$3" 2>/dev/null || echo 1) + 1 )) >"$STUB_STATE/attempt-$3" ;;
+  *"/jobs?"*) id=${2#*/runs/}; cat "$STUB_STATE/jobs-${id%%/*}.json" | emit ;;
+  *"status=action_required"*) echo '{"workflow_runs":[]}' | emit ;;
+  *" workflow run "*) touch "$STUB_STATE/dispatched" ;;
+  *" pr checks "*) echo '[{"bucket":"pass"}]' | emit ;;
+  *" pr view "*) echo '{"headRefOid":"headsha"}' | emit ;;
+  *" pr merge 900 "*) touch "$STUB_STATE/merged" ;;
+  *" pr merge "*) ;;
   *" pr list "*homebrew-tap*)
-    if [ "${STUB_TAP_OPEN:-0}" = 1 ]; then echo '[{"number":120}]'; else echo '[]'; fi | emit ;;
+    if [ "${STUB_TAP_OPEN:-0}" = 1 ] || [ -e "$STUB_STATE/merged" ]; then echo '[{"number":120,"headRefOid":"tapsha"}]'; else echo '[]'; fi | emit ;;
   *" pr list "*)
-    if [ "${STUB_OPEN_RELEASES:-0}" = 1 ]; then echo '[{"number":900}]'; else echo '[]'; fi | emit ;;
+    if [ "${STUB_OPEN_RELEASES:-0}" = 1 ] || [ -e "$STUB_STATE/dispatched" ]; then
+      echo '[{"number":900,"headRefName":"release/v3.22.2","headRefOid":"headsha","author":{"login":"app/github-actions"}}]'
+    else echo '[]'; fi | emit ;;
   *) echo "unexpected gh call: $*" >&2; exit 99 ;;
 esac
 STUB
 chmod +x "$case_dir/bin/gh"
-export PATH="$case_dir/bin:$PATH" STUB_CALLS="$case_dir/calls" STUB_MAIN="$head"
+export PATH="$case_dir/bin:$PATH" STUB_CALLS="$case_dir/calls" STUB_STATE="$case_dir/state" STUB_MAIN="$head"
 
 failed=0
+# The calls no check may make unless it sets $forbidden to nothing.
+forbidden='^(workflow run|pr merge|run rerun)'
 # check NAME EXPECTED_STATUS OUTPUT_PATTERN COMMAND...
 check() {
   name=$1 want=$2 pattern=$3
@@ -57,7 +90,7 @@ check() {
   status=0
   out=$("$@" 2>&1) || status=$?
   if [ "$status" = "$want" ] && printf '%s' "$out" | grep -q -- "$pattern" \
-    && ! grep -qE '^(workflow run|pr merge|run rerun)' "$STUB_CALLS"; then
+    && { [ -z "$forbidden" ] || ! grep -qE "$forbidden" "$STUB_CALLS"; }; then
     printf 'ok - %s\n' "$name"
   else
     printf 'not ok - %s (status %s, output: %s)\n' "$name" "$status" "$out"
@@ -82,6 +115,46 @@ check 'a release published today halts' 1 'already published today' env STUB_PUB
 check 'a version without a GitHub release halts' 1 'v3.22.1 has no GitHub release' env STUB_RELEASE_VIEW=1 sh "$release" patch --preflight
 check 'an open tap PR halts' 1 'tap PR for v3.22.1 is still open' env STUB_TAP_OPEN=1 sh "$release" patch --preflight
 
+# Whole releases against the stub. Run 1001 is the release run, 1101 and 1102
+# are candidate runs, and 2001 is the publish run.
+forbidden=
+export RELEASE_POLL_SECONDS=0
+reset_state() {
+  rm -rf "$STUB_STATE"
+  mkdir "$STUB_STATE"
+  printf '%s\n' "$1" >"$STUB_STATE/run-1001"
+  printf 'completed success\n' >"$STUB_STATE/run-2001"
+  printf '[{"databaseId":1101,"headSha":"headsha"},{"databaseId":1102,"headSha":"headsha"},{"databaseId":1100,"headSha":"older"}]' \
+    >"$STUB_STATE/candidates.json"
+  printf 'completed failure\n' >"$STUB_STATE/run-1101"
+  printf 'in_progress \ncompleted success\n' >"$STUB_STATE/run-1102"
+}
+# Runner shortage: a leaf job cancelled with no steps, and the aggregate test
+# job failing only in its final step.
+shortage='{"jobs":[
+  {"name":"Shard","conclusion":"cancelled","steps":[]},
+  {"name":"Test (ubuntu-latest)","conclusion":"failure","steps":[{"name":"Set up job","conclusion":"success"},{"name":"Require every test shard to pass","conclusion":"failure"}]},
+  {"name":"Lint","conclusion":"success","steps":[{"name":"Set up job","conclusion":"success"}]},
+  {"name":"Docs","conclusion":"skipped","steps":[]}]}'
+
+reset_state 'completed failure'
+printf '%s' "$shortage" >"$STUB_STATE/jobs-1101.json"
+check 'a runner shortage is rerun after every candidate run finished' 0 'tag: v3.22.2' env STUB_PUBLISH=1 sh "$release" patch
+if awk '/^completed 1102/ && !done {done = NR} /^run rerun 1101/ {first = NR} /^run rerun 1001/ {last = NR}
+  END {exit !(done && first > done && last > first)}' "$STUB_CALLS"; then
+  printf 'ok - the reruns follow the last candidate run, then the release run\n'
+else
+  printf 'not ok - the reruns are out of order:\n%s\n' "$(cat "$STUB_CALLS")"
+  failed=1
+fi
+
+reset_state 'completed failure'
+printf '%s' "$shortage" | jq -c '.jobs += [{"name":"Shard (macos)","conclusion":"failure","steps":[{"name":"Run tests","conclusion":"failure"}]}]' \
+  >"$STUB_STATE/jobs-1101.json"
+check 'a failed test job is not rerun' 1 'did not fail from a runner shortage (Shard (macos))' env STUB_PUBLISH=1 sh "$release" patch
+! grep -q '^run rerun' "$STUB_CALLS" || { printf 'not ok - a failed test job was rerun\n'; failed=1; }
+
+forbidden='^(workflow run|pr merge|run rerun)'
 printf 'changed\n' >"$repo/plugins/agent-guard/bin/agent-guard"
 check 'a hash mismatch halts' 1 'reviewed-cli.sha256 does not match' sh "$release" patch --preflight
 
