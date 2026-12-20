@@ -38,7 +38,7 @@ the current user with mode `0700`.
 ## Direct contracts
 
 The `test-unit` recipe in the `Makefile` is the list of direct contract
-suites, and each suite prints its own `passed:` count; `tests/repo-rules.sh`
+suites, and each suite prints its own pass count; `tests/repo-rules.sh`
 fails when a `tests/unit-*.sh` file is missing from that recipe.
 
 The suites extract the named functions from the CLI's source layout, reject
@@ -296,7 +296,7 @@ a definition inside a string or here-document is not one. A literal is a
 plain word, a single-quoted string, or a double-quoted one whose only
 expansions are `$NAME`. Mutants in a function the change only calls, or that
 reads a changed literal, are not selected; release verification runs every
-group, six at a time. `sh tests/mutation-select.sh` tests the
+group, six at a time. There is no nightly mutation run. `sh tests/mutation-select.sh` tests the
 selector. Release PRs run none, since release verification
 dispatches every group at the same SHA.
 
