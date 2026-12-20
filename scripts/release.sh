@@ -67,9 +67,10 @@ newest_run() {
 
 # ---- 1. Preflight ----
 
-active=$(gh run list -R "$REPO" --workflow release.yml --limit 20 --json status \
-  --jq '[.[] | select(.status != "completed")] | length')
-[ "$active" = 0 ] || halt "a release.yml run is still in progress (release or publish)"
+for status in queued in_progress waiting requested pending; do
+  [ "$(gh run list -R "$REPO" --workflow release.yml --status "$status" --limit 1 --json databaseId --jq length)" = 0 ] \
+    || halt "a release.yml run is still in progress (release or publish)"
+done
 
 main_sha=$(gh api "repos/$REPO/commits/main" --jq .sha)
 [ "$(git rev-parse HEAD)" = "$main_sha" ] || halt "this checkout is not at the current main ($main_sha)"
@@ -78,11 +79,22 @@ ci=$(gh run list -R "$REPO" --workflow ci.yml --branch main --event push --limit
   --json headSha,status,conclusion --jq '.[0] | "\(.headSha) \(.status) \(.conclusion)"')
 [ "$ci" = "$main_sha completed success" ] || halt "main CI is not green at $main_sha (got: $ci)"
 
-shasum -a 256 -c native/hook-core/reviewed-cli.sha256 >/dev/null 2>&1 \
+shasum -a 256 -c --strict native/hook-core/reviewed-cli.sha256 >/dev/null 2>&1 \
   || halt "native/hook-core/reviewed-cli.sha256 does not match plugins/agent-guard/bin"
 
 open_releases=$(gh pr list -R "$REPO" --state open --label release --json number --jq length)
 [ "$open_releases" = 0 ] || halt "a release PR is already open"
+
+# A release that stopped after its release PR merged passes every check above,
+# so also require that the previous release finished and is not from today.
+published=$(gh release list -R "$REPO" --exclude-drafts --exclude-pre-releases --limit 1 \
+  --json publishedAt --jq '.[0].publishedAt // empty')
+[ "${published%%T*}" != "$(date -u +%Y-%m-%d)" ] || halt "a stable release was already published today ($published)"
+current=$(jq -r .version plugins/agent-guard/.claude-plugin/plugin.json)
+gh release view "v$current" -R "$REPO" >/dev/null 2>&1 \
+  || halt "previous release not finished: v$current has no GitHub release"
+[ "$(gh pr list -R "$TAP" --state open --head "release/agent-guard-v$current" --json number --jq length)" = 0 ] \
+  || halt "previous release not finished: the tap PR for v$current is still open"
 
 say "preflight passed at $main_sha"
 [ "$preflight_only" = false ] || exit 0

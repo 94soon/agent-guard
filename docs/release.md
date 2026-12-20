@@ -3,7 +3,8 @@
 `scripts/release.sh` runs a release from the first check to the Homebrew tap
 merge. It stops with a non-zero exit and a one-line reason as soon as anything
 differs from what is described here. A person or an agent can run it. When it
-stops, do not work around it: fix the cause, or ask the maintainer.
+stops, do not work around it: report the `HALT` line and the run or pull
+request URL, then stop.
 
 ```sh
 scripts/release.sh patch --preflight   # checks only, changes nothing
@@ -21,7 +22,10 @@ repository and in `JeongJaeSoon/homebrew-tap`. It also needs `jq` and `shasum`.
    publish), that this checkout is at the current `main`, that the `ci.yml` run
    on that commit succeeded, that `shasum -a 256 -c
    native/hook-core/reviewed-cli.sha256` reports OK for every line, and that no
-   release pull request is open.
+   release pull request is open. It also checks that the previous release
+   finished: no stable release was published today (UTC), the version in
+   `plugins/agent-guard/.claude-plugin/plugin.json` has a GitHub release, and
+   its Homebrew tap pull request is not open.
 2. **Dispatch.** It starts `release.yml` on `main` with the bump and prints the
    run URL.
 3. **Wait.** If the run fails, the script looks at the check runs that
@@ -54,6 +58,9 @@ It halts when:
   open;
 - the checkout is not the current `main`, the `main` CI run is not a success,
   or a pinned hash does not match;
+- the previous release is not finished: a stable release was already published
+  today, the current plugin version has no GitHub release, or its tap pull
+  request is still open;
 - a job failed for a reason other than a missing runner. The message names the
   job;
 - the release run still fails after two reruns, or fails without opening
@@ -67,9 +74,11 @@ It halts when:
   `RELEASE_TIMEOUT_SECONDS` (6 hours).
 
 After a halt, look at the run or pull request the message names. Restarting the
-script is safe only when no release run is active and no release pull request
-is open. If a release pull request is already merged, check the publish run in
-the Actions tab before doing anything else.
+script is safe only when no release run is active, no release pull request is
+open, and the preflight passes. The preflight halts on a release that stopped
+after its release pull request merged, so a restart cannot start a second
+release. Finish that release by hand: check the publish run in the Actions tab,
+then merge the tap pull request.
 
 ## What to check afterwards
 

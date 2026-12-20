@@ -7,24 +7,41 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 case_dir=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-release-script.XXXXXX")
 trap 'rm -rf "$case_dir"' EXIT INT TERM
 
-# A tiny repository that holds the script and a pinned file.
+# A tiny repository that holds the script, a pinned file and the plugin version.
 repo="$case_dir/repo"
-mkdir -p "$repo/scripts" "$repo/native/hook-core" "$repo/plugins/agent-guard/bin" "$case_dir/bin"
+mkdir -p "$repo/scripts" "$repo/native/hook-core" "$repo/plugins/agent-guard/bin" \
+  "$repo/plugins/agent-guard/.claude-plugin" "$case_dir/bin"
 cp "$ROOT/scripts/release.sh" "$repo/scripts/release.sh"
+printf '{"version":"3.22.1"}\n' >"$repo/plugins/agent-guard/.claude-plugin/plugin.json"
 printf 'cli\n' >"$repo/plugins/agent-guard/bin/agent-guard"
 (cd "$repo" && shasum -a 256 plugins/agent-guard/bin/agent-guard >native/hook-core/reviewed-cli.sha256 \
   && git init -q && git add -A \
   && git -c user.name=t -c user.email=t@example.com commit -qm fixture)
 head=$(git -C "$repo" rev-parse HEAD)
 
+# The stub prints JSON and applies the --jq expression with the real jq, so the
+# script's own expressions run against it.
 cat >"$case_dir/bin/gh" <<'STUB'
 #!/bin/sh
 printf '%s\n' "$*" >>"$STUB_CALLS"
+expr= prev=
+for arg in "$@"; do
+  [ "$prev" = --jq ] && expr=$arg
+  prev=$arg
+done
+emit() { if [ -n "$expr" ]; then jq -r "$expr"; else cat; fi; }
+ci() { printf '[{"headSha":"%s","status":"%s","conclusion":"%s"}]' "$1" "$2" "${3-}"; }
 case " $* " in
-  *" --workflow release.yml "*) printf '%s\n' "${STUB_ACTIVE:-0}" ;;
-  *" --workflow ci.yml "*) printf '%s\n' "${STUB_CI:-$STUB_MAIN completed success}" ;;
-  *"commits/main"*) printf '%s\n' "$STUB_MAIN" ;;
-  *"pr list"*) printf '%s\n' "${STUB_OPEN_RELEASES:-0}" ;;
+  *" run list "*" --status "*)
+    if [ "${STUB_ACTIVE:-0}" = 1 ]; then echo '[{"databaseId":1}]'; else echo '[]'; fi | emit ;;
+  *" run list "*" --workflow ci.yml "*) ci ${STUB_CI:-$STUB_MAIN completed success} | emit ;;
+  *"commits/main"*) printf '{"sha":"%s"}' "$STUB_MAIN" | emit ;;
+  *" release list "*) printf '[{"publishedAt":"%s"}]' "${STUB_PUBLISHED:-2000-01-01T00:00:00Z}" | emit ;;
+  *" release view "*) exit "${STUB_RELEASE_VIEW:-0}" ;;
+  *" pr list "*homebrew-tap*)
+    if [ "${STUB_TAP_OPEN:-0}" = 1 ]; then echo '[{"number":120}]'; else echo '[]'; fi | emit ;;
+  *" pr list "*)
+    if [ "${STUB_OPEN_RELEASES:-0}" = 1 ]; then echo '[{"number":900}]'; else echo '[]'; fi | emit ;;
   *) echo "unexpected gh call: $*" >&2; exit 99 ;;
 esac
 STUB
@@ -59,6 +76,11 @@ check 'a running CI halts' 1 'main CI is not green' env STUB_CI="$head in_progre
 check 'a running release halts' 1 'still in progress' env STUB_ACTIVE=1 sh "$release" patch --preflight
 check 'an open release PR halts' 1 'already open' env STUB_OPEN_RELEASES=1 sh "$release" patch --preflight
 check 'a checkout behind main halts' 1 'not at the current main' env STUB_MAIN=0000000000000000000000000000000000000000 sh "$release" patch --preflight
+
+# A release that stopped after its release PR merged must not start another one.
+check 'a release published today halts' 1 'already published today' env STUB_PUBLISHED="$(date -u +%Y-%m-%dT%H:%M:%SZ)" sh "$release" patch --preflight
+check 'a version without a GitHub release halts' 1 'v3.22.1 has no GitHub release' env STUB_RELEASE_VIEW=1 sh "$release" patch --preflight
+check 'an open tap PR halts' 1 'tap PR for v3.22.1 is still open' env STUB_TAP_OPEN=1 sh "$release" patch --preflight
 
 printf 'changed\n' >"$repo/plugins/agent-guard/bin/agent-guard"
 check 'a hash mismatch halts' 1 'reviewed-cli.sha256 does not match' sh "$release" patch --preflight
