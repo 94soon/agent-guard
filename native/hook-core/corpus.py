@@ -692,6 +692,10 @@ def allow_secret(finding_rule, value, path="notes.txt"):
     return {"id": "a-secret", "events": ["PreToolUse"], "effect": "allow", "check": "secret",
             "scope": {"repository": {"root": "{{REPO}}"}, "path": path,
                       "finding": {"rule": finding_rule, "value": value}}}
+def allow_output(value):
+    return {"id": "a-output", "events": ["PostToolUse", "PostToolUseFailure"], "effect": "allow", "check": "output",
+            "scope": {"repository": {"root": "{{REPO}}"}, "tools": ["Bash"],
+                      "finding": {"rule": "generic-api-key", "value": value}}}
 def allow_read(deny_rule, path):
     return {"id": "a-read", "events": ["PreToolUse"], "effect": "allow", "check": "read",
             "scope": {"repository": {"root": "{{REPO}}"}, "path": path, "deny_rule": deny_rule}}
@@ -789,6 +793,14 @@ pack_decisions = [
      {}, [pre(wr(reference_text), excepted, "allow"), pre(E, excepted, "allow")]),
     ("pack-allow-not-exact", {"p.json": pack([allow_secret("generic-api-key", "{{HEX}}0")])}, {},
      [pre(wr(generic_text), excepted, B), pre(R, "allow")]),
+    # An output exception only removes findings, which the core never answers:
+    # it defers each output that holds one, and the CLI decides.
+    ("pack-allow-output", {"p.json": pack([allow_output("{{HEX}}")])}, {},
+     [post(bash_said(generic_text), "defer scan-finding", "allow"),
+      post(bash_said(generic_text + "token {{TOKEN}}\n"), "defer scan-finding", RW),
+      post(bash_said("nothing\n"), "allow"), post(po(read_out(cust)), "allow")]),
+    ("pack-allow-output-not-exact", {"p.json": pack([allow_output("{{HEX}}0")])}, {},
+     [post(bash_said(generic_text), "defer scan-finding", RW), post(bash_said("nothing\n"), "allow")]),
     ("pack-allow-other-path", {"p.json": pack([allow_secret("generic-api-key", "{{HEX}}", path="docs/*.md")])}, {},
      [pre(wr(generic_text), excepted, B)]),
     ("pack-allow-secret-real-token", {"p.json": pack([allow_secret("generic-api-key", "{{HEX}}")])}, {},

@@ -8191,8 +8191,8 @@
   },
   {
     "id": "personal-exception-read-needs-root",
-    "rule": "personal exceptions: a read exception needs a root",
-    "old": "    elif $c == \"read\" and ($s.repository | has(\"root\") | not) then",
+    "rule": "personal exceptions: a read or output exception needs a root",
+    "old": "    elif $c != \"secret\" and ($s.repository | has(\"root\") | not) then",
     "new": "    elif false then",
     "tests": [
       "tests/personal-exceptions.sh"
@@ -8273,8 +8273,8 @@
   {
     "id": "personal-exception-link-followed",
     "rule": "personal exceptions: a link as the last name keeps the block",
-    "old": "  [ ! -L \"$2\" ] || return 1\n  pe_dir=",
-    "new": "  pe_dir=",
+    "old": "    [ ! -L \"$2\" ] || return 1\n    pe_dir=",
+    "new": "    pe_dir=",
     "tests": [
       "tests/personal-exceptions.sh"
     ]

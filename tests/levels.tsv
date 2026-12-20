@@ -95,7 +95,7 @@ path-operands-only.sh	integration	125
 performance-errors.sh	meta	2
 performance-issue-body.sh	meta	60
 personal-exceptions-gitleaks.sh	integration	120
-personal-exceptions.sh	integration	45
+personal-exceptions.sh	integration	120
 personal-settings.sh	integration	12
 pii-config.sh	integration	5
 pii-hook-request.sh	integration	2
