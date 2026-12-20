@@ -19,26 +19,25 @@ fail-closed behavior, or cleanup merely to reduce lines.
 Every adapter change must preserve safe pass-through behavior for unknown
 events, explicit infrastructure-failure policy, and the distinction between a
 clean scan and a scan that could not run. Add a fixture for each supported host
-and run `tests/run.sh` before declaring the change complete.
+and run `tests/run.sh` before declaring the change complete. A change to a
+document, the `make test-unit` list or a plugin prompt also runs
+`sh tests/repo-rules.sh`; CI runs it in the Lint job.
 
 ## Documentation languages
 
-- Keep public English documentation in English. `README.md` and unsuffixed
-  documents in `docs/` are the canonical English sources; do not replace
-  their existing English prose with a different language while fixing content.
-- Korean and Japanese translations add `.ko` or `.ja` before `.md`,
-  such as `README.ko.md` and `docs/installation.ja.md`. Add language navigation to every document in a translated set. Link to the reader's
-  language when a translation exists and identify English-only references.
-- Update existing translations in the same PR as their English source.
-  Preserve commands, code comments, identifiers, logs, error messages,
-  exit codes, security boundaries, and verification limits in every language.
-  Keep code examples identical to the English source.
-- Each translation starts with a `translated-from` comment naming the source
-  and its `source-blob` Git object ID. After reviewing a translation against
-  an edited source, refresh that ID with `git hash-object <source-path>`.
-  The ID identifies the reviewed source; it is not proof of translation quality.
-- Translation coverage starts with the README, installation, and verification
-  guides. Other documents remain in their current language until a reviewed
-  translation is added. Keep release notes, security policies, and skill
-  instructions on their existing paths; this policy adds no runtime locale.
-- Write tickets, PR titles/descriptions, and internal working notes in Korean.
+`README.md` and the unsuffixed documents in `docs/` are the canonical English
+sources. A Korean or Japanese translation adds `.ko` or `.ja` before `.md`,
+links to the reader's language where a translation exists, and marks
+English-only links. `tests/repo-rules.sh` checks the mechanics: the
+`translated-from` line and its `source-blob`, language navigation, identical
+code examples, English-only canonical documents, and the set of translated
+documents. Refresh `source-blob` only after reviewing the translation against
+the edited source, in the same PR: the ID names the reviewed source, it is not
+proof of translation quality.
+
+In every language, preserve commands, code comments, identifiers, logs, error
+messages, exit codes, security boundaries, and verification limits. Release
+notes, security policies, and skill instructions stay on their existing paths;
+there is no runtime locale.
+
+Write tickets, PR titles/descriptions, and internal working notes in Korean.
