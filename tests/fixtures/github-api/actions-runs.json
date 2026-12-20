@@ -1,5 +1,5 @@
 {
-  "total_count": 2755,
+  "total_count": 628,
   "workflow_runs": [
     {
       "conclusion": "success",
@@ -17,28 +17,28 @@
     },
     {
       "conclusion": "success",
-      "event": "pull_request",
-      "head_branch": "JeongJaeSoon/task-7cc6a24471bc-impl",
+      "event": "push",
+      "head_branch": "main",
       "head_repository": {
         "full_name": "94soon/agent-guard"
       },
-      "head_sha": "8d7a05bd2d3e6e73f48ef72230d5ee7538d02a18",
-      "html_url": "https://github.com/94soon/agent-guard/actions/runs/50681556279",
-      "id": 50681556279,
+      "head_sha": "28941f192d5e8393963ea1c1bd29ff7e6682a614",
+      "html_url": "https://github.com/94soon/agent-guard/actions/runs/50678101849",
+      "id": 50678101849,
       "name": "CI",
       "run_attempt": 1,
       "status": "completed"
     },
     {
-      "conclusion": "cancelled",
-      "event": "pull_request",
-      "head_branch": "JeongJaeSoon/task-7cc6a24471bc-impl",
+      "conclusion": "success",
+      "event": "push",
+      "head_branch": "main",
       "head_repository": {
         "full_name": "94soon/agent-guard"
       },
-      "head_sha": "1622834417899807e8de019943ebac124dc05419",
-      "html_url": "https://github.com/94soon/agent-guard/actions/runs/50680726952",
-      "id": 50680726952,
+      "head_sha": "830d60927ee58e64956b2c3ce42fb1af0993787d",
+      "html_url": "https://github.com/94soon/agent-guard/actions/runs/50675351886",
+      "id": 50675351886,
       "name": "CI",
       "run_attempt": 1,
       "status": "completed"

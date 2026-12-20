@@ -253,31 +253,31 @@ trap 'rm -rf "$watch"' 0
 printf '%s\n' "$notify" | awk '/^          if \[ "\$EVENT_SCHEDULE"/ { on = 1 }
   on { print substr($0, 11) } on && /^          fi$/ { exit }' > "$watch/step.sh"
 [ -s "$watch/step.sh" ] || fail 'the issue schedule has a run block'
-cat > "$watch/gh" <<'EOF'
-#!/bin/sh
-case "$*" in
-  *'actions/workflows/mutation-check.yml/runs'*)
-    jq -nc '[{workflow_runs: (
-      {head_repository:{full_name:"fixture/guard"}, event:"workflow_dispatch",
-       conclusion:"failure", name:"Rule mutation check", head_sha:"fixture", run_attempt:1}
-      | [(. + {id:23}), (. + {id:24}),
-         (. + {id:25,event:"pull_request"}),
-         (. + {id:26,head_repository:{full_name:"foreign/guard"}}),
-         (. + {id:27,conclusion:"success"})]
-    )}]' ;;
-  *actions/workflows/*/runs*) printf '%s\n' '[{"workflow_runs":[]}]' ;;
-  *fixture/guard/issues*)
-    printf '%s\n' '[[{"user":{"login":"github-actions[bot]"},"body":"<!-- agent-guard-ci-run:24/1 -->"}]]' ;;
-  "issue create"*) cat "$RUNNER_TEMP/issue.md" >> "$RUNNER_TEMP/posted" ;;
-  *) exit 2 ;;
-esac
-EOF
+cp "$ROOT/tests/helpers/fake-gh" "$watch/gh"
+mkdir "$watch/rules"
+# Five runs of the recorded response, patched into the cases the step must tell apart.
+jq '[{workflow_runs: (
+  .workflow_runs[0] + {head_repository:{full_name:"fixture/guard"}, event:"workflow_dispatch",
+    conclusion:"failure", name:"Rule mutation check", head_sha:"fixture", run_attempt:1}
+  | [(. + {id:23}), (. + {id:24}),
+     (. + {id:25,event:"pull_request"}),
+     (. + {id:26,head_repository:{full_name:"foreign/guard"}}),
+     (. + {id:27,conclusion:"success"})]
+)}]' "$ROOT/tests/fixtures/github-api/actions-runs.json" > "$watch/rules/mutation-runs.json"
+printf '[{"workflow_runs":[]}]\n' > "$watch/rules/no-runs-synthetic.json"
+printf '[[{"user":{"login":"github-actions[bot]"},"body":"<!-- agent-guard-ci-run:24/1 -->"}]]\n' > "$watch/rules/issues-synthetic.json"
+printf 'match *actions/workflows/mutation-check.yml/runs*\nbody mutation-runs.json\n' > "$watch/rules/1.rule"
+printf 'match *actions/workflows/*/runs*\nbody no-runs-synthetic.json\n' > "$watch/rules/2.rule"
+printf 'match *fixture/guard/issues*\nbody issues-synthetic.json\n' > "$watch/rules/3.rule"
+printf 'match issue create*\n' > "$watch/rules/4.rule"
 printf '#!/bin/sh\necho 2026-01-01T00:00:00Z\n' > "$watch/date"
-chmod +x "$watch/gh" "$watch/date"
+chmod +x "$watch/date"
 PATH="$watch:$PATH" EVENT_SCHEDULE='13 */2 * * *' REPO=fixture/guard GITHUB_SERVER_URL=https://example.invalid \
-  RUNNER_TEMP="$watch" bash -eo pipefail "$watch/step.sh" || fail 'the issue-only schedule runs with fixture data'
-[ "$(grep -c '^실행: ' "$watch/posted")" -eq 1 ] \
-  && grep -Fq 'https://example.invalid/fixture/guard/actions/runs/23' "$watch/posted" \
+  RUNNER_TEMP="$watch" FAKE_RESPONSES="$watch/rules" FAKE_CALL_LOG="$watch/calls" \
+  bash -eo pipefail "$watch/step.sh" || fail 'the issue-only schedule runs with fixture data'
+[ "$(grep -c '^issue create ' "$watch/calls")" -eq 1 ] \
+  && [ "$(grep -c '^실행: ' "$watch/issue.md")" -eq 1 ] \
+  && grep -Fq 'https://example.invalid/fixture/guard/actions/runs/23' "$watch/issue.md" \
   || fail 'only a new failed dispatch from this repository opens an issue'
 rm -rf "$watch"
 trap - 0
