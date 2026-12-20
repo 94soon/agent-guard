@@ -42,6 +42,7 @@ git-hook-missing-cli.sh	e2e	2
 gitleaks-allow-scope.sh	integration	92
 gitleaks-bin-dir-deprecation.sh	integration	3
 gitleaks-clean-cache.sh	integration	75
+gitleaks-contract.sh	integration	10
 gitleaks-helper-corpus.sh	e2e	300
 gitleaks-helper-install.sh	e2e	300
 gitleaks-helper-notices.sh	meta	60
