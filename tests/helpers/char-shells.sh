@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Sourced with CASE set. Builds one directory per shell under $CASE, each holding
 # an sh for the CLI's "#!/usr/bin/env sh", and sets $shells (dash, bash, and bash
 # started as sh) and $utf8 (the installed UTF-8 locales to run beside C).
