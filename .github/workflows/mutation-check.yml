@@ -86,6 +86,7 @@ on:
       - tests/tokenizer-failure.sh
       - tests/unit-core.sh
       - tests/unit-deny-path.sh
+      - tests/unit-deny-path-cache.sh
       - tests/unit-framing.sh
       - tests/unit-token-records.sh
       - tests/unresolved-read-operand.sh
