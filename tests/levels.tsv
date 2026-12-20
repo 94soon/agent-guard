@@ -3,7 +3,7 @@ action-temp-cleanup.sh	meta	2
 argv-program-size.sh	unit	2
 assignment-leftmost.sh	integration	129
 audit-log.sh	integration	21
-bash-path-text-data.sh	integration	654
+bash-path-text-data.sh	integration	198
 bootstrap-update.sh	e2e	12
 brace-expansion-paths.sh	integration	27
 ci-scope.sh	meta	45
@@ -25,7 +25,7 @@ doctor-install-args.sh	integration	2
 doctor-settings.sh	integration	3
 dollar-literal-words.sh	unit	2
 empty-call-text.sh	integration	9
-env-example-files.sh	integration	120
+env-example-files.sh	integration	36
 env-lookup-allowlist.sh	integration	62
 eval-deferred-capture.sh	integration	41
 exec-framing-boundary.sh	integration	8
@@ -144,7 +144,7 @@ secret-env-file-write.sh	integration	120
 set-repo-owner.sh	meta	2
 setup-shell.sh	e2e	6
 shell-cache-authority.sh	e2e	5
-shell-command-words.sh	integration	120
+shell-command-words.sh	integration	15
 shell-fed-dump-text.sh	integration	29
 source-module-prose.sh	integration	8
 source-text-redaction.sh	integration	74
@@ -167,7 +167,7 @@ unit-quoted-words.sh	unit	6
 unit-status-label.sh	unit	2
 unit-token-records.sh	unit	2
 unit-watchdog.sh	unit	2
-unresolved-read-operand.sh	integration	120
+unresolved-read-operand.sh	integration	291
 update-command-wrapping.sh	e2e	6
 whole-mask-reason.sh	integration	3
 workflow-concurrency.sh	meta	2
