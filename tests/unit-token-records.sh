@@ -27,6 +27,8 @@ sh -n "$CASE/detect.sh"
 . "$CASE/mktemp_files.sh"
 . "$CASE/mktemp_file.sh"
 . "$CASE/detect.sh"
+sed -n "/^JQ_REF_NAMED_COMMIT='/,/;'\$/p" "$SOURCE" >"$CASE/ref-named.sh"
+. "$CASE/ref-named.sh"
 unset AGENT_GUARD_RUNDIR
 mkdir "$CASE/scan" "$CASE/tmp"
 TMPDIR=$CASE/tmp
