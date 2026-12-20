@@ -1290,7 +1290,9 @@ in no file, so no value or path can name it.
 
 - `repository` needs `root`. It is compared with the work tree of the event's
   `cwd`, taken as a real path; an event with no `cwd`, or one outside a work
-  tree, takes no exception.
+  tree, takes no exception. The scope is the hook's `cwd` repository, not the
+  path a tool read: the output of a read of another path made from inside that
+  repository also passes when it matches `key` and shape.
 - `tools` lists 1 to 16 exact tool names, such as `Bash`; the event's tool must
   be one of them. A name is no pattern.
 - `finding.rule` is as for `secret`. Exactly one of `value`, `value_sha256` and
