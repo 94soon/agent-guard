@@ -331,7 +331,7 @@ push of an ordinary PR merge reuses the newest CI run at that PR's head when
 it succeeded and its `tested-tree` artifact (the tree of the merge commit the
 run checked out, recorded only when its suites ran) equals the pushed tree;
 otherwise it runs every suite on Linux only, under `Main subset test` names.
-There is no nightly run: it skipped a `main` that had not changed, so it
+There is no nightly test run: it skipped a `main` that had not changed, so it
 repeated on macOS what the push had already run on Linux, and every tool the
 Linux jobs install is pinned by checksum. OS checks run before a release, not
 for each pull request or push: the macOS legs, Native platform artifacts and
