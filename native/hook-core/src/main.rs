@@ -23,6 +23,9 @@ use std::process::exit;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+#[cfg(test)]
+mod golden;
+
 // The CLI this core was reviewed against, byte for byte, and the bundled deny
 // list it reads. A different bin/agent-guard or deny list defers every call.
 const CLI_BIN: &[u8] = include_bytes!("../../../plugins/agent-guard/bin/agent-guard");

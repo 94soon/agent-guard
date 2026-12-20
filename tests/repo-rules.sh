@@ -192,6 +192,18 @@ check_levels() {
   return "$bad"
 }
 
+# The Bash check's shell code is what the Rust core ports, and the golden
+# tables of tests/fixtures/bash-fn are made from it; SOURCES holds the
+# checksums they were made from. A change to that code carries the tables
+# (macOS: sh tests/bash-fn-golden.sh --update, then bash-parity.yml compares
+# them with the shell code), and the Rust port where one exists.
+check_bash_parity() {
+  d=$1
+  sh "$d/tests/helpers/bash-parity-sources.sh" "$d" >"$CASE/parity" 2>&1 || { echo 'bash-parity: cannot list the Bash check sources'; cat "$CASE/parity"; return 1; }
+  cmp -s "$CASE/parity" "$d/tests/fixtures/bash-fn/SOURCES" \
+    || { echo 'bash-parity: the Bash check shell code changed since tests/fixtures/bash-fn was made; on macOS run sh tests/bash-fn-golden.sh --update and commit the tables'; return 1; }
+}
+
 check_prompt_messages() {
   d=$1 bad=0
   printf '%s\n' "$PROMPT_MESSAGES" >"$CASE/messages"
@@ -205,7 +217,7 @@ check_prompt_messages() {
 check_all() {
   all=0
   for check in check_translations check_english check_links check_doc_layout \
-      check_old_repo_path check_compat_switches check_levels check_prompt_messages; do
+      check_old_repo_path check_compat_switches check_levels check_bash_parity check_prompt_messages; do
     "$check" "$1" || all=1
   done
   return "$all"
@@ -228,7 +240,8 @@ PRISTINE=$CASE/pristine
 mkdir "$PRISTINE"
 # tests/ is most of the tree and no rule reads it beyond these files.
 (cd "$ROOT" && { git ls-files -z -- . ':(exclude)tests'
-  git ls-files -z -- 'tests/*.sh' tests/levels.tsv tests/fixtures/handback-bot-mail.json; } | tar --null -T - -cf -) | tar -xf - -C "$PRISTINE" || { not_ok 'copy the tracked tree'; exit 1; }
+  git ls-files -z -- 'tests/*.sh' tests/levels.tsv tests/fixtures/handback-bot-mail.json tests/fixtures/bash-fn/SOURCES \
+    tests/helpers/bash-parity-sources.sh tests/helpers/extract-functions.sh; } | tar --null -T - -cf -) | tar -xf - -C "$PRISTINE" || { not_ok 'copy the tracked tree'; exit 1; }
 fixture_git "$PRISTINE" init -q && fixture_git "$PRISTINE" add -A || { not_ok 'index the copy'; exit 1; }
 if check_all "$PRISTINE" >"$CASE/out" 2>&1; then ok 'an unchanged copy passes'; else not_ok 'an unchanged copy passes'; sed 's/^/  /' "$CASE/out"; fi
 
@@ -274,6 +287,10 @@ control 'a levels line without a suite file' 'levels: ghost.sh has no file' appe
 control 'a levels line that repeats a suite' 'levels: unit-core.sh has more than one line' append tests/levels.tsv "$(printf 'unit-core.sh\tunit\t2')"
 control 'a level that is not defined' 'levels: unit-core.sh has unknown level slow' set_row unit-core.sh slow 2
 control 'a budget that is not a number' 'levels: unit-core.sh has budget 1m' set_row unit-core.sh unit 1m
+control 'a Bash check library changed without the golden tables' 'bash-parity: the Bash check shell code changed' append plugins/agent-guard/bin/lib/shell-words.sh '# changed'
+control 'a deny pattern added without the golden tables' 'bash-parity: the Bash check shell code changed' append plugins/agent-guard/config/deny-bash-patterns.txt '# changed'
+control 'a Bash function of the CLI changed without the golden tables' 'bash-parity: the Bash check shell code changed' \
+  replace_text plugins/agent-guard/bin/agent-guard '  [ -n "$cmd" ] || return 0' '  [ -n "$cmd" ] || return 1'
 msg=$(printf '%s\n' "$PROMPT_MESSAGES" | sed -n '1s/^[^|]*|[^|]*|//p')
 break_message() { for f in $(grep -rlF -- "$msg" plugins/agent-guard/bin); do replace_text "$f" "$msg" 'message removed'; done; }
 control 'a prompt quoting a message the CLI no longer prints' "prompt-message: plugins/agent-guard/bin no longer has: $msg" break_message

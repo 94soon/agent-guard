@@ -25,19 +25,9 @@ cmp "$out/native-hook-control-corpus.json" tests/fixtures/native-hook-helper-con
 cmp "$out/native-hook-policy-pack-corpus.json" tests/fixtures/native-hook-policy-pack.json
 cmp "$out/native-hook-policy-pack-org-corpus.json" tests/fixtures/native-hook-policy-pack-org.json
 cmp "$out/native-hook-org-pack.json" tests/fixtures/native-hook-org-pack.json
-# A case installs a helper stand-in as setup --install-gitleaks-helper installs
-# the warm helper, so both sides run a copy of the plugin that also pins the
-# checksums such an install records.
-cp -R plugins/agent-guard "$out/plugin"
-cat tests/fixtures/native-hook-helper-pins.sha256 >>"$out/plugin/config/gitleaks-helper.sha256"
-# Until the launcher offers PreToolUse Bash to the core under on as it does
-# under ab, the copy does, so the corpus's Bash steps reach the core.
-sed -e 's/^    if \[ -n "\$nk" \] && \[ "\${AGENT_GUARD_NATIVE_HOOKS:-}" = ab \] \\$/    if [ -n "$nk" ] \\/' \
-  plugins/agent-guard/hooks/launch.sh >"$out/plugin/hooks/launch.sh"
-if [ "$(diff plugins/agent-guard/hooks/launch.sh "$out/plugin/hooks/launch.sh" | grep -c '^[<>]')" -ne 2 ]; then
-  echo '::error::the launcher no longer has the ab-only Bash offer this step widens'
-  exit 1
-fi
+# Both sides run this copy: it pins the checksums of a helper stand-in install
+# and offers the core PreToolUse Bash, so the corpus's Bash steps reach it.
+sh tests/helpers/native-plugin-copy.sh "$out/plugin"
 "$devtools" cli-differential \
   --baseline "$out/plugin/bin/agent-guard" --candidate "$out/plugin/bin/agent-guard" \
   --scanner "$scanner" --entry manifest --candidate-native \
