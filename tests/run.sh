@@ -6242,17 +6242,19 @@ shellcd_case() {
   esac
 }
 
+# Both host envelopes exercise the same parser after the cwd is extracted.
 for sc_host in claude codex; do
-  for sc_command in \
-    'cd ../b && git commit -m x' \
-    'cd ../b; git commit -m x' \
-    'git status && cd ../b && git commit -m x' \
-    'cd ../b 2>/dev/null && git commit -m x' \
-    '(cd ../b && git commit -m x)'
-  do
-    shellcd_case "$sc_host" secret 2 "$sc_command"
-    shellcd_case "$sc_host" clean 0 "$sc_command"
-  done
+  shellcd_case "$sc_host" secret 2 'cd ../b && git commit -m x'
+  shellcd_case "$sc_host" clean 0 'cd ../b && git commit -m x'
+done
+for sc_command in \
+  'cd ../b; git commit -m x' \
+  'git status && cd ../b && git commit -m x' \
+  'cd ../b 2>/dev/null && git commit -m x' \
+  '(cd ../b && git commit -m x)'
+do
+  shellcd_case codex secret 2 "$sc_command"
+  shellcd_case codex clean 0 "$sc_command"
 done
 # A pathspec after the cd resolves against the new directory.
 shellcd_case claude secret 2 'cd ../b/sub && git commit -m x ../settings.conf'
@@ -6273,21 +6275,22 @@ shellcd_case claude secret U2 'cd $SC_UNSET_DIR && git commit -m x'
 # quoting after the first `/` does not stop the expansion.
 mkdir "$SHELLCD_ROOT/b/my dir"
 for sc_host in claude codex; do
-  for sc_command in \
-    'cd ~ && git commit -m x' \
-    'cd ~/sub && git commit -m x ../settings.conf' \
-    'cd ~/"my dir" && git commit -m x' \
-    'cd ~/s"u"b && git commit -m x ../settings.conf' \
-    'cd /tmp && cd ~ && git commit -m x' \
-    'SC_X=1 cd ~ && git commit -m x' \
-    'SC_X=1; cd ~ && git commit -m x' \
-    'cd ~ && git commit -m x && git push --dry-run origin main'
-  do
-    shellcd_case "$sc_host" secret 2 "$sc_command"
-    shellcd_case "$sc_host" clean 0 "$sc_command"
-  done
-  shellcd_case "$sc_host" clean 0 'cd ~/sub && git push --dry-run origin main'
+  shellcd_case "$sc_host" secret 2 'cd ~ && git commit -m x'
+  shellcd_case "$sc_host" clean 0 'cd ~ && git commit -m x'
 done
+for sc_command in \
+  'cd ~/sub && git commit -m x ../settings.conf' \
+  'cd ~/"my dir" && git commit -m x' \
+  'cd ~/s"u"b && git commit -m x ../settings.conf' \
+  'cd /tmp && cd ~ && git commit -m x' \
+  'SC_X=1 cd ~ && git commit -m x' \
+  'SC_X=1; cd ~ && git commit -m x' \
+  'cd ~ && git commit -m x && git push --dry-run origin main'
+do
+  shellcd_case claude secret 2 "$sc_command"
+  shellcd_case claude clean 0 "$sc_command"
+done
+shellcd_case codex clean 0 'cd ~/sub && git push --dry-run origin main'
 rmdir "$SHELLCD_ROOT/b/my dir"
 # A quoted or escaped tilde is a literal directory in a, here a link back to
 # a, so following HOME instead would scan b while the commit lands in a.
