@@ -21,6 +21,27 @@ organized, how CI runs them and how to read the results.
 | Deployment and service integration | `make smoke-test`, archive/Homebrew validation, opt-in `make test-pleno-integration` | Real scanner/tool dependencies, installation and configured service boundaries |
 | Authenticated host E2E | Separate Claude/Codex host-dispatch verification | Host loads and invokes the installed adapter; direct CLI calls or selecting a host environment variable do not establish this |
 
+## Test levels
+
+`tests/levels.tsv` gives every `tests/*.sh` suite except the harness
+`tests/run.sh` one line: the suite file name, its level and its time budget in
+seconds (`budget_seconds`). The level says what a suite starts:
+
+| Level | A suite at this level |
+| --- | --- |
+| `unit` | Calls shell functions, jq or awk programs or Rust logic directly, without a hook; shell functions are pulled out with `tests/helpers/extract-functions.sh` and sourced |
+| `integration` | Starts `agent-guard hook-*`, `tests/helpers/agent-guard-personal` or `hooks/launch.sh` once per case |
+| `e2e` | Goes through real Git hooks, an installation, plugin management or a smoke test: several processes and real tools |
+| `meta` | Checks the repository or its CI scripts themselves, such as `ci-scope.sh`, `release-flow.sh`, `repo-rules.sh` and `mutation-*.sh` |
+
+Judge a suite by what it runs, not by the words in it: a hook input that holds
+`git commit` as data is still `integration`. A new suite gets its line in
+`tests/levels.tsv` in the same change; `tests/repo-rules.sh` fails on a suite
+without a line, a line without a file, an unknown level, a budget that is not
+a whole number of seconds and a repeated line. The budget starts at 1.5 times
+the suite's time in a CI run, rounded up, or at the level default (`unit` 30,
+`integration` 120, `e2e` 300, `meta` 60) for a suite that run did not time.
+
 ## Test-only environment variables
 
 The hook launcher and the CLI read these so that tests can isolate warning
@@ -37,9 +58,9 @@ the current user with mode `0700`.
 
 ## Direct contracts
 
-The `test-unit` recipe in the `Makefile` is the list of direct contract
-suites, and each suite prints its own pass count; `tests/repo-rules.sh`
-fails when a `tests/unit-*.sh` file is missing from that recipe.
+The `test-unit` recipe in the `Makefile` runs every `unit` line of
+`tests/levels.tsv` (see [Test levels](#test-levels)), and each suite prints its
+own pass count.
 
 The suites extract the named functions from the CLI's source layout, reject
 missing or duplicate definitions and invalid shell syntax, and source only
@@ -313,7 +334,7 @@ push of an ordinary PR merge reuses the newest CI run at that PR's head when
 it succeeded and its `tested-tree` artifact (the tree of the merge commit the
 run checked out, recorded only when its suites ran) equals the pushed tree;
 otherwise it runs every suite on Linux only, under `Main subset test` names.
-CI itself has no nightly run: it skipped a `main` that had not changed, so it
+There is no nightly test run: it skipped a `main` that had not changed, so it
 repeated on macOS what the push had already run on Linux, and every tool the
 Linux jobs install is pinned by checksum. OS checks run before a release, not
 for each pull request or push: the macOS legs, Native platform artifacts and
@@ -387,11 +408,11 @@ daily run, and starts no other workflow.
 | Workflow file | Files it covers |
 | --- | --- |
 | `mutation-check.yml` | `plugins/agent-guard/bin/agent-guard`, `plugins/agent-guard/bin/lib/`, `plugins/agent-guard/config/`, `tests/mutations.json`, `tests/mutation-check.sh`, and any test, helper or fixture a listed test runs (`tests/*.sh`, `tests/*.py`, `tests/helpers/`, `tests/fixtures/`) |
-| `legacy-tools.yml` | `plugins/agent-guard/bin/agent-guard`, `plugins/agent-guard/bin/lib/`, and the jq 1.6 and awk tests and fixtures it runs (`tests/unit-nul-redaction.sh`, `tests/printenv-argument-contract.sh`, `tests/policy-pack*.sh`, `tests/unit-audit-retention.sh`, `tests/post-tool-serialization-recovery.sh`, `tests/redaction-wrapped-values.sh`, `tests/key-name-masking.sh`, `tests/assignment-leftmost.sh`) |
+| `legacy-tools.yml` | `plugins/agent-guard/`, `tests/helpers/`, `tests/fixtures/`, and the jq 1.6 and awk tests it runs (`tests/unit-nul-redaction.sh`, `tests/printenv-argument-contract.sh`, `tests/policy-pack*.sh`, `tests/unit-audit-retention.sh`, `tests/post-tool-serialization-recovery.sh`, `tests/redaction-wrapped-values.sh`, `tests/key-name-masking.sh`, `tests/assignment-leftmost.sh`) |
 | `native-redaction.yml` | `native/`, `bench/native/`, `scripts/devtools.sh`, `scripts/build-hook-core.sh`, `scripts/bump-release-version.sh`, `plugins/agent-guard/bin/agent-guard`, `plugins/agent-guard/bin/lib/`, `plugins/agent-guard/hooks/launch.sh`, `plugins/agent-guard/config/`, `tests/` |
 | `gitleaks-helper.yml` | `native/gitleaks-helper/`, `scripts/build-gitleaks-helper.sh`, `scripts/gitleaks-helper-notices.sh`, `bench/gitleaks-helper/compare-off.sh`, `.github/scripts/gitleaks-helper-scope.sh`, `.github/scripts/helper-call-sites.sh`, `plugins/agent-guard/bin/agent-guard`, `plugins/agent-guard/bin/lib/`, `plugins/agent-guard/config/gitleaks.toml`, `tests/gitleaks-helper*.sh`, `tests/fixtures/` |
-| `native-platforms.yml` | `native/`, `scripts/build-native-artifact.sh`, `scripts/build-gitleaks-helper.sh`, `scripts/build-hook-core.sh`, and the install and packaging tests it runs (`tests/native-*.sh`, `tests/gitleaks-helper*.sh`, `tests/packaged-performance-gate.sh`, `tests/bootstrap-update.sh`) |
-| `performance.yml` | The packaged performance jobs: `bench/native/`, `native/devtools/`, `scripts/build-native-artifact.sh`, `scripts/install-native-test-tools.sh`, `plugins/agent-guard/.claude-plugin/plugin.json`. A pull request still runs the shell instruction count job. |
+| `native-platforms.yml` | `native/`, `scripts/build-native-artifact.sh`, `scripts/build-gitleaks-helper.sh`, `scripts/build-hook-core.sh`, `scripts/install-native-test-tools.sh`, `plugins/agent-guard/`, and the install and packaging tests it runs (`tests/native-*.sh`, `tests/native-hook-*.sh`, `tests/gitleaks-helper*.sh`, `tests/packaged-performance-gate.sh`, `tests/tempdir-failure.sh`, `tests/bootstrap-update.sh`) |
+| `performance.yml` | The packaged performance jobs: `bench/native/`, `native/devtools/`, `scripts/build-native-artifact.sh`, `scripts/install-native-test-tools.sh`, `plugins/agent-guard/.claude-plugin/plugin.json`, `.github/workflows/performance.yml`, `.github/scripts/performance-scope.sh`. A pull request still runs the shell instruction count job. |
 | `hol-plugin-scanner.yml` | The plugin tree. A pull request still runs it; dispatch it to scan another branch. |
 
 None of these workflows reads the ref beyond checking it out. `gitleaks-helper.yml`
@@ -480,9 +501,10 @@ alone does not change the issue identity.
 ## Test partitions
 
 `tests/run.sh` without `AGENT_GUARD_TEST_SHARD` runs every partition in
-order. CI runs them all on Linux for every PR and on both operating systems
-for main pushes and PRs whose source branch starts with `release/`. Other PRs
-also run the macOS partitions on their own runners. Fixtures stay
+order. CI runs them all on Linux for every PR, except that a PR from a
+`release/` branch skips them. The macOS partitions run, each on a runner of
+its own, only in release verification, manual runs and other pushes; PRs and
+ordinary PR-merge pushes to main run Linux only (`.github/scripts/ci-scope.sh`). Fixtures stay
 local to each partition, and moved groups initialize their own repositories,
 configuration and sessions.
 
