@@ -1101,7 +1101,11 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 Some(trace) => std::fs::read_to_string(trace)
                     .unwrap_or_default()
                     .lines()
-                    .map(str::to_owned)
+                    // The answer line ends with the core's build (core-<short commit>).
+                    .map(|line| match line.rsplit_once(" core-") {
+                        Some((answer, _)) => answer.to_owned(),
+                        None => line.to_owned(),
+                    })
                     .collect(),
                 None => Vec::new(),
             };
