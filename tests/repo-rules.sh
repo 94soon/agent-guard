@@ -170,16 +170,25 @@ check_compat_switches() {
   return "$bad"
 }
 
-check_unit_list() {
+check_levels() {
   d=$1 bad=0
-  awk '/^test-unit:/ { on = 1; next } on && !/^\t/ { exit } on { print $2 }' "$d/Makefile" >"$CASE/unit-list"
-  [ -s "$CASE/unit-list" ] || { echo 'unit-list: no test-unit recipe in Makefile'; return 1; }
-  for f in "$d"/tests/unit-*.sh; do
-    grep -Fxq -- "tests/${f##*/}" "$CASE/unit-list" || { echo "unit-list: tests/${f##*/} is not in make test-unit"; bad=1; }
+  [ -s "$d/tests/levels.tsv" ] || { echo 'levels: tests/levels.tsv is missing'; return 1; }
+  sed 1d "$d/tests/levels.tsv" | cut -f1 | sort -u >"$CASE/listed"
+  for f in "$d"/tests/*.sh; do
+    name=${f##*/}
+    [ "$name" = run.sh ] || grep -Fxq -- "$name" "$CASE/listed" \
+      || { echo "levels: tests/$name has no line in tests/levels.tsv"; bad=1; }
   done
-  while IFS= read -r f; do
-    [ -f "$d/$f" ] || { echo "unit-list: make test-unit names missing $f"; bad=1; }
-  done <"$CASE/unit-list"
+  while IFS= read -r name; do
+    [ -f "$d/tests/$name" ] || { echo "levels: $name has no file in tests/"; bad=1; }
+  done <"$CASE/listed"
+  problems=$(awk -F'\t' '
+    NR == 1 { next }
+    seen[$1]++ { print "levels: " $1 " has more than one line"; next }
+    $2 !~ /^(unit|integration|e2e|meta)$/ { print "levels: " $1 " has unknown level " $2 }
+    $3 !~ /^[0-9]+$/ { print "levels: " $1 " has budget " $3 " that is not a whole number of seconds" }
+  ' "$d/tests/levels.tsv")
+  [ -z "$problems" ] || { printf '%s\n' "$problems"; bad=1; }
   return "$bad"
 }
 
@@ -196,7 +205,7 @@ check_prompt_messages() {
 check_all() {
   all=0
   for check in check_translations check_english check_links check_doc_layout \
-      check_old_repo_path check_compat_switches check_unit_list check_prompt_messages; do
+      check_old_repo_path check_compat_switches check_levels check_prompt_messages; do
     "$check" "$1" || all=1
   done
   return "$all"
@@ -219,7 +228,7 @@ PRISTINE=$CASE/pristine
 mkdir "$PRISTINE"
 # tests/ is most of the tree and no rule reads it beyond these files.
 (cd "$ROOT" && { git ls-files -z -- . ':(exclude)tests'
-  git ls-files -z -- 'tests/unit-*.sh' tests/redaction-plan.sh tests/fixtures/handback-bot-mail.json; } | tar --null -T - -cf -) | tar -xf - -C "$PRISTINE" || { not_ok 'copy the tracked tree'; exit 1; }
+  git ls-files -z -- 'tests/*.sh' tests/levels.tsv tests/fixtures/handback-bot-mail.json; } | tar --null -T - -cf -) | tar -xf - -C "$PRISTINE" || { not_ok 'copy the tracked tree'; exit 1; }
 fixture_git "$PRISTINE" init -q && fixture_git "$PRISTINE" add -A || { not_ok 'index the copy'; exit 1; }
 if check_all "$PRISTINE" >"$CASE/out" 2>&1; then ok 'an unchanged copy passes'; else not_ok 'an unchanged copy passes'; sed 's/^/  /' "$CASE/out"; fi
 
@@ -243,6 +252,7 @@ drop_exact() { awk -v l="$2" '$0 != l' "$1" >"$1.tmp" && mv "$1.tmp" "$1"; }
 in_first_block() { awk 'done || !/^[[:space:]]*```/ { print; next } { print; print "# changed"; done = 1 }' "$1" >"$1.tmp" && mv "$1.tmp" "$1"; }
 replace_text() { awk -v a="$2" -v b="$3" '{ while ((i = index($0, a)) > 0) $0 = substr($0, 1, i - 1) b substr($0, i + length(a)); print }' "$1" >"$1.tmp" && mv "$1.tmp" "$1"; }
 drop_row_after() { awk -v h="$2" -v p="$3" '$0 == h { on = 1 } on && index($0, p) == 1 { next } { print }' "$1" >"$1.tmp" && mv "$1.tmp" "$1"; }
+set_row() { awk -F'\t' -v OFS='\t' -v s="$1" -v l="$2" -v b="$3" '$1 == s { $2 = l; $3 = b } { print }' tests/levels.tsv >tests/levels.tsv.tmp && mv tests/levels.tsv.tmp tests/levels.tsv; }
 add_file() { mkdir -p "$(dirname -- "$1")" && printf '%s\n' "$2" >"$1" && fixture_git . add -f -- "$1"; }
 
 control 'an edited source without a refreshed translation' 'translation: README.ko.md' append README.md 'One more line.'
@@ -259,7 +269,11 @@ control 'the old repository path in a new file' 'old-repo-path: notes.txt' add_f
 control 'the old repository path elsewhere in the CLI' 'old-repo-path: plugins/agent-guard/bin/agent-guard outside' append plugins/agent-guard/bin/agent-guard "# $OLD_REPO_PATH"
 sw=$(config_table "$PRISTINE" '### Compatibility and hardening switches' | sed -n 1p)
 control 'a compatibility switch without an Unrecognized values row' "compat-switch: $sw" drop_row_after docs/configuration.md '### Unrecognized values' "| \`$sw\` |"
-control 'a unit suite missing from make test-unit' 'unit-list: tests/unit-zz.sh' add_file tests/unit-zz.sh ':'
+control 'a suite without a levels line' 'levels: tests/zz-new.sh has no line' add_file tests/zz-new.sh ':'
+control 'a levels line without a suite file' 'levels: ghost.sh has no file' append tests/levels.tsv "$(printf 'ghost.sh\tunit\t5')"
+control 'a levels line that repeats a suite' 'levels: unit-core.sh has more than one line' append tests/levels.tsv "$(printf 'unit-core.sh\tunit\t2')"
+control 'a level that is not defined' 'levels: unit-core.sh has unknown level slow' set_row unit-core.sh slow 2
+control 'a budget that is not a number' 'levels: unit-core.sh has budget 1m' set_row unit-core.sh unit 1m
 msg=$(printf '%s\n' "$PROMPT_MESSAGES" | sed -n '1s/^[^|]*|[^|]*|//p')
 break_message() { for f in $(grep -rlF -- "$msg" plugins/agent-guard/bin); do replace_text "$f" "$msg" 'message removed'; done; }
 control 'a prompt quoting a message the CLI no longer prints' "prompt-message: plugins/agent-guard/bin no longer has: $msg" break_message

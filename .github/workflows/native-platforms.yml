@@ -1,11 +1,7 @@
 name: Native platform artifacts
 on:
-  # Only release verification runs this (it dispatches it at the release SHA),
-  # and a manual run does. macOS and arm runners queue for hours and the
-  # account's runners are shared, so neither a pull request (a release PR
-  # included: its dispatch is the same tree) nor a push to main runs it; a
-  # push used to cost about 3.3 runner hours a day (#827). Every run is
-  # manual, so each keeps its own group and none replaces another.
+  schedule:
+    - cron: '03 18 * * *'
   workflow_dispatch:
 permissions:
   contents: read
