@@ -33,9 +33,10 @@ trap 'exit 143' TERM
 # ordinary file; and a config the scanner cannot load.
 mkdir "$CASE/found" "$CASE/clean"
 body=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
+dashes=-----
 {
-  printf '%s\n' "-----BEGIN PRIVATE KEY-----" "$body$body" "$body$body"
-  printf '%s\n' "-----END PRIVATE KEY-----"
+  printf '%s\n' "${dashes}BEGIN PRIVATE KEY$dashes" "$body$body" "$body$body"
+  printf '%s\n' "${dashes}END PRIVATE KEY$dashes"
 } >"$CASE/found/key.txt"
 printf 'nothing to see here\n' >"$CASE/clean/note.txt"
 NO_CONFIG="$CASE/no-such-config.toml"
