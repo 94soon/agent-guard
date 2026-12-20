@@ -41,8 +41,8 @@ repository and in `JeongJaeSoon/homebrew-tap`. It also needs `jq` and `shasum`.
    squash merges with `--match-head-commit` set to the head it first saw.
 5. **Publish.** Merging starts a second `release.yml` run that builds the
    release, makes the tag and opens a pull request on the Homebrew tap. The
-   script waits for it, then squash merges the tap pull request with
-   `--match-head-commit`.
+   script waits for it and for every check of the tap pull request to pass,
+   then squash merges that pull request with `--match-head-commit`.
 6. **Result.** It prints the tag, the release URL and the publish conclusion,
    then stops. Updating this machine (`brew upgrade`, plugin update) is a
    separate step.
@@ -72,8 +72,10 @@ It halts when:
 - the release pull request was not opened by the workflow bot, has an
   unexpected branch, has required checks that are not passing, or its head
   changed after the script first saw it;
-- the publish run does not succeed, or there is not exactly one open tap pull
-  request for the version;
+- the publish run does not start or does not succeed, there is not exactly one
+  open tap pull request for the version, or a check of the tap pull request
+  is not passing;
+- `gh` fails to merge either pull request;
 - a run is in a state the script does not know, or a wait exceeds
   `RELEASE_TIMEOUT_SECONDS` (6 hours).
 

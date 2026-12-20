@@ -58,6 +58,24 @@ wait_for_run() {
   done
 }
 
+# wait_for_checks REPO NUMBER [gh pr checks options]: wait until every listed
+# check of a pull request passes.
+wait_for_checks() {
+  checks_repo=$1 checks_pr=$2
+  shift 2
+  deadline=$(( $(date +%s) + TIMEOUT ))
+  while :; do
+    buckets=$(gh pr checks "$checks_pr" -R "$checks_repo" "$@" --json bucket --jq '[.[].bucket] | unique | join(" ")' || true)
+    case $buckets in
+      pass) return 0 ;;
+      pass\ pending | pending) ;;
+      *) halt "checks of $checks_repo#$checks_pr are not passing (buckets: ${buckets:-none})" ;;
+    esac
+    [ "$(date +%s)" -lt "$deadline" ] || halt "timed out waiting for the checks of $checks_repo#$checks_pr"
+    sleep "$POLL"
+  done
+}
+
 # newest_run [gh run list options]: print the ID of the newest release.yml run,
 # or nothing when there is none.
 newest_run() {
@@ -194,28 +212,19 @@ for id in $(gh api "repos/$REPO/actions/runs?head_sha=$head&status=action_requir
   say "approved run $id"
 done
 
-deadline=$(( $(date +%s) + TIMEOUT ))
-while :; do
-  buckets=$(gh pr checks "$number" -R "$REPO" --required --json bucket --jq '[.[].bucket] | unique | join(" ")' || true)
-  case $buckets in
-    pass) break ;;
-    pass\ pending | pending) ;;
-    *) halt "required checks of PR #$number are not passing (buckets: ${buckets:-none})" ;;
-  esac
-  [ "$(date +%s)" -lt "$deadline" ] || halt "timed out waiting for the checks of PR #$number"
-  sleep "$POLL"
-done
+wait_for_checks "$REPO" "$number" --required
 
 [ "$(gh pr view "$number" -R "$REPO" --json headRefOid --jq .headRefOid)" = "$head" ] \
   || halt "the head of PR #$number changed from $head"
-gh pr merge "$number" -R "$REPO" --squash --match-head-commit "$head"
+gh pr merge "$number" -R "$REPO" --squash --match-head-commit "$head" \
+  || halt "could not merge PR #$number"
 
 # ---- 5. Publish and the Homebrew tap ----
 
 # Merging the release PR starts a second release.yml run on its closing event.
-publish=$run
+publish=
 n=0
-while [ "$publish" = "$run" ]; do
+while [ -z "$publish" ]; do
   n=$((n + 1))
   [ "$n" -le 10 ] || halt "the publish run did not start"
   sleep "$POLL"
@@ -227,8 +236,11 @@ wait_for_run "$publish"
 
 tap=$(gh pr list -R "$TAP" --state open --head "release/agent-guard-v$version" --json number,headRefOid)
 [ "$(printf '%s' "$tap" | jq length)" = 1 ] || halt "expected exactly one open tap PR for v$version"
-gh pr merge "$(printf '%s' "$tap" | jq -r '.[0].number')" -R "$TAP" --squash \
-  --match-head-commit "$(printf '%s' "$tap" | jq -r '.[0].headRefOid')"
+tap_number=$(printf '%s' "$tap" | jq -r '.[0].number')
+tap_head=$(printf '%s' "$tap" | jq -r '.[0].headRefOid')
+wait_for_checks "$TAP" "$tap_number"
+gh pr merge "$tap_number" -R "$TAP" --squash --match-head-commit "$tap_head" \
+  || halt "could not merge tap PR #$tap_number"
 
 # ---- 6. Result ----
 

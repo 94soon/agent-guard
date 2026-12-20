@@ -154,6 +154,9 @@ printf '%s' "$shortage" | jq -c '.jobs += [{"name":"Shard (macos)","conclusion":
 check 'a failed test job is not rerun' 1 'did not fail from a runner shortage (Shard (macos))' env STUB_PUBLISH=1 sh "$release" patch
 ! grep -q '^run rerun' "$STUB_CALLS" || { printf 'not ok - a failed test job was rerun\n'; failed=1; }
 
+reset_state 'completed success'
+check 'a publish run that never starts halts' 1 'the publish run did not start' sh "$release" patch
+
 forbidden='^(workflow run|pr merge|run rerun)'
 printf 'changed\n' >"$repo/plugins/agent-guard/bin/agent-guard"
 check 'a hash mismatch halts' 1 'reviewed-cli.sha256 does not match' sh "$release" patch --preflight
