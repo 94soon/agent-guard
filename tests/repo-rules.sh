@@ -1,0 +1,265 @@
+#!/bin/sh
+# Repository rules that are checked instead of written down: translations
+# match their reviewed source, documents stay in their language and place,
+# links resolve, the old repository path stays retired, and the prompts the
+# plugin ships quote messages the code still prints. Each rule is then broken
+# once in a throwaway copy of the tree, and the run fails unless that break is
+# reported, so a check that stopped matching cannot pass quietly.
+set -u
+export LC_ALL=C
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+
+# Bases with a .ko.md and a .ja.md translation. A new translation is added here.
+TRANSLATED='README docs/installation docs/verification'
+
+# Split so that this file is not itself a hit of the old-path check.
+OLD_REPO_PATH=$(printf '%s/%s' JeongJaeSoon agent-guard)
+
+# prompt file | code file or directory | message the prompt tells an agent to
+# expect. The message must stay in both, so a renamed message fails here
+# instead of leaving the prompt describing output that no longer exists.
+PROMPT_MESSAGES='plugins/agent-guard/skills/setup-agent-guard/SKILL.md|plugins/agent-guard/bin|host hook protection: unverified
+plugins/agent-guard/skills/setup-agent-guard/SKILL.md|plugins/agent-guard/bin|gitleaks version isolation requires setsid or perl
+plugins/agent-guard/skills/setup-agent-guard/SKILL.md|plugins/agent-guard/bin|install a gitleaks process-isolation helper:
+plugins/agent-guard/skills/setup-agent-guard/SKILL.md|plugins/agent-guard/bin|agent-guard live probe
+plugins/agent-guard/commands/verify.md|plugins/agent-guard/bin|scan-working-tree
+plugins/agent-guard/commands/verify.md|plugins/agent-guard/bin|required command not found
+plugins/agent-guard/commands/verify.md|plugins/agent-guard/bin|gitleaks config not found
+plugins/agent-guard/commands/verify.md|plugins/agent-guard/bin|working tree added lines
+plugins/agent-guard/commands/verify.md|plugins/agent-guard/bin|untracked files
+plugins/agent-guard/commands/checksum.md|plugins/agent-guard/scripts/gitleaks-checksum.sh|failed to fetch
+plugins/agent-guard/commands/checksum.md|plugins/agent-guard/scripts/gitleaks-checksum.sh|missing one or more required entries
+plugins/agent-guard/commands/checksum.md|plugins/agent-guard/scripts/gitleaks-checksum.sh|curl is required'
+
+CASE=$(mktemp -d "${TMPDIR:-/tmp}/ag-repo-rules.XXXXXX") || exit 1
+[ -n "$CASE" ] || exit 1
+trap 'rm -rf "$CASE"' EXIT INT TERM
+
+code_blocks() {
+  awk '/^[[:space:]]*```/ { inside = !inside; print; next } inside { print }' "$1"
+}
+
+check_translations() {
+  d=$1 bad=0
+  for base in $TRANSLATED; do
+    name=${base##*/}
+    blob=$(cd "$d" && git hash-object -- "$base.md") || { echo "translation: cannot hash $base.md"; bad=1; continue; }
+    grep -Fxq "English · [한국어]($name.ko.md) · [日本語]($name.ja.md)" "$d/$base.md" \
+      || { echo "language-nav: $base.md"; bad=1; }
+    code_blocks "$d/$base.md" >"$CASE/source-blocks"
+    for lang in ko ja; do
+      t=$base.$lang.md
+      [ -f "$d/$t" ] || { echo "translation: $t is missing"; bad=1; continue; }
+      [ "$(sed -n 1p "$d/$t")" = "<!-- translated-from: $base.md; source-blob: $blob -->" ] \
+        || { echo "translation: $t does not name the current $base.md (review it, then set source-blob to: git hash-object $base.md)"; bad=1; }
+      case $lang in
+        ko) nav="[English]($name.md) · 한국어 · [日本語]($name.ja.md)" ;;
+        ja) nav="[English]($name.md) · [한국어]($name.ko.md) · 日本語" ;;
+      esac
+      grep -Fxq "$nav" "$d/$t" || { echo "language-nav: $t"; bad=1; }
+      code_blocks "$d/$t" >"$CASE/translated-blocks"
+      cmp -s "$CASE/source-blocks" "$CASE/translated-blocks" \
+        || { echo "code-block: $t differs from $base.md"; bad=1; }
+    done
+  done
+  for t in $(git -C "$d" ls-files '*.ko.md' '*.ja.md'); do
+    base=${t%.*.md}
+    case " $TRANSLATED " in *" $base "*) ;; *) echo "translation: $t is not in TRANSLATED of tests/repo-rules.sh"; bad=1 ;; esac
+  done
+  return "$bad"
+}
+
+check_english() {
+  d=$1 bad=0
+  for f in README.md $(git -C "$d" ls-files 'docs/*.md'); do
+    case $f in *.ko.md|*.ja.md) continue ;; esac
+    hits=$(perl -CSD -ne 'print "$.\n" if /[\x{AC00}-\x{D7A3}\x{3040}-\x{30FF}\x{4E00}-\x{9FFF}]/ && !/\]\([^)]*\.(ko|ja)\.md(#[^)]*)?\)/' "$d/$f") \
+      || { echo "english-only: cannot read $f"; bad=1; continue; }
+    [ -z "$hits" ] || { echo "english-only: $f line $(printf '%s' "$hits" | tr '\n' ' ')"; bad=1; }
+  done
+  return "$bad"
+}
+
+anchors_of() {
+  awk '
+    /^[[:space:]]*```/ { fence = !fence; next }
+    fence { next }
+    /^#+[[:space:]]/ {
+      h = $0; sub(/^#+[[:space:]]+/, "", h); h = tolower(h)
+      out = ""
+      n = split(h, ch, "")
+      for (i = 1; i <= n; i++) {
+        c = ch[i]
+        if (c ~ /[a-z0-9_-]/ || c > "\177") out = out c
+        else if (c == " ") out = out "-"
+      }
+      if (seen[out]++) print out "-" (seen[out] - 1); else print out
+    }
+    { line = $0; while (match(line, /id="[^"]+"/)) { print substr(line, RSTART + 4, RLENGTH - 5); line = substr(line, RSTART + RLENGTH) } }
+  ' "$1"
+}
+
+check_links() {
+  d=$1 bad=0
+  for f in $(git -C "$d" ls-files '*.md'); do
+    [ "$f" != CHANGELOG.md ] || continue
+    dir=$(dirname -- "$f")
+    grep -oE '\]\([^)[:space:]]+\)' "$d/$f" | sed -E 's/^\]\(//; s/\)$//' >"$CASE/links" || :
+    while IFS= read -r link; do
+      case $link in http://*|https://*|mailto:*) continue ;; esac
+      path=${link%%#*}
+      if [ -z "$path" ]; then target=$f; else target=$dir/$path; fi
+      [ -e "$d/$target" ] || { echo "link: $f -> $link"; bad=1; continue; }
+      case $link in *'#'*) ;; *) continue ;; esac
+      case $target in *.md) ;; *) continue ;; esac
+      anchors_of "$d/$target" | grep -Fxq -- "${link#*#}" || { echo "anchor: $f -> $link"; bad=1; }
+    done <"$CASE/links"
+  done
+  return "$bad"
+}
+
+check_doc_layout() {
+  d=$1 bad=0
+  for f in $(git -C "$d" ls-files '*.md'); do
+    case $f in
+      AGENTS.md|CHANGELOG.md|CONTRIBUTING.md|PRIVACY.md|SECURITY.md|SUPPORT.md|THIRD_PARTY_NOTICES.md) ;;
+      README.md|README.ko.md|README.ja.md) ;;
+      docs/README.md|docs/configuration.md|docs/gitleaks-helper.md|docs/integrations.md|docs/operations.md|docs/release.md) ;;
+      docs/installation.md|docs/installation.ko.md|docs/installation.ja.md) ;;
+      docs/verification.md|docs/verification.ko.md|docs/verification.ja.md) ;;
+      plugins/agent-guard/PRIVACY.md|plugins/agent-guard/README.md|plugins/agent-guard/SECURITY.md) ;;
+      plugins/agent-guard/SUPPORT.md|plugins/agent-guard/THIRD_PARTY_NOTICES.md) ;;
+      plugins/agent-guard/skills/*/SKILL.md|plugins/agent-guard/codex-skills/*/SKILL.md|plugins/agent-guard/commands/*.md) ;;
+      *) echo "doc-layout: $f (update an existing guide; reports and plan notes go to bench/local/, a release asset or a CI artifact)"; bad=1 ;;
+    esac
+  done
+  for f in $(git -C "$d" ls-files bench/local bench/results); do
+    echo "doc-layout: $f (measurement output is not committed)"; bad=1
+  done
+  return "$bad"
+}
+
+check_old_repo_path() {
+  d=$1 bad=0
+  for f in $(git -C "$d" grep -lF -- "$OLD_REPO_PATH"); do
+    case $f in
+      CHANGELOG.md|tests/fixtures/handback-bot-mail.json) ;;
+      plugins/agent-guard/bin/agent-guard)
+        git -C "$d" grep -hF -- "$OLD_REPO_PATH" "$f" | grep -vq '^AG_LEGACY_REPO=' \
+          && { echo "old-repo-path: $f outside the AG_LEGACY_REPO line"; bad=1 ;}
+        ;;
+      *) echo "old-repo-path: $f"; bad=1 ;;
+    esac
+  done
+  return "$bad"
+}
+
+config_table() {
+  awk -v h="$2" '$0 == h { on = 1; next } on && /^#/ { exit } on && /^\| `/ { split($0, c, "`"); print c[2] }' "$1/docs/configuration.md"
+}
+
+check_compat_switches() {
+  d=$1 bad=0
+  switches=$(config_table "$d" '### Compatibility and hardening switches')
+  [ -n "$switches" ] || { echo 'compat-switch: no switch table found in docs/configuration.md'; return 1; }
+  config_table "$d" '### Unrecognized values' >"$CASE/unrecognized"
+  for switch in $switches; do
+    grep -Fxq -- "$switch" "$CASE/unrecognized" || { echo "compat-switch: $switch has no Unrecognized values row"; bad=1; }
+  done
+  return "$bad"
+}
+
+check_unit_list() {
+  d=$1 bad=0
+  awk '/^test-unit:/ { on = 1; next } on && !/^\t/ { exit } on { print $2 }' "$d/Makefile" >"$CASE/unit-list"
+  [ -s "$CASE/unit-list" ] || { echo 'unit-list: no test-unit recipe in Makefile'; return 1; }
+  for f in "$d"/tests/unit-*.sh; do
+    grep -Fxq -- "tests/${f##*/}" "$CASE/unit-list" || { echo "unit-list: tests/${f##*/} is not in make test-unit"; bad=1; }
+  done
+  while IFS= read -r f; do
+    [ -f "$d/$f" ] || { echo "unit-list: make test-unit names missing $f"; bad=1; }
+  done <"$CASE/unit-list"
+  return "$bad"
+}
+
+check_prompt_messages() {
+  d=$1 bad=0
+  printf '%s\n' "$PROMPT_MESSAGES" >"$CASE/messages"
+  while IFS='|' read -r prompt code message; do
+    grep -Fq -- "$message" "$d/$prompt" || { echo "prompt-message: $prompt no longer quotes: $message"; bad=1; }
+    grep -rFq -- "$message" "$d/$code" || { echo "prompt-message: $code no longer has: $message"; bad=1; }
+  done <"$CASE/messages"
+  return "$bad"
+}
+
+check_all() {
+  all=0
+  for check in check_translations check_english check_links check_doc_layout \
+      check_old_repo_path check_compat_switches check_unit_list check_prompt_messages; do
+    "$check" "$1" || all=1
+  done
+  return "$all"
+}
+
+pass=0 fail=0
+ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$1"; }
+not_ok() { fail=$((fail + 1)); printf 'not ok - %s\n' "$1"; }
+
+if check_all "$ROOT" >"$CASE/real" 2>&1; then
+  ok 'the checkout follows every repository rule'
+else
+  not_ok 'the checkout follows every repository rule'
+  sed 's/^/  /' "$CASE/real"
+fi
+
+# Controls: a copy of the tracked tree must pass, and each break must be named.
+fixture_git() { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$@"; }
+PRISTINE=$CASE/pristine
+mkdir "$PRISTINE"
+# tests/ is most of the tree and no rule reads it beyond these files.
+(cd "$ROOT" && { git ls-files -z -- . ':(exclude)tests'
+  git ls-files -z -- 'tests/unit-*.sh' tests/redaction-plan.sh tests/fixtures/handback-bot-mail.json; } | tar --null -T - -cf -) | tar -xf - -C "$PRISTINE" || { not_ok 'copy the tracked tree'; exit 1; }
+fixture_git "$PRISTINE" init -q && fixture_git "$PRISTINE" add -A || { not_ok 'index the copy'; exit 1; }
+if check_all "$PRISTINE" >"$CASE/out" 2>&1; then ok 'an unchanged copy passes'; else not_ok 'an unchanged copy passes'; sed 's/^/  /' "$CASE/out"; fi
+
+W=$CASE/work
+control() {
+  label=$1 expect=$2
+  shift 2
+  rm -rf "$W" && cp -R "$PRISTINE" "$W" || { not_ok "$label (copy)"; return; }
+  (cd "$W" && "$@") || { not_ok "$label (break)"; return; }
+  if check_all "$W" >"$CASE/out" 2>&1; then
+    not_ok "$label: not reported"
+  elif grep -Fq -- "$expect" "$CASE/out"; then
+    ok "$label"
+  else
+    not_ok "$label: reported without '$expect'"; sed 's/^/  /' "$CASE/out"
+  fi
+}
+append() { f=$1; shift; printf '%s\n' "$@" >>"$f"; }
+drop_line() { awk -v n="$2" 'NR != n' "$1" >"$1.tmp" && mv "$1.tmp" "$1"; }
+drop_exact() { awk -v l="$2" '$0 != l' "$1" >"$1.tmp" && mv "$1.tmp" "$1"; }
+in_first_block() { awk 'done || !/^[[:space:]]*```/ { print; next } { print; print "# changed"; done = 1 }' "$1" >"$1.tmp" && mv "$1.tmp" "$1"; }
+replace_text() { awk -v a="$2" -v b="$3" '{ while ((i = index($0, a)) > 0) $0 = substr($0, 1, i - 1) b substr($0, i + length(a)); print }' "$1" >"$1.tmp" && mv "$1.tmp" "$1"; }
+drop_row_after() { awk -v h="$2" -v p="$3" '$0 == h { on = 1 } on && index($0, p) == 1 { next } { print }' "$1" >"$1.tmp" && mv "$1.tmp" "$1"; }
+add_file() { mkdir -p "$(dirname -- "$1")" && printf '%s\n' "$2" >"$1" && fixture_git . add -f -- "$1"; }
+
+control 'an edited source without a refreshed translation' 'translation: README.ko.md' append README.md 'One more line.'
+control 'a translation without its translated-from line' 'translation: docs/verification.ko.md' drop_line docs/verification.ko.md 1
+control 'a translation outside the translated set' 'translation: docs/operations.ko.md is not in TRANSLATED' add_file docs/operations.ko.md 'x'
+control 'a translation without language navigation' 'language-nav: docs/installation.ja.md' drop_exact docs/installation.ja.md '[English](installation.md) · [한국어](installation.ko.md) · 日本語'
+control 'a translated code example that differs' 'code-block: README.ja.md' in_first_block README.ja.md
+control 'Korean prose in an English guide' 'english-only: docs/operations.md' append docs/operations.md '한국어 문장입니다.'
+control 'a link to a missing file' 'link: CONTRIBUTING.md -> docs/missing.md' append CONTRIBUTING.md '[x](docs/missing.md)'
+control 'a link to a missing heading' 'anchor: CONTRIBUTING.md -> docs/configuration.md#no-such-heading' append CONTRIBUTING.md '[x](docs/configuration.md#no-such-heading)'
+control 'a new per-PR document' 'doc-layout: docs/plan-notes.md' add_file docs/plan-notes.md '# Plan'
+control 'committed measurement output' 'doc-layout: bench/results/run.json' add_file bench/results/run.json '{}'
+control 'the old repository path in a new file' 'old-repo-path: notes.txt' add_file notes.txt "$OLD_REPO_PATH"
+control 'the old repository path elsewhere in the CLI' 'old-repo-path: plugins/agent-guard/bin/agent-guard outside' append plugins/agent-guard/bin/agent-guard "# $OLD_REPO_PATH"
+control 'a compatibility switch without an Unrecognized values row' 'compat-switch: AGENT_GUARD_KNOWN_VALUE_REDACT' drop_row_after docs/configuration.md '### Unrecognized values' '| `AGENT_GUARD_KNOWN_VALUE_REDACT` |'
+control 'a unit suite missing from make test-unit' 'unit-list: tests/unit-zz.sh' add_file tests/unit-zz.sh ':'
+control 'a prompt quoting a message the CLI no longer prints' 'prompt-message: plugins/agent-guard/bin no longer has: gitleaks config not found' replace_text plugins/agent-guard/bin/lib/gitleaks.sh 'gitleaks config not found' 'gitleaks config absent'
+
+printf 'repo-rules: %s passed, %s failed\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]
