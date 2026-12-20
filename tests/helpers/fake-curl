@@ -1,0 +1,40 @@
+#!/bin/sh
+# Test stand-in for curl. Records its arguments and answers from the rule files
+# in $FAKE_RESPONSES (see tests/fixtures/github-api/README.md). Rule file lines:
+#   match <glob over the arguments joined by spaces>
+#   status <HTTP status, default 200>
+#   exit <curl exit code with no output, e.g. 7 for a refused connection>
+#   body <file written to -o FILE, or to stdout, relative to the rule directory>
+# Only -o, -w '%{http_code}' and -f (alone or in a cluster such as -fsSL) act.
+[ -z "${FAKE_CALL_LOG:-}" ] || printf '%s\n' "$*" >>"$FAKE_CALL_LOG"
+args="$*"
+out= format= fail=
+while [ "$#" -gt 0 ]; do
+  case $1 in
+    -o) out=$2; shift ;;
+    -w) format=$2; shift ;;
+    --fail|-f*|-[!-]*f*) fail=1 ;;
+  esac
+  shift
+done
+for rule in "${FAKE_RESPONSES:-/nonexistent}"/*.rule; do
+  [ -f "$rule" ] || continue
+  pattern=$(sed -n 's/^match //p' "$rule")
+  case $args in
+    $pattern)
+      code=$(sed -n 's/^exit //p' "$rule")
+      [ -z "$code" ] || exit "$code"
+      status=$(sed -n 's/^status //p' "$rule")
+      status=${status:-200}
+      body=$(sed -n 's/^body //p' "$rule")
+      if [ "$status" -ge 400 ] && [ -n "$fail" ]; then exit 22; fi
+      if [ -n "$body" ]; then
+        if [ -n "$out" ]; then cat "$FAKE_RESPONSES/$body" >"$out"; else cat "$FAKE_RESPONSES/$body"; fi
+      elif [ -n "$out" ]; then : >"$out"
+      fi
+      [ "$format" != '%{http_code}' ] || printf '%s' "$status"
+      exit 0 ;;
+  esac
+done
+printf 'fake-curl: no rule for: %s\n' "$args" >&2
+exit 97
