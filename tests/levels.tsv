@@ -78,7 +78,6 @@ merge-commit-candidate.sh	integration	26
 message-value-prose.sh	integration	626
 mutation-check.sh	meta	3
 mutation-groups.sh	meta	2
-mutation-select.sh	meta	60
 mutation-verdicts.sh	meta	3
 native-hook-differential.sh	e2e	300
 native-hook-pin.sh	e2e	300
