@@ -313,7 +313,7 @@ push of an ordinary PR merge reuses the newest CI run at that PR's head when
 it succeeded and its `tested-tree` artifact (the tree of the merge commit the
 run checked out, recorded only when its suites ran) equals the pushed tree;
 otherwise it runs every suite on Linux only, under `Main subset test` names.
-CI itself has no nightly run: it skipped a `main` that had not changed, so it
+There is no nightly test run: it skipped a `main` that had not changed, so it
 repeated on macOS what the push had already run on Linux, and every tool the
 Linux jobs install is pinned by checksum. OS checks run before a release, not
 for each pull request or push: the macOS legs, Native platform artifacts and
@@ -386,11 +386,11 @@ daily run, and starts no other workflow.
 | Workflow file | Files it covers |
 | --- | --- |
 | `mutation-check.yml` | `plugins/agent-guard/bin/agent-guard`, `plugins/agent-guard/bin/lib/`, `plugins/agent-guard/config/`, `tests/mutations.json`, `tests/mutation-check.sh`, and any test, helper or fixture a listed test runs (`tests/*.sh`, `tests/*.py`, `tests/helpers/`, `tests/fixtures/`) |
-| `legacy-tools.yml` | `plugins/agent-guard/bin/agent-guard`, `plugins/agent-guard/bin/lib/`, and the jq 1.6 and awk tests and fixtures it runs (`tests/unit-nul-redaction.sh`, `tests/printenv-argument-contract.sh`, `tests/policy-pack*.sh`, `tests/unit-audit-retention.sh`, `tests/post-tool-serialization-recovery.sh`, `tests/redaction-wrapped-values.sh`, `tests/key-name-masking.sh`, `tests/assignment-leftmost.sh`) |
+| `legacy-tools.yml` | `plugins/agent-guard/`, `tests/helpers/`, `tests/fixtures/`, and the jq 1.6 and awk tests it runs (`tests/unit-nul-redaction.sh`, `tests/printenv-argument-contract.sh`, `tests/policy-pack*.sh`, `tests/unit-audit-retention.sh`, `tests/post-tool-serialization-recovery.sh`, `tests/redaction-wrapped-values.sh`, `tests/key-name-masking.sh`, `tests/assignment-leftmost.sh`) |
 | `native-redaction.yml` | `native/`, `bench/native/`, `scripts/devtools.sh`, `scripts/build-hook-core.sh`, `scripts/bump-release-version.sh`, `plugins/agent-guard/bin/agent-guard`, `plugins/agent-guard/bin/lib/`, `plugins/agent-guard/hooks/launch.sh`, `plugins/agent-guard/config/`, `tests/` |
 | `gitleaks-helper.yml` | `native/gitleaks-helper/`, `scripts/build-gitleaks-helper.sh`, `scripts/gitleaks-helper-notices.sh`, `bench/gitleaks-helper/compare-off.sh`, `.github/scripts/gitleaks-helper-scope.sh`, `.github/scripts/helper-call-sites.sh`, `plugins/agent-guard/bin/agent-guard`, `plugins/agent-guard/bin/lib/`, `plugins/agent-guard/config/gitleaks.toml`, `tests/gitleaks-helper*.sh`, `tests/fixtures/` |
-| `native-platforms.yml` | `native/`, `scripts/build-native-artifact.sh`, `scripts/build-gitleaks-helper.sh`, `scripts/build-hook-core.sh`, and the install and packaging tests it runs (`tests/native-*.sh`, `tests/gitleaks-helper*.sh`, `tests/packaged-performance-gate.sh`, `tests/bootstrap-update.sh`) |
-| `performance.yml` | The packaged performance jobs: `bench/native/`, `native/devtools/`, `scripts/build-native-artifact.sh`, `scripts/install-native-test-tools.sh`, `plugins/agent-guard/.claude-plugin/plugin.json`. A pull request still runs the shell instruction count job. |
+| `native-platforms.yml` | `native/`, `scripts/build-native-artifact.sh`, `scripts/build-gitleaks-helper.sh`, `scripts/build-hook-core.sh`, `scripts/install-native-test-tools.sh`, `plugins/agent-guard/`, and the install and packaging tests it runs (`tests/native-*.sh`, `tests/native-hook-*.sh`, `tests/gitleaks-helper*.sh`, `tests/packaged-performance-gate.sh`, `tests/tempdir-failure.sh`, `tests/bootstrap-update.sh`) |
+| `performance.yml` | The packaged performance jobs: `bench/native/`, `native/devtools/`, `scripts/build-native-artifact.sh`, `scripts/install-native-test-tools.sh`, `plugins/agent-guard/.claude-plugin/plugin.json`, `.github/workflows/performance.yml`, `.github/scripts/performance-scope.sh`. A pull request still runs the shell instruction count job. |
 | `hol-plugin-scanner.yml` | The plugin tree. A pull request still runs it; dispatch it to scan another branch. |
 
 None of these workflows reads the ref beyond checking it out. `gitleaks-helper.yml`
@@ -479,9 +479,10 @@ alone does not change the issue identity.
 ## Test partitions
 
 `tests/run.sh` without `AGENT_GUARD_TEST_SHARD` runs every partition in
-order. CI runs them all on Linux for every PR and on both operating systems
-for main pushes and PRs whose source branch starts with `release/`. Other PRs
-also run the macOS partitions on their own runners. Fixtures stay
+order. CI runs them all on Linux for every PR, except that a PR from a
+`release/` branch skips them. The macOS partitions run, each on a runner of
+its own, only in release verification, manual runs and other pushes; PRs and
+ordinary PR-merge pushes to main run Linux only (`.github/scripts/ci-scope.sh`). Fixtures stay
 local to each partition, and moved groups initialize their own repositories,
 configuration and sessions.
 
