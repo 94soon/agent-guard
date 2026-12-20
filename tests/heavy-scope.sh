@@ -33,6 +33,9 @@ native-redaction	true	tests/fixtures/masking-fixture-hashes.json
 native-redaction	true	tests/selected-bash-locations.json
 native-redaction	true	tests/helpers/extract-functions.sh
 native-redaction	true	tests/audit-log.sh
+native-redaction	true	tests/fixtures/mock-gitleaks
+native-redaction	true	plugins/agent-guard/hooks.json
+native-redaction	true	plugins/agent-guard/hooks/hooks.json
 native-redaction	false	native/gitleaks-helper/main.go
 native-redaction	false	plugins/agent-guard/bin/agent-guard
 native-redaction	false	tests/run.sh
