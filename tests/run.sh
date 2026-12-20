@@ -6073,10 +6073,13 @@ run_expect 0 "a gh query program in any segment or loop body reads as program te
 fi # end of shard 7
 
 if in_shard 8; then
-# Partition 3 took 17 to 19 minutes on macOS before this suite joined it, and
-# the suite alone took 433 seconds there: the job hit its 25-minute limit at
-# the v3.15.1 release. tests/partition-membership.sh keeps it here.
+# Partition 3 took 17 to 19 minutes on macOS before the hook rows of this suite
+# joined it, and they alone took 433 seconds there: the job hit its 25-minute
+# limit at the v3.15.1 release. The function rows are now their own unit suite,
+# and the hook suite keeps a few rows. tests/partition-membership.sh keeps both here.
 run_expect 0 "a deny-read rule matches whole characters in every shell and locale" \
+  sh "$ROOT/tests/unit-deny-rule-characters.sh"
+run_expect 0 "a deny-read rule matches whole characters on the hook path under each shell and locale, and a failed match protects the path" \
   sh "$ROOT/tests/deny-rule-characters.sh"
 run_expect 0 "the failed-process record belongs to one hook call and keeps a marked run out of the caches" \
   sh "$ROOT/tests/producer-signal-unit.sh"

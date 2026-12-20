@@ -17,7 +17,7 @@ deny-pattern-data-words.sh	integration	14
 deny-read-mask-allow.sh	integration	105
 deny-read-mask-rules.sh	integration	81
 deny-read-mask.sh	integration	32
-deny-rule-characters.sh	integration	561
+deny-rule-characters.sh	integration	60
 dequoted-word-boundary.sh	integration	53
 devtools.sh	integration	120
 direct-scan-status.sh	integration	2
@@ -157,6 +157,7 @@ unit-audit-retention.sh	unit	2
 unit-core.sh	unit	2
 unit-deny-path-cache.sh	unit	14
 unit-deny-path.sh	unit	2
+unit-deny-rule-characters.sh	unit	30
 unit-framing.sh	unit	2
 unit-gate-git-words.sh	unit	17
 unit-nul-redaction.sh	unit	2
