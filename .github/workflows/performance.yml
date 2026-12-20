@@ -6,49 +6,25 @@ on:
   schedule:
     - cron: '23 17 * * *'
   workflow_dispatch:
-  # Every pull request, so the shell instruction count exists on each one and
-  # can be a required check. .github/scripts/performance-scope.sh decides
-  # what a pull request measures: release PRs always bump plugin.json, so they
-  # measure the exact tree they release.
+  # Only the required shell instruction check runs on pull requests.
   pull_request:
+  workflow_run:
+    workflows:
+      - Rule mutation check
+      - Experimental native redactor
+      - Warm gitleaks helper
+      - Legacy jq and awk contracts
+      - Native platform artifacts
+    types: [completed]
 permissions:
   contents: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  # Only the packaged jobs depend on this; the shell instruction count decides
-  # for itself, so a failed scope cannot skip a required check into success.
-  scope:
-    name: Performance evidence scope
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      packaged: ${{ steps.pick.outputs.packaged }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          # A pull request checks out its merge commit; its first parent is
-          # the base, so the two commits give the pull request's changes.
-          fetch-depth: 2
-      - name: Choose the measurements
-        id: pick
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          set -eu
-          if [ "$EVENT_NAME" = pull_request ]; then
-            git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed"
-          else
-            : > "$RUNNER_TEMP/changed"
-          fi
-          sh .github/scripts/performance-scope.sh "$EVENT_NAME" < "$RUNNER_TEMP/changed" >> "$GITHUB_OUTPUT"
-
   build:
     name: Linux musl core
-    needs: scope
-    if: needs.scope.outputs.packaged == 'true'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -91,6 +67,7 @@ jobs:
   # count job reports base-versus-merge-parent numbers without failing.
   instruction-count:
     name: Shell instruction count against the latest release
+    if: github.event_name != 'workflow_run'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -344,9 +321,15 @@ jobs:
   notify:
     name: Nightly performance issue
     if: >-
-      always() && github.event_name == 'schedule'
-      && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
-          || contains(needs.*.result, 'skipped'))
+      always() && (
+        ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+          && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+              || contains(needs.*.result, 'skipped')))
+        || (github.event_name == 'workflow_run'
+          && github.event.workflow_run.head_repository.full_name == github.repository
+          && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')
+          && (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'timed_out'))
+      )
     needs: [build, instruction-count, performance]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -354,13 +337,16 @@ jobs:
       actions: read
       issues: write
     steps:
+      # External workflow failures use only the event metadata.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: github.event_name != 'workflow_run'
         # Without the body script the issue still opens with a short body.
         continue-on-error: true
         with:
           persist-credentials: false
           sparse-checkout: .github/scripts
       - name: Download measurement evidence
+        if: github.event_name != 'workflow_run'
         # A missing artifact must not suppress the issue; the body says so.
         # By name into its own directory: a lone pattern match lands straight
         # in path, where the body scripts find no verdict.
@@ -370,6 +356,7 @@ jobs:
           name: packaged-performance
           path: ${{ runner.temp }}/evidence/packaged-performance
       - name: Download the shell instruction count
+        if: github.event_name != 'workflow_run'
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
@@ -379,12 +366,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          UPSTREAM_WORKFLOW: ${{ github.event.workflow_run.name }}
+          UPSTREAM_URL: ${{ github.event.workflow_run.html_url }}
+          UPSTREAM_SHA: ${{ github.event.workflow_run.head_sha }}
           RUN_ID: ${{ github.run_id }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           HEAD_SHA: ${{ github.sha }}
           # Issues are tickets, which this repository writes in Korean (AGENTS.md).
           TITLE: nightly 성능 측정이 통과하지 못했습니다
         run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
+            body="$RUNNER_TEMP/issue.md"
+            printf '%s\n' "$UPSTREAM_WORKFLOW 검사가 실패했습니다." '' "실행: $UPSTREAM_URL" "커밋: $UPSTREAM_SHA" > "$body"
+            gh issue create --repo "$REPO" --title "$UPSTREAM_WORKFLOW 검사 실패" --body-file "$body"
+            exit
+          fi
           jobs="$RUNNER_TEMP/run-jobs.json"
           # A partial re-run keeps the earlier result of jobs it did not
           # re-run, so judge each job by its latest attempt across the run.

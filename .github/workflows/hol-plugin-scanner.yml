@@ -14,8 +14,8 @@ name: HOL Plugin Scanner
 # tags can be moved even on first-party repos); the Dependabot config bumps them.
 
 on:
-  push:
-    branches: [main]
+  schedule:
+    - cron: '11 18 * * *'
   pull_request:
   workflow_dispatch:
 

@@ -3,9 +3,6 @@ name: Plugin Validation
 on:
   workflow_dispatch:
   pull_request:
-  push:
-    branches:
-      - main
 
 # Replace only obsolete runs of the same PR. Non-PR runs have unique groups,
 # so main verification and manual checks cannot cancel each other.

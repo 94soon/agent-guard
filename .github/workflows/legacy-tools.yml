@@ -1,49 +1,8 @@
 name: Legacy jq and awk contracts
 on:
-  pull_request:
-    paths:
-      - 'plugins/agent-guard/bin/agent-guard'
-      - 'plugins/agent-guard/bin/lib/**'
-      - 'tests/unit-nul-redaction.sh'
-      - 'tests/printenv-argument-contract.sh'
-      - 'tests/policy-packs.sh'
-      - 'tests/policy-pack-mask.sh'
-      - 'tests/unit-audit-retention.sh'
-      - 'tests/post-tool-serialization-recovery.sh'
-      - 'tests/redaction-wrapped-values.sh'
-      - 'tests/fixtures/redaction-wrapped-values.json'
-      - 'tests/key-name-masking.sh'
-      - 'tests/fixtures/key-name-masking.json'
-      - 'tests/fixtures/key-name-masking-diff.txt'
-      - 'tests/assignment-leftmost.sh'
-      - 'tests/fixtures/assignment-leftmost.json'
-      - '.github/workflows/legacy-tools.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'plugins/agent-guard/bin/agent-guard'
-      - 'plugins/agent-guard/bin/lib/**'
-      - 'tests/unit-nul-redaction.sh'
-      - 'tests/printenv-argument-contract.sh'
-      - 'tests/policy-packs.sh'
-      - 'tests/policy-pack-mask.sh'
-      - 'tests/unit-audit-retention.sh'
-      - 'tests/post-tool-serialization-recovery.sh'
-      - 'tests/redaction-wrapped-values.sh'
-      - 'tests/fixtures/redaction-wrapped-values.json'
-      - 'tests/key-name-masking.sh'
-      - 'tests/fixtures/key-name-masking.json'
-      - 'tests/fixtures/key-name-masking-diff.txt'
-      - 'tests/assignment-leftmost.sh'
-      - 'tests/fixtures/assignment-leftmost.json'
-      - '.github/workflows/legacy-tools.yml'
+  schedule:
+    - cron: '55 17 * * *'
   workflow_dispatch:
-# Replace only obsolete runs of the same PR or of an older main push. Manual
-# runs have unique groups.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
-
 permissions:
   contents: read
 jobs:

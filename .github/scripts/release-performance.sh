@@ -13,7 +13,7 @@ trap 'rm -rf "$work"' 0
 deadline=$(( $(date +%s) + limit ))
 while :; do
   gh api "repos/$repo/actions/workflows/performance.yml/runs?head_sha=$sha&per_page=100" > "$work/runs"
-  latest=$(jq -r --arg sha "$sha" '[.workflow_runs[] | select(.head_sha == $sha)] | max_by(.id)
+  latest=$(jq -r --arg sha "$sha" '[.workflow_runs[] | select(.head_sha == $sha and .event == "workflow_dispatch")] | max_by(.id)
     | if . == null then "missing 0" else "\(.status) \(.id)" end' "$work/runs")
   status=${latest%% *}
   id=${latest#* }
