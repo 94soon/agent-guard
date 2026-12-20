@@ -2824,10 +2824,11 @@ detect_output_secret_records() (
       # Validate and extract in one parser invocation. Partial records a
       # parser error leaves in the private records file are never printed:
       # detector_fail discards the file before the final cat.
-      jq -sc 'if length == 0 or any(.[]; type != "array")
-              then error("invalid scanner report") else .[] end
-             | .[]? | (.Secret // empty)
-             | select(type == "string" and length > 0)' \
+      jq -sc --rawfile s "$detector_strings" "$JQ_REF_NAMED_COMMIT"'
+        if length == 0 or any(.[]; type != "array")
+        then error("invalid scanner report") else .[] end
+        | .[]? | select(ref_named_commit($s) | not) | (.Secret // empty)
+        | select(type == "string" and length > 0)' \
         "$detector_report" >>"$detector_records" 2>/dev/null || detector_fail
       rm -f "$detector_report"
       detector_report=

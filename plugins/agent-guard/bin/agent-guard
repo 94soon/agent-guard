@@ -7639,6 +7639,23 @@ JQ_SETTLE_EXTENTS='def overlap_from_before($e):
             else . end)
       | unique;'
 
+# A commit id after a branch name that holds a credential word is what
+# generic-api-key reads as a key and its value. Drop such a finding only
+# when every occurrence of its match in the scanned text follows a
+# conventional branch prefix; an assignment, a URL path or any other
+# occurrence keeps the finding.
+JQ_REF_NAMED_COMMIT='def git_ref_tail:
+      test("(^|[^A-Za-z0-9_./-])((refs/(heads|tags|remotes/[A-Za-z0-9_.-]+)/)|((origin|upstream)/))?(feat|feature|fix|bugfix|hotfix|chore|release|docs|refactor|test|tests|ci|perf|build|style|revert)/([A-Za-z0-9_.-]+/)*$");
+    def ref_named_commit($s):
+      .RuleID == "generic-api-key"
+      and ((.Secret // "") | test("^([0-9a-f]{40}|[0-9a-f]{64})$"))
+      and ((.Match // "") as $m
+           | ($m | length) > 0
+             and (($s | split($m)) as $p
+                  | ($p | length) > 1
+                    and all(range(0; ($p | length) - 1);
+                            ($p[.] | split("\n") | last) | git_ref_tail)));'
+
 JQ_SHAPE_SAFE_WALK='def protocol_discriminator($key): . as $v
     | ($key == "type" or $key == "media_type" or $key == "mimeType"
        or $key == "mediaType" or $key == "encoding" or $key == "mode"

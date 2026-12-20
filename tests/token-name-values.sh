@@ -127,5 +127,62 @@ for host in claude codex; do
 done
 prompt_case claude "key field with a kebab-case name" "  ${K_SK}: runtime-${tw}" 2
 
+# Fix C: a commit id after a conventional branch name is not a key value.
+BRANCH="feat/runtime-${tw}-9a"
+LAST="runtime-${tw}-9a"
+SHA40=$(rand_hex 20)
+SHA64=$(rand_hex 32)
+SHA39=$(printf '%s' "$SHA40" | cut -c1-39)
+SHA40_UP=$(printf '%s' "$SHA40" | tr a-f A-F)
+sed -n "/^JQ_REF_NAMED_COMMIT='/,/;'\$/p" "$AG_TEST_CLI" >"$CASE_ROOT/ref-named.sh"
+# shellcheck source=/dev/null
+. "$CASE_ROOT/ref-named.sh" || { fail "JQ_REF_NAMED_COMMIT is not in the CLI"; exit 1; }
+# $1 label, $2 scanned text, $3 Match, $4 Secret, $5 RuleID (empty: no Match
+# field), $6 kept or dropped.
+c_unit() {
+  jq -nc --arg m "$3" --arg s "$4" --arg r "$5" \
+    '[{RuleID:$r,Secret:$s} + (if $m == "" then {} else {Match:$m} end)]' \
+    >"$CASE_ROOT/report"
+  printf '%s' "$2" >"$CASE_ROOT/strings"
+  got=$(jq -r --rawfile s "$CASE_ROOT/strings" \
+    "$JQ_REF_NAMED_COMMIT"'.[] | select(ref_named_commit($s) | not) | .Secret' \
+    "$CASE_ROOT/report")
+  case "$6:$got" in
+    kept:"$4"|dropped:) ok "finding for $1 is $6" ;;
+    *) fail "finding for $1 should be $6" ;;
+  esac
+}
+GAK=generic-api-key
+c_unit "a branch name and a colon" "${BRANCH}: ${SHA40}" "${LAST}: ${SHA40}" "$SHA40" $GAK dropped
+c_unit "the same match at a line start" "${BRANCH}: ${SHA40}${nl}${LAST}: ${SHA40}" \
+  "${LAST}: ${SHA40}" "$SHA40" $GAK kept
+c_unit "a remote branch and an arrow" "origin/${BRANCH} => ${SHA40}" "${LAST} => ${SHA40}" \
+  "$SHA40" $GAK dropped
+c_unit "a URL path" "GET /oauth/${tw}: ${SHA40}" "${tw}: ${SHA40}" "$SHA40" $GAK kept
+c_unit "another rule" "${BRANCH}: ${SHA40}" "${LAST}: ${SHA40}" "$SHA40" other-rule kept
+c_unit "a 39 character id" "${BRANCH}: ${SHA39}" "${LAST}: ${SHA39}" "$SHA39" $GAK kept
+c_unit "an uppercase id" "${BRANCH}: ${SHA40_UP}" "${LAST}: ${SHA40_UP}" "$SHA40_UP" $GAK kept
+c_unit "a 64 character id under refs/heads" "refs/heads/fix/${LAST}: ${SHA64}" \
+  "${LAST}: ${SHA64}" "$SHA64" $GAK dropped
+c_unit "a finding without a match" "${BRANCH}: ${SHA40}" "" "$SHA40" $GAK kept
+
+# End to end with the real scanner. The id is spread over all 16 digits so its
+# entropy stays above the rule's floor.
+GITLEAKS=${AGENT_GUARD_TEST_REAL_GITLEAKS-$(command -v gitleaks 2>/dev/null || true)}
+if [ -z "$GITLEAKS" ]; then
+  ok "skipped (no real gitleaks)"
+else
+  SHA_E2E=$(printf '%s%s' 0123456789abcdef fedcba9876543210)$(rand_hex 4)
+  export AGENT_GUARD_GITLEAKS_BIN=$GITLEAKS
+  row "a commit id after a branch name and a colon" \
+    "${BRANCH}: ${SHA_E2E}${nl}Head: ${SHA_E2E}" ""
+  row "a commit id after a remote branch" "origin/${BRANCH} => ${SHA_E2E}" ""
+  row "an assignment keeps the id masked everywhere" \
+    "${BRANCH}: ${SHA_E2E}${nl}runtime_${tw}_head=${SHA_E2E}${nl}Head: ${SHA_E2E}" \
+    "${BRANCH}: ${M}${nl}runtime_${tw}_head=${M}${nl}Head: ${M}"
+  row "a URL path keeps the id masked" "GET /oauth/${tw}: ${SHA_E2E}" "GET /oauth/${tw}: ${M}"
+  export AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks"
+fi
+
 printf '1..%s\n' "$checked"
 [ "$failed" -eq 0 ]
