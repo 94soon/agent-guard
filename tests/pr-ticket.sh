@@ -49,4 +49,9 @@ dispatch def "[$pr]" 1
 dispatch abc '[{"number":1,"author":{"login":"someone"},"headRefName":"b","headRefOid":"abc","body":""}]' 1
 dispatch abc '[{"number":1,"author":{"login":"github-actions[bot]"},"headRefName":"release/v1.2.3","headRefOid":"abc","body":""}]' 0
 
+# The release PR gets its check by dispatch, and only in prepare mode: the
+# list also drives the post-merge dispatch on main, where there is no PR.
+grep -Fq 'gh workflow run pr-ticket.yml --ref "$RELEASE_BRANCH"' "$ROOT/.github/workflows/release.yml" || fail 'release.yml does not dispatch pr-ticket.yml'
+if grep -Fq pr-ticket "$ROOT/.github/release-checks.tsv"; then fail 'release-checks.tsv lists pr-ticket.yml'; fi
+
 printf 'ok - PR ticket check (%s cases)\n' "$pass"
