@@ -5437,6 +5437,8 @@ grep -E 'mode [0-9]|owned|owner|access control|directory above|work tree|HOME in
 fi # end of shard 2
 
 if in_shard 3; then
+run_expect 0 "the commit/push gate judges a word that may be git, =git and a git-commit or git-push file as git" \
+  sh "$ROOT/tests/unit-gate-git-words.sh"
 run_expect 0 "the commit/push gate reads a word that may be git, =git and a git-commit or git-push file as git" \
   sh "$ROOT/tests/gate-git-words.sh"
 

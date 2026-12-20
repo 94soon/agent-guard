@@ -29,6 +29,7 @@ test-unit:
 	@sh tests/unit-nul-redaction.sh
 	@sh tests/unit-quoted-words.sh
 	@sh tests/unit-token-records.sh
+	@sh tests/unit-gate-git-words.sh
 
 test-pleno-integration:
 	@tests/run-pleno-integration.sh
