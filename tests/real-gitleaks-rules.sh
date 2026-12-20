@@ -85,6 +85,7 @@ run_suite 'git object ids named as commits pass in Write content while secrets s
 run_suite 'path operands after a quoted key-name search pass while secrets stay found' search-key-path-operand.sh
 run_suite 'personal exceptions let one heuristic finding through by rule and exact value only' personal-exceptions-gitleaks.sh
 run_suite 'the write suggestion placeholder is no finding while a token is, and the text a blocked Write shows scans clean' write-suggest-placeholder.sh
+run_suite 'the fake gitleaks answers like the real scanner in exit code and report shape' gitleaks-contract.sh
 
 printf '1..%s\n' "$((pass + fail))"
 [ "$fail" -eq 0 ]
