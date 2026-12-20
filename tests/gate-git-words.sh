@@ -123,7 +123,7 @@ mkdir "$WTREE" "$IGNORED" || exit 1
   && git -c user.name=t -c user.email=t@e commit -q -m init && printf 'PRIVATE %s\n' KEY >a.txt) || bad "sandbox $WTREE"
 (cd "$IGNORED" && git init -q && printf 'b.txt\n' >.gitignore && git add .gitignore \
   && printf 'PRIVATE %s\n' KEY >b.txt) || bad "sandbox $IGNORED"
-for redir_form in '&>$LOG' '&>/dev/null' '>|out'; do
+for redir_form in '&>$LOG' '&>/dev/null' '>|out' '{fd}>out'; do
   says closed - "$WTREE" 2 "$SCAN" '' "git commit $redir_form -a -m x"
   says closed - "$IGNORED" 2 "$SCAN" '' "git add $redir_form -f b.txt && git commit -m x"
 done
