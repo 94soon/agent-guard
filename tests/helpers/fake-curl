@@ -5,7 +5,9 @@
 #   status <HTTP status, default 200>
 #   exit <curl exit code with no output, e.g. 7 for a refused connection>
 #   body <file written to -o FILE, or to stdout, relative to the rule directory>
-# Only -o, -w '%{http_code}' and -f (alone or in a cluster such as -fsSL) act.
+#   redirect <URL printed for -w '%{redirect_url}'>
+# Only -o, -w '%{http_code}', -w '%{redirect_url}' and -f (alone or in a cluster
+# such as -fsSL) act.
 [ -z "${FAKE_CALL_LOG:-}" ] || printf '%s\n' "$*" >>"$FAKE_CALL_LOG"
 args="$*"
 out= format= fail=
@@ -32,7 +34,10 @@ for rule in "${FAKE_RESPONSES:-/nonexistent}"/*.rule; do
         if [ -n "$out" ]; then cat "$FAKE_RESPONSES/$body" >"$out"; else cat "$FAKE_RESPONSES/$body"; fi
       elif [ -n "$out" ]; then : >"$out"
       fi
-      [ "$format" != '%{http_code}' ] || printf '%s' "$status"
+      case $format in
+        '%{http_code}') printf '%s' "$status" ;;
+        '%{redirect_url}') sed -n 's/^redirect //p' "$rule" | tr -d '\n' ;;
+      esac
       exit 0 ;;
   esac
 done

@@ -86,14 +86,14 @@ new_case() {
 # Mock the GitHub releases/latest HEAD redirect. $1 is the tag the redirect
 # points at (empty = curl failure).
 mock_release_curl() {
-  cat >"$case_bin/curl" <<'EOF'
-#!/usr/bin/env sh
-printf 'curl %s\n' "$*" >>"$AG_PLUGIN_TEST_LOG"
-[ -n "${AG_PLUGIN_TEST_RELEASE_TAG:-}" ] || exit 1
-printf '%s' "https://github.com/94soon/agent-guard/releases/tag/$AG_PLUGIN_TEST_RELEASE_TAG"
-EOF
-  chmod +x "$case_bin/curl"
-  export AG_PLUGIN_TEST_RELEASE_TAG="$1"
+  cp "$ROOT/tests/helpers/fake-curl" "$case_bin/curl"
+  mkdir -p "$case_dir/rules"
+  if [ -n "$1" ]; then
+    printf 'match *releases/latest\nredirect https://github.com/94soon/agent-guard/releases/tag/%s\n' "$1"
+  else
+    printf 'match *releases/latest\nexit 22\n'
+  fi >"$case_dir/rules/latest.rule"
+  export FAKE_RESPONSES="$case_dir/rules" FAKE_CALL_LOG="$case_log"
   export AGENT_GUARD_RELEASE_CHECK=on
 }
 
@@ -792,7 +792,7 @@ export AGENT_GUARD_RELEASE_CHECK=off
 export AG_PLUGIN_TEST_MARKETPLACE=ok AG_PLUGIN_TEST_INSTALLED=1
 if run_guard plugin status --host claude \
    && grep -Fxq 'claude: latest release unknown' "$case_dir/out" \
-   && ! grep -q '^curl ' "$case_log"; then
+   && ! grep -q 'releases/latest' "$case_log"; then
   ok 'status skips the release lookup when AGENT_GUARD_RELEASE_CHECK=off'
 else
   not_ok 'status skips the release lookup when AGENT_GUARD_RELEASE_CHECK=off'
@@ -806,7 +806,7 @@ export AG_PLUGIN_TEST_MARKETPLACE=ok AG_PLUGIN_TEST_INSTALLED=1
 if run_guard plugin status --host all \
    && grep -Fxq "claude: latest release $NEWER_TAG; this CLI is $CLI_VERSION" "$case_dir/out" \
    && grep -Fxq "codex: latest release $NEWER_TAG; this CLI is $CLI_VERSION" "$case_dir/out" \
-   && [ "$(grep -c '^curl ' "$case_log")" -eq 1 ]; then
+   && [ "$(grep -c 'releases/latest' "$case_log")" -eq 1 ]; then
   ok 'all-host status reports both hosts from a single release lookup'
 else
   not_ok 'all-host status reports both hosts from a single release lookup'
@@ -817,7 +817,7 @@ add_host claude
 mock_release_curl "$NEWER_TAG"
 if run_guard plugin status --host claude \
    && ! grep -q 'latest release' "$case_dir/out" \
-   && ! grep -q '^curl ' "$case_log"; then
+   && ! grep -q 'releases/latest' "$case_log"; then
   ok 'status does not look up releases without an agent-guard marketplace'
 else
   not_ok 'status does not look up releases without an agent-guard marketplace'

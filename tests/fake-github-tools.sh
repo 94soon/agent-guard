@@ -16,6 +16,7 @@ printf 'match pr merge *\nstatus 3\n' >"$CASE/rules/2.rule"
 printf 'match *releases/latest\nstatus 404\n' >"$CASE/rules/3.rule"
 printf 'match *-o * https://example.invalid/a.tgz\nbody archive\n' >"$CASE/rules/4.rule"
 printf 'match https://example.invalid/down\nexit 7\n' >"$CASE/rules/5.rule"
+printf 'match *example.invalid/latest\nredirect https://example.invalid/tag/v1\n' >"$CASE/rules/6.rule"
 
 GH="$ROOT/tests/helpers/fake-gh"
 CURL="$ROOT/tests/helpers/fake-curl"
@@ -43,9 +44,11 @@ status=0; "$CURL" -fsSL https://x.invalid/releases/latest || status=$?
 [ "$("$CURL" -s -w '%{http_code}' https://x.invalid/releases/latest)" = 404 ] || fail 'curl without -f reports the 4xx status'
 status=0; "$CURL" https://example.invalid/down || status=$?
 [ "$status" -eq 7 ] || fail 'curl exits with the exit line of the rule'
+[ "$("$CURL" -fsSI -o /dev/null -w '%{redirect_url}' https://example.invalid/latest)" = https://example.invalid/tag/v1 ] \
+  || fail 'curl -w prints the redirect of the rule'
 status=0; "$CURL" https://example.invalid/other 2>"$CASE/err" || status=$?
 [ "$status" -eq 97 ] || fail 'curl without a matching rule exits 97'
 grep -Fq 'no rule for: https://example.invalid/other' "$CASE/err" || fail 'curl names the arguments it had no rule for'
-[ "$(grep -c . "$CASE/calls")" -eq 6 ] || fail 'curl logs every call'
+[ "$(grep -c . "$CASE/calls")" -eq 7 ] || fail 'curl logs every call'
 
 printf 'ok - fake gh and curl: matching, exit 97 without a rule, call log\n'
