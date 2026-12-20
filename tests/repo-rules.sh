@@ -131,7 +131,7 @@ check_doc_layout() {
       plugins/agent-guard/PRIVACY.md|plugins/agent-guard/README.md|plugins/agent-guard/SECURITY.md) ;;
       plugins/agent-guard/SUPPORT.md|plugins/agent-guard/THIRD_PARTY_NOTICES.md) ;;
       plugins/agent-guard/skills/*/SKILL.md|plugins/agent-guard/codex-skills/*/SKILL.md|plugins/agent-guard/commands/*.md) ;;
-      *) echo "doc-layout: $f (update an existing guide; reports and plan notes go to bench/local/, a release asset or a CI artifact)"; bad=1 ;;
+      *) echo "doc-layout: $f (update an existing guide, or allow a new one in check_doc_layout of tests/repo-rules.sh; reports and plan notes go to bench/local/, a release asset or a CI artifact)"; bad=1 ;;
     esac
   done
   for f in $(git -C "$d" ls-files bench/local bench/results); do
@@ -257,9 +257,12 @@ control 'a new per-PR document' 'doc-layout: docs/plan-notes.md' add_file docs/p
 control 'committed measurement output' 'doc-layout: bench/results/run.json' add_file bench/results/run.json '{}'
 control 'the old repository path in a new file' 'old-repo-path: notes.txt' add_file notes.txt "$OLD_REPO_PATH"
 control 'the old repository path elsewhere in the CLI' 'old-repo-path: plugins/agent-guard/bin/agent-guard outside' append plugins/agent-guard/bin/agent-guard "# $OLD_REPO_PATH"
-control 'a compatibility switch without an Unrecognized values row' 'compat-switch: AGENT_GUARD_KNOWN_VALUE_REDACT' drop_row_after docs/configuration.md '### Unrecognized values' '| `AGENT_GUARD_KNOWN_VALUE_REDACT` |'
+sw=$(config_table "$PRISTINE" '### Compatibility and hardening switches' | sed -n 1p)
+control 'a compatibility switch without an Unrecognized values row' "compat-switch: $sw" drop_row_after docs/configuration.md '### Unrecognized values' "| \`$sw\` |"
 control 'a unit suite missing from make test-unit' 'unit-list: tests/unit-zz.sh' add_file tests/unit-zz.sh ':'
-control 'a prompt quoting a message the CLI no longer prints' 'prompt-message: plugins/agent-guard/bin no longer has: gitleaks config not found' replace_text plugins/agent-guard/bin/lib/gitleaks.sh 'gitleaks config not found' 'gitleaks config absent'
+msg=$(printf '%s\n' "$PROMPT_MESSAGES" | sed -n '1s/^[^|]*|[^|]*|//p')
+break_message() { for f in $(grep -rlF -- "$msg" plugins/agent-guard/bin); do replace_text "$f" "$msg" 'message removed'; done; }
+control 'a prompt quoting a message the CLI no longer prints' "prompt-message: plugins/agent-guard/bin no longer has: $msg" break_message
 
 printf 'repo-rules: %s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
