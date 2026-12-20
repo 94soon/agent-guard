@@ -495,16 +495,10 @@ helper_case() { # $1 event, $2 expected platforms, $3 changed paths (newline sep
   pass=$((pass + 1))
 }
 both='ubuntu-24.04 macos-15'
-helper_case push ubuntu-24.04 ''
+helper_case push "$both" ''
 helper_case workflow_dispatch "$both" ''
 helper_case schedule "$both" ''
-# Must fail: a script that sends a push to macOS too is seen.
-helper_mutant=$(mktemp)
-awk '/^if \[ "\$\{1:\?event name required\}" = push \]; then$/ { print "if false; then"; next } { print }' "$ROOT/.github/scripts/gitleaks-helper-scope.sh" > "$helper_mutant"
-if cmp -s "$helper_mutant" "$ROOT/.github/scripts/gitleaks-helper-scope.sh"; then fail 'control: the push rule was not found to remove'; fi
-[ "$(helper_script=$helper_mutant; helper_scope push </dev/null)" != ubuntu-24.04 ] || fail 'control: a push that runs macOS is not seen'
-rm -f "$helper_mutant"
-# Release verification requires the macOS check that only a dispatch reports.
+# Release verification takes the macOS check from the push to main.
 grep -Fxq "$(printf 'gitleaks-helper.yml\tWarm gitleaks helper (macos-15)')" "$ROOT/.github/release-checks.tsv" || fail 'release requires the helper macOS check'
 grep -Fq 'name: Warm gitleaks helper (${{ matrix.os }})' "$ROOT/.github/workflows/gitleaks-helper.yml" || fail 'the helper job name carries its platform'
 pass=$((pass + 3))
