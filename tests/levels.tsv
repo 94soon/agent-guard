@@ -12,7 +12,7 @@ cli-guidance.sh	integration	3
 colon-assignment-equivalence.sh	unit	30
 container-session-boundary.sh	integration	71
 cwd-option-template.sh	integration	14
-deny-path-regex-cache.sh	integration	332
+deny-path-regex-cache.sh	integration	35
 deny-pattern-data-words.sh	integration	14
 deny-read-mask-allow.sh	integration	105
 deny-read-mask-rules.sh	integration	81
@@ -70,7 +70,7 @@ key-name-masking.sh	integration	252
 known-env-value.sh	integration	9
 lib-files.sh	integration	9
 literal-substitution-text.sh	integration	38
-log-off-state-cache.sh	integration	165
+log-off-state-cache.sh	integration	42
 long-input.sh	integration	50
 mask-allow-source.sh	unit	5
 mask-file.sh	integration	9
@@ -106,6 +106,7 @@ policy-pack-mask.sh	integration	21
 policy-packs.sh	integration	57
 post-tool-failure.sh	integration	5
 post-tool-serialization-recovery.sh	integration	2
+pr-ticket.sh	meta	2
 prefixed-uuid-key.sh	integration	120
 printenv-argument-contract.sh	integration	2
 producer-signal-unit.sh	unit	2
@@ -155,6 +156,7 @@ tool-input-extract.sh	integration	9
 tracked-file-exception.sh	integration	47
 unit-audit-retention.sh	unit	2
 unit-core.sh	unit	2
+unit-deny-path-cache.sh	unit	14
 unit-deny-path.sh	unit	2
 unit-framing.sh	unit	2
 unit-nul-redaction.sh	unit	2

@@ -204,6 +204,7 @@ in_navigation_host() {
 if in_shard 1; then
 run_expect 0 "CI scope keeps reduced checks separate from release evidence" sh "$ROOT/tests/ci-scope.sh"
 run_expect 0 "workflow_dispatch runs never share a cancellable concurrency group" sh "$ROOT/tests/workflow-concurrency.sh"
+run_expect 0 "PR ticket check accepts a 94S ticket or a release/dependabot PR and resolves a manual run to one PR head" sh "$ROOT/tests/pr-ticket.sh"
 run_expect 0 "CI records completed suite timings and warns on job time budget" sh "$ROOT/tests/ci-timing.sh"
 run_expect 0 "every suite runs in exactly one partition and the suites moved to balance the macOS jobs stay where they were measured" sh "$ROOT/tests/partition-membership.sh"
 run_expect 0 "core function contracts" sh "$ROOT/tests/unit-core.sh"
@@ -6083,16 +6084,17 @@ run_expect 0 "a hook input lost to a killed reader, a killed git repository chec
   sh "$ROOT/tests/hook-input-unit.sh"
 run_expect 0 "a hook process that dies by a signal reads the event again or follows the policy, for Claude and Codex" \
   sh "$ROOT/tests/hook-input-signal.sh"
-# Moved from partition 4, whose macOS job ran 17 to 21 minutes of the 25 allowed;
-# about 2 minutes on macOS, 1 on Linux. It uses a fake scanner, so it needs
-# nothing from partition 4.
+# Moved from partition 4, whose macOS job ran 17 to 21 minutes of the 25 allowed.
+# It uses a fake scanner, so it needs nothing from partition 4.
 run_expect 0 "logging off writes no state unless AGENT_GUARD_SCAN_CACHE=on, which caches without an event log (#510)" \
   "$REAL_SH" "$ROOT/tests/log-off-state-cache.sh"
 # Moved from partition 3 (22 of 25 minutes on macOS), then from partition 6,
-# whose macOS job reached 21 minutes; about 5 minutes here, in the lightest
-# macOS partition. tests/partition-membership.sh keeps it here.
+# whose macOS job reached 21 minutes, to the lightest macOS partition.
+# tests/partition-membership.sh keeps it here.
 run_expect 0 "the protected-path regex cache only rules commands out and never changes a verdict" \
   sh "$ROOT/tests/deny-path-regex-cache.sh"
+run_expect 0 "the protected-path regex cache refuses a line, a directory, a stale name and a state directory it cannot trust" \
+  sh "$ROOT/tests/unit-deny-path-cache.sh"
 # About 40 hook runs with the stub scanner, in the lightest macOS partition.
 run_expect 0 "AGENT_GUARD_WRITE_SECRET_MODE=suggest blocks a Claude file write and shows it with found values replaced, or shows nothing it cannot replace exactly" \
   sh "$ROOT/tests/write-secret-suggest.sh"

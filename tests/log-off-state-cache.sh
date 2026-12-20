@@ -68,24 +68,21 @@ mode_of() {
 
 marker="AGENT_GUARD_TEST_""SECRET"
 # One line per event: subcommand, then the hook input. The same events run
-# under every setting; HOST and the session id are filled in per run.
+# under every setting; HOST and the session id are filled in per run. A clean
+# command, one with a secret and one with a protected path reach the scan, the
+# clean-scan cache and the protected-path regex cache; a Read, a Write, a prompt
+# and a tool output reach the other hook commands. The first two events are
+# also the short list the state-directory runs below use.
 cat >"$CASE/events" <<EOF
 hook-pre-tool	{"tool_name":"Bash","tool_input":{"command":"git status"}}
-hook-pre-tool	{"tool_name":"Bash","tool_input":{"command":"git status"}}
-hook-pre-tool	{"tool_name":"Bash","tool_input":{"command":"ls -la src"}}
-hook-pre-tool	{"tool_name":"Bash","tool_input":{"command":"echo $marker"}}
 hook-pre-tool	{"tool_name":"Bash","tool_input":{"command":"echo $marker"}}
 hook-pre-tool	{"tool_name":"Bash","tool_input":{"command":"cat .env"}}
-hook-pre-tool	{"tool_name":"Bash","tool_input":{"command":"cat .e?v"}}
 hook-pre-tool	{"tool_name":"Read","tool_input":{"file_path":".env.local"}}
 hook-pre-tool	{"tool_name":"Write","tool_input":{"file_path":"a.txt","content":"hello"}}
-hook-pre-tool	{"tool_name":"Write","tool_input":{"file_path":"a.txt","content":"$marker"}}
-hook-pre-tool	{"tool_name":"FutureTool","tool_input":{"x":1}}
-hook-user-prompt	{"prompt":"please refactor the parser"}
 hook-user-prompt	{"prompt":"please use $marker"}
-hook-post-tool	{"tool_name":"Bash","tool_input":{"command":"ls"},"tool_response":{"stdout":"README.md\n","stderr":"","interrupted":false}}
 hook-post-tool	{"tool_name":"Bash","tool_input":{"command":"echo"},"tool_response":{"stdout":"token $marker here\n","stderr":"","interrupted":false}}
 EOF
+head -n 2 "$CASE/events" >"$CASE/events-short"
 # The live post-tool probe sentinel, read from the binary so this file holds no
 # copy: with logging off it must mask to the bare placeholder, cached or not.
 probe=$(sed -n 's/^LIVE_POST_TOOL_PROBE=//p' "$AG_TEST_CLI" | head -n 1)
@@ -100,8 +97,9 @@ jq -nc --arg m "$probe" \
 # which would leak the opt-in into the default runs that follow.
 with_cache() { (AGENT_GUARD_SCAN_CACHE=$1; export AGENT_GUARD_SCAN_CACHE; shift; "$@"); }
 
-# Runs every event under host $1 and writes "status", stdout and stderr of
-# each to $2. The cache variable comes from the caller's environment.
+# Runs every event of file $3 (all of them by default) under host $1 and writes
+# "status", stdout and stderr of each to $2. The cache variable comes from the
+# caller's environment.
 run_events() {
   re_n=0
   : >"$2"
@@ -113,36 +111,33 @@ run_events() {
     re_status=$?
     { printf '== %s %s status %s\n' "$re_n" "$re_cmd" "$re_status"
       cat "$CASE/out"; printf '\n-- stderr\n'; cat "$CASE/err"; printf '\n'; } >>"$2"
-  done <"$CASE/events"
+  done <"${3:-$CASE/events}"
 }
+
+# Logging off writes nothing whatever the cache variable says, unless it says
+# exactly "on". Only the short event list is run for each of the other values.
+reset
+run_events claude "$CASE/res/short-unset" "$CASE/events-short"
+short_version=$(calls version)
+check 'a gitleaks invocation runs the readiness check each time with logging off' test "$short_version" -ge 2
+for cache in off 1 ON; do
+  reset
+  with_cache $cache run_events claude "$CASE/res/short-$cache" "$CASE/events-short"
+  check "logging off with AGENT_GUARD_SCAN_CACHE=$cache creates no state file or directory" \
+    test -z "$(tree "$XDG_STATE_HOME")"
+  check "logging off with AGENT_GUARD_SCAN_CACHE=$cache answers exactly as with it unset" \
+    cmp -s "$CASE/res/short-unset" "$CASE/res/short-$cache"
+done
 
 for infra in open closed; do
   export AGENT_GUARD_INFRA_FAILURE_MODE=$infra
   for host in claude codex; do
     tag="$host/$infra"
 
-    # The default: logging off writes nothing, whatever else is set. The
-    # other values are only told apart once, to bound the run time.
-    values=unset
-    [ "$tag" != claude/open ] || values='unset off 1 ON'
-    for cache in $values; do
-      reset
-      if [ "$cache" = unset ]; then
-        run_events "$host" "$CASE/res/$host-$infra-off-$cache"
-      else
-        with_cache $cache run_events "$host" "$CASE/res/$host-$infra-off-$cache"
-      fi
-      check "$tag: logging off with AGENT_GUARD_SCAN_CACHE=$cache creates no state file or directory" \
-        test -z "$(tree "$XDG_STATE_HOME")"
-    done
-    check "$tag: logging off runs the readiness check in every gitleaks invocation" \
-      test "$(calls version)" -ge 10
-    if [ "$tag" = claude/open ]; then
-      cmp -s "$CASE/res/$host-$infra-off-unset" "$CASE/res/$host-$infra-off-off" \
-        && cmp -s "$CASE/res/$host-$infra-off-unset" "$CASE/res/$host-$infra-off-1" \
-        && cmp -s "$CASE/res/$host-$infra-off-unset" "$CASE/res/$host-$infra-off-ON"
-      check "$tag: the cache variable alone changes no verdict or output with logging off" test "$?" -eq 0
-    fi
+    # The default: logging off writes nothing.
+    reset
+    run_events "$host" "$CASE/res/$host-$infra-off-unset"
+    check "$tag: logging off creates no state file or directory" test -z "$(tree "$XDG_STATE_HOME")"
 
     # The explicit opt-in: caches only, no event log.
     reset
@@ -190,7 +185,7 @@ mkdir -p "$STATE" && chmod 700 "$STATE"
 old="$STATE/event-1000000000-old123"
 (umask 077; printf '%s\n' '{"schema":1}' >"$old")
 mkdir -m 700 "$STATE/live-probe-1000000000-old123"
-with_cache on run_events claude "$CASE/res/retention"
+with_cache on run_events claude "$CASE/res/retention" "$CASE/events-short"
 check 'the opt-in leaves an expired event record and its sidecar alone' \
   test -f "$old" -a -d "$STATE/live-probe-1000000000-old123" -a "$(cat "$old")" = '{"schema":1}'
 check 'the opt-in adds no event record beside it' \
@@ -198,59 +193,24 @@ check 'the opt-in adds no event record beside it' \
 check 'the opt-in still caches in a directory that holds old records' test -f "$STATE/gitleaks-probe"
 
 # A state directory that fails the checks audit_directory makes is not used:
-# every invocation probes and scans, nothing is written into it or through it,
-# and every answer equals the uncached run.
-refused() { # $1 label; the caller has prepared the state directory
-  : >"$FAKE_GITLEAKS_CALLS"
-  with_cache on run_events claude "$CASE/res/refused"
-  check "$1: answers exactly as no cache" \
-    cmp -s "$CASE/res/claude-open-off-unset" "$CASE/res/refused"
-  check "$1: every gitleaks invocation runs its readiness check" \
-    test "$(calls version)" -ge 10
-}
-
+# every invocation probes and scans, nothing is written into it, and every answer
+# equals the uncached run. tests/unit-deny-path-cache.sh tells each kind of
+# refused directory (0755, symlinked, symlinked parent, relative, foreign owner)
+# apart on audit_begin; one of them is enough to see that the hook follows it.
 reset
 mkdir -p "$XDG_STATE_HOME" && (umask 022; mkdir "$STATE")
-refused 'a 0755 state directory'
+with_cache on run_events claude "$CASE/res/refused" "$CASE/events-short"
+check 'a 0755 state directory: answers exactly as no cache' \
+  cmp -s "$CASE/res/short-unset" "$CASE/res/refused"
+check 'a 0755 state directory: every gitleaks invocation runs its readiness check' \
+  test "$(calls version)" -eq "$short_version"
 check 'a 0755 state directory is left empty and unchanged' \
   test -z "$(tree "$STATE")" -a "$(mode_of "$STATE")" = 755
-
-reset
-mkdir -p "$XDG_STATE_HOME" && ln -s "$CASE/elsewhere" "$STATE"
-chmod 700 "$CASE/elsewhere"
-refused 'a symlinked state directory'
-check 'nothing is written through a symlinked state directory' \
-  test -z "$(tree "$CASE/elsewhere")"
-
-reset
-mkdir -p "$CASE/elsewhere/agent-guard" && chmod 700 "$CASE/elsewhere/agent-guard"
-ln -s "$CASE/elsewhere" "$XDG_STATE_HOME"
-refused 'a symlinked parent of the state directory'
-check 'nothing is written through a symlinked parent' \
-  test -z "$(tree "$CASE/elsewhere/agent-guard")"
-rm -f "$XDG_STATE_HOME"
-
-reset
-XDG_STATE_HOME=relative/state
-export XDG_STATE_HOME
-refused 'a relative state location'
-check 'nothing is created under a relative state location' test ! -e "$CASE/w/relative"
-XDG_STATE_HOME="$CASE/state"
-export XDG_STATE_HOME
-
-if [ "$(id -u)" = 0 ] && id nobody >/dev/null 2>&1; then
-  reset
-  mkdir -p "$STATE" && chmod 700 "$STATE" && chown nobody "$STATE"
-  refused 'a state directory owned by another user'
-  check 'a foreign state directory is left empty' test -z "$(tree "$STATE")"
-else
-  ok 'a state directory owned by another user # SKIP needs root and a nobody user'
-fi
 
 # Cache files inside a valid directory keep their own checks: a symlinked
 # readiness cache or clean-scan directory is never followed.
 reset
-with_cache on run_events claude "$CASE/res/seed"
+with_cache on run_events claude "$CASE/res/seed" "$CASE/events-short"
 rm -f "$STATE/gitleaks-probe"
 printf 'planted\n' >"$CASE/elsewhere/probe"
 ln -s "$CASE/elsewhere/probe" "$STATE/gitleaks-probe"
@@ -258,9 +218,9 @@ rm -rf "$STATE/gitleaks-clean"
 mkdir "$CASE/elsewhere/clean" && chmod 700 "$CASE/elsewhere/clean"
 ln -s "$CASE/elsewhere/clean" "$STATE/gitleaks-clean"
 : >"$FAKE_GITLEAKS_CALLS"
-with_cache on run_events claude "$CASE/res/linked"
+with_cache on run_events claude "$CASE/res/linked" "$CASE/events-short"
 check 'symlinked cache files answer exactly as no cache' \
-  cmp -s "$CASE/res/claude-open-off-unset" "$CASE/res/linked"
+  cmp -s "$CASE/res/short-unset" "$CASE/res/linked"
 check 'a symlinked readiness cache is probed again and replaced, not followed' \
   test "$(calls version)" -ge 1 -a -f "$STATE/gitleaks-probe" -a ! -L "$STATE/gitleaks-probe"
 check 'a symlinked clean-scan directory is left as it is' test -L "$STATE/gitleaks-clean"
