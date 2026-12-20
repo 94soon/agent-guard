@@ -28,9 +28,12 @@ esac
 GH
 chmod 755 "$case_dir/bin/gh"
 export PATH="$case_dir/bin:$PATH"
-write_run() {
-  jq -n --arg sha "$1" --arg conclusion "$2" \
-    '{workflow_runs:[{id:1,head_sha:$sha,head_branch:"main",event:"push",status:"completed",conclusion:$conclusion}]}' > "$case_dir/runs.json"
+# Every run below is the first run of the recorded API response with the
+# named fields replaced.
+runs_fixture="$ROOT/tests/fixtures/github-api/actions-runs.json"
+write_run() { # $1 head sha, $2 conclusion
+  jq --arg sha "$1" --arg conclusion "$2" \
+    '{workflow_runs:[.workflow_runs[0] | .id=1 | .head_sha=$sha | .conclusion=$conclusion]}' "$runs_fixture" > "$case_dir/runs.json"
 }
 write_run "$sha" success
 # The script reads the helper pins of its own tree; run a copy beside pins
@@ -111,8 +114,8 @@ done
 jq -e '.targets == ["x86_64-unknown-linux-musl","aarch64-unknown-linux-musl","aarch64-apple-darwin"]' \
   "$case_dir/good/native-validation.json" >/dev/null
 printf 'ok - exact successful main artifacts are selected\n'
-run_row() { jq -nc --arg sha "$sha" --argjson id "$1" --arg status "$2" --arg conclusion "$3" \
-  '{id:$id,head_sha:$sha,head_branch:"main",event:"push",status:$status,conclusion:(if $conclusion == "" then null else $conclusion end)}'; }
+run_row() { jq -c --arg sha "$sha" --argjson id "$1" --arg status "$2" --arg conclusion "$3" \
+  '.workflow_runs[0] | .id=$id | .head_sha=$sha | .status=$status | .conclusion=(if $conclusion == "" then null else $conclusion end)' "$runs_fixture"; }
 { run_row 1 completed success; run_row 2 queued ''; } | jq -s '{workflow_runs:.}' > "$case_dir/runs.json"
 sh "$prepare" "$sha" "$case_dir/unfinished-newer" > /dev/null
 printf 'ok - a newer unfinished run does not hide the earlier successful run\n'
@@ -126,8 +129,9 @@ reject() {
 # merge commit is a dispatch on main, the candidate's is one on its release
 # branch. Any other branch or event is not the qualification.
 dispatch_run() { # $1 event, $2 branch, $3 conclusion
-  jq -n --arg sha "$sha" --arg event "$1" --arg branch "$2" --arg conclusion "$3" \
-    '{workflow_runs:[{id:1,head_sha:$sha,head_branch:$branch,event:$event,status:"completed",conclusion:$conclusion}]}' > "$case_dir/runs.json"
+  jq --arg sha "$sha" --arg event "$1" --arg branch "$2" --arg conclusion "$3" \
+    '{workflow_runs:[.workflow_runs[0] | .id=1 | .head_sha=$sha | .event=$event | .head_branch=$branch | .conclusion=$conclusion]}' \
+    "$runs_fixture" > "$case_dir/runs.json"
 }
 dispatch_run workflow_dispatch main success
 sh "$prepare" "$sha" "$case_dir/dispatch-main" > /dev/null

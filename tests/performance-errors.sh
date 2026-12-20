@@ -8,13 +8,10 @@ mkdir -p "$case_dir/bin" "$case_dir/evidence/packaged-performance" "$case_dir/ev
 for tool in git tar sha256sum; do
   printf '#!/bin/sh\nexit 0\n' > "$case_dir/bin/$tool"
 done
-cat > "$case_dir/bin/curl" <<'MOCK'
-#!/bin/sh
-while [ "$#" -gt 0 ]; do
-  if [ "$1" = -o ]; then shift; : > "$1"; fi
-  shift
-done
-MOCK
+cp "$ROOT/tests/helpers/fake-curl" "$case_dir/bin/curl"
+mkdir "$case_dir/rules"
+printf 'match *-o *\n' > "$case_dir/rules/download.rule"
+export FAKE_RESPONSES="$case_dir/rules"
 cat > "$case_dir/bin/docker" <<'MOCK'
 #!/bin/sh
 printf '%s\n' "$PERFORMANCE_FIXTURE_ERROR" >&2
