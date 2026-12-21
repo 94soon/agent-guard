@@ -57,8 +57,9 @@
 # With AGENT_GUARD_NATIVE_HOOKS=ab every record is format 3, which adds two
 # fields: the arm (n when the core ran, s when the call was picked to skip
 # it, - when no arm was picked) and the core's answer from the first 64 bytes
-# of its trace: the first line that is not helper (allow, or defer and a
-# reason code), after "helper " when helper lines came before it (the
+# of its trace: the first line that is not helper (the core's word, allow,
+# notice, block, or defer and a reason code, then core- and the short commit
+# it was built from), after "helper " when helper lines came before it (the
 # gitleaks helper ran), keeping only a-z, 0-9, space and -. The reason is -
 # when the core did not run (arm s), wrote nothing, or
 # AGENT_GUARD_NATIVE_TRACE was already set.
