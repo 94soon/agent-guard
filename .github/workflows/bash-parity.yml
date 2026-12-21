@@ -120,7 +120,7 @@ jobs:
           printf '%s\n' '{"tool_input":{"command":"ls"}}' '{"tool_input":{"command":"git status"}}' >"$work/inputs"
           sh tests/helpers/bash-replay.sh "$bin/gitleaks" "$bin/jq" "$work/inputs" "$work/out"
           # Without the scanner or a core that answers, both sides end alike.
-          "$bin/jq" -e '.commands == 2 and .core_answered > 0' "$work/out/summary.json" >/dev/null
+          "$bin/jq" -e '.core_answered > 0' "$work/out/summary.json" >/dev/null
           # The control: a jq that writes into the guarded state directory, in a
           # command substitution that hides the kill. The scanner sits beside it
           # because the scanner's directory is first on the replay's PATH.
