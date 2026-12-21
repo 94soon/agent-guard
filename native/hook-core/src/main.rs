@@ -3325,7 +3325,15 @@ fn git_output<S: AsRef<OsStr>>(
         .current_dir(at.dir)
         .env("PWD", at.dir)
         .env("OLDPWD", at.oldpwd)
-        .env_remove("_")
+        .env_remove("_");
+    git_command_output(command, cap)
+}
+
+fn git_command_output(
+    mut command: std::process::Command,
+    cap: usize,
+) -> Step<(Option<i32>, Vec<u8>)> {
+    command
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());

@@ -74,7 +74,7 @@ fn format(file: &Path) -> Option<&'static str> {
 
 // Use the CLI's exact format parsers, from the reviewed embedded bytes.
 // No shell or untrusted source is involved in building a program.
-fn program(names: &[&str]) -> Step<OsString> {
+pub(super) fn program(names: &[&str]) -> Step<OsString> {
     use std::os::unix::ffi::OsStringExt;
     let mut bytes = Vec::new();
     for name in names {

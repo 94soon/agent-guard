@@ -16,7 +16,7 @@ use super::words::{shell_command_words, shell_words_marker};
 use crate::DENY_READ_PATHS;
 
 // A shell `case` pattern of literals and `*`.
-fn glob(pattern: &[u8], text: &[u8]) -> bool {
+pub(super) fn glob(pattern: &[u8], text: &[u8]) -> bool {
     let (mut p, mut t, mut star) = (0, 0, None);
     while t < text.len() {
         if pattern.get(p) == Some(&b'*') {
@@ -116,7 +116,7 @@ pub(super) fn is_source_module(path: &[u8]) -> bool {
         && (env_stem(stem) || env_stem(&stem[..shorter.unwrap_or(stem.len())]))
 }
 
-fn has_env_exception(path: &[u8]) -> bool {
+pub(super) fn has_env_exception(path: &[u8]) -> bool {
     is_template(path) || is_source_module(path)
 }
 

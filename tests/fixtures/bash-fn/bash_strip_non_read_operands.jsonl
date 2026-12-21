@@ -1,0 +1,80 @@
+{"input":"rg -g .env .","out":{"status":0,"stdout":"rg -g .env _"}}
+{"input":"rg -f .env","out":{"status":0,"stdout":"rg -f .env"}}
+{"input":"grep -e .env input","out":{"status":0,"stdout":"grep -e _ input"}}
+{"input":"grep -r .env dir","out":{"status":0,"stdout":"grep -r _ dir"}}
+{"input":"git grep .env","out":{"status":0,"stdout":"git grep _"}}
+{"input":"gh cache list --key .env","out":{"status":0,"stdout":"gh cache list --key .env"}}
+{"input":"cat .env","out":{"status":0,"stdout":"cat .env"}}
+{"input":"cp file .env","out":{"status":0,"stdout":"cp file .env"}}
+{"input":"tee .env","out":{"status":0,"stdout":"tee .env"}}
+{"input":"touch .env","out":{"status":0,"stdout":"touch .env"}}
+{"input":"mv a .env","out":{"status":0,"stdout":"mv a .env"}}
+{"input":"find . -name .env","out":{"status":0,"stdout":"find . -name .env"}}
+{"input":"cat >.env","out":{"status":0,"stdout":"cat >.env"}}
+{"input":"rg '한글' .env","out":{"status":0,"stdout":"rg _ .env"}}
+{"input":"rg .env >out","out":{"status":0,"stdout":"rg _ >out"}}
+{"input":"cat -n .env .env.local","out":{"status":0,"stdout":"cat -n .env .env.local"}}
+{"input":"cd sub && rg -g .env .","out":{"status":0,"stdout":"cd sub && rg -g .env _"}}
+{"input":"cd sub && rg -f .env","out":{"status":0,"stdout":"cd sub && rg -f .env"}}
+{"input":"cd sub && grep -e .env input","out":{"status":0,"stdout":"cd sub && grep -e _ input"}}
+{"input":"cd sub && grep -r .env dir","out":{"status":0,"stdout":"cd sub && grep -r _ dir"}}
+{"input":"cd sub && git grep .env","out":{"status":0,"stdout":"cd sub && git grep _"}}
+{"input":"cd sub && gh cache list --key .env","out":{"status":0,"stdout":"cd sub && gh cache list --key .env"}}
+{"input":"cd sub && cat .env","out":{"status":0,"stdout":"cd sub && cat .env"}}
+{"input":"cd sub && cp file .env","out":{"status":0,"stdout":"cd sub && cp file .env"}}
+{"input":"cd sub && tee .env","out":{"status":0,"stdout":"cd sub && tee .env"}}
+{"input":"cd sub && touch .env","out":{"status":0,"stdout":"cd sub && touch .env"}}
+{"input":"cd sub && mv a .env","out":{"status":0,"stdout":"cd sub && mv a .env"}}
+{"input":"cd sub && find . -name .env","out":{"status":0,"stdout":"cd sub && find . -name .env"}}
+{"input":"cd sub && cat >.env","out":{"status":0,"stdout":"cd sub && cat >.env"}}
+{"input":"cd sub && rg '한글' .env","out":{"status":0,"stdout":"cd sub && rg _ .env"}}
+{"input":"cd sub && rg .env >out","out":{"status":0,"stdout":"cd sub && rg _ >out"}}
+{"input":"cd sub && cat -n .env .env.local","out":{"status":0,"stdout":"cd sub && cat -n .env .env.local"}}
+{"input":"echo hi | rg -g .env .","out":{"status":0,"stdout":"echo hi | rg -g .env _"}}
+{"input":"echo hi | rg -f .env","out":{"status":0,"stdout":"echo hi | rg -f .env"}}
+{"input":"echo hi | grep -e .env input","out":{"status":0,"stdout":"echo hi | grep -e _ input"}}
+{"input":"echo hi | grep -r .env dir","out":{"status":0,"stdout":"echo hi | grep -r _ dir"}}
+{"input":"echo hi | git grep .env","out":{"status":0,"stdout":"echo hi | git grep _"}}
+{"input":"echo hi | gh cache list --key .env","out":{"status":0,"stdout":"echo hi | gh cache list --key .env"}}
+{"input":"echo hi | cat .env","out":{"status":0,"stdout":"echo hi | cat .env"}}
+{"input":"echo hi | cp file .env","out":{"status":0,"stdout":"echo hi | cp file .env"}}
+{"input":"echo hi | tee .env","out":{"status":0,"stdout":"echo hi | tee .env"}}
+{"input":"echo hi | touch .env","out":{"status":0,"stdout":"echo hi | touch .env"}}
+{"input":"echo hi | mv a .env","out":{"status":0,"stdout":"echo hi | mv a .env"}}
+{"input":"echo hi | find . -name .env","out":{"status":0,"stdout":"echo hi | find . -name .env"}}
+{"input":"echo hi | cat >.env","out":{"status":0,"stdout":"echo hi | cat >.env"}}
+{"input":"echo hi | rg '한글' .env","out":{"status":0,"stdout":"echo hi | rg _ .env"}}
+{"input":"echo hi | rg .env >out","out":{"status":0,"stdout":"echo hi | rg _ >out"}}
+{"input":"echo hi | cat -n .env .env.local","out":{"status":0,"stdout":"echo hi | cat -n .env .env.local"}}
+{"input":"exec rg -g .env .","out":{"status":0,"stdout":"exec rg -g .env ."}}
+{"input":"exec rg -f .env","out":{"status":0,"stdout":"exec rg -f .env"}}
+{"input":"exec grep -e .env input","out":{"status":0,"stdout":"exec grep -e .env input"}}
+{"input":"exec grep -r .env dir","out":{"status":0,"stdout":"exec grep -r .env dir"}}
+{"input":"exec git grep .env","out":{"status":0,"stdout":"exec git grep .env"}}
+{"input":"exec gh cache list --key .env","out":{"status":0,"stdout":"exec gh cache list --key .env"}}
+{"input":"exec cat .env","out":{"status":0,"stdout":"exec cat .env"}}
+{"input":"exec cp file .env","out":{"status":0,"stdout":"exec cp file .env"}}
+{"input":"exec tee .env","out":{"status":0,"stdout":"exec tee .env"}}
+{"input":"exec touch .env","out":{"status":0,"stdout":"exec touch .env"}}
+{"input":"exec mv a .env","out":{"status":0,"stdout":"exec mv a .env"}}
+{"input":"exec find . -name .env","out":{"status":0,"stdout":"exec find . -name .env"}}
+{"input":"exec cat >.env","out":{"status":0,"stdout":"exec cat >.env"}}
+{"input":"exec rg '한글' .env","out":{"status":0,"stdout":"exec rg '한글' .env"}}
+{"input":"exec rg .env >out","out":{"status":0,"stdout":"exec rg .env >out"}}
+{"input":"exec cat -n .env .env.local","out":{"status":0,"stdout":"exec cat -n .env .env.local"}}
+{"input":"cd \"$dir\"; rg -g .env .","out":{"status":0,"stdout":"cd \"$dir\"; rg -g .env _"}}
+{"input":"cd \"$dir\"; rg -f .env","out":{"status":0,"stdout":"cd \"$dir\"; rg -f .env"}}
+{"input":"cd \"$dir\"; grep -e .env input","out":{"status":0,"stdout":"cd \"$dir\"; grep -e _ input"}}
+{"input":"cd \"$dir\"; grep -r .env dir","out":{"status":0,"stdout":"cd \"$dir\"; grep -r _ dir"}}
+{"input":"cd \"$dir\"; git grep .env","out":{"status":0,"stdout":"cd \"$dir\"; git grep _"}}
+{"input":"cd \"$dir\"; gh cache list --key .env","out":{"status":0,"stdout":"cd \"$dir\"; gh cache list --key .env"}}
+{"input":"cd \"$dir\"; cat .env","out":{"status":0,"stdout":"cd \"$dir\"; cat .env"}}
+{"input":"cd \"$dir\"; cp file .env","out":{"status":0,"stdout":"cd \"$dir\"; cp file .env"}}
+{"input":"cd \"$dir\"; tee .env","out":{"status":0,"stdout":"cd \"$dir\"; tee .env"}}
+{"input":"cd \"$dir\"; touch .env","out":{"status":0,"stdout":"cd \"$dir\"; touch .env"}}
+{"input":"cd \"$dir\"; mv a .env","out":{"status":0,"stdout":"cd \"$dir\"; mv a .env"}}
+{"input":"cd \"$dir\"; find . -name .env","out":{"status":0,"stdout":"cd \"$dir\"; find . -name .env"}}
+{"input":"cd \"$dir\"; cat >.env","out":{"status":0,"stdout":"cd \"$dir\"; cat >.env"}}
+{"input":"cd \"$dir\"; rg '한글' .env","out":{"status":0,"stdout":"cd \"$dir\"; rg _ .env"}}
+{"input":"cd \"$dir\"; rg .env >out","out":{"status":0,"stdout":"cd \"$dir\"; rg _ >out"}}
+{"input":"cd \"$dir\"; cat -n .env .env.local","out":{"status":0,"stdout":"cd \"$dir\"; cat -n .env .env.local"}}

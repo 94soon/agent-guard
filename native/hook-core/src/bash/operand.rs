@@ -136,8 +136,8 @@ fn captured(mut bytes: Vec<u8>) -> Vec<u8> {
     bytes
 }
 
-fn quoted_cat(path: &[u8]) -> Vec<u8> {
-    let mut out = b"cat '".to_vec();
+pub(super) fn quoted(path: &[u8]) -> Vec<u8> {
+    let mut out = vec![b'\''];
     for &b in path {
         if b == b'\'' {
             out.extend(b"'\\'");
@@ -196,7 +196,8 @@ fn scan_nested(
             use records::Record::*;
             let result = match record {
                 Unknown => Read::Unknown,
-                Value(path) => check(&quoted_cat(&path))?.map_or(Read::Clear, Read::Protected),
+                Value(path) => check(&[b"cat ".as_slice(), &quoted(&path)].concat())?
+                    .map_or(Read::Clear, Read::Protected),
                 Code(body) => check(&body)?.map_or(Read::Clear, Read::Protected),
                 Nested(body, state) => {
                     scan_nested(&body, state, depth + 1, check, &mut reader.remaining)?

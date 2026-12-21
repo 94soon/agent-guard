@@ -154,6 +154,23 @@ def read_inputs(seeds):
                               [p + r for p in prefixes for r in reads] + more))
 
 
+def search_inputs(seeds):
+    words = ["rg -g .env .", "rg -f .env", "grep -e .env input", "grep -r .env dir", "git grep .env",
+             "gh cache list --key .env", "cat .env", "cp file .env", "tee .env", "touch .env", "mv a .env",
+             "find . -name .env", "cat >.env", "rg '한글' .env", "rg .env >out", "cat -n .env .env.local"]
+    return [prefix + w for prefix in ["", "cd sub && ", "echo hi | ", "exec ", 'cd "$dir"; '] for w in words]
+
+
+def program_inputs(seeds):
+    programs = ["jq '.key'", "jq '.env.HOME'", "jq '\".env.example\"'", "jq 'include \".env\"'",
+                "awk '/\\.key$/ {print}'", "awk '/a/ {getline x}'", "sed 's/\\.key$/x/'", "sed 'r .env'",
+                "perl -pe 's/\\.p8$//'", "python -c 'print(row.key)'", "python -c 'print(x.endswith(\".p8\"))'",
+                "python -c 'open(\".env\")'", "node -e 'row.key()'", "node -e 'console.log(process.env)'",
+                "node -e 'console.log(\"env.ts\")'", "rg '.env' input", "echo 'a.key()'", "echo 'env.get()'",
+                "echo 'x.key() y.key()'", "echo 'a.env.x()'"]
+    return [p + w for p in ["", "cd sub && ", 'cd "$dir"; ', "cd ~/sub && "] for w in programs]
+
+
 def brace_inputs(seeds):
     words = ["{n,x}", "{a,b}{1,2}", "{,x,}", "{a,{b,c}}", "{{a,b}}", "{a,{b,c}", "{a,{b,c}}{d,e}",
              "{n..p}", "{Z..a}", "{z..A..-3}", "{+1..03}", "{-02..02}", "{7..0..0}", "{1..64}", "{1..65}",
@@ -180,7 +197,21 @@ def quote_inputs(seeds):
 SECRET_WRITE_BODIES = ["bash_shell_program_texts", "bash_file_write_env_names", "env_names_include_secretish",
                        "frame_plaintext_leaf", "secretish_env_values", "shell_words_marker", "shell_command_words",
                        "producer_signal_mark", "info"]
+SEARCH = {
+    "shell": "/bin/dash", "libs": ["bash-paths.sh", "shell-words.sh", "git-gate.sh",
+                                   "data-inert-commands.sh", "data-shell-names.sh"],
+    "bodies": ["producer_signal_mark", "gh_cache_builtin"], "assignments": ["AWK_INERT_COMMAND"],
+    "inputs": search_inputs,
+}
 FUNCTIONS = {
+    "bash_strip_non_read_operands": {**SEARCH, "call": 'bash_strip_non_read_operands "$text"'},
+    "bash_strip_tracked_file_operands": {**SEARCH, "call": 'bash_strip_tracked_file_operands "$text"'},
+    "bash_strip_program_text": {
+        **SEARCH, "inputs": program_inputs, "call": 'bash_strip_program_text "$text"',
+        "bodies": SEARCH["bodies"] + ["normalize_path", "resolve_path"],
+        "setup": "DENY_READ_PATHS=$BUNDLED DENY_READ_PATHS_CUSTOM=0 DENY_SCAN_FAILED=0",
+    },
+    "bash_strip_empty_calls": {**SEARCH, "inputs": program_inputs, "call": 'bash_strip_empty_calls "$text"'},
     "shell_command_words": {"bodies": [], "call": 'shell_command_words "$text"'},
     "git_command_records": {"bodies": [], "call": 'git_command_records "$text" "$mode"', "modes": ["", "gate"]},
     "bash_join_quoted_words": {"bodies": [], "call": 'bash_join_quoted_words "$text"'},
