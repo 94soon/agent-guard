@@ -322,17 +322,61 @@ mod tests {
         }
     }
 
-    #[test]
-    fn only_a_clean_rendered_view_can_be_shown() {
-        let _lock = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = fresh_dir("masked");
-        let env = Env {
+    fn environment(dir: &Path) -> Env {
+        Env {
             home: dir.to_str().unwrap().to_owned(),
-            path: std::env::var_os("PATH").unwrap().as_bytes().to_vec(),
+            path: b"/usr/bin:/bin".to_vec(),
             state_dir: String::new(),
             tmpdir: String::new(),
             gitleaks_dir: String::new(),
-        };
+        }
+    }
+
+    #[test]
+    fn masked_views_match_each_shell_scan_status() {
+        let _lock = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = fresh_dir("views");
+        let env = environment(&dir);
+        for case in cases("masked_view") {
+            let (name, input) = case.input.split_once('\n').unwrap();
+            let path = dir.join(name);
+            fs::write(&path, input).unwrap();
+            let mut warning = String::new();
+            let result = view(&path, &env, &dir, &dir, None, &mut warning, |_| match case
+                .mode
+                .as_str()
+            {
+                "0" => Ok(()),
+                "1" => Err("scan-finding"),
+                _ => Err("scan-status"),
+            })
+            .unwrap();
+            let (status, stdout) = match result {
+                View::Masked(v) => (0, v.into_bytes()),
+                View::Unsupported => (10, vec![]),
+                View::TooLarge => (11, vec![]),
+                View::Sensitive => (12, vec![]),
+                View::Unavailable => (13, vec![]),
+                View::RuleError(s) => (14, s.into_bytes()),
+            };
+            let got = Outcome {
+                status,
+                stdout,
+                stderr: warning.into_bytes(),
+                globals: vec![],
+            };
+            for (locale, expected) in case.outcomes {
+                assert_eq!(got, expected, "{locale} {name}, scan {}", case.mode);
+            }
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_a_clean_rendered_view_can_be_shown() {
+        let _lock = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = fs::canonicalize(fresh_dir("masked")).unwrap();
+        let env = environment(&dir);
         for (name, input) in [
             ("a.env", "PORT=1234\n"),
             ("a.ini", "PORT=1234\n"),
@@ -381,6 +425,19 @@ mod tests {
         fs::create_dir_all(&config).unwrap();
         let deny = config.join("mask-deny-values.txt");
         fs::write(&path, "# example 1234\nPORT=1234\n").unwrap();
+        let missing = view(
+            &path,
+            &env,
+            &dir,
+            &work,
+            Some(&deny),
+            &mut String::new(),
+            |_| panic!("a missing required rule must block before scan"),
+        )
+        .unwrap();
+        assert!(
+            matches!(missing, View::RuleError(s) if s == "the file AGENT_GUARD_MASK_DENY_VALUES names could not be read")
+        );
         fs::write(&deny, "^PORT\n").unwrap();
         let denied = view(&path, &env, &dir, &work, None, &mut String::new(), |_| {
             panic!("refused rule must block before scan")
@@ -409,6 +466,14 @@ mod tests {
             .unwrap();
             assert!(matches!(clean,View::Masked(ref s) if !s.contains("1234")));
             fs::write(&deny, b"").unwrap();
+            let mut warning = String::new();
+            let untrusted = view(&path, &env, &dir, &dir, None, &mut warning, |b| {
+                assert!(!holds(b, b"1234"));
+                Ok(())
+            })
+            .unwrap();
+            assert!(matches!(untrusted, View::Masked(s) if s == "PORT=[MASKED]\nOTHER=[MASKED]\n"));
+            assert_eq!(warning, "agent-guard: mask-allow-keys.txt is inside the repository or the working directory; every value stays masked\n");
             let shown = view(&path, &env, &dir, &work, None, &mut String::new(), |_| {
                 Ok(())
             })

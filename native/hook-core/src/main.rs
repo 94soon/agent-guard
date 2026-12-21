@@ -2263,13 +2263,23 @@ fn acl_lets_in(_: &Path) -> Step<bool> {
     Err("platform")
 }
 
+enum SourceError {
+    Unchecked,
+    Inside,
+    Acl,
+    Owner,
+    Shared,
+    ParentOwner,
+    ParentShared,
+}
+
 // The owner and mode `ls -ldn` and `stat -P` read, once no access control
 // list lets others in.
-fn pack_node(path: &Path) -> Step<fs::Metadata> {
-    if acl_lets_in(path)? {
-        return Err("policy-pack");
+fn pack_node(path: &Path) -> Result<fs::Metadata, SourceError> {
+    if acl_lets_in(path).map_err(|_| SourceError::Unchecked)? {
+        return Err(SourceError::Acl);
     }
-    fs::symlink_metadata(path).map_err(|_| "policy-pack")
+    fs::symlink_metadata(path).map_err(|_| SourceError::Unchecked)
 }
 
 fn shared(meta: &fs::Metadata) -> bool {
@@ -2384,51 +2394,54 @@ fn work_tree_at(env: &Env, work: &Path) -> Step<Option<PathBuf>> {
     Ok(None)
 }
 
-// mask_allow_source FILE WORKDIR LABEL tree-only: the physical path of a
-// personal pack outside every work tree above it and outside the workdir's,
-// with the file and its directory owned by this user and writable by no one
-// else, and each directory above owned by this user or root and writable by
-// others only when sticky.
-fn personal_pack_source(file: &str, top: Option<&Path>) -> Step<String> {
-    let real = fs::canonicalize(file).map_err(|_| "policy-pack")?;
+// mask_allow_source: personal packs use tree-only, while mask allow rules
+// must also live outside the physical working directory.
+fn mask_allow_source(
+    file: &Path,
+    top: Option<&Path>,
+    work: Option<&Path>,
+) -> Result<PathBuf, SourceError> {
+    use SourceError::*;
+    let real = fs::canonicalize(file).map_err(|_| Unchecked)?;
     if !fs::symlink_metadata(&real).is_ok_and(|meta| meta.is_file()) {
-        return Err("policy-pack");
+        return Err(Unchecked);
     }
-    let dir = real.parent().ok_or("policy-pack")?;
-    if git_above(dir)? {
-        return Err("policy-pack");
-    }
-    if let Some(top) = top {
-        let top = top.as_os_str().as_bytes();
-        let mut inside = top.strip_suffix(b"/").unwrap_or(top).to_vec();
-        inside.push(b'/');
-        if real.as_os_str().as_bytes().starts_with(&inside) {
-            return Err("policy-pack");
-        }
+    let dir = real.parent().ok_or(Unchecked)?;
+    if git_above(dir).map_err(|_| Unchecked)?
+        || work
+            .into_iter()
+            .chain(top)
+            .any(|root| real.starts_with(root))
+    {
+        return Err(Inside);
     }
     let uid = unsafe { geteuid() };
     for node in [real.as_path(), dir] {
         let meta = pack_node(node)?;
-        if meta.uid() != uid || shared(&meta) {
-            return Err("policy-pack");
+        if meta.uid() != uid {
+            return Err(Owner);
+        }
+        if shared(&meta) {
+            return Err(Shared);
         }
     }
     for up in dir.ancestors().skip(1) {
         let meta = pack_node(up)?;
-        if (meta.uid() != uid && meta.uid() != 0) || (shared(&meta) && !sticky(&meta)) {
-            return Err("policy-pack");
+        if meta.uid() != uid && meta.uid() != 0 {
+            return Err(ParentOwner);
+        }
+        if shared(&meta) && !sticky(&meta) {
+            return Err(ParentShared);
         }
     }
-    real.into_os_string()
-        .into_string()
-        .map_err(|_| "policy-pack")
+    Ok(real)
 }
 
 // policy_org_source's po_check: the file and its directory (strict) belong to
 // the organization owner and no one else can write them; a directory above
 // belongs to it or root, and only a sticky one may be writable by others.
 fn org_node_ok(path: &Path, strict: bool) -> Step<()> {
-    let meta = pack_node(path)?;
+    let meta = pack_node(path).map_err(|_| "policy-pack")?;
     let ok = if strict {
         meta.uid() == POLICY_ORG_OWNER && !shared(&meta)
     } else {
@@ -2516,7 +2529,15 @@ fn policy_pack_files(env: &Env, input: &[u8]) -> Step<Vec<(&'static str, String)
                 if tree.is_none() {
                     tree = Some(pack_work_tree(env, input)?);
                 }
-                personal_pack_source(&file, tree.as_ref().and_then(Option::as_deref))?
+                mask_allow_source(
+                    Path::new(&file),
+                    tree.as_ref().and_then(Option::as_deref),
+                    None,
+                )
+                .map_err(|_| "policy-pack")?
+                .into_os_string()
+                .into_string()
+                .map_err(|_| "policy-pack")?
             };
             if !accessible(Path::new(&source), 4)
                 || !source

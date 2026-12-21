@@ -30,15 +30,28 @@ impl Drop for Scratch {
     }
 }
 
-fn collect(path: &Path, label: &str, list: &mut Vec<u8>) -> Step<()> {
-    let file = fs::canonicalize(path).map_err(|_| POLICY)?;
-    let file = OpenOptions::new()
+fn collect(path: &Path, label: &str, list: &mut Vec<u8>) -> Step<bool> {
+    // An allow source is already resolved and checked. Never follow a
+    // replacement link after that check.
+    let file = if label == ALLOW {
+        path.to_owned()
+    } else if let Ok(real) = fs::canonicalize(path) {
+        real
+    } else {
+        return Ok(false);
+    };
+    if !fs::symlink_metadata(&file).is_ok_and(|m| m.is_file()) {
+        return Ok(false);
+    }
+    let Ok(file) = OpenOptions::new()
         .read(true)
         .custom_flags(O_NOFOLLOW_NONBLOCK)
         .open(file)
-        .map_err(|_| POLICY)?;
+    else {
+        return Ok(false);
+    };
     if !file.metadata().is_ok_and(|m| m.is_file()) {
-        return Err(POLICY);
+        return Ok(false);
     }
     let mut bytes = Vec::new();
     file.take(INPUT_LIMIT as u64 + 1)
@@ -61,7 +74,7 @@ fn collect(path: &Path, label: &str, list: &mut Vec<u8>) -> Step<()> {
             break;
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 fn token() -> Step<String> {
@@ -167,11 +180,17 @@ impl Rules<'_> {
         let user = Path::new(&self.env.home)
             .join(".config/agent-guard")
             .join(DENY);
-        if !matches!(fs::symlink_metadata(&user),Err(e) if e.kind()==ErrorKind::NotFound) {
-            collect(&user, DENY, list)?;
+        if !matches!(fs::symlink_metadata(&user),Err(e) if e.kind()==ErrorKind::NotFound)
+            && !collect(&user, DENY, list)?
+        {
+            return Ok(Some("mask-deny-values.txt could not be read".into()));
         }
         if let Some(path) = extra {
-            collect(path, "AGENT_GUARD_MASK_DENY_VALUES", list)?;
+            if !collect(path, "AGENT_GUARD_MASK_DENY_VALUES", list)? {
+                return Ok(Some(
+                    "the file AGENT_GUARD_MASK_DENY_VALUES names could not be read".into(),
+                ));
+            }
         }
         if list.is_empty() {
             return Ok(None);
@@ -210,6 +229,7 @@ impl Rules<'_> {
             _ => Err(POLICY),
         }
     }
+
     pub(super) fn allow(
         &self,
         cwd: &Path,
@@ -224,13 +244,30 @@ impl Rules<'_> {
             return Ok(None);
         }
         let top = work_tree_at(self.env, cwd)?;
-        let real = personal_pack_source(user.to_str().ok_or(POLICY)?, top.as_deref())?;
-        let real = Path::new(&real);
-        if real.starts_with(cwd) {
-            return Err(POLICY);
-        }
+        let real = match mask_allow_source(&user, top.as_deref(), Some(cwd)) {
+            Ok(real) => real,
+            Err(error) => {
+                use SourceError::*;
+                let why = match error {
+                    Unchecked => "mask-allow-keys.txt could not be checked",
+                    Inside => "mask-allow-keys.txt is inside the repository or the working directory",
+                    Acl => "an access control list on mask-allow-keys.txt or a directory above it lets others write",
+                    Owner => "mask-allow-keys.txt or its directory is not owned by the current user",
+                    Shared => "mask-allow-keys.txt or its directory is writable by group or others",
+                    ParentOwner => "a directory above mask-allow-keys.txt belongs to another user",
+                    ParentShared => "a directory above mask-allow-keys.txt is writable by group or others",
+                };
+                *warning = format!("agent-guard: {why}; every value stays masked\n");
+                return Ok(None);
+            }
+        };
         let mut rules = Vec::new();
-        collect(real, ALLOW, &mut rules)?;
+        if !collect(&real, ALLOW, &mut rules)? {
+            *warning =
+                "agent-guard: mask-allow-keys.txt could not be read; every value stays masked\n"
+                    .into();
+            return Ok(None);
+        }
         if rules.is_empty() {
             return Ok(None);
         }

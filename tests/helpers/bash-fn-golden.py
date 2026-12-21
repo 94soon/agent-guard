@@ -120,6 +120,17 @@ def cat_inputs(_):
             for path in paths]
 
 
+def masked_inputs(_):
+    return [
+        "a.env\nPORT=1234\n", "a.env\n# note\nexport NAME=one\n\n", "a.env\nPORT='one two'\n",
+        "a.env\nPORT=one\nPORT=two\n", "a.env\nbroken", "a.env\n", "a.envrc\nPORT=1234\n",
+        "a.json\n{}", 'a.json\n{"port":1234,"list":[false,null,"one"]}', "a.json\n{",
+        "a.yaml\nport: 1234\n", "a.yml\nnested:\n  port: 1234\n", "a.yaml\nname: |\n  one\n",
+        "a.ini\n[section]\nport=1234\n", "a.cfg\n; note\nport=1234\n", "a.conf\nname = abc",
+        ".npmrc\nkey:value\n", "a.cnf\nport=1234\n", "plain.txt\nPORT=1234\n", "a.env\n한글=값\n",
+    ]
+
+
 def path_outcomes(_):
     rows = ["%s %s %s %s" % (status, mode, report, view)
             for status in (0, 1, 2, 3, 4) for mode in ("block", "mask", "bad")
@@ -169,6 +180,17 @@ def program_inputs(seeds):
                 "node -e 'console.log(\"env.ts\")'", "rg '.env' input", "echo 'a.key()'", "echo 'env.get()'",
                 "echo 'x.key() y.key()'", "echo 'a.env.x()'"]
     return [p + w for p in ["", "cd sub && ", 'cd "$dir"; ', "cd ~/sub && "] for w in programs]
+
+
+def path_inputs(seeds):
+    paths = [".env", ".env.local", ".env.example", "env.ts", "env.json", ".e'n'v",
+             r".e\nv", ".e{n,x}v", "a.key", ".e[n]v", ".e?v", ".e*v", r"$'.e\x6ev'", "README.md"]
+    return [p + w for p in ["cat ", "echo ", "rg -F ", "ls README && cat "] for w in paths] + [
+        'f=.env; cat "$f"', 'f=README; cat "$f"', 'cat "$f"', 'cat "$(echo x)"',
+        'f=.e; f+=nv; cat "$f"', 'f=.e; cat "${f}nv"', 'f=.e; f+=nv; cat "$unknown" "$f"',
+        'python -c \'print(row.key)\'', 'node -e \'x.key()\'', 'node -e \'console.log("env.ts")\'',
+        "jq '.env' file", "sed 's/\\.key/x/' file", "cat .env .env .env .env", "sh -c 'cat .e{n,x}v'",
+        "cat .e{1..9999}v", "node -e 'console.log(process.env.NAME)'", "cat .e\\\nnv", "cat .e''nv"]
 
 
 def mover_inputs(seeds):
@@ -282,6 +304,21 @@ FUNCTIONS = {
 pwd() { printf /fixture; }
 resolve_path() { printf %s "$1"; }""",
         "call": 'cat_mask_target "$text" ""', "inputs": cat_inputs,
+    },
+    "masked_view": {
+        "shell": "/bin/dash", "inputs": masked_inputs, "modes": ["0", "1", "2"],
+        "bodies": ["info", "need_cmd", "die_with_status", "resolve_path", "mask_file_format", "mask_file_render",
+                   "mask_file", "capture_keep_newlines", "masked_view_fits", "mask_deny_values", "mask_deny_rules",
+                   "mask_rules_collect", "mask_allow_keys", "masked_view_scan", "scan_text_direct"],
+        "assignments": ["JQ_WALK", "MASK_FILE_AWK_LIB", "MASK_FILE_AWK_DOTENV", "MASK_FILE_AWK_INI",
+                        "MASK_FILE_AWK_YAML", "MASK_FILE_JQ", "MASK_FILE_MAX_BYTES", "MASKED_VIEW_MAX_BYTES"],
+        "setup": 'HOME=$TMPDIR; scan_command_output() { return "$mode"; }',
+        "call": """(
+          file=$TMPDIR/${text%%'
+'*}
+          printf '%s' "${text#*'
+'}" >"$file" && masked_view "$file" "$TMPDIR"
+        )""",
     },
     "bash_path_outcome": {
         "cut": ('  if [ "$bash_path_status" -eq 3 ]', '  scan_shell_command_text "$raw_cmd"'),
@@ -421,6 +458,29 @@ bash_matches_deny_path() {
                           "cut": ("  sw_texts=$raw_cmd\n", "  # Run the deny-path check"),
                           "call": "raw_cmd=$text; PROGRAM=agent-guard; AGENT_GUARD_HOOK_HOST=$mode; (secret_write_step)",
                           "modes": ["claude", "codex"], "inputs": writes},
+}
+
+FUNCTIONS["bash_path_scan"] = {
+    **SEARCH, "inputs": path_inputs,
+    "bodies": SEARCH["bodies"] + ["info", "text_pipe", "producer_signal_seen", "normalize_path",
+                                  "resolve_path", "sh_squote", "deny_path_cache_file"],
+    "assignments": SEARCH["assignments"] + ["AWK_PLAIN_WORD", "AWK_RECORD_SEPARATOR", "AWK_READ_OPERAND_RECORDS",
+                                             "DEFAULT_WORD_MARK", "HEREDOC_WRITER_MARK"],
+    "setup": FUNCTIONS["bash_matches_deny_path_mode"]["setup"] +
+             " DENY_READ_PATHS_CUSTOM=0 DENY_SCAN_FAILED=0\nexception_workdir() { pwd -P; }",
+    "modes": ["", "here"],
+    "call": """(
+        input=$mode
+        bash_matches_deny_path "$text" "$input" && exit 0
+        [ "$?" = 1 ] || exit 2
+        bash_unresolved_read_operand "$text" && exit 4
+        exit "$?"
+    )""",
+}
+
+FUNCTIONS["bash_fixture_paths"] = {
+    **FUNCTIONS["bash_path_scan"], "modes": ["here"],
+    "inputs": lambda _: sorted(bash_parity.fixture_commands(root)),
 }
 
 # The git gate's functions call each other, so they take the whole libraries.
