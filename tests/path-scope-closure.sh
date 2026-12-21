@@ -62,6 +62,26 @@ def run_lines(workflow):
     return [item for skippable, lines in jobs.values() if skippable for item in lines]
 
 
+# heavy-scope.sh names that select one step of a workflow, not a workflow.
+STEPS = {'gitleaks-rules': ('.github/workflows/ci.yml', 'Real gitleaks rule suites (Linux)')}
+
+
+def step_lines(workflow, step):
+    """(line number, text) of the run: line or block of one named step."""
+    lines, on, block = [], False, None
+    for number, line in enumerate(read(workflow), 1):
+        if re.match(r'\s*- name: ', line):
+            on, block = line.split('- name: ', 1)[1] == step, None
+        elif on and block is not None and (not line.strip() or len(line) - len(line.lstrip()) > block):
+            lines.append((number, line))
+        elif on and (match := re.match(r'(\s*)run:\s*(.*)', line)):
+            if match[2].startswith(('|', '>')):
+                block = len(match[1])
+            else:
+                lines.append((number, match[2]))
+    return lines
+
+
 def own_paths(workflow):
     """Regex for on.pull_request.paths, or None when the workflow has none."""
     text = '\n'.join(read(workflow))
@@ -93,8 +113,15 @@ def check(script):
             workflows[posixpath.basename(path).removesuffix('.yml')] = re.compile(regex).fullmatch
 
     for name, selects in workflows.items():
-        workflow = f'.github/workflows/{name}.yml'
-        queue = [(p, workflow, n) for n, line in run_lines(workflow) for p in named(line, [''])]
+        if name in STEPS:
+            workflow = STEPS[name][0]
+            lines = step_lines(*STEPS[name])
+            if not lines:
+                errors.append(f'{name}: no run line in the step {STEPS[name][1]!r} of {workflow}')
+        else:
+            workflow = f'.github/workflows/{name}.yml'
+            lines = run_lines(workflow)
+        queue = [(p, workflow, n) for n, line in lines for p in named(line, [''])]
         seen, missing = set(), {}
         for path, reader, number in queue:  # grows while it is walked
             selected = selects(path)
@@ -134,6 +161,8 @@ for old, new, expected in [
     (r'|mock-gitleaks)|\.github/workflows/(native-redaction|ci)', r')|\.github/workflows/(native-redaction|ci)',
      r'native-redaction does not run for tests/fixtures/mock-gitleaks, read by tests/\S+:\d+'),
     ('(deny-read-paths|', '(', r'deny-read-paths\.txt, read by native/hook-core/src/main\.rs:\d+'),
+    ('secret-probe-shapes\\.tsv|mock-gitleaks)', 'secret-probe-shapes\\.tsv)',
+     r'gitleaks-rules does not run for tests/fixtures/mock-gitleaks, read by tests/\S+:\d+'),
     ('\nset -eu\n', '\n# unlisted: legacy-tools no/such/file gone\nset -eu\n', r'no/such/file matches no tracked file'),
 ]:
     assert old in original, f'control no longer applies: {old}'
