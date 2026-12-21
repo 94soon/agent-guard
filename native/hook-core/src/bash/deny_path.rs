@@ -311,7 +311,7 @@ fn piped(mut command: Command, args: &[&OsStr], text: &[u8]) -> Step<(Option<i32
 
 // Whether grep -E finds `regex` in `text`: any status but 0 and 1 is a failed
 // scan, which the CLI blocks on.
-fn finds(tool: &Tool, regex: &[u8], text: &[u8]) -> Step<bool> {
+pub(super) fn finds(tool: &Tool, regex: &[u8], text: &[u8]) -> Step<bool> {
     let args = [OsStr::new("-Eq"), OsStr::from_bytes(regex)];
     match piped(tool("grep")?, &args, text)?.0 {
         Some(0) => Ok(true),

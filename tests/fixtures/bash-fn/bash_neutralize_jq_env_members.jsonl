@@ -1,0 +1,80 @@
+{"input":"jq 'env.NAME'","out":{"status":0,"stdout":"jq 'env'"}}
+{"input":"jq '.env.NAME'","out":{"status":0,"stdout":"jq '.env.NAME'"}}
+{"input":"jq --arg v x 'env.NAME'","out":{"status":0,"stdout":"jq --arg v x 'env'"}}
+{"input":"jq -f 'env.NAME'","out":{"status":0,"stdout":"jq -f 'env.NAME'"}}
+{"input":"jq \"env.NAME\"","out":{"status":0,"stdout":"jq \"env\""}}
+{"input":"eval jq 'env.NAME'","out":{"status":0,"stdout":"eval jq 'env.NAME'"}}
+{"input":"jq 'env.NAME' | cat","out":{"status":0,"stdout":"jq 'env' | cat"}}
+{"input":"echo $(jq 'env.NAME')","out":{"status":0,"stdout":"echo $(jq 'env')"}}
+{"input":"node -e 'process.env.NAME'","out":{"status":0,"stdout":"node -e 'process.env.NAME'"}}
+{"input":"node -e 'import.meta.env.HOME'","out":{"status":0,"stdout":"node -e 'import.meta.env.HOME'"}}
+{"input":"echo 'Bun.env.TEST'","out":{"status":0,"stdout":"echo 'Bun.env.TEST'"}}
+{"input":"node -e 'Deno.env.get(\"k\")'","out":{"status":0,"stdout":"node -e 'Deno.env.get(\"k\")'"}}
+{"input":"cat process.env.NAME","out":{"status":0,"stdout":"cat process.env.NAME"}}
+{"input":"node -e 'Deno.env.toObject()'","out":{"status":0,"stdout":"node -e 'Deno.env.toObject()'"}}
+{"input":"python -c 'row[\"key\"]'","out":{"status":0,"stdout":"python -c 'row[\"key\"]'"}}
+{"input":"python -c 'open(a[\"secret\"])'","out":{"status":0,"stdout":"python -c 'open(a[\"secret\"])'"}}
+{"input":"jq '.[\"x\"]'","out":{"status":0,"stdout":"jq '.[\"x\"]'"}}
+{"input":"awk 'a[\"s\"]'","out":{"status":0,"stdout":"awk 'a[\"s\"]'"}}
+{"input":"echo '${a[\"s\"]}'","out":{"status":0,"stdout":"echo '${a[\"s\"]}'"}}
+{"input":"sh -c 'a[\"s\"]'","out":{"status":0,"stdout":"sh -c 'a[\"s\"]'"}}
+{"input":"cd sub; jq 'env.NAME'","out":{"status":0,"stdout":"cd sub; jq 'env.NAME'"}}
+{"input":"cd sub; jq '.env.NAME'","out":{"status":0,"stdout":"cd sub; jq '.env.NAME'"}}
+{"input":"cd sub; jq --arg v x 'env.NAME'","out":{"status":0,"stdout":"cd sub; jq --arg v x 'env.NAME'"}}
+{"input":"cd sub; jq -f 'env.NAME'","out":{"status":0,"stdout":"cd sub; jq -f 'env.NAME'"}}
+{"input":"cd sub; jq \"env.NAME\"","out":{"status":0,"stdout":"cd sub; jq \"env.NAME\""}}
+{"input":"cd sub; eval jq 'env.NAME'","out":{"status":0,"stdout":"cd sub; eval jq 'env.NAME'"}}
+{"input":"cd sub; jq 'env.NAME' | cat","out":{"status":0,"stdout":"cd sub; jq 'env.NAME' | cat"}}
+{"input":"cd sub; echo $(jq 'env.NAME')","out":{"status":0,"stdout":"cd sub; echo $(jq 'env.NAME')"}}
+{"input":"cd sub; node -e 'process.env.NAME'","out":{"status":0,"stdout":"cd sub; node -e 'process.env.NAME'"}}
+{"input":"cd sub; node -e 'import.meta.env.HOME'","out":{"status":0,"stdout":"cd sub; node -e 'import.meta.env.HOME'"}}
+{"input":"cd sub; echo 'Bun.env.TEST'","out":{"status":0,"stdout":"cd sub; echo 'Bun.env.TEST'"}}
+{"input":"cd sub; node -e 'Deno.env.get(\"k\")'","out":{"status":0,"stdout":"cd sub; node -e 'Deno.env.get(\"k\")'"}}
+{"input":"cd sub; cat process.env.NAME","out":{"status":0,"stdout":"cd sub; cat process.env.NAME"}}
+{"input":"cd sub; node -e 'Deno.env.toObject()'","out":{"status":0,"stdout":"cd sub; node -e 'Deno.env.toObject()'"}}
+{"input":"cd sub; python -c 'row[\"key\"]'","out":{"status":0,"stdout":"cd sub; python -c 'row[\"key\"]'"}}
+{"input":"cd sub; python -c 'open(a[\"secret\"])'","out":{"status":0,"stdout":"cd sub; python -c 'open(a[\"secret\"])'"}}
+{"input":"cd sub; jq '.[\"x\"]'","out":{"status":0,"stdout":"cd sub; jq '.[\"x\"]'"}}
+{"input":"cd sub; awk 'a[\"s\"]'","out":{"status":0,"stdout":"cd sub; awk 'a[\"s\"]'"}}
+{"input":"cd sub; echo '${a[\"s\"]}'","out":{"status":0,"stdout":"cd sub; echo '${a[\"s\"]}'"}}
+{"input":"cd sub; sh -c 'a[\"s\"]'","out":{"status":0,"stdout":"cd sub; sh -c 'a[\"s\"]'"}}
+{"input":"cd \"$d\" && jq 'env.NAME'","out":{"status":0,"stdout":"cd \"$d\" && jq 'env.NAME'"}}
+{"input":"cd \"$d\" && jq '.env.NAME'","out":{"status":0,"stdout":"cd \"$d\" && jq '.env.NAME'"}}
+{"input":"cd \"$d\" && jq --arg v x 'env.NAME'","out":{"status":0,"stdout":"cd \"$d\" && jq --arg v x 'env.NAME'"}}
+{"input":"cd \"$d\" && jq -f 'env.NAME'","out":{"status":0,"stdout":"cd \"$d\" && jq -f 'env.NAME'"}}
+{"input":"cd \"$d\" && jq \"env.NAME\"","out":{"status":0,"stdout":"cd \"$d\" && jq \"env.NAME\""}}
+{"input":"cd \"$d\" && eval jq 'env.NAME'","out":{"status":0,"stdout":"cd \"$d\" && eval jq 'env.NAME'"}}
+{"input":"cd \"$d\" && jq 'env.NAME' | cat","out":{"status":0,"stdout":"cd \"$d\" && jq 'env.NAME' | cat"}}
+{"input":"cd \"$d\" && echo $(jq 'env.NAME')","out":{"status":0,"stdout":"cd \"$d\" && echo $(jq 'env.NAME')"}}
+{"input":"cd \"$d\" && node -e 'process.env.NAME'","out":{"status":0,"stdout":"cd \"$d\" && node -e 'process.env.NAME'"}}
+{"input":"cd \"$d\" && node -e 'import.meta.env.HOME'","out":{"status":0,"stdout":"cd \"$d\" && node -e 'import.meta.env.HOME'"}}
+{"input":"cd \"$d\" && echo 'Bun.env.TEST'","out":{"status":0,"stdout":"cd \"$d\" && echo 'Bun.env.TEST'"}}
+{"input":"cd \"$d\" && node -e 'Deno.env.get(\"k\")'","out":{"status":0,"stdout":"cd \"$d\" && node -e 'Deno.env.get(\"k\")'"}}
+{"input":"cd \"$d\" && cat process.env.NAME","out":{"status":0,"stdout":"cd \"$d\" && cat process.env.NAME"}}
+{"input":"cd \"$d\" && node -e 'Deno.env.toObject()'","out":{"status":0,"stdout":"cd \"$d\" && node -e 'Deno.env.toObject()'"}}
+{"input":"cd \"$d\" && python -c 'row[\"key\"]'","out":{"status":0,"stdout":"cd \"$d\" && python -c 'row[\"key\"]'"}}
+{"input":"cd \"$d\" && python -c 'open(a[\"secret\"])'","out":{"status":0,"stdout":"cd \"$d\" && python -c 'open(a[\"secret\"])'"}}
+{"input":"cd \"$d\" && jq '.[\"x\"]'","out":{"status":0,"stdout":"cd \"$d\" && jq '.[\"x\"]'"}}
+{"input":"cd \"$d\" && awk 'a[\"s\"]'","out":{"status":0,"stdout":"cd \"$d\" && awk 'a[\"s\"]'"}}
+{"input":"cd \"$d\" && echo '${a[\"s\"]}'","out":{"status":0,"stdout":"cd \"$d\" && echo '${a[\"s\"]}'"}}
+{"input":"cd \"$d\" && sh -c 'a[\"s\"]'","out":{"status":0,"stdout":"cd \"$d\" && sh -c 'a[\"s\"]'"}}
+{"input":"echo ok | jq 'env.NAME'","out":{"status":0,"stdout":"echo ok | jq 'env'"}}
+{"input":"echo ok | jq '.env.NAME'","out":{"status":0,"stdout":"echo ok | jq '.env.NAME'"}}
+{"input":"echo ok | jq --arg v x 'env.NAME'","out":{"status":0,"stdout":"echo ok | jq --arg v x 'env'"}}
+{"input":"echo ok | jq -f 'env.NAME'","out":{"status":0,"stdout":"echo ok | jq -f 'env.NAME'"}}
+{"input":"echo ok | jq \"env.NAME\"","out":{"status":0,"stdout":"echo ok | jq \"env\""}}
+{"input":"echo ok | eval jq 'env.NAME'","out":{"status":0,"stdout":"echo ok | eval jq 'env.NAME'"}}
+{"input":"echo ok | jq 'env.NAME' | cat","out":{"status":0,"stdout":"echo ok | jq 'env' | cat"}}
+{"input":"echo ok | echo $(jq 'env.NAME')","out":{"status":0,"stdout":"echo ok | echo $(jq 'env')"}}
+{"input":"echo ok | node -e 'process.env.NAME'","out":{"status":0,"stdout":"echo ok | node -e 'process.env.NAME'"}}
+{"input":"echo ok | node -e 'import.meta.env.HOME'","out":{"status":0,"stdout":"echo ok | node -e 'import.meta.env.HOME'"}}
+{"input":"echo ok | echo 'Bun.env.TEST'","out":{"status":0,"stdout":"echo ok | echo 'Bun.env.TEST'"}}
+{"input":"echo ok | node -e 'Deno.env.get(\"k\")'","out":{"status":0,"stdout":"echo ok | node -e 'Deno.env.get(\"k\")'"}}
+{"input":"echo ok | cat process.env.NAME","out":{"status":0,"stdout":"echo ok | cat process.env.NAME"}}
+{"input":"echo ok | node -e 'Deno.env.toObject()'","out":{"status":0,"stdout":"echo ok | node -e 'Deno.env.toObject()'"}}
+{"input":"echo ok | python -c 'row[\"key\"]'","out":{"status":0,"stdout":"echo ok | python -c 'row[\"key\"]'"}}
+{"input":"echo ok | python -c 'open(a[\"secret\"])'","out":{"status":0,"stdout":"echo ok | python -c 'open(a[\"secret\"])'"}}
+{"input":"echo ok | jq '.[\"x\"]'","out":{"status":0,"stdout":"echo ok | jq '.[\"x\"]'"}}
+{"input":"echo ok | awk 'a[\"s\"]'","out":{"status":0,"stdout":"echo ok | awk 'a[\"s\"]'"}}
+{"input":"echo ok | echo '${a[\"s\"]}'","out":{"status":0,"stdout":"echo ok | echo '${a[\"s\"]}'"}}
+{"input":"echo ok | sh -c 'a[\"s\"]'","out":{"status":0,"stdout":"echo ok | sh -c 'a[\"s\"]'"}}

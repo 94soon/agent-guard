@@ -6,6 +6,8 @@ use super::{allow, cwd, deny_path};
 use crate::*;
 use std::process::Command;
 
+mod members;
+mod pipeline;
 mod program;
 
 pub(super) struct Search<'a> {
@@ -23,10 +25,11 @@ const INVALID: &str = "bash-path-program";
 // reviewed source. Reject a changed closing quote or a second definition.
 fn parser(function: &str, marker: &str) -> Step<&'static str> {
     let name = format!("\n{function}() ");
-    let start = unique_at(SOURCE.as_bytes(), name.as_bytes()).ok_or(INVALID)?;
-    let body = SOURCE[start..]
-        .split_once("\n}\n")
-        .map_or(&SOURCE[start..], |(s, _)| s);
+    let (_, tail) = SOURCE.split_once(&name).ok_or(INVALID)?;
+    if tail.contains(&name) {
+        return Err(INVALID);
+    }
+    let body = tail.split_once("\n}\n").map_or(tail, |(s, _)| s);
     let (_, tail) = body.split_once(marker).ok_or(INVALID)?;
     let (program, rest) = tail.split_once('\'').ok_or(INVALID)?;
     if !rest.is_empty() && !rest.starts_with(['\n', ')', ' ']) {
@@ -55,7 +58,23 @@ impl Search<'_> {
             && !self.home.split(|b| *b == b'/').any(|v| v == b"..")
     }
 
+    fn absolute_path(&self) -> bool {
+        self.path.split(|&b| b == b':').all(|p| p.starts_with(b"/"))
+    }
+
     fn awk(
+        &self,
+        program: &OsStr,
+        vars: &[(&str, &[u8])],
+        env: &[(&str, &[u8])],
+        input: &[u8],
+    ) -> Step<Option<Vec<u8>>> {
+        Ok(self
+            .raw_awk(program, vars, env, input)?
+            .map(|bytes| trim_newlines(&bytes).to_vec()))
+    }
+
+    fn raw_awk(
         &self,
         program: &OsStr,
         vars: &[(&str, &[u8])],
@@ -80,15 +99,64 @@ impl Search<'_> {
             ["bash-path-start", "bash-path-timeout"],
         )?;
         match status {
-            Some(0) => Ok(Some(trim_newlines(&out).to_vec())),
+            Some(0) => Ok(Some(out)),
             Some(1) => Ok(None),
             _ => Err(INVALID),
         }
     }
 
+    fn mover_segments(&self, text: &[u8]) -> Step<Option<Vec<u8>>> {
+        if text.contains(&b'\n')
+            || holds(text, b"<<")
+            || !(holds(text, b"&&") || text.contains(&b';'))
+            || !["cp ", "mv ", "mkdir "]
+                .iter()
+                .any(|m| holds(text, m.as_bytes()))
+            || !self.absolute_path()
+            || self
+                .path
+                .split(|&c| c == b':')
+                .any(|path| Path::new(OsStr::from_bytes(path)).starts_with(self.cwd))
+        {
+            return Ok(None);
+        }
+        let Some(words) = crate::bash::words::shell_command_words(text) else {
+            return Ok(None);
+        };
+        let script = parser("bash_file_mover_segments", "LC_ALL=C awk '")?;
+        self.awk(
+            script.as_ref(),
+            &[],
+            &[],
+            &[trim_newlines(&words), b"\n"].concat(),
+        )
+    }
+
+    pub(super) fn data_operands(
+        &self,
+        text: &[u8],
+        messages: impl FnOnce(&[u8]) -> Vec<u8>,
+    ) -> Step<Vec<u8>> {
+        let movers = self.mover_segments(text)?;
+        let hidden = movers.as_deref().and_then(|rows| swap(text, rows, true));
+        let stripped = messages(hidden.as_deref().unwrap_or(text));
+        let out = self.strip_operands(&stripped, false)?;
+        Ok(match (hidden, movers) {
+            (Some(_), Some(rows)) => swap(&out, &rows, false).unwrap_or_else(|| text.to_vec()),
+            _ => out,
+        })
+    }
+
     pub(super) fn spans(&self, text: &[u8], mode: &[u8]) -> Step<Vec<u8>> {
-        let mut program = super::mask::program(&["AWK_INERT_COMMAND"])?;
-        program.push(parser("search_operand_spans", "\"$AWK_INERT_COMMAND\"'")?);
+        static SPANS: std::sync::OnceLock<Step<OsString>> = std::sync::OnceLock::new();
+        let program = SPANS
+            .get_or_init(|| {
+                let mut program = super::mask::program(&["AWK_INERT_COMMAND"])?;
+                program.push(parser("search_operand_spans", "\"$AWK_INERT_COMMAND\"'")?);
+                Ok(program)
+            })
+            .as_ref()
+            .map_err(|e| *e)?;
         let names = data("INERT_SEGMENT_COMMANDS_ERE", "data-inert-commands.sh")?;
         let shell = data("SHELL_SET_VARIABLES_ERE", "data-shell-names.sh")?;
         let plain = self.plain_home();
@@ -97,14 +165,7 @@ impl Search<'_> {
         let vars: [(&str, &[u8]); 8] = [
             ("grep_env", grep.as_bytes()),
             ("rg_env", rg.as_bytes()),
-            (
-                "cd_ok",
-                if self.path.split(|&b| b == b':').all(|p| p.starts_with(b"/")) {
-                    b"1"
-                } else {
-                    b""
-                },
-            ),
+            ("cd_ok", if self.absolute_path() { b"1" } else { b"" }),
             ("home_ok", if plain { b"1" } else { b"" }),
             ("gh_cache", if self.gh_cache { b"1" } else { b"" }),
             ("mode", mode),
@@ -112,9 +173,28 @@ impl Search<'_> {
             ("shellset", shell.as_bytes()),
         ];
         Ok(self
-            .awk(&program, &vars, &[], &[text, b"\n"].concat())?
+            .awk(program, &vars, &[], &[text, b"\n"].concat())?
             .unwrap_or_default())
     }
+}
+
+fn swap(text: &[u8], rows: &[u8], hide: bool) -> Option<Vec<u8>> {
+    let mut out = text.to_vec();
+    for (i, row) in rows
+        .split(|&c| c == b'\n')
+        .filter(|r| !r.is_empty())
+        .enumerate()
+    {
+        let mark = format!("true agent-guard-file-mover-{}", i + 1);
+        let (from, to) = if hide {
+            (row, mark.as_bytes())
+        } else {
+            (mark.as_bytes(), row)
+        };
+        let pos = out.windows(from.len()).position(|s| s == from)?;
+        out.splice(pos..pos + from.len(), to.iter().copied());
+    }
+    Some(out)
 }
 
 fn number(n: &[u8]) -> Step<usize> {
@@ -127,6 +207,80 @@ fn number(n: &[u8]) -> Step<usize> {
 
 fn exists(path: &Path) -> bool {
     !matches!(fs::symlink_metadata(path),Err(e) if e.kind()==ErrorKind::NotFound)
+}
+
+pub(super) fn gh_cache_builtin(
+    text: &[u8],
+    home: &[u8],
+    env: impl Fn(&str) -> Option<OsString>,
+) -> bool {
+    if !allow::glob(b"*gh*cache*", text)
+        || !home.starts_with(b"/")
+        || [
+            "HOME",
+            "APPDATA",
+            "GH_CONFIG_DIR",
+            "alias",
+            "extension",
+            " ext ",
+            "gh-cache",
+        ]
+        .iter()
+        .any(|s| holds(text, s.as_bytes()))
+    {
+        return false;
+    }
+    let home = Path::new(OsStr::from_bytes(home));
+    let get = |key: &str| env(key).filter(|s| !s.is_empty()).map(PathBuf::from);
+    let data = get("XDG_DATA_HOME").unwrap_or_else(|| home.join(".local/share"));
+    let config = get("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"));
+    let gh = get("GH_CONFIG_DIR").unwrap_or_else(|| config.join("gh"));
+    if !data.is_absolute() || !config.is_absolute() || !gh.is_absolute() {
+        return false;
+    }
+    let extensions = [data.join("gh"), home.join(".local/share/gh")];
+    if extensions
+        .into_iter()
+        .chain(get("LOCALAPPDATA").map(|p| p.join("GitHub CLI")))
+        .any(|p| exists(&p.join("extensions/gh-cache")))
+    {
+        return false;
+    }
+    let configs = [gh, home.join(".config/gh")];
+    for dir in configs
+        .into_iter()
+        .chain(get("APPDATA").map(|p| p.join("GitHub CLI")))
+    {
+        let config = dir.join("config.yml");
+        if !exists(&config) {
+            continue;
+        }
+        if !config.is_file() {
+            return false;
+        }
+        let mut bytes = Vec::new();
+        let Ok(file) = fs::File::open(&config) else {
+            return false;
+        };
+        if file
+            .take(INPUT_LIMIT as u64 + 1)
+            .read_to_end(&mut bytes)
+            .is_err()
+            || bytes.len() > INPUT_LIMIT
+            || bytes
+                .iter()
+                .any(|c| !matches!(c, b'\t' | b'\n' | b' '..=b'~') || *c == b'\\')
+            || holds(&bytes, b"cache")
+            || holds(&bytes, b"!!")
+            || holds(&bytes, b"!<")
+            || bytes
+                .split(|&c| c == b'\n')
+                .any(|line| line.starts_with(b"%"))
+        {
+            return false;
+        }
+    }
+    true
 }
 
 fn base_dir(text: &[u8]) -> Option<Vec<u8>> {
@@ -331,22 +485,66 @@ mod tests {
     }
 
     #[test]
+    fn file_movers_are_restored_before_the_scan() {
+        let dir = fresh_dir("movers");
+        let s = search(&dir);
+        for case in cases("bash_file_mover_segments") {
+            let input = case.input.as_bytes();
+            let rows = s.mover_segments(input).unwrap();
+            let status = if rows.is_some() { 0 } else { 1 };
+            let mut stdout = rows.unwrap_or_default();
+            if status == 0 {
+                let hidden = swap(input, &stdout, true).unwrap();
+                assert_eq!(swap(&hidden, &stdout, false).unwrap(), input);
+                stdout.push(b'\n');
+            }
+            let got = Outcome {
+                status,
+                stdout,
+                stderr: vec![],
+                globals: vec![],
+            };
+            for (locale, expected) in case.outcomes {
+                assert_eq!(got, expected, "{locale} {:?}", case.input);
+            }
+        }
+        assert_eq!(
+            s.data_operands(b"cp a b; grep .key file", <[u8]>::to_vec)
+                .unwrap(),
+            b"cp a b; grep _ file"
+        );
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
     fn operand_spans_match_the_shell() {
         let dir = fresh_dir("spans");
-        let s = search(&dir);
+        let mut s = search(&dir);
         for name in [
             "bash_strip_non_read_operands",
             "bash_strip_tracked_file_operands",
             "bash_strip_program_text",
             "bash_strip_empty_calls",
+            "bash_neutralize_jq_env_members",
+            "bash_neutralize_runtime_globals",
+            "bash_neutralize_jq_field_names",
+            "shell_neutralize_quoted_brackets_for_policy",
         ] {
             for case in cases(name) {
                 let input = case.input.as_bytes();
+                s.gh_cache = gh_cache_builtin(input, s.home, |_| None);
                 let stdout = match name {
                     "bash_strip_non_read_operands" => s.strip_operands(input, false),
                     "bash_strip_tracked_file_operands" => s.strip_operands(input, true),
                     "bash_strip_program_text" => s.strip_program(input),
-                    _ => s.empty_calls(input),
+                    "bash_strip_empty_calls" => s.empty_calls(input),
+                    "bash_neutralize_jq_env_members" => s.jq_members(input),
+                    "bash_neutralize_runtime_globals" => s.runtime_globals(input),
+                    "bash_neutralize_jq_field_names" => s.fields(input),
+                    _ => s.brackets(input, b"").map(|mut v| {
+                        v.push(b'\n');
+                        v
+                    }),
                 }
                 .unwrap_or_else(|e| panic!("{name} {:?}: {e}", case.input));
                 let got = Outcome {

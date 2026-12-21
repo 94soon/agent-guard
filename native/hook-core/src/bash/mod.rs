@@ -47,6 +47,10 @@
 //! | `bash_strip_echo_literal_text`, `bash_strip_exclusion_operands`, `bash_strip_source_module_prose` | `exceptions::echo_text`, `exceptions::exclusions`, `exceptions::prose` |
 //! | `search_operand_spans`, `bash_strip_non_read_operands`, `bash_strip_tracked_file_operands`, `tracked_file_exception_applies` | `search::Search::{spans,strip_operands,tracked}` |
 //! | `bash_strip_program_text`, `program_text_bare_suffixes`, `program_text_residual`, `program_text_literals`, `bash_strip_empty_calls` | `search::Search::{strip_program,suffixes,residual,literals,empty_calls}` |
+//! | `bash_neutralize_jq_env_members`, `bash_neutralize_runtime_globals`, `shell_neutralize_quoted_brackets_for_policy` | `search::Search::{jq_members,runtime_globals,brackets}` |
+//! | `bash_neutralize_jq_field_names`, `bash_neutralize_first_pipeline` | `search::Search::{fields,pipeline}` |
+//! | `gh_cache_builtin` | `search::gh_cache_builtin` |
+//! | `bash_file_mover_segments`, `bash_file_mover_swap` | `search::Search::mover_segments`, `search::swap` |
 //! | `is_git_commit_or_push` and the functions of bin/lib/git-gate.sh it calls | `git_gate` (the same names) |
 //! | `default_word_mark`                   | `git_gate::records::default_word_mark` |
 //! | `check_git_command`, a command with no commit or push | `git_gate::clear` |

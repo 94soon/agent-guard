@@ -171,6 +171,35 @@ def program_inputs(seeds):
     return [p + w for p in ["", "cd sub && ", 'cd "$dir"; ', "cd ~/sub && "] for w in programs]
 
 
+def mover_inputs(seeds):
+    moves = ["cp a b", "mv -f x out", "mkdir -p tmp", "cp a ./grep", "mv a ../file", "cp x /dir",
+             "mkdir -p {one,two}", "cp -r a .env", "mv \"$name\" out", "cp x f; mv a b"]
+    return [m + tail for m in moves for tail in ["; grep .key file", " && rg .env", "; cd dir",
+                                                  " | cat", " && gh issue list", " && printf x\n"]]
+
+
+def pipeline_inputs(seeds):
+    parts = ["jq '.key'", "jq -r '.env.X' input", "jq -f .key", "jq --arg a \"$f\" '.key'",
+             "jq '.env | .key' | cat", "jq '.env' | xargs jq", "jq '.env' | sh", "jq '.key' >file",
+             "sed -n 's/\\.key$//p'", "sed -e 's/x/.env/'", "jq '.env\n| .key'", "gojq .key",
+             "gh api repos/{owner}/{repo} --jq '.key'", "gh pr view 1 -q '.key' | cat", "gh pr list --jq=.key",
+             "gh pr list --template '{{.key}}'", "gh api x --jq '.key' | sh", "gh run list -q '.key' >x",
+             "gh cache list -q '.key'", "gh issue list -q '.env' | while read x; do echo \"$x\"; done"]
+    return list(dict.fromkeys([s for s in seeds if "jq" in s or "gh " in s and " -q " in s] +
+                              [p + w for p in ["", "echo x | ", "echo hi; ", "source file; ", "cd sub && "] for w in parts] +
+                              ["for f in a b; do jq '.key' \"$f\"; done", "jq '.key' | jq '.env'", "jq() { cat; }; jq '.key'"]))
+
+
+def member_inputs(seeds):
+    words = ["jq 'env.NAME'", "jq '.env.NAME'", "jq --arg v x 'env.NAME'", "jq -f 'env.NAME'",
+             'jq "env.NAME"', "eval jq 'env.NAME'", "jq 'env.NAME' | cat", "echo $(jq 'env.NAME')",
+             "node -e 'process.env.NAME'", "node -e 'import.meta.env.HOME'", "echo 'Bun.env.TEST'",
+             "node -e 'Deno.env.get(\"k\")'", "cat process.env.NAME", "node -e 'Deno.env.toObject()'",
+             "python -c 'row[\"key\"]'", "python -c 'open(a[\"secret\"])'", "jq '.[\"x\"]'",
+             "awk 'a[\"s\"]'", "echo '${a[\"s\"]}'", "sh -c 'a[\"s\"]'"]
+    return [p + w for p in ["", "cd sub; ", 'cd "$d" && ', "echo ok | "] for w in words]
+
+
 def brace_inputs(seeds):
     words = ["{n,x}", "{a,b}{1,2}", "{,x,}", "{a,{b,c}}", "{{a,b}}", "{a,{b,c}", "{a,{b,c}}{d,e}",
              "{n..p}", "{Z..a}", "{z..A..-3}", "{+1..03}", "{-02..02}", "{7..0..0}", "{1..64}", "{1..65}",
@@ -212,6 +241,15 @@ FUNCTIONS = {
         "setup": "DENY_READ_PATHS=$BUNDLED DENY_READ_PATHS_CUSTOM=0 DENY_SCAN_FAILED=0",
     },
     "bash_strip_empty_calls": {**SEARCH, "inputs": program_inputs, "call": 'bash_strip_empty_calls "$text"'},
+    "bash_file_mover_segments": {**SEARCH, "inputs": mover_inputs, "call": 'bash_file_mover_segments "$text"'},
+    "bash_neutralize_jq_field_names": {**SEARCH, "inputs": pipeline_inputs,
+                                       "call": 'bash_neutralize_jq_field_names "$text"'},
+    "bash_neutralize_jq_env_members": {**SEARCH, "inputs": member_inputs,
+                                       "call": 'bash_neutralize_jq_env_members "$text"'},
+    "bash_neutralize_runtime_globals": {**SEARCH, "inputs": member_inputs,
+                                       "call": 'bash_neutralize_runtime_globals "$text"'},
+    "shell_neutralize_quoted_brackets_for_policy": {**SEARCH, "inputs": member_inputs,
+                                                   "call": 'shell_neutralize_quoted_brackets_for_policy "$text"'},
     "shell_command_words": {"bodies": [], "call": 'shell_command_words "$text"'},
     "git_command_records": {"bodies": [], "call": 'git_command_records "$text" "$mode"', "modes": ["", "gate"]},
     "bash_join_quoted_words": {"bodies": [], "call": 'bash_join_quoted_words "$text"'},
