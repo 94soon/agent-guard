@@ -156,12 +156,9 @@ ARCH="$CASE/archive"
 make_gitleaks "$ARCH/payload"
 tar -czf "$ARCH/gitleaks.tar.gz" -C "$ARCH/payload" gitleaks
 SUM=$(shasum -a 256 "$ARCH/gitleaks.tar.gz" | awk '{print $1}')
-cat >"$TOOLS/curl" <<STUB
-#!/bin/sh
-while [ "\$#" -gt 0 ]; do [ "\$1" = -o ] && { shift; exec cp '$ARCH/gitleaks.tar.gz' "\$1"; }; shift; done
-exit 2
-STUB
-chmod +x "$TOOLS/curl"
+cp "$ROOT/tests/helpers/fake-curl" "$TOOLS/curl"
+printf 'match *-o *\nbody gitleaks.tar.gz\n' >"$ARCH/archive.rule"
+export FAKE_RESPONSES="$ARCH"
 H="$CASE/home-install"
 run "$H" AGENT_GUARD_BIN_DIR="$LINKS" AGENT_GUARD_GITLEAKS_HELPER=off \
   "$GUARD" setup --install --gitleaks-version 8.30.1 --gitleaks-checksum "$SUM"

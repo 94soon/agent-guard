@@ -372,7 +372,6 @@ cut -f1 "$ROOT/.github/release-checks.tsv" | sort -u | while IFS= read -r workfl
 done
 # Both native workflows must be dispatched on the exact source SHA.
 grep -Fxq 'workflow run native-platforms.yml --ref main' "$case_dir/dispatch.log" || fail 'fallback dispatches native platforms'
-grep -Fxq 'workflow run gitleaks-helper.yml --ref main' "$case_dir/dispatch.log" || fail 'fallback dispatches the warm gitleaks helper'
 requires() { # $1 manifest, $2 workflow, $3 check name
   grep -Fxq -- "$(printf '%s\t%s' "$2" "$3")" "$1"
 }

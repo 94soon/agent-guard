@@ -204,10 +204,12 @@ in_navigation_host() {
 if in_shard 1; then
 run_expect 0 "CI scope keeps reduced checks separate from release evidence" sh "$ROOT/tests/ci-scope.sh"
 run_expect 0 "workflow_dispatch runs never share a cancellable concurrency group" sh "$ROOT/tests/workflow-concurrency.sh"
+run_expect 0 "path-filtered heavy workflows run for the paths they cover, skip otherwise and end in a gate" sh "$ROOT/tests/heavy-scope.sh"
 run_expect 0 "PR ticket check accepts a 94S ticket or a release/dependabot PR and resolves a manual run to one PR head" sh "$ROOT/tests/pr-ticket.sh"
 run_expect 0 "CI records completed suite timings and warns on job time budget" sh "$ROOT/tests/ci-timing.sh"
 run_expect 0 "every suite runs in exactly one partition and the suites moved to balance the macOS jobs stay where they were measured" sh "$ROOT/tests/partition-membership.sh"
 run_expect 0 "core function contracts" sh "$ROOT/tests/unit-core.sh"
+run_expect 0 "the shared fake gh and curl match rules, fail without one and log calls" sh "$ROOT/tests/fake-github-tools.sh"
 run_expect 0 "no awk or jq program reaches Linux's limit on one argument" sh "$ROOT/tests/argv-program-size.sh"
 run_expect 0 "rule mutation list and workflow groups are valid" sh "$ROOT/tests/mutation-check.sh" --lint
 run_expect 0 "mutation workflow groups cover every mutation exactly once" sh "$ROOT/tests/mutation-groups.sh"
@@ -364,27 +366,14 @@ mkdir -p "$bootstrap_fixture/bin"
   cd "$bootstrap_fixture" || exit 1
   shasum -a 256 agent-guard-2.0.0.tar.gz >agent-guard-2.0.0.tar.gz.sha256
 )
-cat >"$bootstrap_fixture/bin/curl" <<'STUB'
-#!/bin/sh
-out=
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-    -o) shift; out=${1:-} ;;
-  esac
-  shift
-done
-case "$out" in
-  *.tar.gz) cp "$BOOTSTRAP_FIXTURE/agent-guard-2.0.0.tar.gz" "$out" ;;
-  *.tar.gz.sha256) cp "$BOOTSTRAP_FIXTURE/agent-guard-2.0.0.tar.gz.sha256" "$out" ;;
-  *) exit 2 ;;
-esac
-STUB
-chmod +x "$bootstrap_fixture/bin/curl"
+cp "$ROOT/tests/helpers/fake-curl" "$bootstrap_fixture/bin/curl"
+printf 'match *-o *.tar.gz\nbody agent-guard-2.0.0.tar.gz\n' >"$bootstrap_fixture/1-archive.rule"
+printf 'match *-o *.tar.gz.sha256\nbody agent-guard-2.0.0.tar.gz.sha256\n' >"$bootstrap_fixture/2-checksum.rule"
 
 for bootstrap_mode in on off; do
   bootstrap_home="$TESTTMP/bootstrap-$bootstrap_mode"
   mkdir -p "$bootstrap_home"
-  BOOTSTRAP_FIXTURE="$bootstrap_fixture" \
+  FAKE_RESPONSES="$bootstrap_fixture" \
   AGENT_GUARD_VERSION=2.0.0 \
   AGENT_GUARD_HOME="$bootstrap_home/agent-guard" \
   AGENT_GUARD_BIN_DIR="$bootstrap_home/bin" \
@@ -6096,6 +6085,16 @@ run_expect 0 "the protected-path regex cache refuses a line, a directory, a stal
 # About 40 hook runs with the stub scanner, in the lightest macOS partition.
 run_expect 0 "AGENT_GUARD_WRITE_SECRET_MODE=suggest blocks a Claude file write and shows it with found values replaced, or shows nothing it cannot replace exactly" \
   sh "$ROOT/tests/write-secret-suggest.sh"
+# These three ran inside bash-path-text-data.sh, about 60 percent of its time
+# (unresolved-read-operand.sh alone 185 of 355 seconds locally), in the
+# partition-2 macOS job. Each now starts here, the lightest macOS partition.
+# tests/partition-membership.sh keeps them here.
+run_expect 0 "a file operand built from a substitution or variable the scan cannot resolve follows the infrastructure-failure policy" \
+  sh "$ROOT/tests/unresolved-read-operand.sh"
+run_expect 0 "tracked env example files pass, and text that only names one is not a path" \
+  sh "$ROOT/tests/env-example-files.sh"
+run_expect 0 "word splitting for the env-template and rg exclusion exceptions" \
+  sh "$ROOT/tests/shell-command-words.sh"
 fi # end of shard 8
 
 # Linux only (it skips elsewhere): about 9 minutes, so it has a runner of its
@@ -7747,22 +7746,18 @@ run_expect 0 "setup with all deps present exits 0" "$AG_CLI" setup
 RELEASE_BIN="$TMP_ROOT/release-bin"
 mkdir -p "$RELEASE_BIN"
 RELEASE_CURL_LOG="$TMP_ROOT/release-curl.log"
-cat >"$RELEASE_BIN/curl" <<'EOF'
-#!/bin/sh
-printf '%s\n' "$*" >>"$MOCK_RELEASE_LOG"
-printf '%s' "$MOCK_RELEASE_URL"
-exit "${MOCK_RELEASE_STATUS:-0}"
-EOF
-chmod +x "$RELEASE_BIN/curl"
-export MOCK_RELEASE_LOG="$RELEASE_CURL_LOG"
+cp "$ROOT/tests/helpers/fake-curl" "$RELEASE_BIN/curl"
+mkdir "$RELEASE_BIN/rules"
+export FAKE_CALL_LOG="$RELEASE_CURL_LOG" FAKE_RESPONSES="$RELEASE_BIN/rules"
 INSTALLED_VERSION=$("$AG_CLI" version | awk 'NR == 1 { print $2 }')
 NEWER_VERSION=$(printf '%s\n' "$INSTALLED_VERSION" | awk -F. '{ printf "%s.%s.%s", $1, $2, $3 + 1 }')
 RELEASE_TAG_URL='https://github.com/94soon/agent-guard/releases/tag/v'
 
 run_release_doctor() {
   : >"$RELEASE_CURL_LOG"
-  MOCK_RELEASE_URL=$1 MOCK_RELEASE_STATUS=${2:-0} AGENT_GUARD_RELEASE_CHECK=${3:-on} \
-    PATH="$RELEASE_BIN:$PATH" "$AG_CLI" doctor >"$OUT" 2>"$ERR"
+  if [ "${2:-0}" -eq 0 ]; then printf 'match *\nredirect %s\n' "$1"; else printf 'match *\nexit %s\n' "$2"; fi \
+    >"$RELEASE_BIN/rules/latest.rule"
+  AGENT_GUARD_RELEASE_CHECK=${3:-on} PATH="$RELEASE_BIN:$PATH" "$AG_CLI" doctor >"$OUT" 2>"$ERR"
 }
 
 AGENT_GUARD_RELEASE_CHECK=off "$AG_CLI" doctor >"$OUT" 2>"$ERR"

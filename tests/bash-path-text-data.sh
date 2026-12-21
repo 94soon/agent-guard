@@ -233,34 +233,5 @@ else
   failed=$((failed + 1))
 fi
 
-# Tracked env example files, and text that only names one.
-checked=$((checked + 1))
-if sh "$ROOT/tests/env-example-files.sh" > "$CASE_ROOT/example" 2>&1; then
-  printf 'ok - path data %s: env example files\n' "$checked"
-else
-  printf 'not ok - path data %s: env example files\n' "$checked"
-  grep '^not ok' "$CASE_ROOT/example" | sed 's/^/#   /'
-  failed=$((failed + 1))
-fi
-
-# File operands built from a substitution or variable the scan cannot resolve.
-checked=$((checked + 1))
-if sh "$ROOT/tests/unresolved-read-operand.sh" > "$CASE_ROOT/unresolved" 2>&1; then
-  printf 'ok - path data %s: unresolved read operands\n' "$checked"
-else
-  printf 'not ok - path data %s: unresolved read operands\n' "$checked"
-  grep '^not ok' "$CASE_ROOT/unresolved" | sed 's/^/#   /'
-  failed=$((failed + 1))
-fi
-
-# Word splitting for the env-template and rg exclusion exceptions.
-checked=$((checked + 1))
-if sh "$ROOT/tests/shell-command-words.sh"; then
-  printf 'ok - path data %s: shell word splitting\n' "$checked"
-else
-  printf 'not ok - path data %s: shell word splitting\n' "$checked"
-  failed=$((failed + 1))
-fi
-
 printf '%s path data checks, %s failed\n' "$checked" "$failed"
 [ "$failed" -eq 0 ]

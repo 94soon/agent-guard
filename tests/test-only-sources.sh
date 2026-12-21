@@ -21,26 +21,12 @@ bad() {
 expect() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 
 mkdir -p "$CASE/bin"
-cat >"$CASE/bin/curl" <<'STUB'
-#!/bin/sh
-out= url=
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-    -o) shift; out=$1 ;;
-    -w) shift ;;
-    -*) ;;
-    *) url=$1 ;;
-  esac
-  shift
-done
-printf '%s\n' "$url" >>"$AG_TEST_URLS"
-case "$url" in
-  *checksums*) cat "$AG_TEST_CHECKSUMS" ;;
-  *) exit 22 ;;
-esac
-STUB
-chmod +x "$CASE/bin/curl"
-export AG_TEST_URLS="$CASE/urls" AG_TEST_CHECKSUMS="$ROOT/tests/fixtures/gitleaks-checksums-mock.txt"
+cp "$ROOT/tests/helpers/fake-curl" "$CASE/bin/curl"
+mkdir "$CASE/rules"
+cp "$ROOT/tests/fixtures/gitleaks-checksums-mock.txt" "$CASE/rules/checksums.txt"
+printf 'match *checksums*\nbody checksums.txt\n' >"$CASE/rules/checksums.rule"
+# Every other download has no rule, so the installer stops before it writes anything.
+export FAKE_CALL_LOG="$CASE/urls" FAKE_RESPONSES="$CASE/rules"
 SEAM="https://checksums.example.invalid/sums-checksums.txt"
 FORK=example-fork/agent-guard-fork
 
@@ -58,17 +44,17 @@ GUARD="$ROOT/plugins/agent-guard/bin/agent-guard"
 # --- checksum ---------------------------------------------------------------
 run AG_PLUGIN_TEST_MODE=1 AGENT_GUARD_GITLEAKS_CHECKSUMS_URL="$SEAM" "$GUARD" checksum 8.30.1
 expect "behind AG_PLUGIN_TEST_MODE=1 the checksum URL is used without a warning" \
-  '[ "$(cat "$CASE/status")" = 0 ] && [ "$(cat "$CASE/urls")" = "$SEAM" ] && grep -q "linux/x64:" "$CASE/out" \
+  '[ "$(cat "$CASE/status")" = 0 ] && [ "$(cat "$CASE/urls")" = "-fsSL $SEAM" ] && grep -q "linux/x64:" "$CASE/out" \
    && ! warned AGENT_GUARD_GITLEAKS_CHECKSUMS_URL'
 run AGENT_GUARD_GITLEAKS_CHECKSUMS_URL="$SEAM" "$GUARD" checksum 8.30.1
 expect "deprecated: outside tests the checksum URL is still used, with a warning" \
-  '[ "$(cat "$CASE/status")" = 0 ] && [ "$(cat "$CASE/urls")" = "$SEAM" ] \
+  '[ "$(cat "$CASE/status")" = 0 ] && [ "$(cat "$CASE/urls")" = "-fsSL $SEAM" ] \
    && warned AGENT_GUARD_GITLEAKS_CHECKSUMS_URL && warned AG_PLUGIN_TEST_MODE'
 expect "and the warning does not repeat the URL" 'warning_value_free AGENT_GUARD_GITLEAKS_CHECKSUMS_URL'
 run "$GUARD" checksum 8.30.1
 expect "control: without it the published gitleaks checksums are fetched, without a warning" \
   '[ "$(cat "$CASE/status")" = 0 ] \
-   && [ "$(cat "$CASE/urls")" = "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_checksums.txt" ] \
+   && [ "$(cat "$CASE/urls")" = "-fsSL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_checksums.txt" ] \
    && ! warned AGENT_GUARD_GITLEAKS_CHECKSUMS_URL'
 run AG_PLUGIN_TEST_MODE=0 AGENT_GUARD_GITLEAKS_CHECKSUMS_URL="$SEAM" "$GUARD" checksum 8.30.1
 expect "AG_PLUGIN_TEST_MODE other than 1 is outside tests" 'warned AGENT_GUARD_GITLEAKS_CHECKSUMS_URL'

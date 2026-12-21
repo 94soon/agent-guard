@@ -27,26 +27,20 @@ tar -xzf "$DL/current.tar.gz" -C "$CASE_ROOT/older"
 sed '/--print-command-wrapping) print_wrapping=1 ;;/d' "$CASE_ROOT/older/bin/lib/setup.sh" \
   >"$CASE_ROOT/older-cli" && cat "$CASE_ROOT/older-cli" >"$CASE_ROOT/older/bin/lib/setup.sh"
 tar -C "$CASE_ROOT/older" -czf "$DL/older.tar.gz" .
-cat >"$DL/bin/curl" <<'STUB'
-#!/bin/sh
-out=
-while [ "$#" -gt 0 ]; do
-  case "$1" in -o) shift; out=${1:-} ;; esac
-  shift
+cp "$ROOT/tests/helpers/fake-curl" "$DL/bin/curl"
+# One rule directory per payload: $DL/current and $DL/older.
+for payload in current older; do
+  mkdir "$DL/$payload"
+  cp "$DL/$payload.tar.gz" "$DL/$payload/agent-guard-2.0.0.tar.gz"
+  (cd "$DL/$payload" && shasum -a 256 agent-guard-2.0.0.tar.gz >agent-guard-2.0.0.tar.gz.sha256)
+  cp "$ROOT/bootstrap.sh" "$DL/$payload/bootstrap.sh"
+  printf 'match *-o */bootstrap.sh*\nbody bootstrap.sh\n' >"$DL/$payload/1-bootstrap.rule"
+  printf 'match *-o *.tar.gz.sha256*\nbody agent-guard-2.0.0.tar.gz.sha256\n' >"$DL/$payload/2-checksum.rule"
+  printf 'match *-o *.tar.gz*\nbody agent-guard-2.0.0.tar.gz\n' >"$DL/$payload/3-archive.rule"
 done
-case "$out" in
-  */bootstrap.sh) cp "$QA_SOURCE/bootstrap.sh" "$out" ;;
-  *.tar.gz) cp "$QA_DOWNLOAD/${QA_PAYLOAD:-current}.tar.gz" "$out" ;;
-  *.tar.gz.sha256)
-    cp "$QA_DOWNLOAD/${QA_PAYLOAD:-current}.tar.gz" "$QA_DOWNLOAD/agent-guard-2.0.0.tar.gz"
-    (cd "$QA_DOWNLOAD" && shasum -a 256 agent-guard-2.0.0.tar.gz) >"$out" ;;
-  *) exit 2 ;;
-esac
-STUB
-chmod +x "$DL/bin/curl"
-export QA_SOURCE="$ROOT" QA_DOWNLOAD="$DL" AGENT_GUARD_VERSION=2.0.0
+export FAKE_RESPONSES="$DL/current" AGENT_GUARD_VERSION=2.0.0
 export AGENT_GUARD_RELEASE_CHECK=off AGENT_GUARD_LOG_MODE=off
-unset AGENT_GUARD_COMMAND_WRAPPING QA_PAYLOAD
+unset AGENT_GUARD_COMMAND_WRAPPING
 
 # fresh_home NAME SHELL [WRAPPING]: bootstrap a new HOME; leaves $H and $AGB.
 fresh_home() {
@@ -122,7 +116,7 @@ fi
 
 # 5. A payload without the query (pinned older release) keeps the old default.
 fresh_home older-payload /bin/bash off
-in_home /bin/bash env QA_PAYLOAD=older sh "$ROOT/bootstrap.sh" >"$H/reinstall.log" 2>&1
+in_home /bin/bash env FAKE_RESPONSES="$DL/older" sh "$ROOT/bootstrap.sh" >"$H/reinstall.log" 2>&1
 status=$?
 if [ "$status" -eq 0 ] && [ "$(block_line "$H/.bashrc")" = "$ON_LINE" ] \
    && ! grep -q 'WARNING' "$H/reinstall.log"; then

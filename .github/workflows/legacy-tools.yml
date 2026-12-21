@@ -1,13 +1,60 @@
 name: Legacy jq and awk contracts
+# Starts on every pull request so the required gate always reports; the jobs
+# skip when nothing they cover changed (.github/scripts/heavy-scope.sh).
 on:
   schedule:
     - cron: '55 17 * * *'
   workflow_dispatch:
+  pull_request:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
+  scope:
+    name: Legacy tools scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.scope.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          # A pull request checks out its merge commit; its first parent is the base.
+          fetch-depth: 2
+          persist-credentials: false
+      - id: scope
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed"
+          else
+            : > "$RUNNER_TEMP/changed"
+          fi
+          sh .github/scripts/heavy-scope.sh legacy-tools "$GITHUB_EVENT_NAME" < "$RUNNER_TEMP/changed" >> "$GITHUB_OUTPUT"
+  gate:
+    # Branch protection requires this name. It passes when the jobs ran and
+    # passed, or when the scope skipped them all; a skipped job alone looks
+    # the same as one skipped by a failure before it.
+    name: Legacy tools gate
+    needs: [scope, contracts, awk-implementations, key-name-hooks]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Require the jobs the scope selected
+        env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
+          RUN: ${{ needs.scope.outputs.run }}
+          RESULTS: ${{ needs.contracts.result }} ${{ needs.awk-implementations.result }} ${{ needs.key-name-hooks.result }}
+        run: sh .github/scripts/heavy-gate.sh
   contracts:
     name: Legacy jq and awk contracts
+    needs: scope
+    if: needs.scope.outputs.run == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     steps:
@@ -43,6 +90,8 @@ jobs:
     # Separate job: installing gawk repoints the awk alternative, which would
     # change the awk the contracts job above runs on.
     name: Same assignments on mawk, gawk and busybox awk
+    needs: scope
+    if: needs.scope.outputs.run == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     steps:
@@ -76,6 +125,8 @@ jobs:
     # minutes on a slow runner and the job was cancelled. Same limit, one
     # runner each.
     name: Key-name masking hooks on mawk
+    needs: scope
+    if: needs.scope.outputs.run == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     steps:

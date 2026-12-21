@@ -56,8 +56,7 @@ printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$0" >>"$AG_TEST_LOG"' 'cat >/dev/null'
 chmod +x "$STUB"
 CURL="$CASE/curl-bin"
 mkdir -p "$CURL"
-printf '%s\n' '#!/bin/sh' 'printf "curl\n" >>"$AG_TEST_LOG"' 'exit 7' >"$CURL/curl"
-chmod +x "$CURL/curl"
+cp "$ROOT/tests/helpers/fake-curl" "$CURL/curl"
 P="$GL:$TOOLS"
 
 HEAD=PRIVATE
@@ -82,7 +81,7 @@ hook() {
   printf '%s' "$hk_in" >"$CASE/in"
   (cd "$REPO" && env -i PATH="$P" HOME="$H" TMPDIR="$CASE" XDG_STATE_HOME="$CASE/state" \
     AGENT_GUARD_LOG_MODE=off AGENT_GUARD_RELEASE_CHECK=off AGENT_GUARD_CODEX_TRUST_CHECK=off \
-    AGENT_GUARD_WARNING_DIR="$CASE/warn" AG_TEST_LOG="$CASE/log" "$@" \
+    AGENT_GUARD_WARNING_DIR="$CASE/warn" AG_TEST_LOG="$CASE/log" FAKE_CALL_LOG="$CASE/log" "$@" \
     "$GUARD" "$hk_sub" <"$CASE/in" >"$CASE/out" 2>"$CASE/err")
   echo "$?" >"$CASE/status"
 }

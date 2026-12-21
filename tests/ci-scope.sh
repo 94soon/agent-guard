@@ -113,7 +113,14 @@ triggers() { awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on && /^  [a-
 trigger_tmp=$(mktemp -d)
 for workflow in mutation-check native-redaction gitleaks-helper legacy-tools native-platforms; do
   file="$ROOT/.github/workflows/$workflow.yml"
-  [ "$(triggers "$file")" = 'schedule workflow_dispatch ' ] || fail "$workflow runs on schedule and dispatch only"
+  # The path-filtered ones also start on a pull request (heavy-scope.sh), and
+  # native-redaction on a main push.
+  case "$workflow" in
+    native-redaction|gitleaks-helper) want='schedule workflow_dispatch pull_request push ' ;;
+    legacy-tools) want='schedule workflow_dispatch pull_request ' ;;
+    *) want='schedule workflow_dispatch ' ;;
+  esac
+  [ "$(triggers "$file")" = "$want" ] || fail "$workflow runs on $want only"
   [ "$(grep -c '^    - cron:' "$file")" -eq 1 ] || fail "$workflow has one daily schedule"
   grep -F 'for file in ' "$ROOT/.github/workflows/performance.yml" | grep -Fwq "$workflow.yml" \
     || fail "failures of $workflow reach the issue writer"
@@ -253,31 +260,31 @@ trap 'rm -rf "$watch"' 0
 printf '%s\n' "$notify" | awk '/^          if \[ "\$EVENT_SCHEDULE"/ { on = 1 }
   on { print substr($0, 11) } on && /^          fi$/ { exit }' > "$watch/step.sh"
 [ -s "$watch/step.sh" ] || fail 'the issue schedule has a run block'
-cat > "$watch/gh" <<'EOF'
-#!/bin/sh
-case "$*" in
-  *'actions/workflows/mutation-check.yml/runs'*)
-    jq -nc '[{workflow_runs: (
-      {head_repository:{full_name:"fixture/guard"}, event:"workflow_dispatch",
-       conclusion:"failure", name:"Rule mutation check", head_sha:"fixture", run_attempt:1}
-      | [(. + {id:23}), (. + {id:24}),
-         (. + {id:25,event:"pull_request"}),
-         (. + {id:26,head_repository:{full_name:"foreign/guard"}}),
-         (. + {id:27,conclusion:"success"})]
-    )}]' ;;
-  *actions/workflows/*/runs*) printf '%s\n' '[{"workflow_runs":[]}]' ;;
-  *fixture/guard/issues*)
-    printf '%s\n' '[[{"user":{"login":"github-actions[bot]"},"body":"<!-- agent-guard-ci-run:24/1 -->"}]]' ;;
-  "issue create"*) cat "$RUNNER_TEMP/issue.md" >> "$RUNNER_TEMP/posted" ;;
-  *) exit 2 ;;
-esac
-EOF
+cp "$ROOT/tests/helpers/fake-gh" "$watch/gh"
+mkdir "$watch/rules"
+# Five runs of the recorded response, patched into the cases the step must tell apart.
+jq '[{workflow_runs: (
+  .workflow_runs[0] + {head_repository:{full_name:"fixture/guard"}, event:"workflow_dispatch",
+    conclusion:"failure", name:"Rule mutation check", head_sha:"fixture", run_attempt:1}
+  | [(. + {id:23}), (. + {id:24}),
+     (. + {id:25,event:"pull_request"}),
+     (. + {id:26,head_repository:{full_name:"foreign/guard"}}),
+     (. + {id:27,conclusion:"success"})]
+)}]' "$ROOT/tests/fixtures/github-api/actions-runs.json" > "$watch/rules/mutation-runs.json"
+printf '[{"workflow_runs":[]}]\n' > "$watch/rules/no-runs-synthetic.json"
+printf '[[{"user":{"login":"github-actions[bot]"},"body":"<!-- agent-guard-ci-run:24/1 -->"}]]\n' > "$watch/rules/issues-synthetic.json"
+printf 'match *actions/workflows/mutation-check.yml/runs*\nbody mutation-runs.json\n' > "$watch/rules/1.rule"
+printf 'match *actions/workflows/*/runs*\nbody no-runs-synthetic.json\n' > "$watch/rules/2.rule"
+printf 'match *fixture/guard/issues*\nbody issues-synthetic.json\n' > "$watch/rules/3.rule"
+printf 'match issue create*\n' > "$watch/rules/4.rule"
 printf '#!/bin/sh\necho 2026-01-01T00:00:00Z\n' > "$watch/date"
-chmod +x "$watch/gh" "$watch/date"
+chmod +x "$watch/date"
 PATH="$watch:$PATH" EVENT_SCHEDULE='13 */2 * * *' REPO=fixture/guard GITHUB_SERVER_URL=https://example.invalid \
-  RUNNER_TEMP="$watch" bash -eo pipefail "$watch/step.sh" || fail 'the issue-only schedule runs with fixture data'
-[ "$(grep -c '^실행: ' "$watch/posted")" -eq 1 ] \
-  && grep -Fq 'https://example.invalid/fixture/guard/actions/runs/23' "$watch/posted" \
+  RUNNER_TEMP="$watch" FAKE_RESPONSES="$watch/rules" FAKE_CALL_LOG="$watch/calls" \
+  bash -eo pipefail "$watch/step.sh" || fail 'the issue-only schedule runs with fixture data'
+[ "$(grep -c '^issue create ' "$watch/calls")" -eq 1 ] \
+  && [ "$(grep -c '^실행: ' "$watch/issue.md")" -eq 1 ] \
+  && grep -Fq 'https://example.invalid/fixture/guard/actions/runs/23' "$watch/issue.md" \
   || fail 'only a new failed dispatch from this repository opens an issue'
 rm -rf "$watch"
 trap - 0
@@ -488,16 +495,10 @@ helper_case() { # $1 event, $2 expected platforms, $3 changed paths (newline sep
   pass=$((pass + 1))
 }
 both='ubuntu-24.04 macos-15'
-helper_case push ubuntu-24.04 ''
+helper_case push "$both" ''
 helper_case workflow_dispatch "$both" ''
 helper_case schedule "$both" ''
-# Must fail: a script that sends a push to macOS too is seen.
-helper_mutant=$(mktemp)
-awk '/^if \[ "\$\{1:\?event name required\}" = push \]; then$/ { print "if false; then"; next } { print }' "$ROOT/.github/scripts/gitleaks-helper-scope.sh" > "$helper_mutant"
-if cmp -s "$helper_mutant" "$ROOT/.github/scripts/gitleaks-helper-scope.sh"; then fail 'control: the push rule was not found to remove'; fi
-[ "$(helper_script=$helper_mutant; helper_scope push </dev/null)" != ubuntu-24.04 ] || fail 'control: a push that runs macOS is not seen'
-rm -f "$helper_mutant"
-# Release verification requires the macOS check that only a dispatch reports.
+# Release verification takes the macOS check from the push to main.
 grep -Fxq "$(printf 'gitleaks-helper.yml\tWarm gitleaks helper (macos-15)')" "$ROOT/.github/release-checks.tsv" || fail 'release requires the helper macOS check'
 grep -Fq 'name: Warm gitleaks helper (${{ matrix.os }})' "$ROOT/.github/workflows/gitleaks-helper.yml" || fail 'the helper job name carries its platform'
 pass=$((pass + 3))
@@ -530,8 +531,8 @@ helper_case pull_request ubuntu-24.04 'docs/native/gitleaks-helper/notes.md'
 helper_case pull_request ubuntu-24.04 ''
 helper_wf="$ROOT/.github/workflows/gitleaks-helper.yml"
 grep -Fq 'matrix: ${{ fromJSON(needs.scope.outputs.matrix) }}' "$helper_wf" \
-  && grep -Fq 'sh .github/scripts/gitleaks-helper-scope.sh "$GITHUB_EVENT_NAME" < /dev/null >> "$GITHUB_OUTPUT"' "$helper_wf" \
-  || fail 'the helper runs both platforms on schedule and dispatch'
+  && grep -Fq 'sh .github/scripts/gitleaks-helper-scope.sh "$GITHUB_EVENT_NAME" < "$RUNNER_TEMP/changed" >> "$GITHUB_OUTPUT"' "$helper_wf" \
+  || fail 'the helper picks its platforms from the changed paths'
 # The off-state comparison puts an unusable helper beside the unset state in
 # one tree, and adds the base only when the diff touches the helper call sites.
 off_job=$(awk '/^  off-state:/ { on = 1 } on' "$helper_wf")
