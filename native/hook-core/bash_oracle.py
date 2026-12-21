@@ -11,7 +11,9 @@ rule) with quotes split and nested, backslashes, neighbouring UTF-8 letters,
 reproducible). Each command goes to the core first. One the core leaves to
 the CLI for its text costs nothing more; any other goes to the CLI through
 the launcher with AGENT_GUARD_NATIVE_HOOKS=off, which also fills the caches
-the core waits for, and then to the core again. A call the core ends with exit 0 or 2 must
+the core waits for, and then to the core again. The clean cache is emptied
+before the CLI is asked, so it never takes its scan verdict from an entry a
+bash-engine core stored. A call the core ends with exit 0 or 2 must
 end as the CLI ends it, exit status, standard output and error byte for byte
 (an allow is the CLI's pass with status 0 and no output), whatever the core
 traced; a call it ends with any other exit must write nothing to either
@@ -26,6 +28,7 @@ Each worker has its own HOME, state directory and TMPDIR under /tmp (the
 gitleaks helper's socket path must stay short) and a git repository to run
 in, removed at the end.
 """
+import glob
 import json
 import os
 import shutil
@@ -111,6 +114,9 @@ def worker(index, batch):
                                            "stdout": first[2].decode(errors="replace")[:300],
                                            "stderr": first[3].decode(errors="replace")[:300]})
             else:
+                # An entry is 64 characters; the config-<sum> markers stay.
+                for entry in glob.glob(os.path.join(env["XDG_STATE_HOME"], "agent-guard", "gitleaks-clean", "?" * 64)):
+                    os.remove(entry)
                 cli = ask_cli(data)
                 status, out, err = cli
                 counted["cli"] = 1
