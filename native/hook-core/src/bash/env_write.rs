@@ -22,6 +22,16 @@ fn base_name(word: &[u8]) -> &[u8] {
     word.rsplit(|b| *b == b'/').next().unwrap_or_default()
 }
 
+// The name of a command word without quotes, backslashes and directory.
+fn plain_base(word: &[u8]) -> Vec<u8> {
+    let bare: Vec<u8> = word
+        .iter()
+        .copied()
+        .filter(|b| !b"\"'\\".contains(b))
+        .collect();
+    base_name(&bare).to_vec()
+}
+
 // env_names_include_secretish for one argument: whether secretish_env_values
 // masks the value of a `NAME=...` line, that is, whether the lowercased name
 // ends in a secret term with only qualifiers after it (`core`, `qualifier` and
@@ -97,14 +107,7 @@ pub(crate) fn bash_shell_program_texts(text: &[u8]) -> Option<Vec<u8>> {
 // The wholly quoted words of a segment whose command is eval, ssh, trap, watch
 // or su, without their quotes.
 fn program_words(out: &mut Vec<u8>, segment: &mut Vec<&[u8]>) {
-    let base = |word: &[u8]| {
-        let bare: Vec<u8> = word
-            .iter()
-            .copied()
-            .filter(|b| !b"\"'\\".contains(b))
-            .collect();
-        base_name(&bare).to_vec()
-    };
+    let base = plain_base;
     let command = segment.iter().find(|word| {
         !is_assignment(word)
             && !matches!(
@@ -180,6 +183,8 @@ struct Group {
     wrapped: bool,
     tee: bool,
     tee_file: bool,
+    // After `--`, a word that starts with `-` is an operand.
+    tee_ddash: bool,
     in_quotes: bool,
     case: bool,
 }
@@ -262,8 +267,41 @@ impl Writes {
             return;
         }
         word.retain(|b| !b"'\"".contains(b));
-        if !(word.len() > 1 && word[0] == b'-') && target_kind(&word) == Fd::File {
-            self.group().tee_file = true;
+        let group = self.group();
+        if !group.tee_ddash && word == b"--" {
+            group.tee_ddash = true;
+        } else if (group.tee_ddash || !(word.len() > 1 && word[0] == b'-'))
+            && target_kind(&word) == Fd::File
+        {
+            group.tee_file = true;
+        }
+    }
+
+    // A command word: tee, or a command that runs another so that tee may follow.
+    fn tee_command(&mut self, word: &[u8]) {
+        let base = plain_base(word);
+        let command = self.command_position;
+        let group = self.group();
+        if base == b"tee" && (command || group.wrapped) {
+            group.tee = true;
+        } else if command
+            && matches!(
+                &base[..],
+                b"sudo"
+                    | b"doas"
+                    | b"command"
+                    | b"builtin"
+                    | b"exec"
+                    | b"time"
+                    | b"nohup"
+                    | b"nice"
+                    | b"env"
+                    | b"stdbuf"
+                    | b"timeout"
+                    | b"xargs"
+            )
+        {
+            group.wrapped = true;
         }
     }
 
@@ -331,6 +369,7 @@ impl Writes {
         group.wrapped = false;
         group.tee = false;
         group.tee_file = false;
+        group.tee_ddash = false;
         for heredoc in self.heredocs.iter_mut().skip(self.heredoc_mark) {
             heredoc.null = stdout == Fd::Null && !tee_file;
         }
@@ -490,6 +529,16 @@ pub(crate) fn bash_file_write_env_names(text: &[u8]) -> Vec<Vec<u8>> {
         {
             w.tee_word(&s, i);
         }
+        // A command word that starts with a quote or a backslash ("tee").
+        if !double
+            && matches!(c, b'\\' | b'\'' | b'"')
+            && !w.group().want_prog
+            && !w.group().eval_word
+            && s[..i].last().is_none_or(|b| b" \t\n;|&()".contains(b))
+        {
+            let end = word_end(&s, i);
+            w.tee_command(&s[i..end]);
+        }
         if c == b'\\' {
             i += 2;
             w.command_position = false;
@@ -615,32 +664,11 @@ pub(crate) fn bash_file_write_env_names(text: &[u8]) -> Vec<Vec<u8>> {
             }
             let base = base_name(word);
             let command = w.command_position;
+            w.tee_command(word);
             let group = w.group();
             // A condition check prints nothing of its operands.
             if command && matches!(base, b"test" | b"[" | b"[[") {
                 group.no_out = true;
-            }
-            // tee is read as the command or behind a command that runs another.
-            if base == b"tee" && (command || group.wrapped) {
-                group.tee = true;
-            } else if command
-                && matches!(
-                    base,
-                    b"sudo"
-                        | b"doas"
-                        | b"command"
-                        | b"builtin"
-                        | b"exec"
-                        | b"time"
-                        | b"nohup"
-                        | b"nice"
-                        | b"env"
-                        | b"stdbuf"
-                        | b"timeout"
-                        | b"xargs"
-                )
-            {
-                group.wrapped = true;
             }
             if matches!(base, b"sh" | b"bash" | b"zsh" | b"dash" | b"ksh") {
                 group.shell_word = true;
