@@ -112,7 +112,9 @@ EOF
   esac
   value='' joint=''
   for length in $(printf '%s' "$lengths" | tr ',' ' '); do
-    value=$value$joint$(LC_ALL=C tr -dc "$charset" </dev/urandom | head -c "$length")
+    # A bounded read, cut in the shell: where SIGPIPE is ignored, as on GitHub
+    # runners, `tr </dev/urandom | head` prints errors or never ends.
+    value=$value$joint$(printf "%.${length}s" "$(head -c 4096 /dev/urandom | LC_ALL=C tr -dc "$charset")")
     joint=$separator
   done
   printf '%s' "$value"
