@@ -32,10 +32,15 @@
 //! | `normalize_path`, `resolve_path` with `bash_env_exception_path_is_safe` | `allow::normalize`, `allow::is_safe` |
 //! | `env_exception_literal_shell_token`, `env_exception_pathspec_token` | `allow::literal_token`, `allow::pathspec_token` |
 //! | `bash_strip_allowed_tokens`           | `allow::strip_allowed_tokens` |
+//! | `check_bash_command`, the secret variable write check | `env_write::secret_write_block` |
+//! | `bash_shell_program_texts`            | `env_write::bash_shell_program_texts` |
+//! | `bash_file_write_env_names`           | `env_write::bash_file_write_env_names` |
+//! | `env_names_include_secretish`         | `env_write::env_name_is_secretish` |
 
 pub(crate) mod allow;
 pub(crate) mod cwd;
 pub(crate) mod deny_path;
+pub(crate) mod env_write;
 pub(crate) mod scan;
 pub(crate) mod words;
 
