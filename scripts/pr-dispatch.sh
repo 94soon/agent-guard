@@ -24,7 +24,7 @@ if [ "$mode" = --wait ]; then
     || { echo "pr-dispatch: push $branch first; origin does not have $sha" >&2; exit 2; }
 fi
 
-changed=$(git -c core.quotePath=false diff --name-only origin/main...HEAD)
+changed=$(git -c core.quotePath=false diff --no-renames --name-only origin/main...HEAD)
 [ -n "$changed" ] || exit 0
 tab=$(printf '\t')
 plan=

@@ -102,6 +102,18 @@ wait_run
 [ "$got" -eq 0 ] || fail "a commit that already passed exits $got"
 if grep -q '^workflow run' "$CASE/calls"; then fail 'a commit that already passed is dispatched again'; fi
 
+# A dispatch that adds no run fails: with none at all, and with only an older
+# failed one on the same commit.
+printf '#!/bin/sh\n' >"$CASE/bin/sleep"
+chmod +x "$CASE/bin/sleep"
+for before in '[]' "$(jq -c '.[0].conclusion = "failure"' "$fixtures/dispatch-runs.json")"; do
+  scenario success "$before"
+  printf '%s\n' "$before" >"$CASE/after.json"
+  wait_run
+  [ "$got" -eq 1 ] || fail "no new run after $before exits $got, expected 1"
+  grep -q 'no run appeared' "$CASE/out" || fail "no new run after $before is not named"
+done
+
 for branch in main release/v9.9.9; do
   g checkout -qB "$branch"
   : >"$CASE/calls"

@@ -51,10 +51,12 @@ It records the CLI calls of both sides and reports:
   `ROOT` stand for temporary names and the tree.
 - `partial: SUITE ...`: an OLD suite exited non-zero. Failed assertions do this
   too (the recorder passes every call), but a suite that stopped early recorded
-  only part of its inputs. Check the log tail and the count on stderr.
+  only part of its inputs. Check the log tail and the count on stderr. A log
+  that ends in the suite summary line (`N passed, M failed`) means the suite
+  ran to the end.
 
 To accept lines you have read, put them in FILE as printed
-(`grep -E '^(lost|partial): ' report >FILE`). Its limits:
+(`grep -E "^lost: " report >FILE`, then any `partial` line by hand). Its limits:
 
 - A command or prompt text counts as kept when it is a substring of anything
   under `tests/`, so a loss that differs only in argv or host is not caught.
@@ -519,7 +521,8 @@ gh workflow run <file> -R github.com/94soon/agent-guard --ref <branch>
 ```
 
 `scripts/pr-dispatch.sh --plan` lists the workflows a pushed branch needs, and
-`--wait` dispatches them and waits.
+`--wait` dispatches them and waits. It compares with `origin/main`, so fetch
+first.
 
 A dispatch on a branch runs every job on that branch's head, the same as the
 daily run, and starts no other workflow. The same dispatch runs a path-filtered

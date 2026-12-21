@@ -96,7 +96,7 @@ if sh .github/scripts/mutation-select.sh "$merge_base" HEAD >"$work/ids" 2>"$wor
       step mutation sh tests/mutation-check.sh $(cat "$work/ids")
       mutation="$count run here"
     else
-      mutation="$count left to PR CI (more than 30 wait for the main push)"
+      mutation="$count selected, not run here (PR CI runs up to 30, more wait for the main push)"
     fi
   fi
 else
