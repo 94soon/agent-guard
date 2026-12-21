@@ -411,7 +411,8 @@ pub(crate) fn build_caches(env: &Env, root: &Path, text: &str) -> Step<()> {
 mod tests {
     use super::*;
     use crate::golden::cases;
-    use crate::tests::{fresh_dir, RUNDIR_TEST};
+    use crate::tests::fresh_dir;
+    use crate::RUNDIR_TEST;
 
     fn mode_of(name: &str) -> Mode {
         match name {

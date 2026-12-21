@@ -2031,3 +2031,29 @@
 {"input":"LS -d\"\" ~/.AWS*","out":{"status":0,"stdout":"LS\n-d\"\"\n~/.AWS*\n"}}
 {"input":"for jq in a b; do make; d'one;' jq '.key''' a.json","out":{"status":0,"stdout":"for\njq\nin\na\nb\n;\ndo\nmake\n;\nd'one;'\njq\n'.key'''\na.json\n"}}
 {"input":"\"'CAT'\" key.[a-z][0-\"9]\"","out":{"status":0,"stdout":"\"'CAT'\"\nkey.[a-z][0-\"9]\"\n"}}
+{"input":"","out":{"status":0,"stdout":""}}
+{"input":"echo a\u001cb","out":{"status":1,"stdout":""}}
+{"input":"echo 'a\u001cb'\nls","out":{"status":1,"stdout":""}}
+{"input":"\u001c","out":{"status":1,"stdout":""}}
+{"input":"cat <<-EOF\n\tbody\n\tEOF\nls","out":{"status":0,"stdout":"cat\n<<-EOF\n\u001c\nbody\n\u001c\nEOF\n\u001c\nls\n"}}
+{"input":"cat <<-'EOF'\n\t$(env)\n\tEOF","out":{"status":0,"stdout":"cat\n<<-'EOF'\n\u001c\n$(env)\n\u001c\nEOF\n"}}
+{"input":"cat <<-EOF\n body\nEOF","out":{"status":0,"stdout":"cat\n<<-EOF\n\u001c\nbody\n\u001c\nEOF\n"}}
+{"input":"echo $(cat <<EOF\nbody )\nEOF\n)","out":{"status":0,"stdout":"echo\n$(cat <<EOF\u001cbody )\n\u001c\nEOF\n\u001c\n)\n"}}
+{"input":"git commit -m \"$(cat <<'EOF'\nit's) done\nEOF\n)\"","out":{"status":0,"stdout":"git\ncommit\n-m\n\"$(cat <<'EOF'\u001cit's) done\u001cEOF\u001c)\"\n"}}
+{"input":"echo $(case $x in a) env;; *) ls;; esac)","out":{"status":0,"stdout":"echo\n$(case $x in a)\nenv\n;\n;\n*)\nls\n;\n;\nesac)\n"}}
+{"input":"x=$(case \"$1\" in (a|b) echo )\";; esac); ls","out":{"status":0,"stdout":"x=$(case \"$1\" in (a|b) echo )\";; esac); ls\n"}}
+{"input":"exec {fd}>out.txt","out":{"status":0,"stdout":"exec\n{fd}>out.txt\n"}}
+{"input":"echo a {fd}>>log 2>&1","out":{"status":0,"stdout":"echo\na\n{fd}>>log\n2>&1\n"}}
+{"input":"echo b {x}<in","out":{"status":0,"stdout":"echo\nb\n{x}<in\n"}}
+{"input":"echo $$'a\\'b'","out":{"status":0,"stdout":"echo\n$$'a\\'b'\n"}}
+{"input":"echo \"$$'\"; env","out":{"status":0,"stdout":"echo\n\"$$'\"\n;\nenv\n"}}
+{"input":"echo $$$'x'","out":{"status":0,"stdout":"echo\n$$$'x'\n"}}
+{"input":"ls\r\nenv\r","out":{"status":0,"stdout":"ls\r\n\u001c\nenv\r\n"}}
+{"input":"echo a\u000bb\u000benv","out":{"status":0,"stdout":"echo\na\u000bb\u000benv\n"}}
+{"input":"echo a\fprintenv","out":{"status":0,"stdout":"echo\na\fprintenv\n"}}
+{"input":"echo a\u0001b\u0002'\u0003'\u001b[0m\u001d\u001e\u001f; ls","out":{"status":0,"stdout":"echo\na\u0001b\u0002'\u0003'\u001b[0m\u001d\u001e\u001f\n;\nls\n"}}
+{"input":"printenv\b","out":{"status":0,"stdout":"printenv\b\n"}}
+{"input":"cat .env","out":{"status":0,"stdout":"cat\n.env\n"}}
+{"input":"echo env","out":{"status":0,"stdout":"echo env\n"}}
+{"input":"printenv　HOME","out":{"status":0,"stdout":"printenv　HOME\n"}}
+{"input":"echo 'a　b' | env","out":{"status":0,"stdout":"echo\n'a　b' \n|\n env\n"}}
