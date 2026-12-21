@@ -37,6 +37,9 @@
 //! | `shell_decode_ansi_c_for_policy`      | `quote::decode_ansi` |
 //! | `shell_dequote_for_policy`            | `quote::dequote` |
 //! | `shell_dequote_escaped_globs_for_policy` | `quote::escaped_globs` |
+//! | `bash_read_operand_heredoc_view` | `operand::heredoc_view` |
+//! | `bash_unresolved_read_operand`, `bash_unresolved_read_operand_scan` | `operand::scan` |
+//! | `AWK_READ_OPERAND_RECORDS` | `operand::records::Reader` |
 //! | `is_git_commit_or_push` and the functions of bin/lib/git-gate.sh it calls | `git_gate` (the same names) |
 //! | `default_word_mark`                   | `git_gate::records::default_word_mark` |
 //! | `check_git_command`, a command with no commit or push | `git_gate::clear` |
@@ -54,6 +57,8 @@ pub(crate) mod env_write;
 // Step 7 is not wired into the call yet: the steps before it are not ported.
 #[allow(dead_code)]
 pub(crate) mod git_gate;
+#[allow(dead_code)]
+pub(crate) mod operand;
 #[allow(dead_code)]
 pub(crate) mod quote;
 pub(crate) mod scan;

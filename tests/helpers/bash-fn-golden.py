@@ -102,6 +102,33 @@ def writes(seeds):
     return list(dict.fromkeys(seeds + out))
 
 
+def read_inputs(seeds):
+    prefixes = ["", "f=a; ", "f=a; f+=b; ", "f=a; cd x; ", "f=a; export f=b | true; ", "f=a b=$f; ",
+                "f=a; f=x ", "f=a; unset f; ", "IFS=x; f=a; ", "f='a b'; ", "f=a; read f; "]
+    reads = ['cat "$f"', "cat $f", 'cat "$f/file"', "cat $PWD", "cat $(pwd)", 'cat "$x" "$f"',
+             'grep -ef -f"$f" x', "rg -g $f x $f", "sed -i '' -e x $f", 'jq --arg a "$f" . "$f"',
+             "cp $f x", "cp x $f", "cp -t d $f", "xxd a $f", "echo 2<$f", "cat<$f", "cat <(cat $f)",
+             "echo $(cat $f)", "env -S 'cat $f'", "timeout -s x 1 cat $f", "sh -c 'cat $f'", 'eval "cat $f"',
+             "for i in a b; do cat $i $f; done", "for i in *.x; do cat $i; done", 'cat <<EOF\n$(cat $f)\nEOF',
+             'cat <<EOF\n$(cat\ncat "$f")\nEOF', "cat <<'EOF'\n$(cat $f)\nEOF", 'cat <<-EOF\n$F\n\tEOF']
+    more = ["x=a; cat $x; cat $unknown", "cat " + "$(" * 9 + "cat $x" + ")" * 9, "cat $f\x1c",
+            "f=HIT; cat $unknown $f", "f=ERROR; echo $(cat $f)", "f=HIT; echo $(cat $f)", "cat $a\\\nb"]
+    rng = random.Random(3315)
+    bindings = ["f=one", "export f=two", "f+=x", "f=(a b)", "read f", 'printf -v f x', "f[1]=x",
+                "unset $name", "local f", "f=$x", "f=a x=$f", "x=$f", "f='a b'", "cd .", "g() { :; }"]
+    wrappers = ["{}", "({})", "if true; then {}; fi", "for f in a b; do {}; done",
+                "for f in a -f; do {}; done", "sudo -u x {}", 'echo "$({})"', "bash -ec '{}'"]
+    options = ['rg -ef --file="$f"', "grep -f$f a", 'jq --slurpfile name "$f" .',
+               'sed -i.bak -e s/x/y/ "$f"', "source x $f", "awk -F: x $f", "cat $f/$x", "cat $x/$f",
+               "cat $f 2>&1", "cp x $f -t dir", 'cat "$f" <"$x"', 'cat "$f" >"$x"']
+    for _ in range(400):
+        prefix = "".join(rng.choice(bindings) + rng.choice(["; ", "; ", " && ", " | ", " & ", " "])
+                         for _ in range(rng.randrange(1, 5)))
+        more.append("f=init; " + prefix + rng.choice(wrappers).format(rng.choice(reads + options)))
+    return list(dict.fromkeys([s for s in seeds if "$" in s or "\x60" in s] +
+                              [p + r for p in prefixes for r in reads] + more))
+
+
 def brace_inputs(seeds):
     words = ["{n,x}", "{a,b}{1,2}", "{,x,}", "{a,{b,c}}", "{{a,b}}", "{a,{b,c}", "{a,{b,c}}{d,e}",
              "{n..p}", "{Z..a}", "{z..A..-3}", "{+1..03}", "{-02..02}", "{7..0..0}", "{1..64}", "{1..65}",
@@ -136,6 +163,24 @@ FUNCTIONS = {
     "bash_pattern_copies": {"bodies": ["bash_quoting_may_hide_name", "bash_join_quoted_words"],
                             "call": 'bash_pattern_copies "$text"', "globals": ["pc_text"]},
     "shell_quoting_unmodelled": {"bodies": ["producer_signal_mark"], "call": 'shell_quoting_unmodelled "$text"'},
+    # Record every path check in order, including the ones after an unknown.
+    # Markers exercise both early returns without reading any candidate file.
+    "bash_unresolved_read_operand": {
+        "shell": "/bin/dash", "libs": ["bash-paths.sh", "shell-words.sh"],
+        "bodies": ["sh_squote"], "assignments": ["AWK_READ_OPERAND_RECORDS"],
+        "setup": """DENY_READ_PATHS=$BUNDLED
+bash_matches_deny_path() {
+  printf '%s\\n' "$1"
+  case "$1" in *HIT*) return 0 ;; *ERROR*) exit 2 ;; *) return 1 ;; esac
+}""",
+        "call": '(bash_unresolved_read_operand "$text")', "inputs": read_inputs,
+    },
+    "bash_read_operand_heredoc_view": {
+        "bodies": [], "call": """printf '%s\\n' "$text" | bash_read_operand_heredoc_view""",
+        "inputs": lambda seeds: [s for s in read_inputs(seeds) if "<<" in s] +
+        ["cat <<%s\n%s\nEOF" % (d, b) for d in ("EOF", "'EOF'", "-EOF", "\\EOF", "other")
+         for b in ("$(cat $x)", "\x60cat $x\x60", "$x", "$(echo $(cat $x))", "\\$(cat $x)", "$(cat '$x')")],
+    },
     "shell_expand_braces_for_policy": {"bodies": [], "call": 'shell_expand_braces_for_policy "$text"',
                                        "inputs": brace_inputs},
     "shell_join_line_continuations": {"bodies": [], "call": 'shell_join_line_continuations "$text"',
