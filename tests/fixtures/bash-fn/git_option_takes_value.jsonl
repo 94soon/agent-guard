@@ -2031,3 +2031,29 @@
 {"input":"LS -d\"\" ~/.AWS*","out":{"status":0,"stdout":"0  \n0  \n0  \n0  \n0  \n1 d \n0  \n0  \n0  \n0  \n0  \n0  \n0  \n0  \n0  \n0000000010000100- `LS`\n0000000010000100- `-d`\n0000000010000100- a word\n"}}
 {"input":"for jq in a b; do make; d'one;' jq '.key''' a.json","out":{"status":0,"stdout":"0000000010000100- `for`\n0000000011010100- `jq`\n0000000010000100- `in`\n0000000010000100- `a`\n0000000010000100- `b`\n0000000010000100- a word\n0000000010000100- `do`\n0000000010000100- `make`\n0000000010000100- a word\n0000000010000100- a word\n0000000011010100- `jq`\n0000000010000100- `.key`\n0000000010000100- `a.json`\n"}}
 {"input":"\"'CAT'\" key.[a-z][0-\"9]\"","out":{"status":0,"stdout":"0000000010000100- a word\n0000000010000100- a word\n"}}
+{"input":"","out":{"status":0,"stdout":""}}
+{"input":"echo a\u001cb","out":{"status":0,"stdout":"0000000011010100- `echo`\n0000000010000100- a word\n"}}
+{"input":"echo 'a\u001cb'\nls","out":{"status":0,"stdout":"0000000011010100- `echo`\n0000000010000100- a word\n0000000010000100- a word\n0000000011010100- `ls`\n"}}
+{"input":"\u001c","out":{"status":0,"stdout":"0000000010000100- a word\n"}}
+{"input":"cat <<-EOF\n\tbody\n\tEOF\nls","out":{"status":0,"stdout":"0000000011010100- `cat`\n00000000100001000 a word\n0000000010000100- a word\n0000000010000100- a word\n0000000011010100- `ls`\n"}}
+{"input":"cat <<-'EOF'\n\t$(env)\n\tEOF","out":{"status":0,"stdout":"0000000011010100- `cat`\n00000000100001000 a word\n0000000010000100- a word\n"}}
+{"input":"cat <<-EOF\n body\nEOF","out":{"status":0,"stdout":"0000000011010100- `cat`\n00000000100001000 a word\n0000000010000100- a word\n"}}
+{"input":"echo $(cat <<EOF\nbody )\nEOF\n)","out":{"status":0,"stdout":"0000000010000100- a word\n0000000010000000- `$`\n0000000010000100- a word\n0000000011010100- `echo`\n0000000010000000- a word\n"}}
+{"input":"git commit -m \"$(cat <<'EOF'\nit's) done\nEOF\n)\"","out":{"status":0,"stdout":"0  \n0  \n0  \n0  \n0  \n0  \n0  \n0  \n0  \n0  \n0  \n0  \n0  \n0  \n0  \n0000000010000100- a word\n0000000010000000- `$`\n0000000010000100- a word\n0000000010000100- `git`\n0000000010000100- `commit`\n0000000010000100- `-m`\n0000000010000000- a word\n"}}
+{"input":"echo $(case $x in a) env;; *) ls;; esac)","out":{"status":0,"stdout":"0000000010000100- a word\n0000000010000000- `$`\n0000000010000100- a word\n0000000011010100- `echo`\n0000000010000000- a word\n"}}
+{"input":"x=$(case \"$1\" in (a|b) echo )\";; esac); ls","out":{"status":0,"stdout":"0000000010000100- a word\n"}}
+{"input":"exec {fd}>out.txt","out":{"status":0,"stdout":"0000000110000100- `exec`\n00000000100001000 a word\n"}}
+{"input":"echo a {fd}>>log 2>&1","out":{"status":0,"stdout":"0000000011010100- `echo`\n0000000010000100- `a`\n00000000100001000 a word\n00000000100001001 a word\n0000000010000100- a word\n0000000010000100- `1`\n"}}
+{"input":"echo b {x}<in","out":{"status":0,"stdout":"0000000011010100- `echo`\n0000000010000100- `b`\n00000000100001000 a word\n"}}
+{"input":"echo $$'a\\'b'","out":{"status":0,"stdout":"0000000011010100- `echo`\n0000000010000100- a word\n"}}
+{"input":"echo \"$$'\"; env","out":{"status":0,"stdout":"0000000011010100- `echo`\n0000000010000000- a word\n0000000010000100- a word\n0000000110000100- `env`\n"}}
+{"input":"echo $$$'x'","out":{"status":0,"stdout":"0000000011010100- `echo`\n0000000010000000- `$$$x`\n"}}
+{"input":"ls\r\nenv\r","out":{"status":0,"stdout":"0000000010000100- a word\n0000000010000100- a word\n0000000010000100- a word\n"}}
+{"input":"echo a\u000bb\u000benv","out":{"status":0,"stdout":"0000000011010100- `echo`\n0000000010000100- a word\n"}}
+{"input":"echo a\fprintenv","out":{"status":0,"stdout":"0000000011010100- `echo`\n0000000010000100- a word\n"}}
+{"input":"echo a\u0001b\u0002'\u0003'\u001b[0m\u001d\u001e\u001f; ls","out":{"status":0,"stdout":"0000000011010100- `echo`\n0000000010000100- a word\n0000000010000100- a word\n0000000011010100- `ls`\n"}}
+{"input":"printenv\b","out":{"status":0,"stdout":"0000000010000100- a word\n"}}
+{"input":"cat .env","out":{"status":0,"stdout":"0000000011010100- `cat`\n0000000010000100- a word\n"}}
+{"input":"echo env","out":{"status":0,"stdout":"0000000010000100- a word\n"}}
+{"input":"printenv　HOME","out":{"status":0,"stdout":"0000010010000100- a word\n"}}
+{"input":"echo 'a　b' | env","out":{"status":0,"stdout":"0000000011010100- `echo`\n0000000010000100- a word\n0000000010000100- a word\n0000000010000100- a word\n"}}
