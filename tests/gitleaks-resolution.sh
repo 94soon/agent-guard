@@ -556,6 +556,33 @@ else
   not_ok "check does not retry a version probe that fails (status $status)"
 fi
 
+# A wrapper that will run its command unmasked has a failed check recorded: one
+# line holding a time and a reason code. A plain or passing check writes none.
+UNMASKED="$CASE_ROOT/unmasked-state/agent-guard/unmasked.jsonl"
+record_check() {
+  env XDG_STATE_HOME="$CASE_ROOT/unmasked-state" \
+    AGENT_GUARD_GITLEAKS_CONFIG="$ROOT/plugins/agent-guard/config/gitleaks.toml" \
+    AGENT_GUARD_GITLEAKS_BIN="$1" \
+    "$GUARD" check $2 >"$CASE_ROOT/out" 2>"$CASE_ROOT/err"
+}
+record_check "$FAIL_ONCE_BIN/gitleaks" ''
+record_check "$ONCE_BIN/gitleaks" --record-unmasked
+if [ ! -e "$UNMASKED" ]; then
+  ok "a plain or passing check records no unmasked run"
+else
+  not_ok "a plain or passing check records no unmasked run"
+fi
+record_check "$FAIL_ONCE_BIN/gitleaks" --record-unmasked
+record_check "$SLOW_BIN/gitleaks" --record-unmasked
+if jq -es 'map(.reason) == ["gitleaks-failed", "gitleaks-timeout"]
+      and all(.[]; keys == ["reason", "schema", "time"] and .schema == 1 and .time > 0)' \
+      "$UNMASKED" >/dev/null \
+   && [ -n "$(find "$UNMASKED" -perm 600)" ]; then
+  ok "a failed check records a time and a reason code in a private file"
+else
+  not_ok "a failed check records a time and a reason code in a private file"
+fi
+
 for diagnostic_host in claude codex; do
   rm -f "$SLOW_SCAN_MARKER"
   printf '%s' '{"session_id":"slow-clean-post","tool_name":"Read","tool_response":"ordinary build status"}' \
