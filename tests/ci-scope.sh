@@ -18,7 +18,17 @@ check() {
   macos_legs=$(printf '%s\n' "$macos" | jq '[.[] | select(.os == "macos-latest" and (.suite | type) == "string" and (.shards | type) == "string" and .timeout_minutes == 25)] | length') \
     || { printf 'not ok - macos is JSON for %s\n' "$event"; exit 1; }
   [ "$macos_legs" = "$(printf '%s\n' "$macos" | jq length)" ] || { printf 'not ok - every macOS leg is complete for %s\n' "$event"; exit 1; }
-  case "$scope:$macos_legs" in full:9|subset:0|main:0) ;; *) printf 'not ok - macOS legs for %s/%s: %s\n' "$event" "$branch" "$macos_legs"; exit 1 ;; esac
+  # An ordinary pull request with no readable list gets the two macOS legs.
+  legs=${6-}
+  if [ -z "$legs" ]; then
+    case "$scope" in full) legs=9 ;; *) legs=0 ;; esac
+    case "$scope:$changed:$branch" in subset::release/*) ;; subset::*) legs=2 ;; esac
+  fi
+  [ "$macos_legs" = "$legs" ] || { printf 'not ok - macOS legs for %s/%s [%s]: %s\n' "$event" "$branch" "$changed" "$macos_legs"; exit 1; }
+  if [ "$macos_legs" = 2 ]; then
+    [ "$(printf '%s\n' "$macos" | jq -r 'map(.bundle + " " + .shards) | join(",")')" = 'core 1,scanner 4' ] \
+      || { printf 'not ok - a pull request runs the core and scanner macOS legs: %s\n' "$macos"; exit 1; }
+  fi
   actual=$(printf '%s\n' "$actual" | grep -v '^include=\|^macos=')
   expected=$(printf '%s\ntests=%s' "$expected" "$tests")
   if [ "$actual" != "$expected" ]; then
@@ -59,11 +69,26 @@ check pull_request feature/docs subset 'docs/installation.md
 plugins/agent-guard/bin/agent-guard' true
 check pull_request feature/docs subset 'CHANGELOG.md' true
 check pull_request feature/docs subset 'docs.sh' true
-check pull_request feature/docs subset '"docs/a\tb.md"' true
+check pull_request feature/docs subset '"docs/a\tb.md"' true 2
 check pull_request feature/docs subset '' true
 check pull_request release/v1.2.3 subset 'docs/installation.md' false
 check pull_request release/v1.2.3 subset 'plugins/agent-guard/bin/agent-guard' false
 check push main full 'docs/installation.md' true
+# A pull request that changes a macOS-sensitive file runs two macOS legs.
+for path in install.sh bootstrap.sh plugins/agent-guard/hooks/launch.sh \
+    native/gitleaks-helper/internal/local/peer_darwin.go scripts/build-hook-core.sh \
+    scripts/install-native-test-tools.sh tests/fixtures/fork-crash.c \
+    .github/scripts/ci-scope.sh .github/workflows/ci.yml '"a\tb"'; do
+  check pull_request feature/mac subset "$path" true 2
+done
+check pull_request feature/mac subset 'docs/installation.md
+install.sh' true 2
+for path in plugins/agent-guard/bin/agent-guard native/gitleaks-helper/internal/local/peer_linux.go \
+    tools/install.sh tests/native-install.sh; do
+  check pull_request feature/mac subset "$path" true 0
+done
+check pull_request release/v1.2.3 subset 'install.sh' false 0
+
 # A main push of an ordinary PR merge runs every suite on Linux only; the
 # macOS legs run on release merges and manual runs (release verification).
 # Only an explicit ordinary=true narrows it.
@@ -175,6 +200,14 @@ REUSED=true EVIDENCE_RESULT=success SHARDS_RESULT=skipped LONG_INPUT_RESULT=skip
   || fail 'evidence from the identical tested tree can replace the skipped jobs'
 MACOS_LEGS='[{"os":"macos-latest"}]' MACOS_RESULT=success REUSED=false EVIDENCE_RESULT=skipped SHARDS_RESULT=success LONG_INPUT_RESULT=success \
   sh "$aggregate_tmp/check.sh" || fail 'a full run passes with every leg'
+# The same for the two legs of a pull request, as ci-scope.sh prints them.
+pr_legs=$(printf 'install.sh\n' | sh "$ROOT/.github/scripts/ci-scope.sh" pull_request feature/mac | sed -n 's/^macos=//p')
+MACOS_LEGS=$pr_legs MACOS_RESULT=success REUSED=false EVIDENCE_RESULT=skipped SHARDS_RESULT=success LONG_INPUT_RESULT=success \
+  sh "$aggregate_tmp/check.sh" || fail 'a pull request passes when its macOS legs pass'
+if MACOS_LEGS=$pr_legs MACOS_RESULT=failure REUSED=false EVIDENCE_RESULT=skipped SHARDS_RESULT=success LONG_INPUT_RESULT=success \
+    sh "$aggregate_tmp/check.sh" >/dev/null 2>&1; then
+  fail 'a failed macOS leg of a pull request fails the aggregate'
+fi
 MACOS_LEGS='[{"os":"macos-latest"}]' MACOS_RESULT=skipped REUSED=true EVIDENCE_RESULT=success SHARDS_RESULT=skipped LONG_INPUT_RESULT=success \
   sh "$aggregate_tmp/check.sh" || fail 'verified release evidence replaces the macOS legs too'
 printf '%s\n' "$aggregate" | grep -Fq 'MACOS_LEGS: ${{ needs.secret-guard.outputs.macos }}' \
