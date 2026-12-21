@@ -11,7 +11,8 @@ mod words;
 
 use crate::bash::words::shell_quoting_unmodelled;
 use git::Alias;
-use records::{default_word_mark, git_gate_command_vars, git_gate_records, CommandVars};
+pub(super) use records::git_gate_records;
+use records::{default_word_mark, git_gate_command_vars, CommandVars};
 pub(crate) use staged::Scan;
 use std::collections::{BTreeSet, VecDeque};
 use std::ffi::OsString;

@@ -1,6 +1,7 @@
 use super::*;
 use crate::golden::{cases, Outcome};
-use crate::tests::{fresh_dir, RUNDIR_TEST};
+use crate::tests::fresh_dir;
+use crate::RUNDIR_TEST;
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};

@@ -5,7 +5,8 @@
 # audit event (but for the run id, time and duration), for a host that takes
 # the deny object and for ones that do not. PLUGIN_ROOT holds the release core
 # in libexec; it must leave the same command to the CLI, which is how the
-# feature stays out of a release build. macOS arm64 only.
+# feature stays out of a release build. Then one refusal of each kind the
+# deny-pattern step has, compared the same way. macOS arm64 only.
 set -u
 src=${1:?plugin root with libexec/agent-guard-hook required}
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P) || exit 2
@@ -29,7 +30,7 @@ payload=$(jq -nc --arg c "echo $probe" --arg d "$work/repo" \
 run() {
   rm -f "$work/trace"
   printf '%s' "$payload" | (cd "$work/repo" && env -i PATH="$PATH" HOME="$work/home" XDG_STATE_HOME="$work/$3" TMPDIR="$work/tmp" \
-    ${4:+AI_AGENT="$4"} AGENT_GUARD_NATIVE_HOOKS="$2" AGENT_GUARD_NATIVE_TRACE="$work/trace" \
+    ${4:+AI_AGENT="$4"} ${5:+AGENT_GUARD_SESSION_ROLE="$5"} AGENT_GUARD_NATIVE_HOOKS="$2" AGENT_GUARD_NATIVE_TRACE="$work/trace" \
     sh "$work/$1/hooks/launch.sh" claude hook-pre-tool "$work/$1") >"$work/out" 2>"$work/err"
   echo $? >"$work/status"
 }
@@ -104,4 +105,42 @@ for ai_agent in claude-code_2-1-300_harness claude-code_2-1-213_harness ''; do
     fail=1
   fi
 done
+# The deny-pattern step's refusals: the engine ends as the CLI does, audit
+# reason included. ROLE is AGENT_GUARD_SESSION_ROLE.
+state=state.step
+mkdir -p "$work/$state"
+chmod 700 "$work/$state"
+while IFS='|' read -r name role command; do
+  payload=$(jq -nc --arg c "$command" --arg d "$work/repo" \
+    '{session_id:"engine",hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c},cwd:$d}')
+  run engine off "$state" claude-code_2-1-300_harness "$role"
+  keep cli
+  before=$(event_names "$state")
+  run engine ab "$state" claude-code_2-1-300_harness "$role"
+  keep engine
+  new=$(printf '%s\n%s\n' "$before" "$(event_names "$state")" | sort | uniq -u)
+  case_fail=0
+  [ "$(cat "$work/status.cli")" = 2 ] || { echo "the CLI did not block (status $(cat "$work/status.cli"))" >&2; case_fail=1; }
+  for part in status out err; do
+    cmp -s "$work/$part.cli" "$work/$part.engine" || { echo "$part differs between the CLI and the engine" >&2; case_fail=1; }
+  done
+  grep -Eq '^block core-[0-9a-z]+-bash$' "$work/trace.engine" || { echo "trace: $(cat "$work/trace.engine")" >&2; case_fail=1; }
+  if [ "$(printf '%s\n' "$new" | grep -c .)" -ne 1 ] \
+    || [ "$(event_json "$before")" != "$(event_json "$new")" ]; then
+    echo "the audit events differ: $(cat "$new" 2>/dev/null)" >&2
+    case_fail=1
+  fi
+  if [ "$case_fail" -eq 0 ]; then
+    echo "ok - $name: the engine ends as the CLI does"
+  else
+    echo "not ok - $name: the engine ends as the CLI does" >&2
+    fail=1
+  fi
+  rm -rf "$work/$state/agent-guard"
+done <<'ROWS'
+deny pattern||ls && printenv
+quoted program||bash -c 'printenv'
+personal settings write||rm -rf ~/.config/agent-guard
+review session container|review|docker exec web psql -c 'select 1'
+ROWS
 exit "$fail"
