@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Sourced by the fork crash suites (tests/*-signal.sh), after they set CASE
 # and HOME. AGENT_GUARD_TEST_FORK_SWEEP picks the forked children a sweep
 # kills: all (the default, main and releases) every one, sample (pull
