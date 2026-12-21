@@ -30,6 +30,9 @@ awk '{ n += sub("/bin/ps -o stat=", "/nonexistent-agent-guard-test/ps -o stat=")
 cat >"$CASE/gitleaks" <<'SCANNER'
 #!/bin/sh
 [ "$1" = version ] || exit 9
+# The retry `check` gives a timed-out probe times out too, so the verdict on the
+# first one stays visible.
+[ ! -s "$PROBE_ZOMBIE_CASE/parent" ] || exec sleep 8
 printf '%s\n%s\n' "$PPID" "$$" >"$PROBE_ZOMBIE_CASE/parent"
 while [ ! -f "$PROBE_ZOMBIE_CASE/release" ]; do sleep .01; done
 case "$PROBE_ZOMBIE_MODE" in

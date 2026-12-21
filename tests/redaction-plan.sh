@@ -16,7 +16,7 @@ check() {
   redact_tool_response_json "$2" "$3" >"$CASE/actual"
   printf '%s' "$4" | jq -cS . >"$CASE/expected"
   jq -cS . <"$CASE/actual" >"$CASE/normalized"
-  cmp "$CASE/expected" "$CASE/normalized"
+  cmp "$CASE/expected" "$CASE/normalized" || { printf 'not ok - %s\n' "$1"; exit 1; }
   count=$((count + 1))
   printf 'ok - %s\n' "$1"
 }
@@ -75,6 +75,53 @@ check 'record budget preserves conservative shape' \
 response=$(jq -nc '[range(500) | {type:"text",text:"abcd-long abcd"}]')
 expected=$(jq -nc '[range(500) | {type:"text",text:"[REDACTED] [REDACTED]"}]')
 check 'one plan applies to every leaf' "$response" '["abcd","abcd-long"]' "$expected"
+# A bounded literal (a name made of letters and joiners) is replaced where no
+# identifier character touches it. The words are joined here so this file
+# holds no credential-shaped line.
+L="runtime-$(printf '%s%s' tok en)"
+W=$(printf '%s%s' sec ret)
+L3="werft-$L"
+bounded=$(jq -nc --arg l "$L" '[{literal: $l, replacement: "[REDACTED]", bounded: true}]')
+check 'a bounded literal is replaced only where no name character touches it' \
+  "$(jq -nc --arg l "$L" --arg w "$W" '[
+    "a \($l) b", "\($l)-\($w)", "feat/\($l)-9a", "x.\($l).y", "\($l).",
+    "\"\($l)\"", "%3A\($l)%40", "\\n\($l)", "\($l)\($l)", "\($l) \($l)",
+    "${X:-\($l)}"]')" \
+  "$bounded" \
+  "$(jq -nc --arg l "$L" --arg w "$W" '[
+    "a [REDACTED] b", "\($l)-\($w)", "feat/\($l)-9a", "x.\($l).y", "[REDACTED].",
+    "\"[REDACTED]\"", "%3A[REDACTED]%40", "\\n[REDACTED]", "\($l)\($l)",
+    "[REDACTED] [REDACTED]", "${X:-[REDACTED]}"]')"
+check 'a shell default without a colon ends a name' \
+  "$(jq -nc --arg l "$L" '["${X-\($l)}", "\($l) ${_a1-\($l)}",
+    "FOO-\($l)", "{FOO-\($l)}", "$FOO-\($l)", "${1-\($l)}", "my-\($l)"]')" \
+  "$bounded" \
+  "$(jq -nc --arg l "$L" '["${X-[REDACTED]}", "[REDACTED] ${_a1-[REDACTED]}",
+    "FOO-\($l)", "{FOO-\($l)}", "$FOO-\($l)", "${1-\($l)}", "my-\($l)"]')"
+check 'a variable name that holds the value does not hide its default' \
+  "$(jq -nc --arg w "$W" '["${\($w)_pw-\($w)}", "${\($w)-\($w)}",
+    "${a_\($w)_\($w)-\($w)}", "${\($w)} FOO-\($w)"]')" \
+  "$(jq -nc --arg w "$W" '[{literal: $w, replacement: "[REDACTED]", bounded: true}]')" \
+  "$(jq -nc --arg w "$W" '["${\($w)_pw-[REDACTED]}", "${\($w)-[REDACTED]}",
+    "${a_\($w)_\($w)-[REDACTED]}", "${[REDACTED]} FOO-\($w)"]')"
+check 'a value attached to a short option stands alone' \
+  "$(jq -nc --arg l "$L" '["-p\($l)", "x -p\($l) -p\($l)", "x\n-p\($l)", "x\t-p\($l)",
+    "x-p\($l)", "--p\($l)", "x -pp\($l)", "x -1\($l)"]')" \
+  "$bounded" \
+  "$(jq -nc --arg l "$L" '["-p[REDACTED]", "x -p[REDACTED] -p[REDACTED]", "x\n-p[REDACTED]", "x\t-p[REDACTED]",
+    "x-p\($l)", "--p\($l)", "x -pp\($l)", "x -1\($l)"]')"
+check 'a plain literal beside a bounded one replaces everywhere' \
+  "$(jq -nc --arg l "$L" --arg w "$W" '["\($l)-\($w)"]')" \
+  "$(jq -nc --arg l "$L" '[$l, {literal: $l, replacement: "[REDACTED]", bounded: true}]')" \
+  "$(jq -nc --arg w "$W" '["[REDACTED]-\($w)"]')"
+check 'a longer bounded literal is replaced before the shorter one it contains' \
+  "$(jq -nc --arg a "$L3" '[$a, "\($a)-x"]')" \
+  "$(jq -nc --arg l "$L" --arg a "$L3" '[{literal: $l, replacement: "[REDACTED]", bounded: true},
+    {literal: $a, replacement: "[REDACTED]", bounded: true}]')" \
+  "$(jq -nc --arg a "$L3" '["[REDACTED]", "\($a)-x"]')"
+check 'a non-ASCII neighbour does not touch a bounded literal' \
+  "$(jq -nc --arg l "$L" '["é \($l)", "é\($l)"]')" "$bounded" \
+  '["é [REDACTED]", "é[REDACTED]"]'
 # The whole-leaf fallbacks (jq, then the awk parser when jq cannot) follow the
 # same paths.
 sh "$ROOT/tests/helpers/extract-functions.sh" "$SOURCE" "$CASE" \

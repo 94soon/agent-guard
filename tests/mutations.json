@@ -7134,7 +7134,7 @@
   {
     "id": "policy-pack-audit-rotation-unlocked",
     "rule": "policy packs: the audit log moves to .1 only under the rotation lock",
-    "old": "      if mkdir \"$ag_pa_lock\" 2>/dev/null; then\n",
+    "old": "      if mkdir \"$ag_sl_lock\" 2>/dev/null; then\n",
     "new": "      if :; then\n",
     "tests": [
       "tests/policy-packs.sh"
@@ -7188,7 +7188,7 @@
   {
     "id": "policy-pack-audit-break-lock-stuck",
     "rule": "policy packs: a breaking lock left by a killed hook is reclaimed",
-    "old": "        [ -z \"$(find \"$ag_pa_lock.break\" -prune -mmin +1 2>/dev/null)\" ] || rmdir \"$ag_pa_lock.break\" 2>/dev/null\n",
+    "old": "        [ -z \"$(find \"$ag_sl_lock.break\" -prune -mmin +1 2>/dev/null)\" ] || rmdir \"$ag_sl_lock.break\" 2>/dev/null\n",
     "new": "        :\n",
     "tests": [
       "tests/policy-packs.sh"
@@ -7396,8 +7396,8 @@
   {
     "id": "policy-pack-audit-batch-cap",
     "rule": "policy packs: a log that cannot move takes no batch that would pass twice the limit",
-    "old": "    [ $((ag_pa_size + ${#1} + 1)) -le $((AG_POLICY_AUDIT_MAX_BYTES * 2)) ] || return \"$ag_pa_fail\"\n",
-    "new": "    [ \"$ag_pa_size\" -le $((AG_POLICY_AUDIT_MAX_BYTES * 2)) ] || return \"$ag_pa_fail\"\n",
+    "old": "    [ $((ag_sl_size + ${#2} + 1)) -le $((AG_STATE_LOG_MAX_BYTES * 2)) ] || return 1\n",
+    "new": "    [ \"$ag_sl_size\" -le $((AG_STATE_LOG_MAX_BYTES * 2)) ] || return 1\n",
     "tests": [
       "tests/policy-packs.sh"
     ]
@@ -9387,6 +9387,104 @@
     "new": "          || v ~ /^(redacted|value)$/ || v ~ /agent_guard_redacted/ \\",
     "tests": [
       "tests/write-secret-suggest.sh"
+    ]
+  },
+  {
+    "id": "env-name-value-strict-off",
+    "rule": "env_name_value: an environment variable name stays masked when key-name masking is on",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "        if (!key_name_redact && env_name_value(value)) return 0\n        if (looks_like_reference(value, assignment, leading)) return 0",
+    "new": "        if (env_name_value(value)) return 0\n        if (looks_like_reference(value, assignment, leading)) return 0",
+    "tests": [
+      "tests/token-name-values.sh"
+    ]
+  },
+  {
+    "id": "bounded-plain-wins",
+    "rule": "settle_extents: a plain record of a literal wins over its bounded record",
+    "old": "elif any($plain[]; . == $b) then empty\n                   else {literal: $b",
+    "new": "else {literal: $b",
+    "tests": [
+      "tests/redaction-wrapped-values.sh"
+    ]
+  },
+  {
+    "id": "bounded-escape-boundary",
+    "rule": "glue_before: a JSON escape such as backslash-n ends a name",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "then ((($c | test(\"^[A-Za-z]$\")) and $t[-2:-1] == \"\\\\\")\n              or (($t | length) == 3",
+    "new": "then ((false)\n              or (($t | length) == 3",
+    "tests": [
+      "tests/redaction-plan.sh"
+    ]
+  },
+  {
+    "id": "bounded-colon-default",
+    "rule": "glue_before: the :- of a shell default ends a name",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "if $c == \"\" or $t[-2:] == \":-\" then false",
+    "new": "if $c == \"\" then false",
+    "tests": [
+      "tests/redaction-plan.sh"
+    ]
+  },
+  {
+    "id": "bounded-hyphen-default",
+    "rule": "bounded_replace: the hyphen of a ${NAME- shell default ends a name",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": " and ($default[$k - 1] | not))",
+    "new": ")",
+    "tests": [
+      "tests/redaction-plan.sh"
+    ]
+  },
+  {
+    "id": "bounded-expansion-not-carried",
+    "rule": "bounded_replace: a still open ${NAME is carried past an occurrence inside it",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "(.open + $p[$k - 1]) as $head",
+    "new": "$p[$k - 1] as $head",
+    "tests": [
+      "tests/redaction-plan.sh"
+    ]
+  },
+  {
+    "id": "bounded-short-option",
+    "rule": "glue_before: a value attached to a short option stands alone",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "        elif ($t | test(\"(^|[ \\t\\n])-[A-Za-z]$\")) then false\n",
+    "new": "",
+    "tests": [
+      "tests/redaction-plan.sh"
+    ]
+  },
+  {
+    "id": "env-name-value-any-last-word",
+    "rule": "env_name_value: only a last word that says what the variable holds makes a name",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "value ~ /_(KEY|TOKEN|SECRET|PASSWORD|PASS|PWD|NAME|ID|USER|USERNAME|URL|URI|HOST|PORT|DSN|ENDPOINT|REGION|ARN)$/",
+    "new": "value ~ /_/",
+    "tests": [
+      "tests/token-name-values.sh"
+    ]
+  },
+  {
+    "id": "bounded-literal-long-run",
+    "rule": "bounded_literal: a run of more than 16 letters is masked everywhere",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "if (length(run[i]) > 16) return 0",
+    "new": "if (length(run[i]) > 17) return 0",
+    "tests": [
+      "tests/token-name-values.sh"
+    ]
+  },
+  {
+    "id": "ref-named-commit-no-space",
+    "rule": "ref_named_commit: a branch name and its commit id are separated by a space",
+    "old": "(: |, | -> | => )[0-9a-f]+",
+    "new": "(: ?|, | -> | => )[0-9a-f]+",
+    "tests": [
+      "tests/token-name-values.sh"
     ]
   }
 ]

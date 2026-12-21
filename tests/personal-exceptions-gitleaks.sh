@@ -227,6 +227,9 @@ hook post-tool "$(post_event "$LINE")"
 check 'control: value_sha256 lets the value through' 'through'
 hook post-tool "$(post_event "$(inspect "$NK" "$U2")")"
 check 'value_sha256: another value is masked' 'hidden "$U2"'
+SHA=$(printf '%s%s%s' 0123456789abcdef fedcba9876543210 7c1d9e3a)
+hook post-tool "$(post_event "feat/runtime-$(printf '%s%s' tok en)-9a: $SHA")"
+check 'with an exception in place, a commit id after a branch name stays readable' 'through'
 
 printf '1..%s\n' "$((pass + fail))"
 [ "$fail" -eq 0 ]

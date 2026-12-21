@@ -1,13 +1,61 @@
 name: Native platform artifacts
+# Daily, at the release verification SHA, and on a pull request that changes
+# what these jobs cover (.github/scripts/heavy-scope.sh). The workflow starts on
+# every pull request so the gate always reports; the jobs skip when nothing
+# they cover changed.
 on:
   schedule:
     - cron: '03 18 * * *'
   workflow_dispatch:
+  pull_request:
+# Only an older run of the same pull request is replaced.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
+  scope:
+    name: Native platforms scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.scope.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          # A pull request checks out its merge commit; its first parent is the base.
+          fetch-depth: 2
+          persist-credentials: false
+      - id: scope
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed"
+          else
+            : > "$RUNNER_TEMP/changed"
+          fi
+          sh .github/scripts/heavy-scope.sh native-platforms "$GITHUB_EVENT_NAME" < "$RUNNER_TEMP/changed" >> "$GITHUB_OUTPUT"
+  gate:
+    # Passes when the jobs ran and passed, or when the scope skipped them all.
+    name: Native platforms gate
+    needs: [scope, platform, installation, hook-core]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Require the jobs the scope selected
+        env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
+          RUN: ${{ needs.scope.outputs.run }}
+          RESULTS: ${{ needs.platform.result }} ${{ needs.installation.result }} ${{ needs.hook-core.result }}
+        run: sh .github/scripts/heavy-gate.sh
   platform:
     name: Native execution (${{ matrix.target }})
+    needs: scope
+    if: needs.scope.outputs.run == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -131,8 +179,8 @@ jobs:
   # skip it.
   hook-core:
     name: Native hook core (aarch64-apple-darwin)
-    needs: [platform, installation]
-    if: ${{ !cancelled() }}
+    needs: [scope, platform, installation]
+    if: ${{ !cancelled() && needs.scope.outputs.run == 'true' }}
     runs-on: macos-15
     # The differential alone took 14 minutes for 371 cases (2026-12-06);
     # runner speed varies up to 2x.
@@ -218,7 +266,8 @@ jobs:
           if-no-files-found: warn
   installation:
     name: Native installation (${{ matrix.os }})
-    needs: platform
+    needs: [scope, platform]
+    if: needs.scope.outputs.run == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -275,19 +324,23 @@ jobs:
           if-no-files-found: error
   complete:
     name: Native platform artifacts
-    if: always()
+    if: always() && github.event_name != 'pull_request'
     # Performance measurement runs in performance.yml (nightly, manual and
     # release PRs), so this run's conclusion is the release qualification.
     # Release verification waits on this check, and publish then downloads the
     # hook core from the completed run, so this job must wait for every job.
-    needs: [platform, installation, hook-core]
+    # A pull request run qualifies no release; the gate judges it.
+    needs: [scope, platform, installation, hook-core, gate]
     runs-on: ubuntu-latest
     steps:
       - name: Require all three native executions
         env:
+          SCOPE: ${{ needs.scope.result }}
+          GATE: ${{ needs.gate.result }}
           RESULT: ${{ needs.platform.result }}
           INSTALL: ${{ needs.installation.result }}
           HOOK_CORE: ${{ needs.hook-core.result }}
         run: |
+          test "$SCOPE" = success && test "$GATE" = success
           test "$HOOK_CORE" = success
           test "$RESULT" = success && test "$INSTALL" = success
