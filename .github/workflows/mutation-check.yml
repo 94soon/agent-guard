@@ -80,7 +80,9 @@ jobs:
   gate:
     # Branch protection requires this name. It passes when the selected
     # mutants ran and passed, or when none had to run.
-    name: Rule mutation gate
+    # A dispatch or push still lists this job as skipped on its SHA, and a
+    # skipped required check counts as passed: only a pull request may use the name.
+    name: ${{ github.event_name == 'pull_request' && 'Rule mutation gate' || 'Rule mutation gate (pull requests only)' }}
     needs: [select, selected]
     if: always() && github.event_name == 'pull_request'
     runs-on: ubuntu-latest

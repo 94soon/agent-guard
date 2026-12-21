@@ -167,8 +167,10 @@ STUB_FAIL=1
 step_case 'a failed selector fails the step' fail m-a
 STUB_FAIL=
 
-# Only a pull request has a gate, and it always reports.
-for line in "    if: always() && github.event_name == 'pull_request'" \
+# Only a pull request has a gate, and it always reports. No other event may
+# report under its name, not even as skipped.
+for line in "    name: \${{ github.event_name == 'pull_request' && 'Rule mutation gate' || 'Rule mutation gate (pull requests only)' }}" \
+  "    if: always() && github.event_name == 'pull_request'" \
   "    if: github.event_name != 'pull_request'" "    if: needs.select.outputs.run == 'true'"; do
   grep -Fxq -- "$line" "$WORKFLOW" && ok "workflow: ${line#*: }" || not_ok "workflow: ${line#*: }"
 done
