@@ -244,6 +244,8 @@ c_unit "an uppercase id" "${BRANCH}: ${SHA40_UP}" "${LAST}: ${SHA40_UP}" "$SHA40
 c_unit "a 64 character id under refs/heads" "refs/heads/fix/${LAST}: ${SHA64}" \
   "${LAST}: ${SHA64}" "$SHA64" $GAK dropped
 c_unit "a finding without a match" "${BRANCH}: ${SHA40}" "" "$SHA40" $GAK kept
+c_unit "a slug match at the very start of the text" "${LAST}: ${SHA40}" "${LAST}: ${SHA40}" \
+  "$SHA40" $GAK kept
 
 # End to end with the real scanner. The id is spread over all 16 digits so its
 # entropy stays above the rule's floor.
