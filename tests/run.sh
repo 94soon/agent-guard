@@ -207,6 +207,7 @@ run_expect 0 "workflow_dispatch runs never share a cancellable concurrency group
 run_expect 0 "path-filtered heavy workflows run for the paths they cover, skip otherwise and end in a gate" sh "$ROOT/tests/heavy-scope.sh"
 run_expect 0 "PR ticket check accepts a 94S ticket or a release/dependabot PR and resolves a manual run to one PR head" sh "$ROOT/tests/pr-ticket.sh"
 run_expect 0 "CI records completed suite timings and warns on job time budget" sh "$ROOT/tests/ci-timing.sh"
+run_expect 0 "the case ledger reports a case a moved test lost, and fails a suite that records nothing" sh "$ROOT/tests/case-ledger-test.sh"
 run_expect 0 "every suite runs in exactly one partition and the suites moved to balance the macOS jobs stay where they were measured" sh "$ROOT/tests/partition-membership.sh"
 run_expect 0 "core function contracts" sh "$ROOT/tests/unit-core.sh"
 run_expect 0 "the shared fake gh and curl match rules, fail without one and log calls" sh "$ROOT/tests/fake-github-tools.sh"

@@ -42,6 +42,9 @@ a whole number of seconds and a repeated line. The budget starts at 1.5 times
 the suite's time in a CI run, rounded up, or at the level default (`unit` 30,
 `integration` 120, `e2e` 300, `meta` 60) for a suite that run did not time.
 
+A change that moves, splits or deduplicates tests shows that no case was lost:
+`sh tests/case-ledger.sh BASE OLD_SUITE... -- NEW_SUITE...`.
+
 ## Test-only environment variables
 
 The hook launcher and the CLI read these so that tests can isolate warning
