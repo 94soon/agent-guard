@@ -6,7 +6,8 @@
 # files among them (a Cargo.toml brings its crate's .rs files), and requires
 # the filter to select every one. A `# unlisted: WORKFLOW REGEX reason` line in
 # heavy-scope.sh exempts the files the regex matches that the filter does not
-# select; they are not followed.
+# select; they are not followed. A `# data:` line with the same fields keeps the
+# files the regex matches required but does not follow them.
 #
 # Limit: only paths written out as text are seen. A path built at run time
 # ("$ROOT/tests/$name", a glob, Path::join of parts, a directory walk) is not
@@ -63,10 +64,10 @@ def run_lines(workflow):
 def own_paths(workflow):
     """Regex for on.pull_request.paths, or None when the workflow has none."""
     text = '\n'.join(read(workflow))
-    match = re.search(r'^  pull_request:\n(?:    .*\n)*?    paths:\n((?:      - .*\n)+)', text, re.M)
+    match = re.search(r'^  pull_request:\n(?:    .*\n)*?    paths:\n((?:      [-#].*\n)+)', text, re.M)
     if not match:
         return None
-    globs = [g.strip().strip('\'"') for g in re.findall(r'- (.*)', match[1])]
+    globs = [g.strip().strip('\'"') for g in re.findall(r'^      - (.*)', match[1], re.M)]
     return '|'.join(re.escape(g).replace(r'\*\*', '.*').replace(r'\*', '[^/]*') for g in globs)
 
 
@@ -77,13 +78,13 @@ def heavy_scope(script, name, path):
 
 
 def check(script):
-    errors, unlisted = [], {}
+    errors, unlisted, data = [], {}, {}
     with open(script) as f:
         text = f.read()
-    for name, regex in re.findall(r'^# unlisted: (\S+) (\S+) \S', text, re.M):
-        unlisted.setdefault(name, []).append(regex)
+    for kind, name, regex in re.findall(r'^# (unlisted|data): (\S+) (\S+) \S', text, re.M):
+        {'unlisted': unlisted, 'data': data}[kind].setdefault(name, []).append(regex)
         if not any(re.fullmatch(regex, p) for p in TRACKED):
-            errors.append(f'unlisted {name} {regex} matches no tracked file')
+            errors.append(f'{kind} {name} {regex} matches no tracked file')
     known = re.findall(r'^  ([\w-]+)\)$', text, re.M)
     workflows = {name: functools.partial(heavy_scope, script, name) for name in known}
     for path in sorted(TRACKED):
@@ -106,7 +107,7 @@ def check(script):
             if posixpath.basename(path) == 'Cargo.toml':
                 crate = posixpath.dirname(path) + '/'
                 queue += [(p, path, 1) for p in sorted(TRACKED) if p.startswith(crate) and p.endswith('.rs')]
-            if not path.endswith(('.sh', '.py', '.rs', '.toml')):
+            if not path.endswith(('.sh', '.py', '.rs', '.toml')) or any(re.fullmatch(r, path) for r in data.get(name, [])):
                 continue
             here = posixpath.dirname(path)
             bases = ['', here]

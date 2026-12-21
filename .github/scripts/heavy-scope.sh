@@ -16,6 +16,14 @@
 # jobs on almost every pull request; the workflows run on main after the merge
 # instead (push and workflow_dispatch run every job), and a behaviour change
 # usually changes native/ as well.
+#
+# A `data` line (same fields) names a selected file a job reads but never runs,
+# so the files it names in turn are not the job's reads.
+# data: bash-parity tests/run\.sh bash_parity.py takes only its Bash hook inputs as seeds
+# unlisted: bash-parity README\.md|\.gitignore names of files in temporary repositories and tool inputs
+# unlisted: bash-parity LICENSE a word in a gitleaks.toml regex
+# unlisted: bash-parity docs/operations\.md a document name in a setup.sh message
+# unlisted: bash-parity tests/(redaction-plan\.sh|native-suite\.sh|selected-bash-locations\.json)|scripts/devtools\.sh devtools subcommands the jobs never run
 # unlisted: native-redaction plugins/agent-guard/bin/(agent-guard|lib/.+) most pull requests change it
 # unlisted: native-redaction tests/run\.sh most pull requests change it
 # unlisted: gitleaks-helper tests/run\.sh most pull requests change it
