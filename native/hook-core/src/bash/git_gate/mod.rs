@@ -7,7 +7,7 @@
 mod fallback;
 mod git;
 mod records;
-mod words;
+pub(super) mod words;
 
 use crate::bash::words::shell_quoting_unmodelled;
 use git::Alias;

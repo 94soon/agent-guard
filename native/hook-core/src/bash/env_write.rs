@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 
+use super::git_gate::words::{is_git_gate_wrapper, wrapper_operands, wrapper_option};
 use super::words::{is_assignment, shell_command_words};
 use crate::holds;
 
@@ -32,28 +33,120 @@ fn plain_base(word: &[u8]) -> Vec<u8> {
     base_name(&bare).to_vec()
 }
 
-// A word without its quoting: no backslash or quote, no `$` before a quote. The
-// flag is set when what the word stands for is not known: an escape inside a
-// `$'` part, or an expansion that is left.
-fn plain_word(word: &[u8]) -> (Vec<u8>, bool) {
-    let mut unknown = false;
-    let mut bare = Vec::with_capacity(word.len());
-    for (i, b) in word.iter().enumerate() {
-        if *b == b'$' && word.get(i + 1) == Some(&b'\'') {
-            unknown |= word[i + 2..]
+struct Plain {
+    word: Vec<u8>,
+    // The word may stand for another text altogether: an escape in a `$'` part,
+    // `${` or `$(`, a backquote, or a brace expansion.
+    dynamic: bool,
+    // An expansion or a glob is left, or the word is dynamic.
+    unknown: bool,
+    // Outside quotes an expansion or a brace may split the word in several.
+    split: bool,
+}
+
+// Whether `{` ... `}` with no brace inside holds a `,` or `..`.
+fn has_brace_expansion(s: &[u8]) -> bool {
+    s.iter().enumerate().any(|(open, b)| {
+        *b == b'{'
+            && s[open + 1..]
+                .iter()
+                .position(|c| matches!(c, b'{' | b'}'))
+                .is_some_and(|len| {
+                    let inner = &s[open + 1..open + 1 + len];
+                    s[open + 1 + len] == b'}' && (inner.contains(&b',') || holds(inner, b".."))
+                })
+    })
+}
+
+// The word with the quoted parts cut out ('...', $'...', "...", $"...").
+fn without_quoted(s: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(s.len());
+    let mut i = 0;
+    while i < s.len() {
+        let start = i + usize::from(s[i] == b'$' && matches!(s.get(i + 1), Some(b'\'' | b'"')));
+        let end = match s.get(start) {
+            Some(b'\'') => s[start + 1..]
+                .iter()
+                .position(|b| *b == b'\'')
+                .map(|q| start + q + 2),
+            Some(b'"') => {
+                let mut j = start + 1;
+                while j < s.len() && s[j] != b'"' {
+                    j += if s[j] == b'\\' { 2 } else { 1 };
+                }
+                (j < s.len()).then_some(j + 1)
+            }
+            _ => None,
+        };
+        match end {
+            Some(end) => i = end,
+            None => {
+                out.push(s[i]);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+// A word without its quoting: no line continuation, backslash or quote, no `$`
+// before a quote.
+fn plain_word(word: &[u8]) -> Plain {
+    let mut text = Vec::with_capacity(word.len());
+    let mut i = 0;
+    while i < word.len() {
+        if word[i] == b'\\' && word.get(i + 1) == Some(&b'\n') {
+            i += 2;
+        } else {
+            text.push(word[i]);
+            i += 1;
+        }
+    }
+    let outside = without_quoted(&text);
+    let split = outside.iter().any(|b| matches!(b, b'$' | b'`')) || has_brace_expansion(&outside);
+    let mut dynamic = false;
+    let mut bare = Vec::with_capacity(text.len());
+    for (i, b) in text.iter().enumerate() {
+        if *b == b'$' && text.get(i + 1) == Some(&b'\'') {
+            dynamic |= text[i + 2..]
                 .iter()
                 .take_while(|c| **c != b'\'')
                 .any(|c| *c == b'\\');
         }
-        let dollar_quote = *b == b'$' && matches!(word.get(i + 1), Some(b'\'' | b'"'));
+        let dollar_quote = *b == b'$' && matches!(text.get(i + 1), Some(b'\'' | b'"'));
         if !b"'\"\\".contains(b) && !dollar_quote {
             bare.push(*b);
         }
     }
-    (
-        bare.clone(),
-        unknown || bare.iter().any(|b| matches!(b, b'$' | b'`')),
-    )
+    dynamic |= holds(&bare, b"${")
+        || holds(&bare, b"$(")
+        || bare.contains(&b'`')
+        || has_brace_expansion(&bare);
+    let unknown = dynamic || bare.iter().any(|b| b"$*?[".contains(b));
+    Plain {
+        word: bare,
+        dynamic,
+        unknown,
+        split,
+    }
+}
+
+// An assignment word: NAME=, NAME+=, NAME[subscript]=.
+fn is_name_assignment(word: &[u8]) -> bool {
+    let name = word
+        .iter()
+        .enumerate()
+        .take_while(|(i, b)| name_start(**b) || (*i > 0 && is_name_byte(**b)))
+        .count();
+    let rest = &word[name..];
+    let rest = if name > 0 && rest.first() == Some(&b'[') {
+        rest.iter()
+            .position(|b| *b == b']')
+            .map_or(rest, |close| &rest[close + 1..])
+    } else {
+        rest
+    };
+    name > 0 && matches!(rest, [b'=', ..] | [b'+', b'=', ..])
 }
 
 // env_names_include_secretish for one argument: whether secretish_env_values
@@ -204,9 +297,19 @@ struct Group {
     want_prog: bool,
     eval_word: bool,
     no_out: bool,
-    wrapped: bool,
+    // Whether a command name may stand at the next word, the wrapper that
+    // came before it, whether the next word is that wrapper's option value,
+    // and how many of its operands still come first.
+    slot: bool,
+    wrap: Vec<u8>,
+    wrap_value: bool,
+    wrap_operands: usize,
     tee: bool,
     tee_file: bool,
+    // The names that reached the command before its name, which tee writes.
+    tee_names: Vec<Vec<u8>>,
+    // An input redirect may hand tee any name of the command.
+    tee_in: bool,
     // After `--`, a word that starts with `-` is an operand.
     tee_ddash: bool,
     in_quotes: bool,
@@ -282,61 +385,88 @@ impl Writes {
         }
     }
 
-    // Judge the word of a tee command that starts at `p`.
-    fn tee_word(&mut self, s: &[u8], p: usize) {
+    // The word that starts at `p`: read as a command name while one may stand
+    // there, as a tee operand once the command is tee. `input` is where the word
+    // after the last `<` or `<<<` starts.
+    fn read_word(&mut self, s: &[u8], p: usize, input: usize) {
         let end = word_end(s, p);
-        let word = s[p..end].to_vec();
-        // A descriptor number is no operand.
-        if word.iter().all(u8::is_ascii_digit) && matches!(s.get(end), Some(b'<' | b'>')) {
+        let word = &s[p..end];
+        // A descriptor number or the source of an input redirect is no word.
+        if p == input
+            || word.iter().all(u8::is_ascii_digit) && matches!(s.get(end), Some(b'<' | b'>'))
+        {
             return;
         }
-        let (word, unknown) = plain_word(&word);
+        let group = self.group();
+        if group.slot {
+            self.name_word(word);
+        } else if group.tee {
+            self.tee_word(word);
+        }
+    }
+
+    // Judge a word of a tee command.
+    fn tee_word(&mut self, word: &[u8]) {
+        let plain = plain_word(word);
         let group = self.group();
         // A word that is not known after quoting could be a file.
-        if unknown {
+        if plain.unknown {
             group.tee_file = true;
-        } else if !group.tee_ddash && word == b"--" {
+        } else if !group.tee_ddash && plain.word == b"--" {
             group.tee_ddash = true;
-        } else if (group.tee_ddash || !(word.len() > 1 && word[0] == b'-'))
-            && target_kind(&word) == Fd::File
+        } else if (group.tee_ddash || !(plain.word.len() > 1 && plain.word[0] == b'-'))
+            && target_kind(&plain.word) == Fd::File
         {
             group.tee_file = true;
         }
     }
 
-    // A command word: tee, or a command that runs another so that tee may
-    // follow. A command name that is not known could be either.
-    fn tee_command(&mut self, word: &[u8]) {
-        let command = self.command_position;
-        // Behind a wrapper, an option or an assignment is not the command.
-        if !command && (word.first() == Some(&b'-') || is_assignment(word)) {
+    // A word where the command name may stand. tee, or a name whose last part
+    // is not known, makes the command a tee; a wrapper keeps the place open
+    // past its options, their values and its operands.
+    fn name_word(&mut self, word: &[u8]) {
+        // An assignment before the name goes to its environment.
+        if is_name_assignment(word) {
             return;
         }
-        let (word, unknown) = plain_word(word);
-        let base = base_name(&word);
+        let bare = word.first() == Some(&b'`')
+            || word.first() == Some(&b'$') && !matches!(word.get(1), Some(b'\'' | b'"'));
+        let plain = plain_word(word);
         let group = self.group();
-        if (base == b"tee" || unknown) && (command || group.wrapped) {
-            group.tee = true;
+        if group.wrap_value {
+            group.wrap_value = false;
+            return;
         }
-        if command
-            && (unknown
-                || matches!(
-                    base,
-                    b"sudo"
-                        | b"doas"
-                        | b"command"
-                        | b"builtin"
-                        | b"exec"
-                        | b"time"
-                        | b"nohup"
-                        | b"nice"
-                        | b"env"
-                        | b"stdbuf"
-                        | b"timeout"
-                        | b"xargs"
-                ))
+        if !group.wrap.is_empty() && plain.word.first() == Some(&b'-') {
+            group.wrap_value = wrapper_option(&group.wrap, &plain.word).0;
+            return;
+        }
+        if group.wrap_operands > 0 {
+            group.wrap_operands -= 1;
+            return;
+        }
+        let base = base_name(&plain.word);
+        group.slot = false;
+        group.wrap.clear();
+        // A name that starts with an unquoted expansion is not read here.
+        if bare {
+            return;
+        }
+        if base == b"tee"
+            || plain.dynamic
+            || base.iter().any(|b| b"$*?[".contains(b)) && !matches!(&plain.word[..], b"[" | b"[[")
         {
-            group.wrapped = true;
+            group.tee = true;
+            // tee writes what reached its standard input before its name.
+            group.tee_names = group.names.clone();
+            // Its file operands may be inside a word that splits.
+            if plain.split {
+                group.tee_file = true;
+            }
+        } else if is_git_gate_wrapper(base) || matches!(base, b"builtin" | b"eval") {
+            group.slot = true;
+            group.wrap = base.to_vec();
+            group.wrap_operands = wrapper_operands(base);
         }
     }
 
@@ -379,8 +509,17 @@ impl Writes {
         let (stdout, stderr) = (self.fd(b"1"), self.fd(b"2"));
         let group = self.groups.last_mut().expect("the outermost group stays");
         let tee_file = group.tee_file;
-        if stdout == Fd::File || tee_file {
-            group.names.drain(..).for_each(|name| self.out.insert(name));
+        // An input redirect may hand tee any name of the command.
+        if stdout == Fd::File || tee_file && group.tee_in {
+            group
+                .names
+                .iter()
+                .for_each(|name| self.out.insert(name.clone()));
+        } else if tee_file {
+            group
+                .tee_names
+                .iter()
+                .for_each(|name| self.out.insert(name.clone()));
         }
         if stdout == Fd::Inherit2 {
             group.err_names.append(&mut group.names);
@@ -401,9 +540,14 @@ impl Writes {
         group.want_prog = false;
         group.eval_word = false;
         group.no_out = false;
-        group.wrapped = false;
+        group.slot = true;
+        group.wrap.clear();
+        group.wrap_value = false;
+        group.wrap_operands = 0;
         group.tee = false;
         group.tee_file = false;
+        group.tee_names.clear();
+        group.tee_in = false;
         group.tee_ddash = false;
         for heredoc in self.heredocs.iter_mut().skip(self.heredoc_mark) {
             heredoc.null = stdout == Fd::Null && !tee_file;
@@ -430,6 +574,7 @@ impl Writes {
         self.groups.push(Group {
             in_quotes,
             case,
+            slot: true,
             ..Group::default()
         });
         self.clear_fds();
@@ -538,14 +683,20 @@ fn splice_program(s: &mut Vec<u8>, i: usize) {
 pub(crate) fn bash_file_write_env_names(text: &[u8]) -> Vec<Vec<u8>> {
     let mut s = text.to_vec();
     let mut w = Writes {
-        groups: vec![Group::default()],
+        groups: vec![Group {
+            slot: true,
+            ..Group::default()
+        }],
         command_position: true,
         ..Writes::default()
     };
     let (mut single, mut double, mut pipe_open) = (false, false, false);
     let mut i = 0;
     // Where the word after the last `<` or `<<<` starts.
-    let mut input_word = 0;
+    let mut input_word = usize::MAX;
+    // Where the last line continuation ends, and where a word that began
+    // before it goes on.
+    let (mut continued, mut word_start) = (usize::MAX, usize::MAX);
     while i < s.len() {
         let c = s[i];
         let next = s.get(i + 1).copied().unwrap_or(0);
@@ -554,27 +705,20 @@ pub(crate) fn bash_file_write_env_names(text: &[u8]) -> Vec<Vec<u8>> {
             i += 1;
             continue;
         }
-        // A word starts after a blank; a backslash-newline is not one.
-        if w.group().tee
-            && !double
-            && !b" \t\n;|&<>()#".contains(&c)
-            && !s[i..].starts_with(b"\\\n")
-            && (matches!(s[..i].last(), Some(b' ' | b'\t')) || s[..i].ends_with(b"\\\n"))
-            && i != input_word
-        {
-            w.tee_word(&s, i);
-        }
-        // A command word that starts with a quote, a backslash or $' ($'tee').
-        if !double
-            && (matches!(c, b'\\' | b'\'' | b'"') || c == b'$' && matches!(next, b'\'' | b'"'))
-            && !w.group().want_prog
-            && !w.group().eval_word
-            && s[..i].last().is_none_or(|b| b" \t\n;|&()".contains(b))
-        {
-            let end = word_end(&s, i);
-            w.tee_command(&s[i..end]);
+        // A word starts after a blank or an operator; a line continuation
+        // (backslash-newline) is neither, and a word may start after one.
+        let starts =
+            i == word_start || i != continued && (i == 0 || b" \t\n;|&()".contains(&s[i - 1]));
+        if !double && starts && !b" \t\n;|&<>()#".contains(&c) && !s[i..].starts_with(b"\\\n") {
+            w.read_word(&s, i, input_word);
         }
         if c == b'\\' {
+            if next == b'\n' {
+                continued = i + 2;
+                if starts {
+                    word_start = i + 2;
+                }
+            }
             i += 2;
             w.command_position = false;
             continue;
@@ -699,7 +843,6 @@ pub(crate) fn bash_file_write_env_names(text: &[u8]) -> Vec<Vec<u8>> {
             }
             let base = base_name(word);
             let command = w.command_position;
-            w.tee_command(word);
             let group = w.group();
             // A condition check prints nothing of its operands.
             if command && matches!(base, b"test" | b"[" | b"[[") {
@@ -733,6 +876,7 @@ pub(crate) fn bash_file_write_env_names(text: &[u8]) -> Vec<Vec<u8>> {
             while matches!(s.get(input_word), Some(b' ' | b'\t')) {
                 input_word += 1;
             }
+            w.group().tee_in = true;
             continue;
         }
         if c == b'<' {
