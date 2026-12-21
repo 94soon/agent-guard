@@ -4368,7 +4368,7 @@ mod tests {
 
     // A new private directory only this test created: a shared temporary
     // directory may already hold an entry under a predictable name.
-    fn fresh_dir(tag: &str) -> PathBuf {
+    pub(crate) fn fresh_dir(tag: &str) -> PathBuf {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -7576,7 +7576,7 @@ echo x86_64
 
     // RUNDIR and CHILD are the process's: one test at a time sets them, and
     // every test that starts a child through run_limited holds this.
-    static RUNDIR_TEST: Mutex<()> = Mutex::new(());
+    pub(crate) static RUNDIR_TEST: Mutex<()> = Mutex::new(());
 
     #[test]
     fn an_output_scan_is_clean_only_with_an_empty_report() {

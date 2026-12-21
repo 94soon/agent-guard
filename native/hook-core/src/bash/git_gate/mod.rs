@@ -1,17 +1,18 @@
 //! Step 7 of check_bash_command (bin/lib/git-gate.sh): whether a command runs
-//! git commit or push, and where. `is_git_commit_or_push` gives the records
-//! the shell function prints; `clear` answers for a command that runs
-//! neither, and leaves every other one to the CLI, whose commit and push
-//! checks are not ported.
+//! git commit or push, where, and what it would record.
+//! `is_git_commit_or_push` gives the records the shell function prints;
+//! `check` is check_git_command over them.
 
 mod fallback;
 mod git;
 mod records;
+mod staged;
 mod words;
 
 use crate::bash::words::shell_quoting_unmodelled;
 use git::Alias;
 use records::{default_word_mark, git_gate_command_vars, git_gate_records, CommandVars};
+pub(crate) use staged::Scan;
 use std::collections::{BTreeSet, VecDeque};
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -41,23 +42,34 @@ pub(crate) struct Gate<'a> {
     unsure: bool,
 }
 
-/// Whether the gate lets the command run: it finds no git commit or push.
-/// Every other command defers to the CLI.
-pub(crate) fn clear(host: &Host, text: &[u8], workdir: &[u8]) -> Result<(), &'static str> {
+/// check_git_command: the block of a commit or push that disables hooks or
+/// records a secret, none for a command to let run, or a defer to the CLI.
+pub(crate) fn check(
+    host: &Host,
+    text: &[u8],
+    workdir: &[u8],
+    scan: &mut Scan,
+) -> Result<Option<String>, &'static str> {
     const DEFER: &str = "bash-git-gate";
     // default_words_as_names may rewrite such a word; it is not ported.
     if crate::holds(text, b":-") && default_word_mark(text, &host.env).is_some() {
         return Err(DEFER);
     }
+    // is_git_commit_or_push then reads U, which the CLI reports.
     if shell_quoting_unmodelled(text) {
         return Err(DEFER);
     }
-    let mut gate = Gate::new(host, text);
-    let (matched, _) = gate.is_git_commit_or_push(workdir);
-    if matched || gate.signalled || gate.unsure {
+    // The gate reads default_words_as_names's `$( )`.
+    let cmd = crate::trim_newlines(text);
+    let mut gate = Gate::new(host, cmd);
+    let (matched, records) = gate.is_git_commit_or_push(workdir);
+    if gate.signalled || gate.unsure {
         return Err(DEFER);
     }
-    Ok(())
+    if !matched {
+        return Ok(None);
+    }
+    staged::check(host, cmd, workdir, &records, scan)
 }
 
 // The walk's cd state, shell_cd_*.

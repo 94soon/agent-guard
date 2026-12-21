@@ -1,6 +1,10 @@
 use super::*;
 use crate::golden::{cases, Outcome};
-use std::os::unix::fs::PermissionsExt;
+use crate::tests::{fresh_dir, RUNDIR_TEST};
+use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::path::Path;
 
 // The environment the golden tables were made in: HOME=/h, no other variable
 // the gate reads.
@@ -307,7 +311,7 @@ fn a_git_that_fails_is_read_as_the_shell_reads_it() {
         "G\nU\nYgit `zzalias` is an alias or external command that could not be expanded\nG\n"
     );
     // A signal is not a clean answer: the call defers.
-    assert!(clear(&host, b"git -c killed=1 zzalias", b"/").is_err());
+    assert!(check(&host, b"git -c killed=1 zzalias", b"/", &mut no_scan).is_err());
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -325,8 +329,247 @@ fn the_shell_name_lists_are_the_cli_s() {
     }
 }
 
+// The stdin of every scan the stand-in scanner got, sorted; and none left.
+fn captured(dir: &Path) -> Vec<String> {
+    let mut inputs: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| {
+            let path = entry.unwrap().path();
+            let input = std::fs::read(&path).unwrap();
+            std::fs::remove_file(path).unwrap();
+            String::from_utf8_lossy(&input).into_owned()
+        })
+        .collect();
+    inputs.sort();
+    inputs
+}
+
+const NEW_REPO: &str = "set -e; git init -q -b main .; git config user.name t; git config user.email t@example.invalid; echo clean >f; git add f; git commit -qm init; secret() { echo 'PRIVATE KEY' >>\"$1\"; }; ";
+
+// What the CLI's check_bash_command and `check` make of the same command over
+// the same repository, with one stand-in scanner: the exit status, the block
+// and every text scanned. `Err` marks what the port leaves to the CLI.
 #[test]
-fn clear_answers_only_for_a_command_without_commit_or_push() {
+fn a_commit_or_push_is_scanned_and_blocked_as_the_cli_does_it() {
+    let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
+    let base = fresh_dir("staged").canonicalize().unwrap();
+    let dir = |name: &str| {
+        let path = base.join(name);
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&path)
+            .unwrap();
+        path
+    };
+    let [home, run, state, tmp, captures, bin] =
+        ["home", "run", "state", "tmp", "captures", "bin"].map(dir);
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = manifest
+        .join("../../plugins/agent-guard")
+        .canonicalize()
+        .unwrap();
+    let mock = manifest
+        .join("../../tests/fixtures/mock-gitleaks")
+        .canonicalize()
+        .unwrap();
+    let scanner = bin.join("gitleaks");
+    let program = |path: &Path, text: &str, mode: u32| {
+        std::fs::write(path, text).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    program(
+        &scanner,
+        &format!(
+            "#!/bin/sh\n[ ! -e '{0}/fail' ] || [ \"$1\" = version ] || exit 2\nAGENT_GUARD_TEST_SCAN_CAPTURE='{1}' exec sh '{2}' \"$@\"\n",
+            base.display(),
+            captures.display(),
+            mock.display()
+        ),
+        0o755,
+    );
+    // An external command git finds by name, executable or not to `command -v`.
+    program(&bin.join("git-zzext"), "", 0o644);
+    let jq = crate::path_lookup(std::env::var("PATH").unwrap().as_bytes(), "jq").unwrap();
+    let path = format!(
+        "{}:/usr/bin:/bin:{}",
+        bin.display(),
+        jq.parent().unwrap().display()
+    );
+    let env = crate::Env {
+        home: home.display().to_string(),
+        path: path.clone().into_bytes(),
+        state_dir: state.display().to_string(),
+        tmpdir: tmp.display().to_string(),
+        gitleaks_dir: bin.display().to_string(),
+    };
+    *crate::RUNDIR.lock().unwrap() = Some(run);
+
+    // setup, command, and the exit status both give; None where the port
+    // leaves the call to the CLI.
+    const BLOCKS: Option<i32> = Some(2);
+    const PASSES: Option<i32> = Some(0);
+    const DEFERS: Option<i32> = None;
+    let cases = [
+        ("secret f; git add f", "git commit -m x", BLOCKS),
+        ("secret f; git add f", "git commit -m x\n\n", BLOCKS),
+        ("echo ok >>f; git add f", "git commit -m x", PASSES),
+        ("secret f", "git commit -m x", PASSES),
+        ("secret f", "git commit -am x", BLOCKS),
+        ("secret f", "git commit -m x f", BLOCKS),
+        ("secret f", "git add f && git commit -m x", BLOCKS),
+        ("secret new", "git commit -m x", PASSES),
+        ("secret new", "git add . && git commit -m x", BLOCKS),
+        (
+            "secret f; git add f; secret new",
+            "git add . && git commit -m x",
+            BLOCKS,
+        ),
+        ("secret f; git add f", "git push", BLOCKS),
+        (
+            "secret f; git add f",
+            "git commit -m x && git push",
+            BLOCKS,
+        ),
+        ("", "git commit --no-verify -m x", BLOCKS),
+        ("", "git -c core.hooksPath=/dev/null commit -m x", BLOCKS),
+        ("", "git -C $D status -n", BLOCKS),
+        ("mkdir s; secret f; git add f", "cd s && git commit -m x", BLOCKS),
+        ("mkdir s; secret f; git add f", "git -C s commit -m x", BLOCKS),
+        (
+            "git init -q o; secret o/n; git -C o add n; secret f; git add f",
+            "git commit -m x; git -C o commit -m y",
+            BLOCKS,
+        ),
+        (
+            "rm -rf .git; git init -q; secret f; git add f; secret f",
+            "git commit -a -m x",
+            BLOCKS,
+        ),
+        (
+            "git config alias.zz commit; secret f; git add f",
+            "git zz -m x",
+            BLOCKS,
+        ),
+        (
+            "mkdir h; printf '[alias]\\n zz = push\\n' >h/.gitconfig; secret f; git add f",
+            "HOME={repo}/h git zz",
+            BLOCKS,
+        ),
+        ("secret f; git add f", "git zzext", PASSES),
+        (
+            "git config help.autocorrect 1; secret f; git add f",
+            "git comit -m x",
+            DEFERS,
+        ),
+        (
+            "mkdir -p a/b; ln -s a/b l; secret f; git add f",
+            "cd l/.. && git commit -m x",
+            DEFERS,
+        ),
+        (
+            "git checkout -qb o; git commit -qm o --allow-empty; git checkout -q main; git merge -q --no-ff --no-commit o; secret f; git add f",
+            "git commit -m x",
+            DEFERS,
+        ),
+        ("secret yarn.lock; git add .", "git commit -m x", DEFERS),
+        ("secret f; git add f", "GIT_DIR=.git git commit -m x", DEFERS),
+        ("secret f; git add f", "git add -f f && git commit -m x", DEFERS),
+        ("", "cd /nonexistent && git commit -m x", DEFERS),
+        ("", "git -C {repo}/.. commit -m x", DEFERS),
+        (
+            "dd if=/dev/zero bs=1024 count=4096 2>/dev/null | tr '\\0' a >big; git add big",
+            "git commit -m x",
+            DEFERS,
+        ),
+        ("secret f; git add f; touch ../fail", "git commit -m x", DEFERS),
+    ];
+    for (number, (setup, command, expected)) in cases.into_iter().enumerate() {
+        let repo = dir(&format!("r{number}"));
+        let made = std::process::Command::new("/bin/sh")
+            .args(["-c", &format!("{NEW_REPO}{setup}")])
+            .current_dir(&repo)
+            .env("HOME", &home)
+            .status()
+            .unwrap();
+        assert!(made.success(), "{setup}");
+        let command = command.replace("{repo}", &repo.display().to_string());
+
+        let event = serde_json::json!({"hook_event_name": "PreToolUse", "tool_name": "Bash",
+            "tool_input": {"command": command}, "cwd": repo});
+        let mut cli = std::process::Command::new("/bin/sh")
+            .arg(root.join("bin/agent-guard"))
+            .arg("hook-pre-tool")
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", &path)
+            .env("XDG_STATE_HOME", &state)
+            .env("TMPDIR", &tmp)
+            .env("AGENT_GUARD_HOOK_HOST", "claude")
+            .env("AGENT_GUARD_GITLEAKS_BIN", &scanner)
+            .current_dir(&repo)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = cli.stdin.take().unwrap();
+        stdin.write_all(event.to_string().as_bytes()).unwrap();
+        drop(stdin);
+        let cli = cli.wait_with_output().unwrap();
+        let mut scanned = captured(&captures);
+        // Step 6 scans the command text first.
+        let text = format!("{}\n", command.trim_end_matches('\n'));
+        if let Some(at) = scanned.iter().position(|input| *input == text) {
+            scanned.remove(at);
+        }
+
+        let host = Host {
+            cwd: repo.clone(),
+            path: path.clone().into(),
+            env: golden_env,
+        };
+        let got = check(
+            &host,
+            command.as_bytes(),
+            repo.as_os_str().as_bytes(),
+            &mut |label, text, from| {
+                let scanner = scanner.to_str().unwrap();
+                crate::bash::scan::repo(&env, &root, scanner, "8.30.1", label, text, from)
+            },
+        );
+        let ported = captured(&captures);
+        let _ = std::fs::remove_file(base.join("fail"));
+        match (expected, got) {
+            (None, got) => assert!(got.is_err(), "{setup} / {command}: {got:?}"),
+            (Some(status), got) => {
+                assert_eq!(cli.status.code(), Some(status), "{setup} / {command}");
+                let block = got.unwrap_or_else(|why| panic!("{setup} / {command}: {why}"));
+                assert_eq!(
+                    (
+                        if block.is_some() { 2 } else { 0 },
+                        block.unwrap_or_default()
+                    ),
+                    (
+                        cli.status.code().unwrap(),
+                        String::from_utf8_lossy(&cli.stderr).into_owned()
+                    ),
+                    "{setup} / {command}"
+                );
+                assert_eq!(ported, scanned, "{setup} / {command}");
+            }
+        }
+    }
+    *crate::RUNDIR.lock().unwrap() = None;
+    std::fs::remove_dir_all(base).unwrap();
+}
+
+// The scan of a command that must not reach it.
+fn no_scan(label: &str, _: &[u8], _: crate::RepoDir) -> crate::Step<Option<String>> {
+    panic!("scanned {label}")
+}
+
+#[test]
+fn a_command_without_commit_or_push_passes_and_quoting_it_cannot_read_defers() {
     let host = host();
     for command in [
         "ls -la",
@@ -334,17 +577,15 @@ fn clear_answers_only_for_a_command_without_commit_or_push() {
         "gh pr view 1",
         "cd /tmp; git -C . diff",
     ] {
-        assert_eq!(clear(&host, command.as_bytes(), b"/"), Ok(()), "{command}");
-    }
-    for command in [
-        "git commit -m x",
-        "git push",
-        "sh -c 'git push'",
-        "echo $'\\'' git status",
-        "${X:-git} status",
-    ] {
         assert_eq!(
-            clear(&host, command.as_bytes(), b"/"),
+            check(&host, command.as_bytes(), b"/", &mut no_scan),
+            Ok(None),
+            "{command}"
+        );
+    }
+    for command in ["echo $'\\'' git status", "${X:-git} status"] {
+        assert_eq!(
+            check(&host, command.as_bytes(), b"/", &mut no_scan),
             Err("bash-git-gate"),
             "{command}"
         );

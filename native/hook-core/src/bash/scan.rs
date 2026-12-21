@@ -48,16 +48,43 @@ pub(crate) fn miss(
             Ok(None)
         }
         Some(0) => Err("scan-output"),
-        Some(1) => finding_text(&output).map(Some),
+        Some(1) => {
+            let found = finding_text(&output, "shell command")?;
+            Ok(Some(
+                found + "agent-guard: shell command contains secret-like values\n",
+            ))
+        }
         _ => Err("scan-status"),
     }
 }
 
-// gitleaks_scan's finding, then block_on_scan_status's line. The hint of
-// gitleaks_hook_scan_shim_hint is for a scan with no probe-cache key, which
-// this core never starts. `sed 's/^/  /'` indents every line and leaves a last
-// line without a newline as it is, so the next line follows on it.
-fn finding_text(output: &fs::File) -> Step<String> {
+// scan_text_direct and run_gitleaks_stdin over the repository's own content,
+// from the directory the shell is in then: gitleaks's finding, or none. No
+// clean cache: only the command text has one.
+// The git gate is its caller, which is not wired into the call yet.
+#[allow(dead_code)]
+pub(crate) fn repo(
+    env: &Env,
+    root: &Path,
+    gitleaks: &str,
+    version: &str,
+    label: &str,
+    text: &[u8],
+    from: RepoDir,
+) -> Step<Option<String>> {
+    let (code, output) = scan_run(env, root, gitleaks, version, text, ScanFrom::Repo(from))?;
+    match code {
+        Some(0) if output.metadata().map_err(|_| "scan-file")?.len() == 0 => Ok(None),
+        Some(1) => finding_text(&output, label).map(Some),
+        _ => Err("scan-status"),
+    }
+}
+
+// gitleaks_scan's finding. The hint of gitleaks_hook_scan_shim_hint is for a
+// scan of hook input with no probe-cache key, which this core never starts.
+// `sed 's/^/  /'` indents every line and leaves a last line without a newline
+// as it is, so the next line follows on it.
+fn finding_text(output: &fs::File, label: &str) -> Step<String> {
     let mut printed = Vec::new();
     let mut reader = output;
     reader.rewind().map_err(|_| "scan-file")?;
@@ -70,12 +97,11 @@ fn finding_text(output: &fs::File) -> Step<String> {
         return Err("scan-output");
     }
     let printed = String::from_utf8(printed).map_err(|_| "scan-output")?;
-    let mut text = String::from("agent-guard: secret-like value detected in shell command\n");
+    let mut text = format!("agent-guard: secret-like value detected in {label}\n");
     for line in printed.split_inclusive('\n') {
         text.push_str("  ");
         text.push_str(line);
     }
-    text.push_str("agent-guard: shell command contains secret-like values\n");
     Ok(text)
 }
 
@@ -282,7 +308,8 @@ mod tests {
         let text_of = |printed: &[u8]| {
             let file = dir.join("out");
             fs::write(&file, printed).unwrap();
-            finding_text(&fs::File::open(file).unwrap())
+            finding_text(&fs::File::open(file).unwrap(), "shell command")
+                .map(|found| found + "agent-guard: shell command contains secret-like values\n")
         };
         for printed in [
             &b"Finding: x\nSecret: REDACTED\n"[..],

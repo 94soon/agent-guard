@@ -2,7 +2,7 @@
 //! program or an alias. git runs with the shell's arguments, in the shell's
 //! directory and environment.
 
-use super::Gate;
+use super::{Gate, Host};
 use std::ffi::OsStr;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::PermissionsExt;
@@ -70,21 +70,24 @@ fn physical(dir: &Path) -> Option<PathBuf> {
     dir.canonicalize().ok().filter(|p| p.is_dir())
 }
 
+impl Host {
+    pub(super) fn program(&self, name: &str) -> Option<PathBuf> {
+        std::env::split_paths(&self.path)
+            .map(|dir| dir.join(name))
+            .find(|path| executable(path))
+    }
+}
+
 impl Gate<'_> {
     fn git(&mut self) -> Command {
         // `git` as the shell finds it on PATH; a missing one fails to run.
         let path = self
+            .host
             .program("git")
             .unwrap_or_else(|| "/nonexistent/git".into());
         let mut command = Command::new(path);
         command.stdin(Stdio::null()).stderr(Stdio::null());
         command
-    }
-
-    fn program(&self, name: impl AsRef<OsStr>) -> Option<PathBuf> {
-        std::env::split_paths(&self.host.path)
-            .map(|dir| dir.join(name.as_ref()))
-            .find(|path| executable(path))
     }
 
     // The stdout of a git command that succeeded. The shell reads a git a
