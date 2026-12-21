@@ -102,6 +102,25 @@ def writes(seeds):
     return list(dict.fromkeys(seeds + out))
 
 
+def brace_inputs(seeds):
+    words = ["{n,x}", "{a,b}{1,2}", "{,x,}", "{a,{b,c}}", "{{a,b}}", "{a,{b,c}", "{a,{b,c}}{d,e}",
+             "{n..p}", "{Z..a}", "{z..A..-3}", "{+1..03}", "{-02..02}", "{7..0..0}", "{1..64}", "{1..65}",
+             "{0..10000..2}", "{1..2..}", "{a..2}", "{1..'2'}", "{a\\,b}", "{'a,b',x}", "{a,$(echo {x,y})}",
+             '"{a,b}"', r"\{a,b}", "${f:-{n,x}}", "$'{a,b}'", "{a,한}", "{a,b}" * 13, "x" * 4096 + "{1..64}"]
+    wraps = ["cat .e%sv", 'echo "$(cat %s)"', "cat <(cat %s)", "cat %s; # {x,y}", "echo `cat %s`",
+             "cat <<-'EOF'\n\t%s\n\tEOF\ncat {a,b}", "cat <<%s\n{1,2}\n", "echo '%s'"]
+    return list(dict.fromkeys([s for s in seeds if "{" in s] + [w % t for w in wraps for t in words]))
+
+
+def quote_inputs(seeds):
+    parts = [r"\[", r"\[x\]", r"\[x | ]", r"\[; echo \[x]", "a # ]", "a\nb", "a\\\nb", "\\'", '"a b"',
+             "$(a b)", "£한", "<(a b)", "`a b`", "${x y}", "a\tb", "a\\", "\\\\", "$$'a b'"]
+    escapes = ["x6e", "x0", "x", "u006e", "Uffffffff", "156", "200", "000", "777", "cA", "c", "n", "?", "q"]
+    return list(dict.fromkeys([s for s in seeds if "\\" in s or "$'" in s] +
+                              [w % p for w in ["cat %s", "'%s'", '"%s"', "$'%s'", 'echo "$(cat %s)"'] for p in parts] +
+                              ["cat .e$'\\" + e + "v' tail" for e in escapes]))
+
+
 # function: the bodies to cut out, the call (with $text and $mode), the modes
 # it takes as $mode and the globals the call leaves. "inputs" replaces the
 # seed inputs (it is given them). "cut" makes the function from the lines of
@@ -117,6 +136,16 @@ FUNCTIONS = {
     "bash_pattern_copies": {"bodies": ["bash_quoting_may_hide_name", "bash_join_quoted_words"],
                             "call": 'bash_pattern_copies "$text"', "globals": ["pc_text"]},
     "shell_quoting_unmodelled": {"bodies": ["producer_signal_mark"], "call": 'shell_quoting_unmodelled "$text"'},
+    "shell_expand_braces_for_policy": {"bodies": [], "call": 'shell_expand_braces_for_policy "$text"',
+                                       "inputs": brace_inputs},
+    "shell_join_line_continuations": {"bodies": [], "call": 'shell_join_line_continuations "$text"',
+                                      "inputs": quote_inputs},
+    "shell_decode_ansi_c_for_policy": {"bodies": [], "call": 'shell_decode_ansi_c_for_policy "$text"',
+                                       "inputs": quote_inputs},
+    "shell_dequote_for_policy": {"bodies": [], "call": 'shell_dequote_for_policy "$text" "$mode"',
+                                 "inputs": quote_inputs, "modes": ["", "words"]},
+    "shell_dequote_escaped_globs_for_policy": {"bodies": [], "call": 'shell_dequote_escaped_globs_for_policy "$text" "$mode"',
+                                               "inputs": quote_inputs, "modes": ["", "words"]},
     # Its input is a deny list, its output the cache file the store leaves.
     "deny_path_cache_store": {
         "bodies": ["deny_path_cache_complete", "producer_signal_seen", "deny_path_command_regex_set",
