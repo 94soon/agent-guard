@@ -24,7 +24,7 @@ export HOME="$CASE/home"
 mkdir -p "$CASE/scanner"
 cat >"$CASE/scanner/gitleaks" <<EOF
 #!/bin/sh
-# stdin: fx_* words are generic-api-key findings, rx_* words
+# stdin: fx_* words and words holding a UUID are generic-api-key findings, rx_* words
 # agent-guard-reference-id-concatenation ones and pv_* words github-pat ones;
 # the Match of each is the line that holds it.
 [ "\${1:-}" = stdin ] || exec "$ROOT/tests/fixtures/mock-gitleaks" "\$@"
@@ -36,11 +36,13 @@ while [ "\$#" -gt 0 ]; do
   esac
   shift
 done
-found=\$(awk '{ rest = \$0; while (match(rest, /(fx|rx|pv)_[A-Za-z0-9]+/)) {
+found=\$(awk 'BEGIN { h = "[0-9a-f]"; q = h h h h; u = q q "-" q "-" q "-" q "-" q q q
+    words = "(fx|rx|pv)_[A-Za-z0-9]+|[A-Za-z0-9-]*" u "[A-Za-z0-9-]*" }
+  { rest = \$0; while (match(rest, words)) {
     print \$0 "\t" substr(rest, RSTART, RLENGTH); rest = substr(rest, RSTART + RLENGTH) } }' \\
   | jq -Rsc --arg r "\$redact" 'split("\n") | map(select(length > 0) | split("\t") | .[1] as \$w
-  | {RuleID: (if \$w | startswith("fx_") then "generic-api-key" elif \$w | startswith("rx_") then "agent-guard-reference-id-concatenation"
-             else "github-pat" end),
+  | {RuleID: (if \$w | startswith("pv_") then "github-pat" elif \$w | startswith("rx_") then "agent-guard-reference-id-concatenation"
+             else "generic-api-key" end),
      Match: .[0], Secret: (if \$r == "" then \$w else "REDACTED" end)})')
 [ -z "\$report" ] || printf '%s\n' "\$found" >"\$report"
 [ "\$found" = '[]' ] && exit 0
@@ -394,6 +396,14 @@ mv "$AUDIT" "$CASE/audit.keep"
 ln -s "$CASE/audit.keep" "$AUDIT"
 stays 'an audit file that is a link takes no record, so the mask stays' "$KEYLINE"
 rm -f "$AUDIT"; mv "$CASE/audit.keep" "$AUDIT"
+UU=$(printf '%s-%s-%s-%s-%s' 3f2a9c1e 7b4d 4e8a 9c6f 1d2b3a4c5e6f)
+pack werft.json "$(rules "[$(out_rule out | jq -c 'del(.scope.finding.value) | .scope.finding.value_shape = "uuid"')]")"
+mark; hook post-tool "$(out_event "  key: '$UU',")"
+check 'control: the uuid shape lets a uuid under its key through' 'quiet && audited output allow'
+stays 'another key name keeps the uuid' "  ident: '$UU',"
+stays 'a uuid with characters before it keeps the finding' "  key: 'x-$UU',"
+stays 'a uuid with characters after it keeps the finding' "  key: '$UU-x',"
+pack werft.json "$(rules "[$(out_rule out)]")"
 # What the exception cannot see keeps its present handling.
 BIG=$(awk 'BEGIN { for (i = 0; i < 25000; i++) printf "0123456789abcdef\n" }')
 unchanged() {

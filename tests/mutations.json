@@ -8379,6 +8379,24 @@
     ]
   },
   {
+    "id": "personal-exception-output-key-ignored",
+    "rule": "personal exceptions: an output exception with a key takes only the finding under that key name",
+    "old": "    and ($s.key == null or $s.key == ($f | name));",
+    "new": "    and ($s.key == null or true);",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
+    "id": "personal-exception-output-uuid-unanchored",
+    "rule": "personal exceptions: the uuid shape takes a value that is exactly a uuid, not one that holds a uuid",
+    "old": "else $f.Secret | test(\"\\\\A[0-9a-f]{8}-",
+    "new": "else $f.Secret | test(\"[0-9a-f]{8}-",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
     "id": "personal-exception-output-audit-failure-kept",
     "rule": "personal exceptions: an output exception whose use cannot be recorded takes nothing",
     "old": "personal_exception_audit output \"$por_used\" allow || por_used='[]'",
