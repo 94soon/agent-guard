@@ -8,6 +8,8 @@ bash-fn-golden.sh	e2e	150
 bash-path-text-data.sh	integration	198
 bootstrap-update.sh	e2e	12
 brace-expansion-paths.sh	integration	27
+case-ledger-test.sh	meta	60
+case-ledger.sh	meta	60
 ci-scope.sh	meta	45
 ci-timing.sh	unit	2
 cli-guidance.sh	integration	3
