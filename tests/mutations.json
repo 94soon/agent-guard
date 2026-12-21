@@ -9102,5 +9102,34 @@
     "tests": [
       "tests/redaction-plan.sh"
     ]
+  },
+  {
+    "id": "env-name-value-any-last-word",
+    "rule": "env_name_value: only a last word that says what the variable holds makes a name",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "value ~ /_(KEY|TOKEN|SECRET|PASSWORD|PASS|PWD|NAME|ID|USER|USERNAME|URL|URI|HOST|PORT|DSN|ENDPOINT|REGION|ARN)$/",
+    "new": "value ~ /_/",
+    "tests": [
+      "tests/token-name-values.sh"
+    ]
+  },
+  {
+    "id": "bounded-literal-long-run",
+    "rule": "bounded_literal: a run of more than 16 letters is masked everywhere",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "if (length(run[i]) > 16) return 0",
+    "new": "if (length(run[i]) > 17) return 0",
+    "tests": [
+      "tests/token-name-values.sh"
+    ]
+  },
+  {
+    "id": "ref-named-commit-no-space",
+    "rule": "ref_named_commit: a branch name and its commit id are separated by a space",
+    "old": "(: |, | -> | => )[0-9a-f]+",
+    "new": "(: ?|, | -> | => )[0-9a-f]+",
+    "tests": [
+      "tests/token-name-values.sh"
+    ]
   }
 ]

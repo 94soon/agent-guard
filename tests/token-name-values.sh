@@ -151,10 +151,14 @@ row "a camelCase name is masked alone and kept in a template path" \
 row "a three-word name is masked alone and in a shell default" \
   "runtime_${tw}_${sw}=${KB3}${nl}${ENV_LONG}=\"\${${ENV_LONG}:-${KB3}}\"${nl}  existingSecret: ${KB3}" \
   "runtime_${tw}_${sw}=${M}${nl}${ENV_LONG}=\"\${${ENV_LONG}:-${M}}\"${nl}  existingSecret: ${M}"
-# Controls: a random string without digits is masked inside a path too.
-RANDOM_LETTERS=$(rand_up 24 | tr A-P a-p)
-row "a long digit-free value is masked inside a path" \
-  "  ${PW}: ${RANDOM_LETTERS}${nl}/tmp/${RANDOM_LETTERS}.json" "  ${PW}: ${M}${nl}/tmp/${M}.json"
+# Controls: more than 16 letters without a joiner are a random string, masked
+# inside a path too; 16 are still a word.
+RUN16=$(rand_up 16 | tr A-P a-p)
+RUN17=$(rand_up 17 | tr A-P a-p)
+row "16 letters are kept inside a path" \
+  "  ${PW}: ${RUN16}${nl}/tmp/${RUN16}.json" "  ${PW}: ${M}${nl}/tmp/${RUN16}.json"
+row "17 letters are masked inside a path" \
+  "  ${PW}: ${RUN17}${nl}/tmp/${RUN17}.json" "  ${PW}: ${M}${nl}/tmp/${M}.json"
 # Controls: a password-shaped value is masked in every place it stands alone.
 WEAK=$(printf '%s%s' sword fish)
 PP=$(printf '%s-%s' correct horse)
