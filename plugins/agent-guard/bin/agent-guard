@@ -2620,17 +2620,13 @@ hook_policy_unusable() {
   return 1
 }
 
-# A stalled machine can miss the version probe's deadline once: at load 40, 4
-# of 2,400 probes took over 2s and no two in a row did (#617). So a timeout,
-# and only a timeout, gets one more probe. $1 = once skips it for SessionStart,
-# whose 5s host timeout cannot hold two deadlines.
+# $1 = once skips the retry of a timed-out probe for SessionStart, whose 5s
+# host timeout cannot hold two deadlines.
 hook_dependencies_ready() {
   command -v jq >/dev/null 2>&1 || return 1
   command -v awk >/dev/null 2>&1 || return 1
   if ! prepare_gitleaks; then
-    [ "${1:-}" != once ] \
-      && [ "$GITLEAKS_PROBE_STATE:$GITLEAKS_PROBE_DETAIL" = runtime-failure:timeout ] \
-      && prepare_gitleaks || return 1
+    [ "${1:-}" != once ] && retry_timed_out_probe || return 1
   fi
   ! hook_policy_unusable >/dev/null
 }
@@ -3287,7 +3283,7 @@ check_deps() {
   need_cmd jq
   need_cmd git
   need_cmd awk
-  need_gitleaks
+  need_gitleaks 2 retry
   [ -f "$DENY_READ_PATHS" ] || die "deny read policy not found: $DENY_READ_PATHS"
   [ -f "$DENY_BASH_PATTERNS" ] || die "deny bash policy not found: $DENY_BASH_PATTERNS"
   # Never report ok for a state in which hooks would run degraded.
@@ -7617,6 +7613,9 @@ JQ_WALK='def walk(f): def w: if type == "object" then map_values(w)
 # split is used rather than indices or rindex, whose string offsets are
 # bytes, not characters, on jq 1.6. Dropping an extent that could never
 # overlap only leaves the old masking in place.
+# A bounded record (`agent_guard_bounded`) is a letters-and-joiners value the
+# redactors replace only where no identifier character touches it. A plain
+# string record for the same literal wins, and the bounded one is dropped.
 JQ_SETTLE_EXTENTS='def overlap_from_before($e):
       ($e[:1]) as $f
       | split($f) as $parts
@@ -7636,8 +7635,31 @@ JQ_SETTLE_EXTENTS='def overlap_from_before($e):
                              or index($e[-1:]) != null
                              or overlap_from_before($e))
                    then empty else $e end
+            elif type == "object" and .agent_guard_bounded == true
+            then .literal as $b
+                 | if ($b | type) != "string" then error("invalid bounded record")
+                   elif any($plain[]; . == $b) then empty
+                   else {literal: $b, replacement: "[REDACTED]", bounded: true} end
             else . end)
       | unique;'
+
+# A commit id after a branch name that holds a credential word is what
+# generic-api-key reads as a key and its value. Drop such a finding only
+# when its match is a hyphenated branch slug with a spaced separator (the
+# scanner may add one closing character after the id), and every occurrence
+# of it in the scanned text follows a conventional branch prefix; `key=id`,
+# `key:id`, a URL path or any other occurrence keeps the finding.
+JQ_REF_NAMED_COMMIT='def git_ref_tail:
+      test("(^|[^A-Za-z0-9_./-])((refs/(heads|tags|remotes/[A-Za-z0-9_.-]+)/)|((origin|upstream)/))?(feat|feature|fix|bugfix|hotfix|chore|release|docs|refactor|test|tests|ci|perf|build|style|revert)/([A-Za-z0-9_.-]+/)*$");
+    def ref_named_commit($s):
+      .RuleID == "generic-api-key"
+      and ((.Secret // "") | test("^([0-9a-f]{40}|[0-9a-f]{64})$"))
+      and ((.Match // "") as $m
+           | ($m | test("^[A-Za-z0-9.]+(-[A-Za-z0-9.]+)+(: |, | -> | => )[0-9a-f]+[ \u0027\";.,)]?$"))
+             and (($s | split($m)) as $p
+                  | ($p | length) > 1
+                    and all(range(0; ($p | length) - 1);
+                            (($p[.] | split("\n") | last) // "") | git_ref_tail)));'
 
 JQ_SHAPE_SAFE_WALK='def protocol_discriminator($key): . as $v
     | ($key == "type" or $key == "media_type" or $key == "mimeType"
@@ -9171,7 +9193,7 @@ AG_POLICY_ORG_DIR=/etc/agent-guard/policies
 AG_POLICY_ORG_OWNER=0
 AG_POLICY_MAX_FILES=32
 AG_POLICY_TIMEOUT_SECONDS=5
-AG_POLICY_AUDIT_MAX_BYTES=1048576
+AG_STATE_LOG_MAX_BYTES=1048576
 # A warning the packs gave, JSON-escaped and as text, until the hook publishes
 # it; a check that blocks first answers alone.
 POLICY_PACK_NOTICE=
@@ -9364,49 +9386,68 @@ policy_pack_audit() {
   ag_pa_fail=0
   [ "${2:-}" != required ] || ag_pa_fail=1
   [ -n "$1" ] && [ -n "$AG_AUDIT_FILE" ] && [ -n "$AG_STATE_DIR" ] || return "$ag_pa_fail"
-  ag_pa_file="$AG_STATE_DIR/policy-audit.jsonl"
-  if [ -L "$ag_pa_file" ] || { [ -e "$ag_pa_file" ] && [ ! -f "$ag_pa_file" ]; }; then
-    return "$ag_pa_fail"
+  state_log_append "$AG_STATE_DIR/policy-audit.jsonl" "$1" || return "$ag_pa_fail"
+  return 0
+}
+
+# Appends the lines in $2 to $1, a .jsonl file in the private state directory.
+state_log_append() {
+  if [ -L "$1" ] || { [ -e "$1" ] && [ ! -f "$1" ]; }; then
+    return 1
   fi
-  if [ -e "$ag_pa_file" ]; then
-    [ "$(file_stat access -P "$ag_pa_file")" = "${AG_UID:-$(id -u)}:600" ] || return "$ag_pa_fail"
-    ag_pa_size=$(wc -c <"$ag_pa_file" 2>/dev/null | tr -d ' ')
-    case $ag_pa_size in
-      ''|*[!0-9]*) return "$ag_pa_fail" ;;
+  if [ -e "$1" ]; then
+    [ "$(file_stat access -P "$1")" = "${AG_UID:-$(id -u)}:600" ] || return 1
+    ag_sl_size=$(wc -c <"$1" 2>/dev/null | tr -d ' ')
+    case $ag_sl_size in
+      ''|*[!0-9]*) return 1 ;;
     esac
-    # Past the limit the file moves to .1, one hook at a time: a hook that
+    # Past the limit the file moves to .1, one process at a time: one that
     # finds the lock taken leaves the move to its holder and still appends.
-    # A lock older than a minute was left by a killed hook; breaking it takes
-    # a second lock, so two hooks that saw it stale cannot both remove a new
+    # A lock older than a minute was left by a killed process; breaking it
+    # takes a second lock, so two that saw it stale cannot both remove a new
     # one. A file that cannot move stops taking records at twice the limit.
-    if [ "$ag_pa_size" -gt "$AG_POLICY_AUDIT_MAX_BYTES" ] \
-        && { [ ! -e "$ag_pa_file.1" ] || [ -f "$ag_pa_file.1" ]; }; then
-      ag_pa_lock="$AG_STATE_DIR/policy-audit.lock"
-      if [ -n "$(find "$ag_pa_lock" -prune -mmin +1 2>/dev/null)" ]; then
+    if [ "$ag_sl_size" -gt "$AG_STATE_LOG_MAX_BYTES" ] \
+        && { [ ! -e "$1.1" ] || [ -f "$1.1" ]; }; then
+      ag_sl_lock="${1%.jsonl}.lock"
+      if [ -n "$(find "$ag_sl_lock" -prune -mmin +1 2>/dev/null)" ]; then
         # A breaker killed while it held the second lock left it behind.
-        [ -z "$(find "$ag_pa_lock.break" -prune -mmin +1 2>/dev/null)" ] || rmdir "$ag_pa_lock.break" 2>/dev/null
+        [ -z "$(find "$ag_sl_lock.break" -prune -mmin +1 2>/dev/null)" ] || rmdir "$ag_sl_lock.break" 2>/dev/null
       fi
-      if [ -n "$(find "$ag_pa_lock" -prune -mmin +1 2>/dev/null)" ] \
-          && mkdir "$ag_pa_lock.break" 2>/dev/null; then
-        [ -z "$(find "$ag_pa_lock" -prune -mmin +1 2>/dev/null)" ] || rmdir "$ag_pa_lock" 2>/dev/null
-        rmdir "$ag_pa_lock.break" 2>/dev/null
+      if [ -n "$(find "$ag_sl_lock" -prune -mmin +1 2>/dev/null)" ] \
+          && mkdir "$ag_sl_lock.break" 2>/dev/null; then
+        [ -z "$(find "$ag_sl_lock" -prune -mmin +1 2>/dev/null)" ] || rmdir "$ag_sl_lock" 2>/dev/null
+        rmdir "$ag_sl_lock.break" 2>/dev/null
       fi
-      if mkdir "$ag_pa_lock" 2>/dev/null; then
-        # Another hook may have moved it since the size above was read.
-        ag_pa_size=$(wc -c <"$ag_pa_file" 2>/dev/null | tr -d ' ')
-        case $ag_pa_size in ''|*[!0-9]*) ag_pa_size=0 ;; esac
-        if [ "$ag_pa_size" -gt "$AG_POLICY_AUDIT_MAX_BYTES" ] \
-            && mv -f "$ag_pa_file" "$ag_pa_file.1" 2>/dev/null; then
-          ag_pa_size=0
+      if mkdir "$ag_sl_lock" 2>/dev/null; then
+        # Another process may have moved it since the size above was read.
+        ag_sl_size=$(wc -c <"$1" 2>/dev/null | tr -d ' ')
+        case $ag_sl_size in ''|*[!0-9]*) ag_sl_size=0 ;; esac
+        if [ "$ag_sl_size" -gt "$AG_STATE_LOG_MAX_BYTES" ] \
+            && mv -f "$1" "$1.1" 2>/dev/null; then
+          ag_sl_size=0
         fi
-        rmdir "$ag_pa_lock" 2>/dev/null
+        rmdir "$ag_sl_lock" 2>/dev/null
       fi
     fi
     # The whole batch must fit; the records are ASCII.
-    [ $((ag_pa_size + ${#1} + 1)) -le $((AG_POLICY_AUDIT_MAX_BYTES * 2)) ] || return "$ag_pa_fail"
+    [ $((ag_sl_size + ${#2} + 1)) -le $((AG_STATE_LOG_MAX_BYTES * 2)) ] || return 1
   fi
-  (umask 077; printf '%s\n' "$1" >>"$ag_pa_file") 2>/dev/null || return "$ag_pa_fail"
-  return 0
+  (umask 077; printf '%s\n' "$2" >>"$1") 2>/dev/null
+}
+
+# A shell wrapper runs its command unmasked when `check` fails, and asks for
+# that to be counted: a time and a fixed reason code, never a command or value.
+unmasked_record() {
+  [ "${AGENT_GUARD_LOG_MODE:-on}" = on ] || return 0
+  ur_dir=$(audit_directory create) || return 0
+  case "$GITLEAKS_PROBE_STATE:$GITLEAKS_PROBE_DETAIL" in
+    runtime-failure:timeout) ur_reason='gitleaks-timeout' ;;
+    missing:*) ur_reason='gitleaks-missing' ;;
+    runtime-failure:*|unparseable:*|unsupported:*) ur_reason='gitleaks-failed' ;;
+    *) ur_reason='check-failed' ;;
+  esac
+  state_log_append "$ur_dir/unmasked.jsonl" \
+    "{\"schema\":1,\"time\":$(date +%s),\"reason\":\"$ur_reason\"}" || :
 }
 
 # Evaluates the installed packs for hook input $1 of event $2. A deny exits 2
@@ -11156,25 +11197,57 @@ redact_plaintext_framed() {
   text=$1
   secret_file=$2
   printf '%s' "$text" | LC_ALL=C awk -v secret_file="$secret_file" '
-    function add_mapping(literal, replacement, contextual, key) {
-      key = contextual ":" length(literal) ":" literal \
+    function add_mapping(literal, replacement, contextual, bounded, key) {
+      key = contextual ":" bounded ":" length(literal) ":" literal \
         ":" length(replacement) ":" replacement
       if (length(literal) > 0 && !seen[key]) {
         seen[key] = 1
         lit[++count] = literal
         rep[count] = replacement
         ctx[count] = contextual
+        bnd[count] = bounded
       }
     }
     function consume_record(value, tag, payload) {
       tag = substr(value, 1, 1)
       payload = substr(value, 2)
-      if (tag == "S") add_mapping(payload, "[REDACTED]", 0)
+      if (tag == "S") {
+        plain_lit[payload] = 1
+        add_mapping(payload, "[REDACTED]", 0, 0)
+      } else if (tag == "B") add_mapping(payload, "[REDACTED]", 0, 1)
       else if (tag == "L") pending_literal = payload
       else if (tag == "R") {
-        add_mapping(pending_literal, payload, 1)
+        add_mapping(pending_literal, payload, 1, 0)
         pending_literal = ""
       }
+    }
+    # The bounded rule of redact_tool_response_json, on bytes: before is up to
+    # three bytes ahead of an occurrence, after up to two bytes behind it.
+    function glue_before(before,   n, c, p) {
+      n = length(before)
+      if (n == 0) return 0
+      c = substr(before, n, 1)
+      p = (n >= 2) ? substr(before, n - 1, 1) : ""
+      if (p c == ":-") return 0
+      if (before ~ /(^|[ \t\n])-[A-Za-z]$/) return 0
+      if (c ~ /[A-Za-z0-9_-]/) {
+        if (c ~ /[A-Za-z]/ && p == "\\") return 0
+        if (n == 3 && before ~ /^%[0-9A-Fa-f][0-9A-Fa-f]$/) return 0
+        return 1
+      }
+      return c == "." && p ~ /^[A-Za-z0-9_]$/
+    }
+    function glue_after(after,   c) {
+      c = substr(after, 1, 1)
+      if (c ~ /^[A-Za-z0-9_-]$/) return 1
+      return c == "." && substr(after, 2, 1) ~ /^[A-Za-z0-9_]$/
+    }
+    function glued(text_before, text_after, head,   n) {
+      # The hyphen of `${NAME-` ends a name, as the `:-` form does.
+      if (head ~ /[$][{][A-Za-z_][A-Za-z0-9_]*-$/) return glue_after(text_after)
+      n = length(text_before)
+      if (n > 3) text_before = substr(text_before, n - 2)
+      return glue_before(text_before) || glue_after(text_after)
     }
     function feed_framed(line, i, ch, n, pieces) {
       record_ended_at_boundary = 0
@@ -11222,6 +11295,7 @@ redact_plaintext_framed() {
         value = lit[i]
         replacement = rep[i]
         contextual = ctx[i]
+        bounded = bnd[i]
         j = i - 1
         while (j >= 1 &&
                (ctx[j] < contextual ||
@@ -11230,11 +11304,13 @@ redact_plaintext_framed() {
           lit[j + 1] = lit[j]
           rep[j + 1] = rep[j]
           ctx[j + 1] = ctx[j]
+          bnd[j + 1] = bnd[j]
           j--
         }
         lit[j + 1] = value
         rep[j + 1] = replacement
         ctx[j + 1] = contextual
+        bnd[j + 1] = bounded
       }
     }
     { buf = (NR == 1 ? $0 : buf ORS $0) }
@@ -11245,11 +11321,24 @@ redact_plaintext_framed() {
         value = lit[i]
         replacement = rep[i]
         contextual = ctx[i]
+        # A plain record of the same literal wins over a bounded one.
+        bounded = bnd[i] && !(value in plain_lit)
         out = ""
+        previous = ""
+        expansion = ""
         at = index(buf, value)
         while (at > 0) {
           after = substr(buf, at + length(value), 1)
-          if (!contextual || after == "" || after == ORS ||
+          if (bounded) {
+            head = expansion substr(buf, 1, at - 1)
+            out = out substr(buf, 1, at - 1) \
+              (glued(previous substr(buf, 1, at - 1),
+                     substr(buf, at + length(value), 2), head) ? value : replacement)
+            previous = value
+            # A still open `${NAME` may hold this occurrence; carry it past.
+            head = head value
+            expansion = match(head, /[$][{][A-Za-z0-9_]*$/) ? substr(head, RSTART) : ""
+          } else if (!contextual || after == "" || after == ORS ||
               after ~ /[ \t,;]/)
             out = out substr(buf, 1, at - 1) replacement
           else
@@ -11279,6 +11368,9 @@ redact_plaintext_literal() {
     | jq -c '
         map(if type == "string"
             then ["S" + .]
+            elif type == "object" and .bounded == true
+                 and (.literal | type) == "string"
+            then ["B" + .literal]
             elif (type == "object"
                   and (.literal | type) == "string"
                   and (.replacement | type) == "string")
@@ -11557,7 +11649,7 @@ __agentguard_wrap_command() {  # $1 = real command name, remaining args forwarde
     # process, where these overrides do not exist, so the real binary runs with
     # no re-entry (no inner `command` needed).
     if __ag_exe=$(__agentguard_exe); then
-      if command "$__ag_exe" check >/dev/null 2>&1; then
+      if __agentguard_check "$__ag_exe"; then
         command "$__ag_exe" exec -- "$__ag_cmd" "$@"
         return
       fi
@@ -11827,6 +11919,15 @@ EOF
 __agentguard_infra_closed() {
   [ "${AGENT_GUARD_INFRA_FAILURE_MODE:-open}" = closed ]
 }
+# $1 = the CLI. When a failed check will run the command unmasked, the CLI
+# records that.
+__agentguard_check() {
+  if __agentguard_infra_closed; then
+    command "$1" check >/dev/null 2>&1
+  else
+    command "$1" check --record-unmasked >/dev/null 2>&1
+  fi
+}
 __agentguard_warn_infra_once() {
   [ "${__agentguard_infra_warned:-0}" = 1 ] && return 0
   __agentguard_infra_warned=1
@@ -11837,7 +11938,7 @@ __agentguard_warn_infra_once() {
 # open by default with one warning per shell, or closed when configured.
 agx() {
   if __ag_exe=$(__agentguard_exe); then
-    if command "$__ag_exe" check >/dev/null 2>&1; then
+    if __agentguard_check "$__ag_exe"; then
       command "$__ag_exe" exec -- "$@"
       return
     fi
@@ -12364,9 +12465,10 @@ case "$AGENT_GUARD_RUNDIR" in ''|/*) ;; *) AG_RUNDIR_RELATIVE=1; AGENT_GUARD_RUN
 AG_EXIT_TMP_DIR=
 # Saved once so rundir_temp_file can restore it without a process per file.
 AG_UMASK=$(umask 2>/dev/null) || AG_UMASK=
+case "${1:-}:${2:-}" in check:--record-unmasked) AG_RECORD_UNMASKED=1 ;; *) AG_RECORD_UNMASKED= ;; esac
 # Logging is independent of stdout and never changes the guard's exit status.
 # SIGKILL cannot be trapped; a started-only record remains useful evidence.
-trap 'ag_final_status=$?; clear_gitleaks_probe_processes; clear_codex_trust_probe_processes; claude_block_capture_finish "$ag_final_status"; audit_finish "$ag_final_status"; [ -z "$AGENT_GUARD_RUNDIR" ] || rm -rf "$AGENT_GUARD_RUNDIR"; [ -z "$AG_EXIT_TMP_DIR" ] || rm -rf "$AG_EXIT_TMP_DIR"; exit "$ag_final_status"' 0
+trap 'ag_final_status=$?; clear_gitleaks_probe_processes; clear_codex_trust_probe_processes; claude_block_capture_finish "$ag_final_status"; audit_finish "$ag_final_status"; [ -z "$AG_RECORD_UNMASKED" ] || [ "$ag_final_status" -eq 0 ] || unmasked_record;[ -z "$AGENT_GUARD_RUNDIR" ] || rm -rf "$AGENT_GUARD_RUNDIR"; [ -z "$AG_EXIT_TMP_DIR" ] || rm -rf "$AG_EXIT_TMP_DIR"; exit "$ag_final_status"' 0
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM

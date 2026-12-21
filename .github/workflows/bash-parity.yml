@@ -10,7 +10,7 @@ name: Bash parity
 # A pull request runs both when it touches the shell code, the core, the
 # fixtures or these tools, with a sample of the calls; every day and on
 # request they run with all of them. The differential's core is built with the
-# bash-engine feature (on request: the features named), which no release has;
+# bash-engine feature by default, which no release has;
 # native-platforms.yml holds the release core to the CLI.
 on:
   pull_request:
@@ -44,7 +44,7 @@ on:
         default: '100000'
       core_features:
         description: Cargo features of the core under test (a build with them is not a release)
-        default: ''
+        default: 'bash-engine'
 permissions:
   contents: read
 concurrency:
@@ -53,14 +53,44 @@ concurrency:
 
 jobs:
   golden:
-    name: Golden tables (aarch64-apple-darwin)
+    name: Golden tables (aarch64-apple-darwin, ${{ matrix.shard }})
     runs-on: macos-15
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [gate, gate-readers, other]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: sh tests/bash-fn-golden.sh
+      - env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -eu
+          export LC_ALL=C
+          functions=$(python3 -I tests/helpers/bash-fn-golden.py --list)
+          set --
+          for table in tests/fixtures/bash-fn/*.jsonl; do
+            fn=${table##*/}
+            set -- "$@" "${fn%.jsonl}"
+          done
+          if [ "$functions" != "$(printf '%s\n' "$@")" ]; then
+            echo 'Golden fixture names differ from the generator functions' >&2
+            exit 1
+          fi
+          set --
+          for fn in $functions; do
+            case $fn in
+              git_gate_*|is_git_commit_or_push) shard=gate ;;
+              default_word_mark|git_alias_lookup|git_command_records|git_commit_stage_records|git_option_takes_value) shard=gate-readers ;;
+              *) shard=other ;;
+            esac
+            [ "$shard" != "$SHARD" ] || set -- "$@" "$fn"
+          done
+          [ "$#" -gt 0 ]
+          [ "$SHARD" != other ] || set -- --controls "$@"
+          sh tests/bash-fn-golden.sh "$@"
   differential:
     name: Bash differential (aarch64-apple-darwin)
     runs-on: macos-15
@@ -71,7 +101,7 @@ jobs:
       STRIDE: ${{ github.event_name == 'pull_request' && '12' || inputs.stride || '1' }}
       GENERATED: ${{ github.event_name == 'pull_request' && '40' || inputs.generated || '1000' }}
       ORACLE: ${{ github.event_name == 'pull_request' && '2000' || inputs.oracle || '100000' }}
-      CORE_FEATURES: ${{ github.event_name == 'workflow_dispatch' && inputs.core_features || github.event_name != 'workflow_dispatch' && 'bash-engine' || '' }}
+      CORE_FEATURES: ${{ inputs.core_features || 'bash-engine' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

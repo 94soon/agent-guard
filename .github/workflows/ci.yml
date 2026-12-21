@@ -243,7 +243,8 @@ jobs:
 
   test-shard-macos:
     # The macOS legs of a full run (release verification, manual runs and
-    # release merges), with the same check names as before.
+    # release merges), with the same check names as before, and the two a pull
+    # request gets when it changes a macOS-sensitive file (ci-scope.sh).
     name: ${{ matrix.suite }} (${{ matrix.os }})
     needs: [secret-guard, release-evidence]
     if: ${{ !cancelled() && needs.secret-guard.result == 'success' && needs.release-evidence.outputs.reuse != 'true' && needs.secret-guard.outputs.macos != '[]' }}

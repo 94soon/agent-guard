@@ -153,7 +153,7 @@ when you change one of these paths (see [Pull requests](#pull-requests)).
 | GitHub API and network | `plugins/agent-guard/scripts/gitleaks-checksum.sh`, the release check in `plugins/agent-guard/bin/agent-guard`, the `setup --install` download in `plugins/agent-guard/bin/lib/setup.sh` | Tests substitute `curl` and `gh`, or set `AGENT_GUARD_RELEASE_CHECK=off` | `agent-guard setup --install` and `agent-guard doctor` on a real network; for the checksum script, run it once |
 | Homebrew and publication | `scripts/publish-homebrew-tap.sh`, `scripts/render-homebrew-formula.sh`, `scripts/prepare-native-release.sh`, `.github/workflows/release.yml`, `.github/workflows/public-native-release.yml` | `tests/homebrew-tap.sh` uses a fake `gh`, and a dry run does not prove a real merge or publication | After the next release, the tap pull request and `brew install` |
 | zsh shell integration | `plugins/agent-guard/bin/lib/setup.sh`, `tests/setup-shell.sh` | `tests/setup-shell.sh` skips its zsh checks where zsh is missing, and in a new shell checks that the rc loads `agx` and `PATH`, not that output is masked | On macOS with zsh, run `setup-shell` and confirm masking in a new shell |
-| macOS-only behavior | BSD sed, awk and grep branches in `plugins/agent-guard/bin/`; Intel Mac helper selection (`tests/bootstrap-update.sh` skips it outside Darwin) | On a pull request, macOS runs only the jobs a path filter selects (the `bash-parity.yml` sample, the gitleaks helper, the native redactor developer tools); the other suites run on macOS only in release verification or a dispatch | Run the suite on macOS, or dispatch it with `gh workflow run` |
+| macOS-only behavior | BSD sed, awk and grep branches in `plugins/agent-guard/bin/`; Intel Mac helper selection (`tests/bootstrap-update.sh` skips it outside Darwin) | On a pull request, macOS runs only the jobs a path filter selects (two CI legs and Native platform artifacts for [platform files](#path-filtered-checks), the `bash-parity.yml` sample, the gitleaks helper, the native redactor developer tools); the other suites run on macOS only in release verification or a dispatch. A pull request that changes only `plugins/agent-guard/bin/` or `config/` gets no CI macOS leg and no Native platform artifacts run | Run the suite on macOS, or dispatch it with `gh workflow run` |
 | Managed settings examples | `deployment/claude-managed-settings.example.json`, `examples/` | Tests check their contents, not a deployment that uses them | One session with the example applied as managed settings |
 | Performance in a real session | `plugins/agent-guard/bin/lib/masking.sh`, `plugins/agent-guard/hooks/launch.sh` | Performance jobs use synthetic load | How the changed path feels in a real session, or its `AGENT_GUARD_HOOK_TIMING=on` log |
 
@@ -434,10 +434,11 @@ otherwise it runs every suite on Linux only, under `Main subset test` names.
 There is no nightly test run: it skipped a `main` that had not changed, so it
 repeated on macOS what the push had already run on Linux, and every tool the
 Linux jobs install is pinned by checksum. OS checks run before a release, not
-for each pull request or push: the macOS legs, Native platform artifacts and
-the warm gitleaks helper's macOS job run in release verification (or a
-manual dispatch), the helper's macOS job also on a pull request that changes the
-helper itself. Any failed lookup runs everything. Plugin Validation and HOL scan
+for each push: the macOS legs, Native platform artifacts and the warm gitleaks
+helper's macOS job run in release verification (or a manual dispatch). A pull
+request gets them only for the files they cover: two macOS legs and Native
+platform artifacts for platform files, the helper's macOS job for the helper
+itself. Any failed lookup runs everything. Plugin Validation and HOL scan
 have the same triggers but own different checks; they are not duplicate suite
 runs. The heavy workflows listed under
 [Path-filtered checks](#path-filtered-checks) run on a pull request only when
@@ -459,8 +460,9 @@ time (one runner stays free for release verification), the rule mutation
 groups run six at a time, and Native platform artifacts runs its macOS jobs one
 after another.
 
-Native platform artifacts (`native-platforms.yml`) runs daily and when
-dispatched, never for a pull request or a push to `main`. Release verification dispatches
+Native platform artifacts (`native-platforms.yml`) runs daily, when dispatched
+and on a pull request that changes what it covers, never for a push to `main`.
+Release verification dispatches
 it at the release PR's SHA, or at the merge commit when the reviewed tree
 differs, and publication downloads the artifacts and the hook core from that
 run (`scripts/prepare-native-release.sh` accepts a dispatch on `main` or on a
@@ -494,14 +496,21 @@ runs the validator's `--all` mode; submission validation stays separate.
 ## Path-filtered checks
 
 These workflows are too slow to run on every pull request. Each of the first
-four starts on every pull request (a workflow that a path filter keeps from
+five starts on every pull request (a workflow that a path filter keeps from
 starting leaves its required check pending) and skips its jobs unless the pull
 request changes a path it covers (`.github/scripts/heavy-scope.sh`; the
 mutation check picks mutants with `.github/scripts/mutation-select.sh`). A gate job
 that always runs fails if the scope failed or a job the scope selected did not
 pass, and passes when the scope skipped them all: `Native redactor gate`,
-`Legacy tools gate`, `Gitleaks helper gate` and `Rule mutation gate`. Require
-the gates, not the jobs.
+`Legacy tools gate`, `Gitleaks helper gate`, `Native platforms gate` and
+`Rule mutation gate`. Require the gates, not the jobs.
+
+`ci.yml` picks its macOS legs the same way (`ci-scope.sh`): a pull request that
+changes `install.sh`, `bootstrap.sh`, `plugins/agent-guard/hooks/launch.sh`,
+`native/gitleaks-helper/internal/local/*_darwin.go`, `scripts/build-*.sh`,
+`scripts/install-native-test-tools.sh`, `tests/fixtures/fork-crash.c`,
+`ci-scope.sh` or `ci.yml` runs two of them, partition 1 and partition 4; see
+[Test partitions](#test-partitions).
 
 `tests/path-scope-closure.sh` (Lint job) fails when a job reads a tracked file its path filter does not select: add the path to the filter, or an `# unlisted: WORKFLOW REGEX reason` line in `heavy-scope.sh`; paths built at run time are not seen, and the content of the extension-less `bin/agent-guard` is not followed.
 
@@ -511,6 +520,7 @@ the gates, not the jobs.
 | `mutation-check.yml` | The mutants of the functions, literals and listed tests the pull request edits (`mutation-select.sh`), when at most 30 fit in 15 minutes. A change to the checker, the selector, the workflow, shared test code or other code the selector cannot map selects every mutant, and so does a larger selection: the gate then passes and the mutants wait for the main push. | On a push to `main`, daily and in release verification, every group |
 | `legacy-tools.yml` | `plugins/agent-guard/bin/`, `config/` and `hooks/`, `tests/helpers/`, the jq 1.6 and awk tests it runs (`tests/unit-nul-redaction.sh`, `tests/printenv-argument-contract.sh`, `tests/policy-pack*.sh`, `tests/unit-audit-retention.sh`, `tests/post-tool-serialization-recovery.sh`, `tests/redaction-wrapped-values.sh`, `tests/key-name-masking.sh`, `tests/assignment-leftmost.sh`) and the fixtures they read, the workflow and `heavy-scope.sh` | Daily and in release verification |
 | `gitleaks-helper.yml` | `native/gitleaks-helper/`, `scripts/build-gitleaks-helper.sh`, `scripts/gitleaks-helper-notices.sh`, `bench/gitleaks-helper/`, `plugins/agent-guard/bin/agent-guard`, `plugins/agent-guard/bin/lib/`, `plugins/agent-guard/config/gitleaks.toml`, `plugins/agent-guard/config/gitleaks-helper.sha256`, `tests/gitleaks-helper*.sh`, `tests/helpers/`, `tests/fixtures/fake-gitleaks-helper.py`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `.github/scripts/gitleaks-helper-scope.sh`, `.github/scripts/helper-call-sites.sh`, the workflow and `heavy-scope.sh`. A pull request runs the Linux leg, and the macOS leg only when the helper itself changes. `tests/run.sh` and `tests/fixtures/` as a whole are left out on purpose: most merged pull requests change them. | On a push to `main`, daily and in release verification, both platforms (release verification takes the macOS check from the push) |
+| `native-platforms.yml` | `native/`, `bench/native/`, `bench/process-count/fake-gitleaks.c`, `install.sh`, `bootstrap.sh`, `plugins/agent-guard/hooks/launch.sh`, the build, packaging and install scripts it runs (`scripts/build-native-artifact.sh`, `build-gitleaks-helper.sh`, `build-hook-core.sh`, `build-release-tarball.sh`, `gitleaks-helper-notices.sh`, `install-native-test-tools.sh`, `prepare-native-release.sh`), `tests/native-*.sh`, `tests/gitleaks-helper*.sh`, `tests/packaged-performance-gate.sh`, `tests/tempdir-failure.sh`, `tests/bootstrap-update.sh`, `tests/audit-log.sh`, `tests/deny-read-mask-allow.sh`, the workflow and `heavy-scope.sh`. `plugins/agent-guard/bin/`, `config/`, `tests/run.sh`, shared test code and fixtures and root documents are left out on purpose (the `unlisted` lines in `heavy-scope.sh`): Linux CI covers every pull request. | Daily and in release verification |
 
 The workflows below never run on a pull request, so a pull request that touches
 the files below does not get them automatically. Before merging such a pull
@@ -530,7 +540,6 @@ workflow in full.
 
 | Workflow file | Files it covers |
 | --- | --- |
-| `native-platforms.yml` | `native/`, `scripts/build-native-artifact.sh`, `scripts/build-gitleaks-helper.sh`, `scripts/build-hook-core.sh`, `scripts/install-native-test-tools.sh`, `plugins/agent-guard/`, and the install and packaging tests it runs (`tests/native-*.sh`, `tests/native-hook-*.sh`, `tests/gitleaks-helper*.sh`, `tests/packaged-performance-gate.sh`, `tests/tempdir-failure.sh`, `tests/bootstrap-update.sh`) |
 | `performance.yml` | The packaged performance jobs: `bench/native/`, `native/devtools/`, `scripts/build-native-artifact.sh`, `scripts/install-native-test-tools.sh`, `plugins/agent-guard/.claude-plugin/plugin.json`, `.github/workflows/performance.yml`, `.github/scripts/performance-scope.sh`. A pull request still runs the shell instruction count job. |
 | `hol-plugin-scanner.yml` | The plugin tree. A pull request still runs it; dispatch it to scan another branch. |
 
@@ -622,8 +631,11 @@ alone does not change the issue identity.
 `tests/run.sh` without `AGENT_GUARD_TEST_SHARD` runs every partition in
 order. CI runs them all on Linux for every PR, except that a PR from a
 `release/` branch skips them. The macOS partitions run, each on a runner of
-its own, only in release verification, manual runs and other pushes; PRs and
-ordinary PR-merge pushes to main run Linux only (`.github/scripts/ci-scope.sh`). Fixtures stay
+its own, in release verification, manual runs and other pushes; ordinary
+PR-merge pushes to main run Linux only. A PR that changes a platform file (see
+[Path-filtered checks](#path-filtered-checks)) also runs two macOS legs,
+partition 1 and partition 4: all nine take over 30 minutes at the four-runner
+cap (`.github/scripts/ci-scope.sh`). Fixtures stay
 local to each partition, and moved groups initialize their own repositories,
 configuration and sessions.
 
@@ -724,7 +736,7 @@ duplicate. `tests/partition-membership.sh` checks the other side: every suite
 that `tests/run.sh` starts sits in exactly one partition block, and every other
 test file is started by a workflow, a suite or the Makefile. The full matrix
 therefore has 13 test jobs (5 on Linux, 8 on macOS); an ordinary PR runs the 5
-Linux jobs. Each core parent waits for every child and fails the job if any
+Linux jobs, plus 2 macOS legs for a platform file. Each core parent waits for every child and fails the job if any
 child fails or its output cannot be collected.
 
 ## Run lifecycle
@@ -737,9 +749,9 @@ success on the same SHA cannot replace full macOS evidence, and the full
 `Test` names are never emitted by a reduced run. Coverage and check identity
 share one scope decision in the Agent Guard job; test shards start after that
 job succeeds. `sh tests/ci-scope.sh` tests that decision and its workflow
-wiring. PRs and ordinary merges defer macOS coverage to release verification,
-so macOS-specific failures are found when a release is verified, not on the
-change that caused them.
+wiring. Ordinary merges, and PRs that change no platform file, defer macOS
+coverage to release verification, so a macOS-specific failure there is found
+when a release is verified, not on the change that caused it.
 
 Legacy jq/awk and Rust contracts also run after relevant changes merge to
 main, under their own check names, unless the PR run of the same workflow
