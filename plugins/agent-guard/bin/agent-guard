@@ -6397,22 +6397,32 @@ bash_file_write_env_names() {
       w = substr(s, p, e - p)
       # A descriptor number or the source of an input redirect is no operand.
       if (p == in_word || (w ~ /^[0-9]+$/ && substr(s, e, 1) ~ /[<>]/)) return
-      gsub(/[\\\047"]/, "", w)
-      if (!tee_ddash[d] && w == "--") tee_ddash[d] = 1
+      w = plain_word(w)
+      # A word that is not known after quoting could be a file.
+      if (w_unk) tee_file[d] = 1
+      else if (!tee_ddash[d] && w == "--") tee_ddash[d] = 1
       else if ((tee_ddash[d] || w !~ /^-./) && target_kind(w) == "file") tee_file[d] = 1
     }
-    # The name of a command word without quotes, backslashes and directory.
-    function plain_base(w) {
+    # A word without its quoting: no backslash or quote, no $ before a quote.
+    # w_unk is set when what it stands for is not known: an escape inside a
+    # dollar-single-quote part, or an expansion that is left.
+    function plain_word(w) {
+      w_unk = (w ~ /\$\047[^\047]*\\/)
       gsub(/\$[\047"]/, "\"", w)
       gsub(/[\\\047"]/, "", w)
-      sub(/.*\//, "", w)
+      if (w ~ /[$`]/) w_unk = 1
       return w
     }
-    # tee is read as the command or behind a command that runs another.
+    # tee is read as the command or behind a command that runs another. A
+    # command name that is not known could be either.
     function tee_command(w,   b) {
-      b = plain_base(w)
-      if (b == "tee" && (cmdpos || wrapped[d])) tee[d] = 1
-      else if (cmdpos && b ~ /^(sudo|doas|command|builtin|exec|time|nohup|nice|env|stdbuf|timeout|xargs)$/) wrapped[d] = 1
+      # Behind a wrapper, an option or an assignment is not the command.
+      if (!cmdpos && w ~ /^(-|[A-Za-z_][A-Za-z0-9_]*=)/) return
+      w = plain_word(w)
+      b = w
+      sub(/.*\//, "", b)
+      if ((b == "tee" || w_unk) && (cmdpos || wrapped[d])) tee[d] = 1
+      if (cmdpos && (w_unk || b ~ /^(sudo|doas|command|builtin|exec|time|nohup|nice|env|stdbuf|timeout|xargs)$/)) wrapped[d] = 1
     }
     function add(name, into_out) {
       if (into_out) out[name] = 1

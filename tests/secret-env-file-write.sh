@@ -142,12 +142,16 @@ for c in '| tee notes/note.md' '| tee -a notes/note.md' '| tee notes/a.md notes/
   '| tee /dev/null notes/note.md' '| tee "notes/note.md" >/dev/null' \
   '| tee -- -x' '| tee -a -- --out' '| tee -\- -x' '| \tee notes/note.md' '| "tee" notes/note.md' "| t'e'e notes/note.md" \
   "| \$'tee' notes/note.md" '| $"tee" notes/note.md' "| env \$'tee' notes/note.md" "| \$'env' tee notes/note.md" \
+  "| \$'t\\x65e' notes/note.md" "| \$'\\x74ee' notes/note.md" "| \$'t\\145e' notes/note.md" "| \$'t\\x65\\x65' notes/note.md" \
+  "| \$'/usr/bin/t\\x65e' notes/note.md" "| \$'env' \$'t\\x65e' notes/note.md" "| tee \$'\\x2d\\x2d' -x" \
+  "| tee -\$'-' -x" '| tee -$"-" -x' "| tee -\$'\\x2d' -x" \
   '| /usr/bin/"tee" notes/note.md' '| env "tee" notes/note.md' \
   '| tee >/dev/null notes/note.md' '| command tee notes/note.md' '| env tee notes/note.md' \
   '| /usr/bin/tee notes/note.md' '| tee -a \
   notes/note.md' '01> notes/note.md' '01>> notes/note.md' '02> notes/note.md >&02'; do
   check 2 "echo \"\$EXAMPLE_SECRET_TOKEN\" $c"
 done
+check 2 'C=tee; echo "$EXAMPLE_SECRET_TOKEN" | "$C" notes/note.md'
 check 2 'tee notes/note.md <<< "$EXAMPLE_SECRET_TOKEN"'
 check 2 'tee notes/note.md >/dev/null <<EOF
 $EXAMPLE_SECRET_TOKEN
@@ -155,7 +159,8 @@ EOF'
 check 2 'bash -c '"'"'echo "$EXAMPLE_SECRET_TOKEN" | tee notes/note.md'"'"
 
 # Must pass: neighbours that write no secret value to a file.
-for c in '| tee' '| tee -a' '| tee -- /dev/null' '| "tee" -a' '| tee /dev/null' '| tee /dev/stderr' '| tee /dev/stdout >/dev/null' \
+for c in '| env X=$Y grep notes/note.md' '| env -i grep notes/note.md' "| tee \$'/dev/null'"'| tee $"/dev/null"' "| tee \$'/dev/stderr'" "| grep \$'a\\n'" "| cat \$'x\\ty'" \
+  "| tee" '| tee -a' '| tee -- /dev/null''| "tee" -a' '| tee /dev/null' '| tee /dev/stderr' '| tee /dev/stdout >/dev/null' \
   '| tee 2>notes/err.log' '| tee 2>/dev/null' '| tee </dev/null' '| tee \
   -a /dev/null' '>/dev/null | tee notes/note.md' '| grep -c tee' '02> notes/err.log'; do
   check 0 "echo \"\$EXAMPLE_SECRET_TOKEN\" $c"

@@ -32,15 +32,28 @@ fn plain_base(word: &[u8]) -> Vec<u8> {
     base_name(&bare).to_vec()
 }
 
-// plain_base of a command word that may be written $'tee' or $"tee".
-fn command_base(word: &[u8]) -> Vec<u8> {
+// A word without its quoting: no backslash or quote, no `$` before a quote. The
+// flag is set when what the word stands for is not known: an escape inside a
+// `$'` part, or an expansion that is left.
+fn plain_word(word: &[u8]) -> (Vec<u8>, bool) {
+    let mut unknown = false;
     let mut bare = Vec::with_capacity(word.len());
     for (i, b) in word.iter().enumerate() {
-        if *b != b'$' || !matches!(word.get(i + 1), Some(b'\'' | b'"')) {
+        if *b == b'$' && word.get(i + 1) == Some(&b'\'') {
+            unknown |= word[i + 2..]
+                .iter()
+                .take_while(|c| **c != b'\'')
+                .any(|c| *c == b'\\');
+        }
+        let dollar_quote = *b == b'$' && matches!(word.get(i + 1), Some(b'\'' | b'"'));
+        if !b"'\"\\".contains(b) && !dollar_quote {
             bare.push(*b);
         }
     }
-    plain_base(&bare)
+    (
+        bare.clone(),
+        unknown || bare.iter().any(|b| matches!(b, b'$' | b'`')),
+    )
 }
 
 // env_names_include_secretish for one argument: whether secretish_env_values
@@ -272,14 +285,17 @@ impl Writes {
     // Judge the word of a tee command that starts at `p`.
     fn tee_word(&mut self, s: &[u8], p: usize) {
         let end = word_end(s, p);
-        let mut word = s[p..end].to_vec();
+        let word = s[p..end].to_vec();
         // A descriptor number is no operand.
         if word.iter().all(u8::is_ascii_digit) && matches!(s.get(end), Some(b'<' | b'>')) {
             return;
         }
-        word.retain(|b| !b"'\"\\".contains(b));
+        let (word, unknown) = plain_word(&word);
         let group = self.group();
-        if !group.tee_ddash && word == b"--" {
+        // A word that is not known after quoting could be a file.
+        if unknown {
+            group.tee_file = true;
+        } else if !group.tee_ddash && word == b"--" {
             group.tee_ddash = true;
         } else if (group.tee_ddash || !(word.len() > 1 && word[0] == b'-'))
             && target_kind(&word) == Fd::File
@@ -288,29 +304,37 @@ impl Writes {
         }
     }
 
-    // A command word: tee, or a command that runs another so that tee may follow.
+    // A command word: tee, or a command that runs another so that tee may
+    // follow. A command name that is not known could be either.
     fn tee_command(&mut self, word: &[u8]) {
-        let base = command_base(word);
         let command = self.command_position;
+        // Behind a wrapper, an option or an assignment is not the command.
+        if !command && (word.first() == Some(&b'-') || is_assignment(word)) {
+            return;
+        }
+        let (word, unknown) = plain_word(word);
+        let base = base_name(&word);
         let group = self.group();
-        if base == b"tee" && (command || group.wrapped) {
+        if (base == b"tee" || unknown) && (command || group.wrapped) {
             group.tee = true;
-        } else if command
-            && matches!(
-                &base[..],
-                b"sudo"
-                    | b"doas"
-                    | b"command"
-                    | b"builtin"
-                    | b"exec"
-                    | b"time"
-                    | b"nohup"
-                    | b"nice"
-                    | b"env"
-                    | b"stdbuf"
-                    | b"timeout"
-                    | b"xargs"
-            )
+        }
+        if command
+            && (unknown
+                || matches!(
+                    base,
+                    b"sudo"
+                        | b"doas"
+                        | b"command"
+                        | b"builtin"
+                        | b"exec"
+                        | b"time"
+                        | b"nohup"
+                        | b"nice"
+                        | b"env"
+                        | b"stdbuf"
+                        | b"timeout"
+                        | b"xargs"
+                ))
         {
             group.wrapped = true;
         }

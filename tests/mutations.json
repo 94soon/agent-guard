@@ -1532,8 +1532,8 @@
   {
     "id": "bash-secret-write-tee-wrapped",
     "rule": "bash_file_write_env_names: tee behind command or env is read",
-    "old": "if (b == \"tee\" && (cmdpos || wrapped[d])) tee[d] = 1",
-    "new": "if (b == \"tee\" && cmdpos) tee[d] = 1",
+    "old": "if ((b == \"tee\" || w_unk) && (cmdpos || wrapped[d])) tee[d] = 1",
+    "new": "if ((b == \"tee\" || w_unk) && cmdpos) tee[d] = 1",
     "tests": [
       "tests/secret-env-file-write.sh"
     ]
@@ -1550,17 +1550,53 @@
   {
     "id": "bash-secret-write-tee-quoted-name",
     "rule": "bash_file_write_env_names: a quoted or escaped command word is read as written",
-    "old": "      gsub(/[\\\\\\047\"]/, \"\", w)\n      sub(/.*\\//, \"\", w)\n",
-    "new": "      sub(/.*\\//, \"\", w)\n",
+    "old": "      gsub(/[\\\\\\047\"]/, \"\", w)\n      if (w ~",
+    "new": "      gsub(/[\\\\]/, \"\", w)\n      if (w ~",
     "tests": [
       "tests/secret-env-file-write.sh"
     ]
   },
   {
     "id": "bash-secret-write-tee-operand-backslash",
-    "rule": "bash_file_write_env_names: a backslash in a tee operand is dropped before it is read",
-    "old": "      gsub(/[\\\\\\047\"]/, \"\", w)\n      if (!tee_ddash[d]",
-    "new": "      gsub(/[\\047\"]/, \"\", w)\n      if (!tee_ddash[d]",
+    "rule": "bash_file_write_env_names: a backslash in a command name or tee operand is dropped before it is read",
+    "old": "      gsub(/[\\\\\\047\"]/, \"\", w)\n      if (w ~",
+    "new": "      gsub(/[\\047\"]/, \"\", w)\n      if (w ~",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-tee-escape-unknown",
+    "rule": "bash_file_write_env_names: an escape inside a dollar-single-quote part is not known",
+    "old": "      w_unk = (w ~ /\\$\\047[^\\047]*\\\\/)\n",
+    "new": "      w_unk = 0\n",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-tee-expansion-unknown",
+    "rule": "bash_file_write_env_names: a word that keeps an expansion is not known",
+    "old": "      if (w ~ /[$`]/) w_unk = 1\n",
+    "new": "\n",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-tee-operand-unknown",
+    "rule": "bash_file_write_env_names: an operand of tee that is not known could be a file",
+    "old": "      if (w_unk) tee_file[d] = 1\n      else if (!tee_ddash",
+    "new": "      if (0) tee_file[d] = 1\n      else if (!tee_ddash",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-tee-wrapper-option",
+    "rule": "bash_file_write_env_names: an option or assignment behind a wrapper is not the command",
+    "old": "      if (!cmdpos && w ~ /^(-|[A-Za-z_][A-Za-z0-9_]*=)/) return\n",
+    "new": "\n",
     "tests": [
       "tests/secret-env-file-write.sh"
     ]

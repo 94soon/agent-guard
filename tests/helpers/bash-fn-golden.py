@@ -63,7 +63,10 @@ def writes(seeds):
                  ">&-", "> /dev/null", "2>/dev/null", "> /dev/stderr", "> /dev/tty", "> /dev/fd/2", "> \"a b\"",
                  ">/dev/null >f", "2>f >&2", "12>f >&12", "< f", "<<< $N", "> >(cat)", "> $N", "",
                  "01> f", "01>>f", "002>f >&02", "00> f", "| tee f", "| tee -a a b", "| tee", "| tee /dev/stderr",
-                 "| tee -- -x", "| tee -a -- --out", "| tee -\\- -x", "| $'tee' f", "| $\"tee\" f", "| env $'tee' f", "| $'env' tee f","| tee -- -- f", "| \\tee f", "| \"tee\" f", "| t'e'e f",
+                 "| tee -- -x", "| tee -a -- --out", "| tee -\\- -x", "| $'t\\x65e' f", "| $'\\x74ee' f", "| $'t\\145e' f", "| $'/usr/bin/t\\x65e' f",
+                 "| $'env' $'t\\x65e' f", "| tee $'\\x2d\\x2d' -x", "| tee -$'-' -x", "| tee -$\"-\" -x",
+                 "| tee $'/dev/null'", "| tee $\"/dev/stderr\"", "| grep $'a\\n' f", "| \"$C\" f", "| env X=$Y tee", "| a$B f",
+                 "| env -i tee f","| $'tee' f", "| $\"tee\" f", "| env $'tee' f", "| $'env' tee f","| tee -- -- f", "| \\tee f", "| \"tee\" f", "| t'e'e f",
                  "| /usr/bin/\"tee\" f", "| env \"tee\" f","| sudo tee \"a b\"", "| env tee 2>f", "| tee < f", "| tee <<< $N", "| tee >/dev/null \\\n f",
                  "| tee -a \\\n/dev/null", "| tee >(cat) f"]
     joins = ["; ", " | ", " |\n", " || ", " && ", " & ", "\n", " |& ", " # c\n", " \\\n"]
