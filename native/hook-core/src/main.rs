@@ -1691,8 +1691,15 @@ fn bash_patterns_clear(env: &Env, root: &Path, text: &str, workdir: &str) -> Ste
     }
 }
 
+// bash_join_quoted_words, ported.
+#[cfg(feature = "bash-engine")]
+fn bash_joined(_env: &Env, text: &str) -> Step<Vec<u8>> {
+    Ok(bash::words::bash_join_quoted_words(text.as_bytes()))
+}
+
 // bash_join_quoted_words: its awk program, from the embedded bash-paths.sh,
 // run on the text as the CLI runs it (QJ_TEXT, LC_ALL=C, stdin /dev/null).
+#[cfg(not(feature = "bash-engine"))]
 fn bash_joined(env: &Env, text: &str) -> Step<Vec<u8>> {
     const OPEN: &[u8] = b"\nbash_join_quoted_words() {\n  QJ_TEXT=$1 LC_ALL=C awk '";
     const CLOSE: &[u8] = b"' </dev/null\n}\n";
