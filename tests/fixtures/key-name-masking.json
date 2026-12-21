@@ -145,6 +145,7 @@
   {
    "label": "scanner finding under a matching name",
    "hook": true,
+   "mask_prompt": "pass",
    "pass": "  secret: client_secret,",
    "legacy": "  secret: [REDACTED],",
    "mask": "  secret: %G%,",
@@ -356,7 +357,7 @@
   {
    "label": "command line option",
    "stdout": "mysql -u root --password=password;",
-   "masked": "mysql -u root --[REDACTED]=[REDACTED];"
+   "masked": "mysql -u root --password=[REDACTED];"
   },
   {
    "label": "literal after a logical operator",
@@ -526,7 +527,7 @@
   {
    "label": "plain key word under a longer key",
    "stdout": "db_password: password,",
-   "masked": "db_[REDACTED]: [REDACTED],"
+   "masked": "db_password: [REDACTED],"
   },
   {
    "label": "key word inside a reopened quote after a status label",
@@ -586,7 +587,7 @@
   {
    "label": "member of a name that only ends in self",
    "stdout": "myself.password = password",
-   "masked": "myself.[REDACTED] = [REDACTED]"
+   "masked": "myself.password = [REDACTED]"
   },
   {
    "label": "listed words just past 80 bytes",
