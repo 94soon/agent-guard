@@ -214,6 +214,7 @@ run_expect 0 "no awk or jq program reaches Linux's limit on one argument" sh "$R
 run_expect 0 "rule mutation list and workflow groups are valid" sh "$ROOT/tests/mutation-check.sh" --lint
 run_expect 0 "mutation workflow groups cover every mutation exactly once" sh "$ROOT/tests/mutation-groups.sh"
 run_expect 0 "only a failing row catches a mutant, and a caught test stops at that row" sh "$ROOT/tests/mutation-verdicts.sh"
+run_expect 0 "a pull request runs the mutants of the functions it changes within the time cap, and defers the rest to the main push" sh "$ROOT/tests/mutation-select.sh"
 run_expect 0 "framing producer contracts" sh "$ROOT/tests/unit-framing.sh"
 run_expect 0 "deny-path character producer contracts" sh "$ROOT/tests/unit-deny-path.sh"
 run_expect 0 "probe eligibility contracts" sh "$ROOT/tests/unit-probe.sh"
