@@ -597,6 +597,15 @@
 {"input":"nod\"e\" -e \"console.log(require('fs').readFileSync('.env','utf8'))\"","mode":"gitdir","out":{"status":1,"stdout":""}}
 {"input":"ls; jq'' -r '.a.key, .b.p8, .c.env' s.json","mode":"gitdir","out":{"status":1,"stdout":""}}
 {"input":"LS -d\"\" ~/.AWS*","mode":"gitdir","out":{"status":1,"stdout":""}}
+{"input":"cat <<-'EOF'\n\t$(env)\n\tEOF","mode":"gitdir","out":{"status":1,"stdout":""}}
+{"input":"echo $(case $x in a) env;; *) ls;; esac)","mode":"gitdir","out":{"status":0,"stdout":"G\nU\nYthe command name `$` is only known at run time\n"}}
+{"input":"echo \"$$'\"; env","mode":"gitdir","out":{"status":1,"stdout":""}}
+{"input":"ls\r\nenv\r","mode":"gitdir","out":{"status":1,"stdout":""}}
+{"input":"echo a\u000bb\u000benv","mode":"gitdir","out":{"status":1,"stdout":""}}
+{"input":"cat .env","mode":"gitdir","out":{"status":1,"stdout":""}}
+{"input":"echo env","mode":"gitdir","out":{"status":1,"stdout":""}}
+{"input":"printenv　HOME","mode":"gitdir","out":{"status":1,"stdout":""}}
+{"input":"echo 'a　b' | env","mode":"gitdir","out":{"status":1,"stdout":""}}
 {"input":"cd ~ && git commit -m x","mode":"cdpath","out":{"status":0,"stdout":"G\nD/h\n"}}
 {"input":"cd ~/repo; git push","mode":"cdpath","out":{"status":0,"stdout":"G\nD/h/repo\n"}}
 {"input":"cd repo && git commit -m x","mode":"cdpath","out":{"status":0,"stdout":"G\nU\nYa cd goes to a directory only known at run time\n"}}
@@ -1196,6 +1205,15 @@
 {"input":"nod\"e\" -e \"console.log(require('fs').readFileSync('.env','utf8'))\"","mode":"cdpath","out":{"status":1,"stdout":""}}
 {"input":"ls; jq'' -r '.a.key, .b.p8, .c.env' s.json","mode":"cdpath","out":{"status":1,"stdout":""}}
 {"input":"LS -d\"\" ~/.AWS*","mode":"cdpath","out":{"status":1,"stdout":""}}
+{"input":"cat <<-'EOF'\n\t$(env)\n\tEOF","mode":"cdpath","out":{"status":1,"stdout":""}}
+{"input":"echo $(case $x in a) env;; *) ls;; esac)","mode":"cdpath","out":{"status":0,"stdout":"G\nU\nYthe command name `$` is only known at run time\n"}}
+{"input":"echo \"$$'\"; env","mode":"cdpath","out":{"status":1,"stdout":""}}
+{"input":"ls\r\nenv\r","mode":"cdpath","out":{"status":1,"stdout":""}}
+{"input":"echo a\u000bb\u000benv","mode":"cdpath","out":{"status":1,"stdout":""}}
+{"input":"cat .env","mode":"cdpath","out":{"status":1,"stdout":""}}
+{"input":"echo env","mode":"cdpath","out":{"status":1,"stdout":""}}
+{"input":"printenv　HOME","mode":"cdpath","out":{"status":1,"stdout":""}}
+{"input":"echo 'a　b' | env","mode":"cdpath","out":{"status":1,"stdout":""}}
 {"input":"cd ~ && git commit -m x","mode":"nohome","out":{"status":0,"stdout":"G\nU\nYa cd goes to a directory only known at run time\n"}}
 {"input":"cd ~/repo; git push","mode":"nohome","out":{"status":0,"stdout":"G\nU\nYa cd goes to a directory only known at run time\n"}}
 {"input":"cd repo && git commit -m x","mode":"nohome","out":{"status":0,"stdout":"G\nDrepo\n"}}
@@ -1795,6 +1813,15 @@
 {"input":"nod\"e\" -e \"console.log(require('fs').readFileSync('.env','utf8'))\"","mode":"nohome","out":{"status":1,"stdout":""}}
 {"input":"ls; jq'' -r '.a.key, .b.p8, .c.env' s.json","mode":"nohome","out":{"status":1,"stdout":""}}
 {"input":"LS -d\"\" ~/.AWS*","mode":"nohome","out":{"status":1,"stdout":""}}
+{"input":"cat <<-'EOF'\n\t$(env)\n\tEOF","mode":"nohome","out":{"status":1,"stdout":""}}
+{"input":"echo $(case $x in a) env;; *) ls;; esac)","mode":"nohome","out":{"status":0,"stdout":"G\nU\nYthe command name `$` is only known at run time\n"}}
+{"input":"echo \"$$'\"; env","mode":"nohome","out":{"status":1,"stdout":""}}
+{"input":"ls\r\nenv\r","mode":"nohome","out":{"status":1,"stdout":""}}
+{"input":"echo a\u000bb\u000benv","mode":"nohome","out":{"status":1,"stdout":""}}
+{"input":"cat .env","mode":"nohome","out":{"status":1,"stdout":""}}
+{"input":"echo env","mode":"nohome","out":{"status":1,"stdout":""}}
+{"input":"printenv　HOME","mode":"nohome","out":{"status":1,"stdout":""}}
+{"input":"echo 'a　b' | env","mode":"nohome","out":{"status":1,"stdout":""}}
 {"input":"cd ~ && git commit -m x","mode":"relhome","out":{"status":0,"stdout":"G\nU\nYa cd goes to a directory only known at run time\n"}}
 {"input":"cd ~/repo; git push","mode":"relhome","out":{"status":0,"stdout":"G\nU\nYa cd goes to a directory only known at run time\n"}}
 {"input":"cd repo && git commit -m x","mode":"relhome","out":{"status":0,"stdout":"G\nDrepo\n"}}
@@ -2394,3 +2421,12 @@
 {"input":"nod\"e\" -e \"console.log(require('fs').readFileSync('.env','utf8'))\"","mode":"relhome","out":{"status":1,"stdout":""}}
 {"input":"ls; jq'' -r '.a.key, .b.p8, .c.env' s.json","mode":"relhome","out":{"status":1,"stdout":""}}
 {"input":"LS -d\"\" ~/.AWS*","mode":"relhome","out":{"status":1,"stdout":""}}
+{"input":"cat <<-'EOF'\n\t$(env)\n\tEOF","mode":"relhome","out":{"status":1,"stdout":""}}
+{"input":"echo $(case $x in a) env;; *) ls;; esac)","mode":"relhome","out":{"status":0,"stdout":"G\nU\nYthe command name `$` is only known at run time\n"}}
+{"input":"echo \"$$'\"; env","mode":"relhome","out":{"status":1,"stdout":""}}
+{"input":"ls\r\nenv\r","mode":"relhome","out":{"status":1,"stdout":""}}
+{"input":"echo a\u000bb\u000benv","mode":"relhome","out":{"status":1,"stdout":""}}
+{"input":"cat .env","mode":"relhome","out":{"status":1,"stdout":""}}
+{"input":"echo env","mode":"relhome","out":{"status":1,"stdout":""}}
+{"input":"printenv　HOME","mode":"relhome","out":{"status":1,"stdout":""}}
+{"input":"echo 'a　b' | env","mode":"relhome","out":{"status":1,"stdout":""}}
