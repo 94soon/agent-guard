@@ -560,7 +560,7 @@ fi
 # line holding a time and a reason code. A plain or passing check writes none.
 UNMASKED="$CASE_ROOT/unmasked-state/agent-guard/unmasked.jsonl"
 record_check() {
-  env XDG_STATE_HOME="$CASE_ROOT/unmasked-state" \
+  env AGENT_GUARD_LOG_MODE=on XDG_STATE_HOME="$CASE_ROOT/unmasked-state" \
     AGENT_GUARD_GITLEAKS_CONFIG="$ROOT/plugins/agent-guard/config/gitleaks.toml" \
     AGENT_GUARD_GITLEAKS_BIN="$1" \
     "$GUARD" check $2 >"$CASE_ROOT/out" 2>"$CASE_ROOT/err"
