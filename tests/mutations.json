@@ -1505,8 +1505,8 @@
   {
     "id": "bash-secret-write-tee-options",
     "rule": "bash_file_write_env_names: an option of tee is no file operand",
-    "old": "!(tee[d] == 1 && w ~ /^-./)",
-    "new": "!(0)",
+    "old": "if (w !~ /^-./ && ",
+    "new": "if (",
     "tests": [
       "tests/secret-env-file-write.sh"
     ]
@@ -1514,8 +1514,8 @@
   {
     "id": "bash-secret-write-tee-device",
     "rule": "bash_file_write_env_names: a tee operand that is a device writes no file",
-    "old": "&& target_kind(w) == \"file\") tee_file[d] = 1",
-    "new": "&& w != \"\") tee_file[d] = 1",
+    "old": "&& target_kind(w) == \"file\") tee_file[d] = 1\n",
+    "new": "&& w != \"\") tee_file[d] = 1\n",
     "tests": [
       "tests/secret-env-file-write.sh"
     ]

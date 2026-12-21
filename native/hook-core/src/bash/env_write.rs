@@ -178,19 +178,10 @@ struct Group {
     eval_word: bool,
     no_out: bool,
     wrapped: bool,
-    tee: Tee,
+    tee: bool,
     tee_file: bool,
     in_quotes: bool,
     case: bool,
-}
-
-// Whether the words of the command are those of tee, and whether `--` came.
-#[derive(Clone, Copy, Default, PartialEq)]
-enum Tee {
-    #[default]
-    No,
-    Options,
-    Operands,
 }
 
 // What a redirect target or a tee operand is.
@@ -271,13 +262,8 @@ impl Writes {
             return;
         }
         word.retain(|b| !b"'\"".contains(b));
-        let group = self.group();
-        let options = group.tee == Tee::Options;
-        if options && word == b"--" {
-            group.tee = Tee::Operands;
-        } else if !(options && word.len() > 1 && word[0] == b'-') && target_kind(&word) == Fd::File
-        {
-            group.tee_file = true;
+        if !(word.len() > 1 && word[0] == b'-') && target_kind(&word) == Fd::File {
+            self.group().tee_file = true;
         }
     }
 
@@ -343,7 +329,7 @@ impl Writes {
         group.eval_word = false;
         group.no_out = false;
         group.wrapped = false;
-        group.tee = Tee::No;
+        group.tee = false;
         group.tee_file = false;
         for heredoc in self.heredocs.iter_mut().skip(self.heredoc_mark) {
             heredoc.null = stdout == Fd::Null && !tee_file;
@@ -495,7 +481,7 @@ pub(crate) fn bash_file_write_env_names(text: &[u8]) -> Vec<Vec<u8>> {
             continue;
         }
         // A word starts after a blank; a backslash-newline is not one.
-        if w.group().tee != Tee::No
+        if w.group().tee
             && !double
             && !b" \t\n;|&<>()#".contains(&c)
             && !s[i..].starts_with(b"\\\n")
@@ -636,7 +622,7 @@ pub(crate) fn bash_file_write_env_names(text: &[u8]) -> Vec<Vec<u8>> {
             }
             // tee is read as the command or behind a command that runs another.
             if base == b"tee" && (command || group.wrapped) {
-                group.tee = Tee::Options;
+                group.tee = true;
             } else if command
                 && matches!(
                     base,

@@ -6402,8 +6402,7 @@ bash_file_write_env_names() {
       # A descriptor number or the source of an input redirect is no operand.
       if (p == in_word || (w ~ /^[0-9]+$/ && substr(s, e, 1) ~ /[<>]/)) return
       gsub(/[\047"]/, "", w)
-      if (tee[d] == 1 && w == "--") tee[d] = 2
-      else if (!(tee[d] == 1 && w ~ /^-./) && target_kind(w) == "file") tee_file[d] = 1
+      if (w !~ /^-./ && target_kind(w) == "file") tee_file[d] = 1
     }
     function add(name, into_out) {
       if (into_out) out[name] = 1

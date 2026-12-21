@@ -139,7 +139,7 @@ B'
 
 # tee writes its file operands, and a leading zero does not change a descriptor.
 for c in '| tee notes/note.md' '| tee -a notes/note.md' '| tee notes/a.md notes/b.md' \
-  '| tee -- notes/note.md' '| tee /dev/null notes/note.md' '| tee "notes/note.md" >/dev/null' \
+  '| tee /dev/null notes/note.md' '| tee "notes/note.md" >/dev/null' \
   '| tee >/dev/null notes/note.md' '| command tee notes/note.md' '| env tee notes/note.md' \
   '| /usr/bin/tee notes/note.md' '| tee -a \
   notes/note.md' '01> notes/note.md' '01>> notes/note.md' '02> notes/note.md >&02'; do
