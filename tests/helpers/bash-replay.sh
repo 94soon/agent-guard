@@ -46,6 +46,8 @@ target_denials() {
     sandbox_log "$1" "$2" >"$WORK/log" || return 2
     if grep -F 'deny(' "$WORK/log"; then
       return 0
+    elif [ "$?" -ne 1 ]; then
+      return 2
     fi
     [ "$attempt" -lt 5 ] || return 1
     sleep 1
