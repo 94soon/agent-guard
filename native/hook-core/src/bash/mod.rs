@@ -20,7 +20,11 @@
 //! | `bash_join_quoted_words`              | `words::bash_join_quoted_words` |
 //! | `bash_pattern_copies`                 | `words::bash_pattern_copies` |
 
+pub(crate) mod code;
+pub(crate) mod heredoc;
+pub(crate) mod message;
 pub(crate) mod scan;
+pub(crate) mod text;
 pub(crate) mod words;
 
 // The CLI's `info "$PROGRAM: blocked the live PreToolUse probe"; exit 2` for a
