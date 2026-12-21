@@ -4332,6 +4332,7 @@ for qj_host in claude codex; do
     "$qj_curl https://example.com/api -u $qj_auth" \
     "$qj_curl 'https://example.com/api?a=1&b=2' -u $qj_auth" \
     "$qj_curl https://example.com/api 2>&1 -u $qj_auth" \
+    "$qj_curl -d a=1\\& -u \"\$API_USER:\$API_PASS\" https://example.com/api" \
     "git clone 'http's'://USER_PH:PASS_PH@example.com/r.git" \
     "git clone 'http''s'://USER_PH:PASS_PH@example.com/r.git" \
     'git clone "https"://USER_PH:PASS_PH@example.com/r.git' \

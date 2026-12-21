@@ -106,7 +106,7 @@ kubectl[[:space:]].*get.*(-o|--output)[[:space:]=]*(yaml|json|jsonpath|go-templa
 # apart from a name. Not held: `--proxy-user`/`-U` and wget `--user`/`--password`.
 # The option is sought up to `;`, `|` or `&&`, even a quoted one. A lone `&`
 # does not end the search: a URL query or `2>&1` holds one.
-(^|[^[:alnum:]_.-])curl[[:space:]](([^;|&]|&[^;|&])*[[:space:]])?(-[A-Za-z]*u[[:space:]]*|--user([[:space:]]+|=))['"]?([^-[:space:]:'"][^[:space:]:'"]*)?:[^[:space:]'"]
+(^|[^[:alnum:]_.-])curl[[:space:]](([^;|&]|&[^;|&])*&?[[:space:]])?(-[A-Za-z]*u[[:space:]]*|--user([[:space:]]+|=))['"]?([^-[:space:]:'"][^[:space:]:'"]*)?:[^[:space:]'"]
 gh[[:space:]]+auth[[:space:]]+token
 # Package-manager credential dumps: these print stored auth values with no
 # path or token in the command text, so neither the deny-read scan nor the
