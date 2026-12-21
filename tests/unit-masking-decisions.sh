@@ -177,7 +177,10 @@ while [ "$i" -lt "$count" ]; do
     masked=$(fill ".pairs[$i].masked")
     expect_prompt "$pass" pass "$label (pass) prompt"
     expect_masked "$pass" '' "$label (pass) is left untouched"
-    expect_prompt "$mask" block "$label (mask) prompt"
+    # The marker is shaped like a variable name, which the prompt guard, with
+    # no scanner, reads as a name; `mask_prompt` says so for that pair.
+    expect_prompt "$mask" "$(jq -r ".pairs[$i].mask_prompt // \"block\"" "$KEY_NAMES")" \
+      "$label (mask) prompt"
     expect_masked "$mask" "$masked" "$label (mask) is masked"
     # The opt-in setting masks by key name alone again, and adds nothing to a
     # line that was already masked.

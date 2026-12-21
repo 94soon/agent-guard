@@ -145,6 +145,7 @@
   {
    "label": "scanner finding under a matching name",
    "hook": true,
+   "mask_prompt": "pass",
    "pass": "  secret: client_secret,",
    "legacy": "  secret: [REDACTED],",
    "mask": "  secret: %G%,",
