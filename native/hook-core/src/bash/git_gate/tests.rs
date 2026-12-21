@@ -15,12 +15,51 @@ fn golden_env(name: &[u8]) -> Vec<u8> {
     }
 }
 
+// The PATH the golden tables were made with: a git whose command lists are
+// fixed, then the system's.
+const GOLDEN_PATH: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../tests/helpers/golden-git:/usr/bin:/bin"
+);
+
 fn host() -> Host {
     Host {
         cwd: PathBuf::from("/"),
-        path: "/usr/bin:/bin".into(),
+        path: GOLDEN_PATH.into(),
         env: golden_env,
     }
+}
+
+#[test]
+fn is_git_hook_bypass_gives_what_the_shell_gives() {
+    same("is_git_hook_bypass", |text, _| {
+        (i32::from(!staged::is_git_hook_bypass(text)), Vec::new())
+    });
+}
+
+#[test]
+fn the_gate_reads_the_hooks_environment_as_the_shell_does() {
+    same("git_gate_env", |text, mode| {
+        let env: fn(&[u8]) -> Vec<u8> = match mode {
+            "gitdir" => |name| match name {
+                b"GIT_DIR" => b"/x".to_vec(),
+                _ => golden_env(name),
+            },
+            "cdpath" => |name| match name {
+                b"CDPATH" => b"/y".to_vec(),
+                _ => golden_env(name),
+            },
+            "nohome" => |_| Vec::new(),
+            "relhome" => |name| match name {
+                b"HOME" => b"h".to_vec(),
+                _ => Vec::new(),
+            },
+            other => panic!("mode {other}"),
+        };
+        let host = Host { env, ..host() };
+        let (matched, out) = Gate::new(&host, text).is_git_commit_or_push(b"/");
+        (i32::from(!matched), out)
+    });
 }
 
 fn same(function: &str, port: impl Fn(&[u8], &str) -> (i32, Vec<u8>)) {
@@ -271,7 +310,7 @@ fn fake_git() -> (PathBuf, Host) {
     std::fs::write(
         &git,
         format!(
-            "#!/bin/sh\necho \"$*\" >>{0}/calls\ncase \"$*\" in\n--list-cmds=builtins) echo zzbuiltin ;;\n--exec-path) echo {0} ;;\n*broken*) exit 128 ;;\n*killed*) kill -9 $$ ;;\nesac\n",
+            "#!/bin/sh\necho \"$*\" >>{0}/calls\ncase \"$*\" in\n--list-cmds=builtins) echo zzbuiltin ;;\n--exec-path) echo {0}/exec ;;\n*broken*) exit 128 ;;\n*killed*) kill -9 $$ ;;\nesac\n",
             dir.display()
         ),
     )
@@ -296,6 +335,39 @@ fn git_is_asked_with_the_shell_s_arguments() {
     let calls = std::fs::read_to_string(dir.join("calls")).unwrap();
     let lists = "--list-cmds=builtins\n--list-cmds=deprecated\n";
     assert_eq!(calls, format!("{lists}{lists}config -z --list\n"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_external_git_command_is_found_as_the_shell_finds_it() {
+    let (dir, host) = fake_git();
+    let file = |name: &str, mode: u32| {
+        let path = dir.join(name);
+        std::fs::write(&path, "").unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    std::fs::create_dir(dir.join("exec")).unwrap();
+    // `command -v` takes a file on PATH as it is, `[ -x ]` only one to run.
+    file("git-onpath", 0o644);
+    file("exec/git-plain", 0o644);
+    file("exec/git-run", 0o755);
+    let host = Host {
+        cwd: dir.clone(),
+        ..host
+    };
+    for (name, found) in [
+        ("onpath", true),
+        ("plain", false),
+        ("run", true),
+        ("none", false),
+    ] {
+        let got = Gate::new(&host, b"").git_has_external(name.as_bytes());
+        assert_eq!(got, found, "{name}");
+    }
+    // A name with a slash is a path from the hook's directory.
+    std::fs::create_dir(dir.join("git-a")).unwrap();
+    file("git-a/b", 0o644);
+    assert!(Gate::new(&host, b"").git_has_external(b"a/b"));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
