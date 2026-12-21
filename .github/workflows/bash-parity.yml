@@ -83,7 +83,7 @@ jobs:
           for fn in $functions; do
             case $fn in
               git_gate_*|is_git_commit_or_push) shard=gate ;;
-              default_word_mark|git_alias_lookup|git_commit_stage_records|git_option_takes_value) shard=gate-readers ;;
+              default_word_mark|git_alias_lookup|git_command_records|git_commit_stage_records|git_option_takes_value) shard=gate-readers ;;
               *) shard=other ;;
             esac
             [ "$shard" != "$SHARD" ] || set -- "$@" "$fn"
