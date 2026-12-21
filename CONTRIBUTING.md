@@ -273,6 +273,34 @@ build against itself must report no difference (run it twice), and
 `tests/devtools.sh` shows that a changed message and a changed deny list are
 both found.
 
+## Bash check parity
+
+The Rust hook core is to give every Bash call the answer the shell CLI gives:
+decision, exit status, the bytes of the block message and of the deny JSON,
+the audit record and the state files. The shell stays the reference. These
+tools show the two agree; the first three run in `bash-parity.yml` (macOS
+arm64, the one platform with a core), on a pull request that touches the shell
+code, the core, the fixtures or the tools (a sample of the calls), every day
+and when dispatched (all of them):
+
+| Tool | What it shows |
+| --- | --- |
+| `sh tests/bash-fn-golden.sh` | The tables in `tests/fixtures/bash-fn/<function>.jsonl` are what each shell function (`shell_command_words`, `git_command_records`, `bash_join_quoted_words`, `bash_quoting_may_hide_name`, `bash_pattern_copies`, `shell_quoting_unmodelled`) gives for each input (the Bash commands of the fixtures, `tests/run.sh` and the deny rules, and fixed-seed variations) under each of the locales unset, `C`, `en_US.UTF-8` and `ko_KR.UTF-8`, with the system awk and grep. `native/hook-core/src/golden.rs` reads them for the unit test of a Rust port. Adding a function is adding a row to `FUNCTIONS` in `tests/helpers/bash-fn-golden.py`. |
+| `sh tests/bash-differential.sh DEVTOOLS SCANNER JQ OUT STRIDE GENERATED ORACLE` | A Bash call through the launcher with the core ends as the CLI alone ends it (`cli-differential --candidate-native --native-allow Bash` over `native/hook-core/bash_corpus.py`), and then `ORACLE` generated commands, in parallel, compared on output (`native/hook-core/bash_oracle.py`). A control with one deny rule removed must fail. A build of the core with cargo features (the third argument of `scripts/build-hook-core.sh`, such as `bash-engine`): dispatch the workflow with `core_features`. |
+| `sh tests/helpers/bash-replay.sh SCANNER JQ INPUTS OUT` | Recorded hook inputs (one JSON object a line) run through the shell twice and the core once, in a sandbox under `/tmp` that kills any process touching the real state directory. `OUT/results.jsonl` holds the command's sha256, the two decisions and the rule, never the command; the commands that differ are in `OUT/differences.private` (mode 600). |
+
+`tests/repo-rules.sh` makes the golden tables part of a change to the shell
+code: `tests/fixtures/bash-fn/SOURCES` holds the checksums of the Bash check's
+files (`bin/lib/bash-paths.sh`, `git-gate.sh`, `shell-words.sh`,
+`config/deny-bash-patterns.txt`, `config/deny-read-paths.txt`) and of its
+functions in `bin/agent-guard` and `bin/lib/masking.sh`
+(`tests/helpers/bash-parity-sources.sh`), and the Lint job fails when they
+differ. After such a change, run `sh tests/bash-fn-golden.sh --update` on a Mac,
+read the table diff, and commit it; a function that is already ported to Rust
+changes there in the same pull request. The awk and grep are the system's: a
+runner whose version differs from the Mac that made the tables fails the check
+and names the versions.
+
 ## Rule mutation check
 
 `tests/mutations.json` lists hand-written mutants of the core detection rules:

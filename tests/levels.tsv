@@ -3,6 +3,8 @@ action-temp-cleanup.sh	meta	2
 argv-program-size.sh	unit	2
 assignment-leftmost.sh	integration	129
 audit-log.sh	integration	21
+bash-differential.sh	e2e	900
+bash-fn-golden.sh	e2e	150
 bash-path-text-data.sh	integration	198
 bootstrap-update.sh	e2e	12
 brace-expansion-paths.sh	integration	27

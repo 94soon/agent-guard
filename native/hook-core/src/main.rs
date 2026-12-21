@@ -26,6 +26,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[cfg(feature = "bash-engine")]
 mod bash;
+#[cfg(test)]
+mod golden;
 mod verdict;
 use verdict::Verdict;
 

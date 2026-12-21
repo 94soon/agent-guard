@@ -1,0 +1,37 @@
+#!/bin/sh
+# Usage: sh bash-parity-sources.sh ROOT
+# One line per piece of the Bash check's shell code the Rust core ports: the
+# checksum of each file of it, and of each Bash function of bin/agent-guard and
+# bin/lib/masking.sh; then those of the seed commands the tables and the
+# differential start from. tests/fixtures/bash-fn/SOURCES holds the lines the
+# golden tables were made from; tests/repo-rules.sh fails when they differ.
+set -eu
+LC_ALL=C
+export LC_ALL
+ROOT=${1:?repository root required}
+PLUGIN=$ROOT/plugins/agent-guard
+CASE=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-parity.XXXXXX")
+trap 'rm -rf "$CASE"' 0 HUP INT TERM
+FUNCTIONS='bash_file_write_env_names bash_personal_config_write block_on_scan_status check_bash_command
+  container_session_boundary scan_shell_command_text cat_mask_target deny_read_masked_block deny_read_mode
+  deny_read_mode_notice env_names_include_secretish producer_signal_mark'
+# shellcheck disable=SC2086
+sh "$ROOT/tests/helpers/extract-functions.sh" "$PLUGIN/bin/agent-guard" "$CASE" $FUNCTIONS
+(cd "$PLUGIN" && shasum -a 256 bin/lib/bash-paths.sh bin/lib/git-gate.sh bin/lib/shell-words.sh \
+  config/deny-bash-patterns.txt config/deny-read-paths.txt)
+(cd "$CASE" && shasum -a 256 -- *.sh)
+# The seeds of the golden inputs (native/hook-core/bash_parity.py) and of the
+# differential: the commands of tests/fixtures/*.json and of the Bash payloads
+# of tests/run.sh, not the files, so an edit that leaves them alone leaves the
+# tables alone.
+(cd "$ROOT" && shasum -a 256 native/hook-core/bash_parity.py)
+python3 -I -B -c '
+import hashlib, sys
+root = sys.argv[1]
+sys.path.insert(0, root + "/native/hook-core")
+import bash_parity
+for name, commands in (("seeds:tests/fixtures/*.json", bash_parity.fixture_commands(root)),
+                       ("seeds:tests/run.sh", bash_parity.run_sh_commands(root))):
+    data = "\0".join(sorted(commands)).encode("utf-8", "surrogatepass")
+    print("%s  %s" % (hashlib.sha256(data).hexdigest(), name))
+' "$ROOT"

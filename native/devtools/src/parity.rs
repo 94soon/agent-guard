@@ -185,6 +185,34 @@ fn scanner_directory(bin: &Path) -> Result<Vec<Listed>> {
 }
 
 /// How one path is compared, and the label the report may show for it.
+/// An audit record's line with the value of `run_id`, `time` and
+/// `duration_seconds` written as `0` and every other byte as it was: the text
+/// is compared, not what a parser makes of it (key order, spacing, escapes).
+fn blank_run_values(line: &[u8]) -> Vec<u8> {
+    let mut out = line.to_vec();
+    for key in ["run_id", "time", "duration_seconds"] {
+        let name = format!("\"{key}\":").into_bytes();
+        let Some(at) = out.windows(name.len()).position(|w| w == name) else {
+            continue;
+        };
+        let start = at + name.len();
+        let end = if out.get(start) == Some(&b'"') {
+            let mut i = start + 1;
+            while i < out.len() && out[i] != b'"' {
+                i += if out[i] == b'\\' { 2 } else { 1 };
+            }
+            (i + 1).min(out.len())
+        } else {
+            out[start..]
+                .iter()
+                .position(|b| *b == b',' || *b == b'}')
+                .map_or(out.len(), |n| start + n)
+        };
+        out.splice(start..end, *b"0");
+    }
+    out
+}
+
 fn change(path: &str, entry: &Entry) -> Change {
     const CACHES: [&str; 3] = [
         "s/agent-guard/gitleaks-probe",
@@ -199,22 +227,17 @@ fn change(path: &str, entry: &Entry) -> Change {
     let warning = path
         .strip_prefix("t/agent-guard-warnings-")
         .filter(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
-    // An audit event, and each policy pack audit record, without its time and
-    // the run it names.
+    // An audit event, and each policy pack audit record, as written but for
+    // the values of its time and the run it names.
     let timeless = || -> Vec<u8> {
-        let lines: Vec<String> = String::from_utf8_lossy(bytes)
-            .lines()
-            .map(|line| match parse(line.as_bytes()) {
-                Ok(Value::Object(mut event)) => {
-                    for key in ["run_id", "time", "duration_seconds"] {
-                        event.remove(key);
-                    }
-                    Value::Object(event).to_string()
-                }
-                _ => line.to_owned(),
+        let lines: Vec<Vec<u8>> = bytes
+            .split(|byte| *byte == b'\n')
+            .map(|line| match parse(line) {
+                Ok(Value::Object(_)) => blank_run_values(line),
+                _ => line.to_vec(),
             })
             .collect();
-        lines.join("\n").into_bytes()
+        lines.join(&b'\n')
     };
     let (label, name, bytes): (&'static str, String, Vec<u8>) =
         if path.starts_with("s/") && name.starts_with("event-") {
@@ -2019,6 +2042,20 @@ mod tests {
             (a.0, a.1.as_str()),
             ("policy-audit", "s/agent-guard/policy-audit.jsonl")
         );
+    }
+
+    #[test]
+    fn an_audit_record_is_compared_as_written_but_for_its_run_values() {
+        let line =
+            br#"{"schema":1,"time":17,"run_id":"1-a\"b","reason":null,"duration_seconds":0.5}"#;
+        assert_eq!(
+            blank_run_values(line),
+            br#"{"schema":1,"time":0,"run_id":0,"reason":null,"duration_seconds":0}"#.to_vec()
+        );
+        // A re-serialized record (key order, spacing) is not the same text.
+        let spaced =
+            br#"{"schema":1, "time":17,"run_id":"1-a\"b","reason":null,"duration_seconds":0.5}"#;
+        assert_ne!(blank_run_values(spaced), blank_run_values(line));
     }
 
     #[test]
