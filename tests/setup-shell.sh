@@ -564,6 +564,21 @@ else
   not_ok "setup-shell rc line falls back past a stub agent-guard (got: $heal_stub)"
 fi
 
+# A failed check is recorded only when the command then runs unmasked.
+ss_stub="$CASE_ROOT/failing-check"
+printf '#!/bin/sh\n[ "$1" != check ] || printf "%%s\\n" "$*" >>"$0.log"\nexit 1\n' >"$ss_stub"
+chmod +x "$ss_stub"
+ag shell-init >"$CASE_ROOT/snippet" 2>"$ERR"
+for ss_mode in open closed; do
+  env AGENT_GUARD_BIN="$ss_stub" CLAUDECODE= AGENT_GUARD_INFRA_FAILURE_MODE="$ss_mode" HOME="$SS_HOME" \
+    /bin/sh -c '. "$1"; agx true' _ "$CASE_ROOT/snippet" >/dev/null 2>&1
+done
+if [ "$(cat "$ss_stub.log" 2>/dev/null)" = "$(printf 'check --record-unmasked\ncheck')" ]; then
+  ok "the wrapper asks check to record only when it will run the command unmasked"
+else
+  not_ok "the wrapper asks check to record only when it will run the command unmasked (got: $(cat "$ss_stub.log" 2>/dev/null))"
+fi
+
 # Without the resolver file the rc line loads nothing, prints nothing, and ends
 # with status 0, even as the rc's last line: a `set -e` caller survives and the
 # first prompt's $? stays 0. Must-pass control: the same rc loads above.
