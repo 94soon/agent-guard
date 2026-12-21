@@ -27,6 +27,20 @@ import bash_parity  # noqa: E402
 LOCALES = ["unset", "C", "en_US.UTF-8", "ko_KR.UTF-8"]
 GENERATED = 200
 
+# Input classes the seeds and their variations do not hold.
+EDGES = [
+    "",
+    "echo a\x1cb", "echo 'a\x1cb'\nls", "\x1c",
+    "cat <<-EOF\n\tbody\n\tEOF\nls", "cat <<-'EOF'\n\t$(env)\n\tEOF", "cat <<-EOF\n body\nEOF",
+    "echo $(cat <<EOF\nbody )\nEOF\n)", "git commit -m \"$(cat <<'EOF'\nit's) done\nEOF\n)\"",
+    "echo $(case $x in a) env;; *) ls;; esac)", "x=$(case \"$1\" in (a|b) echo )\";; esac); ls",
+    "exec {fd}>out.txt", "echo a {fd}>>log 2>&1", "echo b {x}<in",
+    "echo $$'a\\'b'", "echo \"$$'\"; env", "echo $$$'x'",
+    "ls\r\nenv\r", "echo a\x0bb\x0benv", "echo a\x0cprintenv",
+    "echo a\x01b\x02'\x03'\x1b[0m\x1d\x1e\x1f; ls", "printenv\x08", "cat \x7f.env",
+    "echo\u00a0env", "printenv\u3000HOME", "echo 'a\u3000b'\u00a0|\u00a0env",
+]
+
 # function: the bodies to cut out, the call (with $text and $mode), the modes
 # it takes as $mode and the globals the call leaves.
 FUNCTIONS = {
@@ -115,6 +129,7 @@ def main():
     seeds = bash_parity.seeds(root)
     known = set(seeds)
     inputs = seeds + [c for c in bash_parity.generate(seeds, GENERATED) if c not in known]
+    inputs += [c for c in EDGES if c not in set(inputs)]
     source = os.environ.get("AGENT_GUARD_UNIT_SOURCE") or os.path.join(root, "plugins", "agent-guard", "bin", "agent-guard")
     work = tempfile.mkdtemp(prefix="agrg.", dir="/tmp")
     try:
