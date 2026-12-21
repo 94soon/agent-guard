@@ -61,7 +61,10 @@ def writes(seeds):
               "\"\\$N\"", "$$N", "$(echo $N)", "\"$(echo \"$N\")\"", "`echo $N`", "$((N+1))", "a=$N", "$@", "${}"]
     redirects = ["> f", ">> f", ">f", ">| f", "1> f", "&> f", "&>> f", "2> f", "3> f", ">&2", "2>&1", ">&3", ">& f",
                  ">&-", "> /dev/null", "2>/dev/null", "> /dev/stderr", "> /dev/tty", "> /dev/fd/2", "> \"a b\"",
-                 ">/dev/null >f", "2>f >&2", "12>f >&12", "< f", "<<< $N", "> >(cat)", "> $N", ""]
+                 ">/dev/null >f", "2>f >&2", "12>f >&12", "< f", "<<< $N", "> >(cat)", "> $N", "",
+                 "01> f", "01>>f", "002>f >&02", "00> f", "| tee f", "| tee -a a b", "| tee", "| tee /dev/stderr",
+                 "| tee -- -x", "| sudo tee \"a b\"", "| env tee 2>f", "| tee < f", "| tee <<< $N", "| tee >/dev/null \\\n f",
+                 "| tee -a \\\n/dev/null", "| tee >(cat) f"]
     joins = ["; ", " | ", " |\n", " || ", " && ", " & ", "\n", " |& ", " # c\n", " \\\n"]
     wraps = ["{}", "( {} )", "{{ {}; }}", "if true; then {}; fi", "for i in 1; do {}; done", "while read l; do {}; done",
              "until false; do {}; done", "case x in x) {};; esac", "select i in a; do {}; done", "bash -c '{}'",
@@ -96,6 +99,8 @@ def writes(seeds):
               "$(", "${", "-c", "-", "=", "sh ", "eval ", "ssh ", "if ", "fi", "case ", "esac", "test ", "EOF",
               "TOKEN", "2", "x", "/dev/null", "한"]
     out += ["".join(rng.choice(pieces) for _ in range(rng.randrange(2, 24))) for _ in range(700)]
+    pieces += ["tee ", "| tee ", "0", "-a ", "--", "env ", "\\\n"]
+    out += ["echo $TOKEN " + "".join(rng.choice(pieces) for _ in range(rng.randrange(2, 16))) for _ in range(500)]
     # Many names at once: the block lists them in awk's array order.
     for count in (2, 5, 12, 60, 110, 450):
         out.append("echo " + " ".join("$TOKEN_%d" % rng.randrange(10 * count) for _ in range(count)) + " > f")

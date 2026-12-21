@@ -177,8 +177,47 @@ struct Group {
     want_prog: bool,
     eval_word: bool,
     no_out: bool,
+    wrapped: bool,
+    tee: Tee,
+    tee_file: bool,
     in_quotes: bool,
     case: bool,
+}
+
+// Whether the words of the command are those of tee, and whether `--` came.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Tee {
+    #[default]
+    No,
+    Options,
+    Operands,
+}
+
+// What a redirect target or a tee operand is.
+fn target_kind(word: &[u8]) -> Fd {
+    let target: Vec<u8> = word
+        .iter()
+        .copied()
+        .filter(|b| !b"'\"".contains(b))
+        .collect();
+    match target.strip_prefix(b"/dev/") {
+        Some(b"null") => Fd::Null,
+        Some(b"stdout" | b"stderr" | b"tty") => Fd::Device,
+        Some(rest)
+            if rest
+                .strip_prefix(b"fd/")
+                .is_some_and(|n| !n.is_empty() && n.iter().all(u8::is_ascii_digit)) =>
+        {
+            Fd::Device
+        }
+        _ => Fd::File,
+    }
+}
+
+// The descriptor that a run of digits names: 01 is 1.
+fn descriptor_number(digits: &[u8]) -> &[u8] {
+    let zeros = digits.iter().take_while(|b| **b == b'0').count();
+    &digits[zeros.min(digits.len().saturating_sub(1))..]
 }
 
 struct Heredoc {
@@ -223,6 +262,25 @@ impl Writes {
         }
     }
 
+    // Judge the word of a tee command that starts at `p`.
+    fn tee_word(&mut self, s: &[u8], p: usize) {
+        let end = word_end(s, p);
+        let mut word = s[p..end].to_vec();
+        // A descriptor number is no operand.
+        if word.iter().all(u8::is_ascii_digit) && matches!(s.get(end), Some(b'<' | b'>')) {
+            return;
+        }
+        word.retain(|b| !b"'\"".contains(b));
+        let group = self.group();
+        let options = group.tee == Tee::Options;
+        if options && word == b"--" {
+            group.tee = Tee::Operands;
+        } else if !(options && word.len() > 1 && word[0] == b'-') && target_kind(&word) == Fd::File
+        {
+            group.tee_file = true;
+        }
+    }
+
     // Read the expansion whose `$` is at `p`; record its name; return the
     // position after it.
     fn dollar(&mut self, s: &[u8], p: usize, into_out: bool) -> usize {
@@ -261,7 +319,8 @@ impl Writes {
     fn end_command(&mut self) {
         let (stdout, stderr) = (self.fd(b"1"), self.fd(b"2"));
         let group = self.groups.last_mut().expect("the outermost group stays");
-        if stdout == Fd::File {
+        let tee_file = group.tee_file;
+        if stdout == Fd::File || tee_file {
             group.names.drain(..).for_each(|name| self.out.insert(name));
         }
         if stdout == Fd::Inherit2 {
@@ -283,8 +342,11 @@ impl Writes {
         group.want_prog = false;
         group.eval_word = false;
         group.no_out = false;
+        group.wrapped = false;
+        group.tee = Tee::No;
+        group.tee_file = false;
         for heredoc in self.heredocs.iter_mut().skip(self.heredoc_mark) {
-            heredoc.null = stdout == Fd::Null;
+            heredoc.null = stdout == Fd::Null && !tee_file;
         }
         self.heredoc_mark = self.heredocs.len();
         self.clear_fds();
@@ -422,6 +484,8 @@ pub(crate) fn bash_file_write_env_names(text: &[u8]) -> Vec<Vec<u8>> {
     };
     let (mut single, mut double, mut pipe_open) = (false, false, false);
     let mut i = 0;
+    // Where the word after the last `<` or `<<<` starts.
+    let mut input_word = 0;
     while i < s.len() {
         let c = s[i];
         let next = s.get(i + 1).copied().unwrap_or(0);
@@ -429,6 +493,16 @@ pub(crate) fn bash_file_write_env_names(text: &[u8]) -> Vec<Vec<u8>> {
             single = c != b'\'';
             i += 1;
             continue;
+        }
+        // A word starts after a blank; a backslash-newline is not one.
+        if w.group().tee != Tee::No
+            && !double
+            && !b" \t\n;|&<>()#".contains(&c)
+            && !s[i..].starts_with(b"\\\n")
+            && (matches!(s[..i].last(), Some(b' ' | b'\t')) || s[..i].ends_with(b"\\\n"))
+            && i != input_word
+        {
+            w.tee_word(&s, i);
         }
         if c == b'\\' {
             i += 2;
@@ -560,6 +634,28 @@ pub(crate) fn bash_file_write_env_names(text: &[u8]) -> Vec<Vec<u8>> {
             if command && matches!(base, b"test" | b"[" | b"[[") {
                 group.no_out = true;
             }
+            // tee is read as the command or behind a command that runs another.
+            if base == b"tee" && (command || group.wrapped) {
+                group.tee = Tee::Options;
+            } else if command
+                && matches!(
+                    base,
+                    b"sudo"
+                        | b"doas"
+                        | b"command"
+                        | b"builtin"
+                        | b"exec"
+                        | b"time"
+                        | b"nohup"
+                        | b"nice"
+                        | b"env"
+                        | b"stdbuf"
+                        | b"timeout"
+                        | b"xargs"
+                )
+            {
+                group.wrapped = true;
+            }
             if matches!(base, b"sh" | b"bash" | b"zsh" | b"dash" | b"ksh") {
                 group.shell_word = true;
             } else if base == b"eval" && command {
@@ -576,11 +672,21 @@ pub(crate) fn bash_file_write_env_names(text: &[u8]) -> Vec<Vec<u8>> {
             i += 1;
             continue;
         }
-        if s[i..].starts_with(b"<<<") {
-            i += 3;
+        // The word after < or <<< is read from, not an operand of tee.
+        if c == b'<' && (next != b'<' || s.get(i + 2) == Some(&b'<')) {
+            if next == b'<' {
+                i += 3;
+            } else {
+                i += 1;
+                w.command_position = false;
+            }
+            input_word = i;
+            while matches!(s.get(input_word), Some(b' ' | b'\t')) {
+                input_word += 1;
+            }
             continue;
         }
-        if c == b'<' && next == b'<' {
+        if c == b'<' {
             let mut j = i + 2;
             let strip = s.get(j) == Some(&b'-');
             if strip {
@@ -620,7 +726,7 @@ pub(crate) fn bash_file_write_env_names(text: &[u8]) -> Vec<Vec<u8>> {
                     .count();
                 let start = i - digits;
                 if digits > 0 && (start == 0 || b" \t\n;|&(".contains(&s[start - 1])) {
-                    descriptor = s[start..i].to_vec();
+                    descriptor = descriptor_number(&s[start..i]).to_vec();
                 }
             }
             if !both && s.get(j) == Some(&b'&') {
@@ -630,7 +736,7 @@ pub(crate) fn bash_file_write_env_names(text: &[u8]) -> Vec<Vec<u8>> {
                 while s.get(j).is_some_and(u8::is_ascii_digit) {
                     j += 1;
                 }
-                let from = &s[start..j];
+                let from = descriptor_number(&s[start..j]);
                 if from == b"2" && descriptor == b"1" && w.fd(b"2") == Fd::Start {
                     w.set_fd(b"1", Fd::Inherit2);
                     i = j;
@@ -651,23 +757,7 @@ pub(crate) fn bash_file_write_env_names(text: &[u8]) -> Vec<Vec<u8>> {
                 j += 1;
             }
             let end = word_end(&s, j);
-            let target: Vec<u8> = s[j..end]
-                .iter()
-                .copied()
-                .filter(|b| !b"'\"".contains(b))
-                .collect();
-            let to = match target.strip_prefix(b"/dev/") {
-                Some(b"null") => Fd::Null,
-                Some(b"stdout" | b"stderr" | b"tty") => Fd::Device,
-                Some(rest)
-                    if rest
-                        .strip_prefix(b"fd/")
-                        .is_some_and(|n| !n.is_empty() && n.iter().all(u8::is_ascii_digit)) =>
-                {
-                    Fd::Device
-                }
-                _ => Fd::File,
-            };
+            let to = target_kind(&s[j..end]);
             w.set_fd(&descriptor, to);
             if both {
                 w.set_fd(b"2", to);
@@ -777,7 +867,7 @@ pub(crate) fn secret_write_block(command: &[u8], host: &str) -> Option<String> {
     };
     Some(format!(
         "agent-guard: blocked shell command that writes a secret-named variable's value to a file\n\
-         agent-guard: reason=bash_secret_env_value_file_write; the value of{hit} reaches a > or >> file redirect or an unquoted here-document body; command was not executed\n\
+         agent-guard: reason=bash_secret_env_value_file_write; the value of{hit} reaches a > or >> file redirect, a tee file operand or an unquoted here-document body; command was not executed\n\
          agent-guard: do not retry it in another form. Let the program that needs the secret read it from its own environment; {instead}; if the value itself must be in a file, ask the user.\n"
     ))
 }
