@@ -1,6 +1,6 @@
 """Writes the golden tables of the shell functions the Rust core ports:
 
-    python3 -I tests/helpers/bash-fn-golden.py OUTDIR [FUNCTION...]
+    python3 -I tests/helpers/bash-fn-golden.py --list | OUTDIR [FUNCTION...]
 
 OUTDIR/<function>.jsonl has one line per input (and mode): the function's
 stdout, stderr, exit status and the globals it leaves, from /bin/sh with the
@@ -273,6 +273,9 @@ def run(spec, mode, locale, inputs, work, fn_dir):
 
 
 def main():
+    if sys.argv[1:] == ["--list"]:
+        print(*sorted(FUNCTIONS), sep="\n")
+        return
     out_dir = sys.argv[1]
     functions = {name: FUNCTIONS[name] for name in sys.argv[2:] or FUNCTIONS}
     listed = subprocess.run(["locale", "-a"], capture_output=True, text=True, check=True).stdout.split()
