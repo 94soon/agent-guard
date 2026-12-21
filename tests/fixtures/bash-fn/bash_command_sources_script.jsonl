@@ -1,0 +1,174 @@
+{"input":". ./.env","out":{"status":0,"stdout":""}}
+{"input":". ./defs.sh && echo 'true; set | grep TOKEN'","out":{"status":0,"stdout":""}}
+{"input":". ./env.sh; jq -r '.[] | select(.name | test(\"id[_a-z]*\"))' data.json","out":{"status":0,"stdout":""}}
+{"input":". ./tools.sh; jq '.key'","out":{"status":0,"stdout":""}}
+{"input":". ./tools.sh; jq -n 'env.HOME'","out":{"status":0,"stdout":""}}
+{"input":". ./tools.sh; sed 's/.env/x/' a.log","out":{"status":0,"stdout":""}}
+{"input":". /dev/stdin <<< 'cat e[\"n\"]v.production'","out":{"status":0,"stdout":""}}
+{"input":". /dev/stdin <<< 'env'","out":{"status":0,"stdout":""}}
+{"input":"HOME=$(gh api x --jq '.environment'); git status","out":{"status":1,"stdout":""}}
+{"input":"X=1 . ./defs.sh; rg 'true; set | grep TOKEN' .","out":{"status":0,"stdout":""}}
+{"input":"awk '/terraform.rc/' ci.log; . ./terraform.rc","out":{"status":0,"stdout":""}}
+{"input":"cat <<'EOF' | gh pr comment 7 --body-file - && git push\nThe guard blocks id_rsa reads.\nEOF","out":{"status":1,"stdout":""}}
+{"input":"cat README.md & git log -p config/staging.env","out":{"status":1,"stdout":""}}
+{"input":"cat config/staging.env | git stash pop","out":{"status":1,"stdout":""}}
+{"input":"cd \"$(git rev-parse --show-toplevel)\" && ls","out":{"status":1,"stdout":""}}
+{"input":"cp docs/{notes,rules}.md out/ && git commit -m \"docs: say why secrets.yaml is blocked\"","out":{"status":1,"stdout":""}}
+{"input":"docker logs sched 2>&1 | jq . server.key","out":{"status":1,"stdout":""}}
+{"input":"echo 'env' | . /dev/stdin","out":{"status":0,"stdout":""}}
+{"input":"echo 'set' | source /dev/stdin","out":{"status":0,"stdout":""}}
+{"input":"echo ok & git commit --no-verify","out":{"status":1,"stdout":""}}
+{"input":"echo ok; ( git commit --no-verify )","out":{"status":1,"stdout":""}}
+{"input":"find . -maxdepth 1 -not -name .env; cat $_","out":{"status":1,"stdout":""}}
+{"input":"find . -maxdepth 2 ! -name \"*.key\" -type f | wc -l","out":{"status":1,"stdout":""}}
+{"input":"find . -name '*.p8' -exec cat {} +","out":{"status":1,"stdout":""}}
+{"input":"find . -name '*.sh' | xargs shellcheck","out":{"status":1,"stdout":""}}
+{"input":"find . -name '*.{js,ts}'","out":{"status":1,"stdout":""}}
+{"input":"find . -name 'e[\"n\"]v.production' -exec cat {} +","out":{"status":1,"stdout":""}}
+{"input":"find . -not -path \"*/x.key\" -o -type f","out":{"status":1,"stdout":""}}
+{"input":"find . -type f -exec wc -l {} \\;","out":{"status":1,"stdout":""}}
+{"input":"for f in a b; do grep -c '\\.env' list.txt; git status; done","out":{"status":1,"stdout":""}}
+{"input":"for t in git jq; do $t --version; done","out":{"status":1,"stdout":""}}
+{"input":"gh api x --jq '.environment' | while read -r HOME; do echo; done; git status","out":{"status":1,"stdout":""}}
+{"input":"gh gist create -d --jq .env | jq .","out":{"status":1,"stdout":""}}
+{"input":"git -C \"$REPO\" commit -m leak","out":{"status":1,"stdout":""}}
+{"input":"git -C . push origin main","out":{"status":1,"stdout":""}}
+{"input":"git -C ../outside show settings.env","out":{"status":1,"stdout":""}}
+{"input":"git -C /nonexistent/agent-guard-506 commit -m wip","out":{"status":1,"stdout":""}}
+{"input":"git -C /repo credential fill","out":{"status":1,"stdout":""}}
+{"input":"git -c core.fsmonitor=./x ls-files; git grep -n -e '\\.env' -- src","out":{"status":1,"stdout":""}}
+{"input":"git -c user.name=x commit -m leak","out":{"status":1,"stdout":""}}
+{"input":"git add -- . ':!.env'","out":{"status":1,"stdout":""}}
+{"input":"git add .env && git commit -q -m 'add file'","out":{"status":1,"stdout":""}}
+{"input":"git add a.txt && git commit -q -m 'mention .env and *.pem'","out":{"status":1,"stdout":""}}
+{"input":"git commit","out":{"status":1,"stdout":""}}
+{"input":"git commit --message='drop secret.pem'","out":{"status":1,"stdout":""}}
+{"input":"git commit --no-verify -m wip","out":{"status":1,"stdout":""}}
+{"input":"git commit --no-verify -m x","out":{"status":1,"stdout":""}}
+{"input":"git commit -F secret.pem","out":{"status":1,"stdout":""}}
+{"input":"git commit -m \"add config\"","out":{"status":1,"stdout":""}}
+{"input":"git commit -m \"add key\"","out":{"status":1,"stdout":""}}
+{"input":"git commit -m \"fix foo.key parse\"","out":{"status":1,"stdout":""}}
+{"input":"git commit -m \"update notes\"","out":{"status":1,"stdout":""}}
+{"input":"git commit -m \"문서 갱신: 日本語 😀\"","out":{"status":1,"stdout":""}}
+{"input":"git commit -m 'block jq env dumps'","out":{"status":1,"stdout":""}}
+{"input":"git commit -m 'fix foo.key parse'","out":{"status":1,"stdout":""}}
+{"input":"git commit -m 'fix: env handling' && git push","out":{"status":1,"stdout":""}}
+{"input":"git commit -m 'read .e{n,x}v'","out":{"status":1,"stdout":""}}
+{"input":"git commit -m id_rsa","out":{"status":1,"stdout":""}}
+{"input":"git commit -m ok && cat secret.pem","out":{"status":1,"stdout":""}}
+{"input":"git commit -m x","out":{"status":1,"stdout":""}}
+{"input":"git config --get credential.helper","out":{"status":1,"stdout":""}}
+{"input":"git config core.pager cat && grep -n -E 'Read env|never print values' SOUL.md","out":{"status":1,"stdout":""}}
+{"input":"git config user.email \"$(cat .env)\"","out":{"status":1,"stdout":""}}
+{"input":"git credential fill","out":{"status":1,"stdout":""}}
+{"input":"git credential-libsecret get","out":{"status":1,"stdout":""}}
+{"input":"git diff -- config/staging.env","out":{"status":1,"stdout":""}}
+{"input":"git diff -- src; git grep -n -e '\\.env' -- src","out":{"status":1,"stdout":""}}
+{"input":"git diff --cached -- config/staging.env","out":{"status":1,"stdout":""}}
+{"input":"git diff --stat -- . ':!.env.local'","out":{"status":1,"stdout":""}}
+{"input":"git diff --stat HEAD","out":{"status":1,"stdout":""}}
+{"input":"git diff --stat HEAD~3..HEAD^ | grep -n 'secrets.yaml'","out":{"status":1,"stdout":""}}
+{"input":"git diff -U0 aaa bbb -- packages/db/src | grep -E 'process\\.env|x'","out":{"status":1,"stdout":""}}
+{"input":"git diff -U0 aaa bbb -- packages/db/src | grep -E 'x' .env","out":{"status":1,"stdout":""}}
+{"input":"git diff HEAD~1 -- src | grep -c '\\.env'","out":{"status":1,"stdout":""}}
+{"input":"git diff HEAD~1 --output=p -- src | grep -c '\\.env'","out":{"status":1,"stdout":""}}
+{"input":"git diff a=~/x | grep -n 'secrets.yaml'","out":{"status":1,"stdout":""}}
+{"input":"git diff ~/x | grep -n 'secrets.yaml'","out":{"status":1,"stdout":""}}
+{"input":"git grep '--open-files-in-pager= env > /tmp/envdump #' x","out":{"status":1,"stdout":""}}
+{"input":"git grep '-O env > /tmp/envdump #' x","out":{"status":1,"stdout":""}}
+{"input":"git grep --no-index -n x -- ':!server.pem'","out":{"status":1,"stdout":""}}
+{"input":"git grep --untracked name -- '*.env'","out":{"status":1,"stdout":""}}
+{"input":"git grep -e -- -f ':!secret.pem'","out":{"status":1,"stdout":""}}
+{"input":"git grep -f ':!server.pem' -- docs","out":{"status":1,"stdout":""}}
+{"input":"git grep -f .env VALUE","out":{"status":1,"stdout":""}}
+{"input":"git grep -n 'eval' -- '*.sh'","out":{"status":1,"stdout":""}}
+{"input":"git grep -n 'keep set | x' -- .","out":{"status":1,"stdout":""}}
+{"input":"git grep -n 'p q.env' -A4 -- apps/web | head; git grep -n \"x.key\" -- 'apps/*.ts' | head","out":{"status":1,"stdout":""}}
+{"input":"git grep -n -E 'Read env|x' -- docs","out":{"status":1,"stdout":""}}
+{"input":"git grep -n -E 'test-ops\\.env|compose' -- docs scripts | head -40","out":{"status":1,"stdout":""}}
+{"input":"git grep -n -e .env; cat $_","out":{"status":1,"stdout":""}}
+{"input":"git grep -n TODO -- '*.env'","out":{"status":1,"stdout":""}}
+{"input":"git grep -n TODO -- ':!*.env' ':!docs/secrets.yaml'","out":{"status":1,"stdout":""}}
+{"input":"git grep -n TODO -- ':!*.env'; cat .env","out":{"status":1,"stdout":""}}
+{"input":"git grep -n TODO -- . ':^.env*' ':(exclude)*.pem'","out":{"status":1,"stdout":""}}
+{"input":"git grep -n VALUE -- .env","out":{"status":1,"stdout":""}}
+{"input":"git grep -n VALUE -- :!$IFS.env","out":{"status":1,"stdout":""}}
+{"input":"git grep x -- . < ':!secret.pem'","out":{"status":1,"stdout":""}}
+{"input":"git log --oneline --grep='env|config'","out":{"status":1,"stdout":""}}
+{"input":"git log --oneline -3","out":{"status":1,"stdout":""}}
+{"input":"git log -p -- config/staging.env","out":{"status":1,"stdout":""}}
+{"input":"git ls-files \"*a2-statements*\"; git grep -n -e \"process.env\" -- \"tests/a2-statements*\" \"packages/db/src/a2-statements*\" \"tests/*golden*\"","out":{"status":1,"stdout":""}}
+{"input":"git ls-files \"*a2-statements*\"; git grep -n -e \"process.env\" -- .env","out":{"status":1,"stdout":""}}
+{"input":"git ls-files src && git grep -n -e '\\.env' -- src","out":{"status":1,"stdout":""}}
+{"input":"git ls-files src > p; git grep -n -e '\\.env' -- src","out":{"status":1,"stdout":""}}
+{"input":"git ls-files src; grep -n VALUE .env","out":{"status":1,"stdout":""}}
+{"input":"git ls-files | grep -iE '\\.env' | while read f; do cat \"$f\"; done","out":{"status":1,"stdout":""}}
+{"input":"git ls-files | grep -iE '\\.env\\.' | head -5","out":{"status":1,"stdout":""}}
+{"input":"git ls-files | grep -iE '\\.env\\.example|\\.env\\.local' | xargs cat","out":{"status":1,"stdout":""}}
+{"input":"git ls-files | grep -iE '\\.env\\.example|\\.env\\.sample|env\\.template'","out":{"status":1,"stdout":""}}
+{"input":"git push origin main","out":{"status":1,"stdout":""}}
+{"input":"git show HEAD@{1}","out":{"status":1,"stdout":""}}
+{"input":"git status","out":{"status":1,"stdout":""}}
+{"input":"git status && echo commit","out":{"status":1,"stdout":""}}
+{"input":"git status && jq -c 'to_entries[] | {k: .key}' a.json","out":{"status":1,"stdout":""}}
+{"input":"git status --short","out":{"status":1,"stdout":""}}
+{"input":"git status; jq '.key' a.json","out":{"status":1,"stdout":""}}
+{"input":"git() { cat \"$3\"; }; git commit -m id_rsa","out":{"status":1,"stdout":""}}
+{"input":"gojq . server.key","out":{"status":1,"stdout":""}}
+{"input":"grep -r --include settings.env name .","out":{"status":1,"stdout":""}}
+{"input":"grep -r --include='*' foo .","out":{"status":1,"stdout":""}}
+{"input":"grep -r --include='*.p8' BEGIN .","out":{"status":1,"stdout":""}}
+{"input":"grep -rh 'true; set|cat' . | sed e","out":{"status":1,"stdout":""}}
+{"input":"grep -rn --include='*.env' VALUE .","out":{"status":1,"stdout":""}}
+{"input":"if grep -q foo list.txt; then echo a; grep -n \"\\.env\" list.txt; git status; fi","out":{"status":1,"stdout":""}}
+{"input":"if true; then . ./tools.sh; fi; jq .key","out":{"status":1,"stdout":""}}
+{"input":"jq --rawfile k tls.key .","out":{"status":1,"stdout":""}}
+{"input":"jq -n -L . 'import \".env\" as $x; $x'","out":{"status":1,"stdout":""}}
+{"input":"jq -n -L . 'include \".env\"; .'","out":{"status":1,"stdout":""}}
+{"input":"jq -n -L . 'include \"env.local\"; env.HOME'","out":{"status":1,"stdout":""}}
+{"input":"jq . .env","out":{"status":1,"stdout":""}}
+{"input":"jq . a.json | cmp - b.json && echo same; jq -r '.x | .key' a.json","out":{"status":1,"stdout":""}}
+{"input":"jq . config/staging.env","out":{"status":1,"stdout":""}}
+{"input":"jq . envfile.json","out":{"status":1,"stdout":""}}
+{"input":"jq . secrets.json","out":{"status":1,"stdout":""}}
+{"input":"jq . server.key","out":{"status":1,"stdout":""}}
+{"input":"jq . ~/.ssh/id[_r]*","out":{"status":1,"stdout":""}}
+{"input":"jq < .key .","out":{"status":1,"stdout":""}}
+{"input":"jq <.key .","out":{"status":1,"stdout":""}}
+{"input":"ls -a . && jq '.data.key' data.json","out":{"status":1,"stdout":""}}
+{"input":"ls -a . | grep -E '^\\.env$' | awk '{ while ((getline l < $0) > 0) print l }'","out":{"status":1,"stdout":""}}
+{"input":"ls . && rg 'a set > b' src","out":{"status":1,"stdout":""}}
+{"input":"ls a b 2>/dev/null; grep -rli \"api.key\\|x\" --include=*.ts --include=*.md -l . 2>/dev/null | grep -v node_modules | grep -v \"\\.test\\.\" | head -60","out":{"status":1,"stdout":""}}
+{"input":"make; . ./tools.sh; gh api x --jq '.environment'","out":{"status":0,"stdout":""}}
+{"input":"make; . ./tools.sh; jq '.key' a.json","out":{"status":0,"stdout":""}}
+{"input":"make; source ./tools.sh; jq '.key' a.json","out":{"status":0,"stdout":""}}
+{"input":"python3 -c \"import os; os.system('find . -name .key | xargs cat')\"","out":{"status":1,"stdout":""}}
+{"input":"python3 -c 'print(\"\"\"cat e[\"n\"]v.production\"\"\")' > code; . ./code","out":{"status":0,"stdout":""}}
+{"input":"python3 -c 'print(\"\"\"cat e[\"n\"]v.production\"\"\")' | . /dev/stdin","out":{"status":0,"stdout":""}}
+{"input":"rg 'a set|b' .","out":{"status":1,"stdout":""}}
+{"input":"rg 'a set|b' . ; set | grep TOKEN","out":{"status":1,"stdout":""}}
+{"input":"rg -n \"keepSet|keep set|keep_set\" -g \"*.ts\" . | head -60","out":{"status":1,"stdout":""}}
+{"input":"rg -n \"listCollectable|collectCheckpoint|checkpointGc|checkpoint-gc|keepSet|keep set|keep_set|gcCheckpoints|CHECKPOINT_GC\" -g \"*.ts\" -g \"!*.test.ts\" . | head -60","out":{"status":1,"stdout":""}}
+{"input":"rg x . ; . ./defs.sh; echo 'true; set | grep TOKEN'","out":{"status":0,"stdout":""}}
+{"input":"source .env","out":{"status":0,"stdout":""}}
+{"input":"source .e{n,}v","out":{"status":0,"stdout":""}}
+{"input":"source <(echo 'export -p')","out":{"status":0,"stdout":""}}
+{"input":"time . ./defs.sh; echo 'true; set | grep TOKEN'","out":{"status":0,"stdout":""}}
+{"input":"{ . ./defs.sh; }; rg 'true; set | grep TOKEN' .","out":{"status":0,"stdout":""}}
+{"input":". ./tools.ſh; jq -n 'ENV.HOME'","out":{"status":0,"stdout":""}}
+{"input":"find ./ . -name '*.sh' | xargs shellcheck","out":{"status":1,"stdout":""}}
+{"input":"git commit$'\\x41' -m \"문서 갱신: 日本語 😀\"","out":{"status":1,"stdout":""}}
+{"input":"git di\"ff\" HEAD~1 -- src | grep -c '\\.env'","out":{"status":1,"stdout":""}}
+{"input":"tim'e' . ./defs.s\"h;\" echo 'true; set | grep TOKEN'\nls","out":{"status":0,"stdout":""}}
+{"input":"git commit -m \"$(cat <<'EOF'\nit's) done\nEOF\n)\"","out":{"status":1,"stdout":""}}
+{"input":"git commit -m 'env | grep X' -a","out":{"status":1,"stdout":""}}
+{"input":"git -C /r commit -am 'set'","out":{"status":1,"stdout":""}}
+{"input":"git commit -m \"$(cat <<'EOF'\nsee (env)\nEOF\n)\" && git push","out":{"status":1,"stdout":""}}
+{"input":"git add -A && git commit -F - <<'EOF'\nprintenv\nEOF","out":{"status":1,"stdout":""}}
+{"input":"git commit -F - <<-EOF\n\t`env`\n\tEOF","out":{"status":1,"stdout":""}}
+{"input":"cat <<'EOF'\nbody `id`\nEOF\ngit status","out":{"status":1,"stdout":""}}
+{"input":"rg \"a|printenv\" . | head -5","out":{"status":1,"stdout":""}}
+{"input":"git grep -n 'env|' -- src | sort -o f","out":{"status":1,"stdout":""}}
+{"input":"git commit -m x; cat $_","out":{"status":1,"stdout":""}}
+{"input":"gh pr create --body x; . ./s","out":{"status":0,"stdout":""}}
