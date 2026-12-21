@@ -114,6 +114,7 @@ policy-pack-mask.sh	integration	21
 policy-packs.sh	integration	57
 post-tool-failure.sh	integration	5
 post-tool-serialization-recovery.sh	integration	2
+pr-dispatch.sh	meta	60
 pr-ticket.sh	meta	2
 prefixed-uuid-key.sh	integration	120
 printenv-argument-contract.sh	integration	2

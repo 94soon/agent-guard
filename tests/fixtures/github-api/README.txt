@@ -1,6 +1,6 @@
 Recorded GitHub API responses
 
-Recorded on 2026-12-20 by scripts/record-github-fixtures.sh from the
+Recorded on 2026-12-21 by scripts/record-github-fixtures.sh from the
 public repository 94soon/agent-guard. Re-record by hand; CI never calls the API.
 
 actions-runs.json
@@ -10,6 +10,11 @@ actions-runs.json
   run_attempt html_url head_repository.full_name; and total_count.
   Removed: every other field (actor, repository, pull_requests, API URLs,
   timestamps, check suite ids).
+
+dispatch-runs.json, dispatch-run-view.json
+  Commands: gh run list --workflow native-platforms.yml --event workflow_dispatch
+  --status failure --limit 1 --json databaseId,conclusion,url; gh run view <id>
+  --json conclusion,url,jobs (jobs cut to name, conclusion, url).
 
 Suites that need other values (a failed or foreign run, a chosen commit) patch
 these rows with jq. A response the real API cannot produce sits beside its
