@@ -31,7 +31,7 @@ plan=
 
 # select_workflow FILE REASON
 select_workflow() {
-  case $plan in *"$1$tab"*) return ;; esac
+  case $plan in *"$1$tab"*) return 0 ;; esac
   wf=.github/workflows/$1
   [ -f "$wf" ] || return 0
   # A required input means publishing or validating a release: never dispatched.
