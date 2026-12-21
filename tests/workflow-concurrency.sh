@@ -38,17 +38,17 @@ done
 wf="$ROOT/.github/workflows/ci.yml"
 grep -Fq "github.event_name == 'push' && github.ref" "$wf" || fail "ci.yml: main push runs are not grouped by ref"
 grep -Fq 'cancel-in-progress: ${{ github.event_name == '"'pull_request'"' || github.event_name == '"'push'"' }}' "$wf" || fail "ci.yml: main push runs do not cancel superseded runs"
-# Native platforms runs on the daily schedule or a dispatch. Neither run
-# supersedes another, so it has no group to cancel in.
+# Native platforms never runs on a push, and only a newer run of the same pull
+# request supersedes one: scheduled and dispatched runs have their own groups.
 native="$ROOT/.github/workflows/native-platforms.yml"
-if awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on' "$native" | grep -Eq '^  (push|pull_request):'; then
-  fail 'native-platforms.yml: a PR or push can start a native build'
-fi
-if grep -q '^concurrency:' "$native"; then fail 'native-platforms.yml: scheduled and dispatched runs do not supersede each other'; fi
-# Must fail: the same check on a copy with a push trigger and no group.
+has_push() { awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on' "$1" | grep -q '^  push:'; }
+if has_push "$native"; then fail 'native-platforms.yml: a push can start a native build'; fi
+grep -Fxq '  cancel-in-progress: ${{ github.event_name == '"'pull_request'"' }}' "$native" \
+  || fail 'native-platforms.yml: only pull request runs are superseded'
+# Must fail: the same check on a copy with a push trigger.
 mutant=$(mktemp)
 awk '{ print } /^on:$/ { print "  push:" }' "$native" > "$mutant"
-if awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on' "$mutant" | grep -Eq '^  (push|pull_request):'; then :; else fail 'control: a push trigger is not seen'; fi
+has_push "$mutant" || fail 'control: a push trigger is not seen'
 rm -f "$mutant"
 printf 'ok - dispatch runs never share a cancellable group (%s workflows)\n' "$checked"
 
@@ -62,7 +62,7 @@ job_block ci.yml test-shard | grep -Fxq '        os: [ubuntu-latest]' || fail 't
 # core waits for the platform and installation matrices, and still runs when
 # they were skipped on a reused release tree.
 hook=$(job_block native-platforms.yml hook-core)
-printf '%s\n' "$hook" | grep -Fxq '    needs: [platform, installation]' \
-  && printf '%s\n' "$hook" | grep -Fxq '    if: ${{ !cancelled() }}' \
+printf '%s\n' "$hook" | grep -Fxq '    needs: [scope, platform, installation]' \
+  && printf '%s\n' "$hook" | grep -Fxq '    if: ${{ !cancelled() && needs.scope.outputs.run == '"'true'"' }}' \
   || fail 'the native hook core waits for the other macOS jobs and is never skipped by them'
 printf 'ok - long matrices hold a bounded share of the shared runners\n'

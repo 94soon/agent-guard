@@ -142,8 +142,7 @@ for workflow in mutation-check native-redaction gitleaks-helper legacy-tools nat
   # native-redaction on a main push.
   case "$workflow" in
     native-redaction|gitleaks-helper|mutation-check) want='schedule workflow_dispatch pull_request push ' ;;
-    legacy-tools) want='schedule workflow_dispatch pull_request ' ;;
-    *) want='schedule workflow_dispatch ' ;;
+    *) want='schedule workflow_dispatch pull_request ' ;;
   esac
   [ "$(triggers "$file")" = "$want" ] || fail "$workflow runs on $want only"
   [ "$(grep -c '^    - cron:' "$file")" -eq 1 ] || fail "$workflow has one daily schedule"
@@ -452,7 +451,7 @@ grep -Fq 'name: Packaged performance evidence' "$perf" || fail 'packaged measure
 for text in 'Packaged performance evidence' 'continue-on-error: true'; do
   if grep -Fq "$text" "$native"; then fail "native qualification has no $text"; fi
 done
-grep -Fq 'needs: [platform, installation, hook-core]' "$native" || fail 'native aggregate waits for the platform, installation and hook core jobs'
+grep -Fq 'needs: [scope, platform, installation, hook-core, gate]' "$native" || fail 'native aggregate waits for the platform, installation and hook core jobs'
 # No push run exists to reuse, so every run executes the platforms itself: the
 # aggregate has no reuse path that passes without them.
 if grep -Eq 'release-evidence|reuse-release-tree|REUSED' "$native"; then fail 'native platforms has no reused-tree path'; fi
@@ -469,7 +468,7 @@ for outcome in 'success success success 0' 'failure success success 1' 'success 
   # shellcheck disable=SC2086
   set -- $outcome
   got=0
-  RESULT=$1 INSTALL=$2 HOOK_CORE=$3 sh -e "$native_agg_tmp/aggregate.sh" > /dev/null 2>&1 || got=1
+  SCOPE=success GATE=success RESULT=$1 INSTALL=$2 HOOK_CORE=$3 sh -e "$native_agg_tmp/aggregate.sh" > /dev/null 2>&1 || got=1
   [ "$got" = "$4" ] || fail "native aggregate with platform=$1 installation=$2 hook-core=$3 exits $got, want $4"
 done
 rm -rf "$native_agg_tmp"

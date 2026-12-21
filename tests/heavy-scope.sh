@@ -74,9 +74,26 @@ gitleaks-helper	false	plugins/agent-guard/config/deny-read-paths.txt
 gitleaks-helper	false	tests/run.sh
 gitleaks-helper	false	tests/fixtures/native-contracts.json
 gitleaks-helper	false	CONTRIBUTING.md
+native-platforms	true	native/hook-core/src/main.rs
+native-platforms	true	native/gitleaks-helper/main.go
+native-platforms	true	bench/native/run-packaged.sh
+native-platforms	true	install.sh
+native-platforms	true	bootstrap.sh
+native-platforms	true	plugins/agent-guard/hooks/launch.sh
+native-platforms	true	scripts/build-native-artifact.sh
+native-platforms	true	tests/native-install.sh
+native-platforms	true	tests/gitleaks-helper.sh
+native-platforms	true	.github/workflows/native-platforms.yml
+native-platforms	true	.github/scripts/heavy-scope.sh
+native-platforms	false	plugins/agent-guard/bin/agent-guard
+native-platforms	false	plugins/agent-guard/bin/lib/gate.sh
+native-platforms	false	plugins/agent-guard/config/gitleaks.toml
+native-platforms	false	tests/run.sh
+native-platforms	false	tests/fixtures/mock-gitleaks
+native-platforms	false	README.md
 EOF
 
-for workflow in native-redaction legacy-tools gitleaks-helper; do
+for workflow in native-redaction legacy-tools gitleaks-helper native-platforms; do
   check "$workflow" pull_request true 'README.md
 "docs/a\tb.md"'
   check "$workflow" pull_request true ''
@@ -102,7 +119,7 @@ fi
 # Every heavy workflow starts on each pull request (a path filter would leave
 # its required check pending) and ends in one gate that runs even when the
 # scope or a heavy job failed.
-for workflow in native-redaction legacy-tools gitleaks-helper; do
+for workflow in native-redaction legacy-tools gitleaks-helper native-platforms; do
   wf=$ROOT/.github/workflows/$workflow.yml
   on=$(awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on' "$wf")
   printf '%s\n' "$on" | grep -Fxq '  pull_request:' || fail "$workflow.yml does not start on pull requests"
