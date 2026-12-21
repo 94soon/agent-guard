@@ -97,6 +97,7 @@ output-text-shapes.sh	integration	120
 packaged-performance-gate.sh	unit	30
 partition-membership.sh	meta	2
 path-operands-only.sh	integration	125
+path-scope-closure.sh	meta	10
 performance-errors.sh	meta	2
 performance-issue-body.sh	meta	60
 personal-exceptions-gitleaks.sh	integration	120

@@ -410,6 +410,8 @@ pass, and passes when the scope skipped them all: `Native redactor gate`,
 `Legacy tools gate`, `Gitleaks helper gate` and `Rule mutation gate`. Require
 the gates, not the jobs.
 
+`tests/path-scope-closure.sh` (Lint job) fails when a job reads a tracked file its path filter does not select: add the path to the filter, or an `# unlisted: WORKFLOW REGEX reason` line in `heavy-scope.sh`; paths built at run time are not seen.
+
 | Workflow file | Runs on a pull request that changes | Otherwise runs |
 | --- | --- | --- |
 | `native-redaction.yml` | `native/` except `native/gitleaks-helper/`, `bench/native/`, `scripts/devtools.sh`, `scripts/build-hook-core.sh`, `scripts/bump-release-version.sh`, `plugins/agent-guard/hooks/launch.sh`, `plugins/agent-guard/hooks.json`, `plugins/agent-guard/hooks/hooks.json`, `tests/native-*.sh`, `tests/devtools.sh`, `tests/redaction-plan.sh`, `tests/fixtures/native-*`, `tests/fixtures/cli-differential.json`, `tests/fixtures/masking-fixture-hashes.json`, `tests/fixtures/mock-gitleaks`, `tests/selected-bash-locations.json`, `tests/audit-log.sh`, `tests/helpers/`, `plugins/agent-guard/config/deny-read-paths.txt`, `deny-bash-patterns.txt` and `gitleaks.toml`, `.github/workflows/ci.yml` (the jobs read the scanner version and checksum from it), the workflow and `heavy-scope.sh` | On `main` after the merge, daily and in release verification. `plugins/agent-guard/bin/agent-guard`, `bin/lib/` and `tests/run.sh` are left out on purpose: most merged pull requests change them, and one that changes behaviour usually changes `native/` too. Fix a failure on `main` before the next pull request. |
