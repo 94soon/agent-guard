@@ -129,10 +129,14 @@ fi
 # The workflow step, run as GitHub runs it, against a stand-in selector.
 step=$tmp/step
 mkdir -p "$step/.github/scripts"
-awk '/^      - name: Select the mutations this run checks$/ { on = 1; next }
-  on && /^      - name:|^  [a-z]/ { exit }
-  on && /^        run: [|]$/ { body = 1; next }
-  on && body { print substr($0, 11) }' "$WORKFLOW" >"$step/step.sh"
+# run_block STEP_NAME: the shell text of that workflow step.
+run_block() {
+  awk -v head="      - name: $1" '$0 == head { on = 1; next }
+    on && /^      - name:|^  [a-z]/ { exit }
+    on && /^        run: [|]$/ { body = 1; next }
+    on && body { print substr($0, 11) }' "$WORKFLOW"
+}
+run_block 'Select the mutations this run checks' >"$step/step.sh"
 [ -s "$step/step.sh" ] && ok 'the select step has a run block' || not_ok 'the select step has a run block'
 cap=$(sed -n "s/^ *MAX_MUTANTS: '\([0-9]*\)'\$/\1/p" "$WORKFLOW")
 [ "$cap" -gt 0 ] 2>/dev/null && ok "the time cap is $cap mutants" || { not_ok 'the time cap is a number'; cap=30; }
@@ -167,8 +171,36 @@ STUB_FAIL=1
 step_case 'a failed selector fails the step' fail m-a
 STUB_FAIL=
 
-# Only a pull request has a gate, and it always reports.
-for line in "    if: always() && github.event_name == 'pull_request'" \
+# The selected job hands the ids to the checker, and its result reaches the gate.
+step_case 'the selection the next job reads' true m-a m-b
+run_block 'Run the selected mutations' >"$step/selected.sh"
+mkdir -p "$step/tests"
+# shellcheck disable=SC2016
+printf '%s\n' 'printf "[%s]" "$@" >args' 'exit "$STUB_RC"' >"$step/tests/mutation-check.sh"
+# selected_case NAME STUB_RC WANT: a checker exit of STUB_RC ends the job, and
+# then the gate, with WANT.
+selected_case() {
+  result=success
+  (cd "$step" && IDS=$(sed -n 's/^ids=//p' out) STUB_RC=$2 bash --noprofile --norc -eo pipefail selected.sh) || result=failure
+  gate=success
+  SCOPE_RESULT=success RUN=true RESULTS=$result sh "$ROOT/.github/scripts/heavy-gate.sh" 2>/dev/null || gate=failure
+  if [ "$result $gate" = "$3 $3" ]; then ok "$1"; else not_ok "$1: job $result, gate $gate"; fi
+}
+selected_case 'caught mutants pass the job and the gate' 0 success
+[ "$(cat "$step/args")" = '[m-a][m-b]' ] && ok 'the checker gets one argument per id' || not_ok "the checker gets one argument per id: $(cat "$step/args")"
+selected_case 'a surviving mutant fails the job and the gate' 1 failure
+# shellcheck disable=SC2016 # GitHub expressions
+for line in '      run: ${{ steps.select.outputs.run }}' '      ids: ${{ steps.select.outputs.ids }}' \
+  '          IDS: ${{ needs.select.outputs.ids }}' '    needs: [select, selected]' \
+  '          SCOPE_RESULT: ${{ needs.select.result }}' '          RUN: ${{ needs.select.outputs.run }}' \
+  '          RESULTS: ${{ needs.selected.result }}' '        run: sh .github/scripts/heavy-gate.sh'; do
+  grep -Fxq -- "$line" "$WORKFLOW" && ok "workflow: ${line#"${line%%[! ]*}"}" || not_ok "workflow: ${line#"${line%%[! ]*}"}"
+done
+
+# Only a pull request has a gate, and it always reports. No other event may
+# report under its name, not even as skipped.
+for line in "    name: \${{ github.event_name == 'pull_request' && 'Rule mutation gate' || 'Rule mutation gate (pull requests only)' }}" \
+  "    if: always() && github.event_name == 'pull_request'" \
   "    if: github.event_name != 'pull_request'" "    if: needs.select.outputs.run == 'true'"; do
   grep -Fxq -- "$line" "$WORKFLOW" && ok "workflow: ${line#*: }" || not_ok "workflow: ${line#*: }"
 done
