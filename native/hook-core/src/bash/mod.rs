@@ -13,8 +13,20 @@
 //! | `gitleaks_clean_cache_store`          | `scan::store_clean`   |
 //! | `gitleaks_clean_cache_key`, `_hit`    | `clean_cache_key`, `clean_cache_entry_hit` (main.rs) |
 //! | `plain_absolute_path`                 | `scan::plain_absolute_path` |
+//! | `shell_words_marker`, `shell_command_words` | `words::shell_words_marker`, `words::shell_command_words` |
+//! | `git_command_records`                 | `words::git_command_records` |
+//! | `shell_quoting_unmodelled`            | `words::shell_quoting_unmodelled` |
+//! | `bash_quoting_may_hide_name`          | `words::bash_quoting_may_hide_name` |
+//! | `bash_join_quoted_words`              | `words::bash_join_quoted_words` |
+//! | `bash_pattern_copies`                 | `words::bash_pattern_copies` |
+//! | `check_bash_command`, the secret variable write check | `env_write::secret_write_block` |
+//! | `bash_shell_program_texts`            | `env_write::bash_shell_program_texts` |
+//! | `bash_file_write_env_names`           | `env_write::bash_file_write_env_names` |
+//! | `env_names_include_secretish`         | `env_write::env_name_is_secretish` |
 
+pub(crate) mod env_write;
 pub(crate) mod scan;
+pub(crate) mod words;
 
 // The CLI's `info "$PROGRAM: blocked the live PreToolUse probe"; exit 2` for a
 // command that holds the sentinel setup uses to prove PreToolUse is dispatched.

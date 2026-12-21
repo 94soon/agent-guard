@@ -64,7 +64,8 @@ run_suite() {
     printf 'ok - %s (%s, %ss)\n' "$1" "$2" "$seconds"
     return
   fi
-  if [ "$status" -eq 0 ] && [ "$strict" -eq 0 ]; then
+  # secret-probes.sh exits 3, "could not run", where the others skip with 0.
+  if { [ "$status" -eq 0 ] || [ "$status:$skipped" = 3:1 ]; } && [ "$strict" -eq 0 ]; then
     printf 'skip - %s (%s)\n' "$1" "$2"
     return
   fi
@@ -86,6 +87,8 @@ run_suite 'path operands after a quoted key-name search pass while secrets stay 
 run_suite 'personal exceptions let one heuristic finding through by rule and exact value only' personal-exceptions-gitleaks.sh
 run_suite 'the write suggestion placeholder is no finding while a token is, and the text a blocked Write shows scans clean' write-suggest-placeholder.sh
 run_suite 'the fake gitleaks answers like the real scanner in exit code and report shape' gitleaks-contract.sh
+run_suite 'secret shapes that tool output masks stay masked' secret-probes.sh
+run_suite 'the shape probe reports a disabled masking step and prints no value' secret-probes-contract.sh
 
 printf '1..%s\n' "$((pass + fail))"
 [ "$fail" -eq 0 ]

@@ -42,6 +42,30 @@ a whole number of seconds and a repeated line. The budget starts at 1.5 times
 the suite's time in a CI run, rounded up, or at the level default (`unit` 30,
 `integration` 120, `e2e` 300, `meta` 60) for a suite that run did not time.
 
+A change that moves, splits or deduplicates tests shows that no case was lost:
+`sh tests/case-ledger.sh BASE OLD_SUITE... -- NEW_SUITE... [--accept FILE]`.
+
+It records the CLI calls of both sides and reports:
+
+- `lost: {"argv":...,"stdin":...}`: a BASE call no NEW suite makes. `TMP` and
+  `ROOT` stand for temporary names and the tree.
+- `partial: SUITE ...`: an OLD suite exited non-zero. Failed assertions do this
+  too (the recorder passes every call), but a suite that stopped early recorded
+  only part of its inputs. Check the log tail and the count on stderr.
+
+To accept lines you have read, put them in FILE as printed
+(`grep -E '^(lost|partial): ' report >FILE`). Its limits:
+
+- A command or prompt text counts as kept when it is a substring of anything
+  under `tests/`, so a loss that differs only in argv or host is not caught.
+- Rows built in loops stay reported as lost. Leave suites that call functions
+  directly out of NEW: they record nothing.
+- Random values differ on every run: they are reported as lost, and `--accept`
+  cannot clear them.
+- On inputs of several hundred KB `git grep` prints `fatal`; they stay lost.
+- Lost lines print the input as is. Run it only on suites whose inputs are test
+  fixtures, never on ones that put an environment value in an input.
+
 ## Test-only environment variables
 
 The hook launcher and the CLI read these so that tests can isolate warning
@@ -111,6 +135,25 @@ semantics and process cleanup are poor candidates for extraction into unit
 tests: their environment and security boundaries are part of what must be
 tested. The CLI initializes and dispatches at load time, so sourcing it
 wholesale is not an isolated unit-test interface.
+
+## Areas with no CI test
+
+CI cannot show the behavior below, or shows only part of it. Check it by hand
+when you change one of these paths (see [Pull requests](#pull-requests)).
+
+| Area | Paths | What CI does not see | Direct check |
+| --- | --- | --- | --- |
+| A real host calling the hooks | `plugins/agent-guard/hooks.json`, `plugins/agent-guard/hooks/hooks.json`, `plugins/agent-guard/.claude-plugin/plugin.json`, `plugins/agent-guard/.codex-plugin/plugin.json` | Tests feed synthetic JSON to the CLI and `launch.sh`, not proving that Claude Code or Codex runs the manifest command or shows its stderr and deny reason | With the plugin installed, one command that must be blocked and one that must pass, in Claude Code and in Codex |
+| `updatedInput` with other hooks | The same manifests | No test runs another `PreToolUse` hook beside Agent Guard's | In a session with another `PreToolUse` hook enabled, confirm that the rewrite is applied |
+| Codex hook trust | Anything in `plugins/agent-guard/` | A plugin update can make Codex mark the hooks `modified` and skip them; tests do not ask a real Codex | After updating, run `agent-guard doctor` (it asks Codex's `hooks/list`), and trust the hooks again in the TUI if it says to |
+| Marketplace install and update | `.claude-plugin/marketplace.json`, `.agents/plugins/marketplace.json`, `plugins/agent-guard/.claude-plugin/`, `plugins/agent-guard/.codex-plugin/`, `scripts/render-hook-manifests.sh`, `scripts/marketplace-entry.template.json` | `tests/plugin-management.sh` uses `tests/fixtures/mock-plugin-manager` | One real `claude plugin` install and update |
+| Skill and command prompts | `plugins/agent-guard/skills/`, `plugins/agent-guard/codex-skills/`, `plugins/agent-guard/commands/` | `tests/repo-rules.sh` checks their text, not whether a model follows it | Run the skill or command once and report the result |
+| GitHub API and network | `plugins/agent-guard/scripts/gitleaks-checksum.sh`, the release check in `plugins/agent-guard/bin/agent-guard`, the `setup --install` download in `plugins/agent-guard/bin/lib/setup.sh` | Tests substitute `curl` and `gh`, or set `AGENT_GUARD_RELEASE_CHECK=off` | `agent-guard setup --install` and `agent-guard doctor` on a real network; for the checksum script, run it once |
+| Homebrew and publication | `scripts/publish-homebrew-tap.sh`, `scripts/render-homebrew-formula.sh`, `scripts/prepare-native-release.sh`, `.github/workflows/release.yml`, `.github/workflows/public-native-release.yml` | `tests/homebrew-tap.sh` uses a fake `gh`, and a dry run does not prove a real merge or publication | After the next release, the tap pull request and `brew install` |
+| zsh shell integration | `plugins/agent-guard/bin/lib/setup.sh`, `tests/setup-shell.sh` | `tests/setup-shell.sh` skips its zsh checks where zsh is missing, and in a new shell checks that the rc loads `agx` and `PATH`, not that output is masked | On macOS with zsh, run `setup-shell` and confirm masking in a new shell |
+| macOS-only behavior | BSD sed, awk and grep branches in `plugins/agent-guard/bin/`; Intel Mac helper selection (`tests/bootstrap-update.sh` skips it outside Darwin) | On a pull request, macOS runs only the jobs a path filter selects (the `bash-parity.yml` sample, the gitleaks helper, the native redactor developer tools); the other suites run on macOS only in release verification or a dispatch | Run the suite on macOS, or dispatch it with `gh workflow run` |
+| Managed settings examples | `deployment/claude-managed-settings.example.json`, `examples/` | Tests check their contents, not a deployment that uses them | One session with the example applied as managed settings |
+| Performance in a real session | `plugins/agent-guard/bin/lib/masking.sh`, `plugins/agent-guard/hooks/launch.sh` | Performance jobs use synthetic load | How the changed path feels in a real session, or its `AGENT_GUARD_HOOK_TIMING=on` log |
 
 ## Selected Bash location pins
 
@@ -287,9 +330,9 @@ and when dispatched (all of them):
 
 | Tool | What it shows |
 | --- | --- |
-| `sh tests/bash-fn-golden.sh` | The tables in `tests/fixtures/bash-fn/<function>.jsonl` are what each shell function (`shell_command_words`, `git_command_records`, `bash_join_quoted_words`, `bash_quoting_may_hide_name`, `bash_pattern_copies`, `shell_quoting_unmodelled`) gives for each input (the Bash commands of the fixtures, `tests/run.sh` and the deny rules, and fixed-seed variations) under each of the locales unset, `C`, `en_US.UTF-8` and `ko_KR.UTF-8`, with the system awk and grep. `native/hook-core/src/golden.rs` reads them for the unit test of a Rust port. Adding a function is adding a row to `FUNCTIONS` in `tests/helpers/bash-fn-golden.py`. |
-| `sh tests/bash-differential.sh DEVTOOLS SCANNER JQ OUT STRIDE GENERATED ORACLE` | A Bash call through the launcher with the core ends as the CLI alone ends it (`cli-differential --candidate-native --native-allow Bash` over `native/hook-core/bash_corpus.py`), and then `ORACLE` generated commands, in parallel, compared on output (`native/hook-core/bash_oracle.py`). A control with one deny rule removed must fail. A build of the core with cargo features (the third argument of `scripts/build-hook-core.sh`, such as `bash-engine`): dispatch the workflow with `core_features`. |
-| `sh tests/helpers/bash-replay.sh SCANNER JQ INPUTS OUT` | Recorded hook inputs (one JSON object a line) run through the shell twice and the core once, in a sandbox under `/tmp` that kills any process touching the real state directory. `OUT/results.jsonl` holds the command's sha256, the two decisions and the rule, never the command; the commands that differ are in `OUT/differences.private` (mode 600). |
+| `sh tests/bash-fn-golden.sh` | The tables in `tests/fixtures/bash-fn/<function>.jsonl` are what each shell function (`shell_command_words`, `git_command_records`, `bash_join_quoted_words`, `bash_quoting_may_hide_name`, `bash_pattern_copies`, `shell_quoting_unmodelled`) gives for each input (the Bash commands of the fixtures, `tests/run.sh` and the deny rules, and fixed-seed variations) under each of the locales unset, `C`, `en_US.UTF-8` and `ko_KR.UTF-8`, with the system awk and grep. `native/hook-core/src/golden.rs` reads them for the unit test of a Rust port; the table at the head of `native/hook-core/src/bash/mod.rs` lists the ported functions. Adding a function is adding a row to `FUNCTIONS` in `tests/helpers/bash-fn-golden.py`. |
+| `sh tests/bash-differential.sh DEVTOOLS SCANNER JQ OUT STRIDE GENERATED ORACLE` | A Bash call through the launcher with the core ends as the CLI alone ends it (`cli-differential --candidate-native --native-allow Bash` over `native/hook-core/bash_corpus.py`), and then `ORACLE` generated commands, in parallel, compared on output (`native/hook-core/bash_oracle.py`). A control with one deny rule removed must fail. The workflow's pull request and daily runs build the core with the `bash-engine` feature (the third argument of `scripts/build-hook-core.sh`); a dispatched run takes its features from `core_features`, empty for the release build. |
+| `sh tests/helpers/bash-replay.sh SCANNER JQ INPUTS OUT` | Recorded hook inputs (one JSON object a line) run through the shell twice and the core once, in a sandbox under `/tmp` that kills any process touching the real state directory. `OUT/results.jsonl` holds the command's sha256, the two decisions and the rule, never the command; the commands that differ are in `OUT/differences.private` (mode 600). The workflow runs it on two synthetic inputs, and once more with a `jq` that touches the guarded directory, which must fail. |
 
 `tests/repo-rules.sh` makes the golden tables part of a change to the shell
 code: `tests/fixtures/bash-fn/SOURCES` holds the checksums of the Bash check's
@@ -359,6 +402,12 @@ states its removal condition in the pull request that adds it. List it under
 [Compatibility and hardening switches](docs/configuration.md#compatibility-and-hardening-switches),
 not among the policy settings; `tests/repo-rules.sh` requires its row in
 [Unrecognized values](docs/configuration.md#unrecognized-values).
+
+## Pull requests
+
+A pull request that changes a path listed under
+[Areas with no CI test](#areas-with-no-ci-test) states the direct check's result
+in its body.
 
 ## CI checks
 
@@ -456,6 +505,9 @@ request, dispatch the workflow on its branch and read the result:
 ```sh
 gh workflow run <file> -R github.com/94soon/agent-guard --ref <branch>
 ```
+
+`scripts/pr-dispatch.sh --plan` lists the workflows a pushed branch needs, and
+`--wait` dispatches them and waits.
 
 A dispatch on a branch runs every job on that branch's head, the same as the
 daily run, and starts no other workflow. The same dispatch runs a path-filtered

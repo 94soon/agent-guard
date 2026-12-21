@@ -154,6 +154,17 @@ for agent in "$agent_new" "$agent_old" ''; do
   fi
   echo "# stderr: $(tr '\n' '|' <"$work/err.engine")"
 done
+# sed leaves a last line without a newline as it is: the next line follows on it.
+run engine off s2 "$agent_new" 'echo PRIVATE KEY' FAKE_GITLEAKS_STDIN_NO_NEWLINE=1
+keep cli
+run engine ab s2 "$agent_new" 'echo PRIVATE KEY' FAKE_GITLEAKS_STDIN_NO_NEWLINE=1
+keep engine
+check 'no newline: the core blocked' core_line "$(cat "$work/trace.engine")" block
+for part in status out err; do
+  check "no newline: $part equals the CLI's" cmp -s "$work/$part.cli" "$work/$part.engine"
+done
+check 'no newline: the last line follows the finding' \
+  grep -qx '  Finding: REDACTEDagent-guard: shell command contains secret-like values' "$work/err.engine"
 check 'a secret is never stored' test "$(ls "$(store s2)" | grep -Ec '^[0-9a-f]{64}$')" = 1
 echo "# audit: $engine_event"
 
@@ -175,6 +186,28 @@ run engine ab s3 '' 'echo second'
 check 'a marker: the core answers' core_line "$(cat "$work/trace")" allow
 check 'a marker: the core scanned' test "$(($(scans s3) - before))" = 1
 check 'the core left the marker as it was' test "$(cat "$(store s3)/$marker")" = "$(sed -n 's/^VERSION=//p' "$ROOT/plugins/agent-guard/bin/agent-guard" | sed -n 1p):1"
+
+# --- a change while the scanner runs: the call passes, and neither engine stores it
+entries_of() { ls "$(store "$1")" | grep -Ec '^[0-9a-f]{64}$'; }
+cp "$work/engine/config/gitleaks.toml" "$work/config.toml"
+# unstored LABEL FILE: the scanner appends a line to FILE. A relative FILE is in
+# the scan's working directory.
+unstored() {
+  label=$1 file=$2
+  for arm in off ab; do
+    warm "$label-$arm"
+    entries=$(entries_of "$label-$arm")
+    before=$(scans "$label-$arm")
+    run engine "$arm" "$label-$arm" '' 'echo changed' FAKE_GITLEAKS_STDIN_APPEND="$file"
+    cp "$work/config.toml" "$work/engine/config/gitleaks.toml"
+    check "$label, $arm: the call passes" test "$(cat "$work/status")$(cat "$work/out")$(cat "$work/err")" = 0
+    [ "$arm" = off ] || check "$label: the core answered" core_line "$(cat "$work/trace")" allow
+    check "$label, $arm: one scan, nothing stored" \
+      test "$(($(scans "$label-$arm") - before)):$(entries_of "$label-$arm")" = "1:$entries"
+  done
+}
+unstored ignore-file .gitleaksignore
+unstored config-edit "$work/engine/config/gitleaks.toml"
 
 # --- a scanner that could not run: the core defers, and the CLI's answer is the whole answer
 scanner=$work/home/.agent-guard/bin/gitleaks
