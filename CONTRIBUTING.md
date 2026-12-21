@@ -338,12 +338,13 @@ There is no nightly test run: it skipped a `main` that had not changed, so it
 repeated on macOS what the push had already run on Linux, and every tool the
 Linux jobs install is pinned by checksum. OS checks run before a release, not
 for each pull request or push: the macOS legs, Native platform artifacts and
-the warm gitleaks helper's macOS job run only in release verification (or a
-manual dispatch). Any failed lookup runs everything. Plugin Validation and HOL scan
+the warm gitleaks helper's macOS job run in release verification (or a
+manual dispatch), the helper's macOS job also on a pull request that changes the
+helper itself. Any failed lookup runs everything. Plugin Validation and HOL scan
 have the same triggers but own different checks; they are not duplicate suite
 runs. The heavy workflows listed under
-[Checks that do not run on pull requests](#checks-that-do-not-run-on-pull-requests)
-run daily and in release verification instead. The release workflow relies on the existing check names and does not
+[Path-filtered checks](#path-filtered-checks) run on a pull request only when
+it changes what they cover, and daily and in release verification. The release workflow relies on the existing check names and does not
 rerun the suite itself. The required check/workflow mapping lives in
 `.github/release-checks.tsv`; dispatch and publication both read it.
 The release candidate runs the full matrix once. Publication reuses those
@@ -368,8 +369,9 @@ differs, and publication downloads the artifacts and the hook core from that
 run (`scripts/prepare-native-release.sh` accepts a dispatch on `main` or on a
 release branch). Its check, and the warm gitleaks helper's
 `Warm gitleaks helper (macos-15)` check, are in `.github/release-checks.tsv`,
-so publication needs both at the release SHA. The helper workflow runs daily
-and when dispatched, never for a pull request or a push to `main`.
+so publication needs both at the release SHA. The helper workflow runs daily,
+on a push to `main`, when dispatched, and on a pull request that changes what it covers (see
+[Path-filtered checks](#path-filtered-checks)).
 
 | Check | Coverage |
 | --- | --- |
@@ -392,9 +394,23 @@ suite's mock. No cache is used: downloading the small
 pinned archive keeps checksum verification at the point of use. Plugin Layout
 runs the validator's `--all` mode; submission validation stays separate.
 
-## Checks that do not run on pull requests
+## Path-filtered checks
 
-These workflows run daily and when dispatched, so a pull request that touches
+These workflows are too slow to run on every pull request. Each of the first
+three starts on every pull request (a workflow that a path filter keeps from
+starting leaves its required check pending) and skips its jobs unless the pull
+request changes a path it covers (`.github/scripts/heavy-scope.sh`). A gate job
+that always runs fails if the scope failed or a job the scope selected did not
+pass, and passes when the scope skipped them all: `Native redactor gate`,
+`Legacy tools gate` and `Gitleaks helper gate`. Require the gates, not the jobs.
+
+| Workflow file | Runs on a pull request that changes | Otherwise runs |
+| --- | --- | --- |
+| `native-redaction.yml` | `native/` except `native/gitleaks-helper/`, `bench/native/`, `scripts/devtools.sh`, `scripts/build-hook-core.sh`, `scripts/bump-release-version.sh`, `plugins/agent-guard/hooks/launch.sh`, `plugins/agent-guard/hooks.json`, `plugins/agent-guard/hooks/hooks.json`, `tests/native-*.sh`, `tests/devtools.sh`, `tests/redaction-plan.sh`, `tests/fixtures/native-*`, `tests/fixtures/cli-differential.json`, `tests/fixtures/masking-fixture-hashes.json`, `tests/fixtures/mock-gitleaks`, `tests/selected-bash-locations.json`, `tests/audit-log.sh`, `tests/helpers/`, `plugins/agent-guard/config/deny-read-paths.txt`, `deny-bash-patterns.txt` and `gitleaks.toml`, `.github/workflows/ci.yml` (the jobs read the scanner version and checksum from it), the workflow and `heavy-scope.sh` | On `main` after the merge, daily and in release verification. `plugins/agent-guard/bin/agent-guard`, `bin/lib/` and `tests/run.sh` are left out on purpose: most merged pull requests change them, and one that changes behaviour usually changes `native/` too. Fix a failure on `main` before the next pull request. |
+| `legacy-tools.yml` | `plugins/agent-guard/bin/`, `config/` and `hooks/`, `tests/helpers/`, the jq 1.6 and awk tests it runs (`tests/unit-nul-redaction.sh`, `tests/printenv-argument-contract.sh`, `tests/policy-pack*.sh`, `tests/unit-audit-retention.sh`, `tests/post-tool-serialization-recovery.sh`, `tests/redaction-wrapped-values.sh`, `tests/key-name-masking.sh`, `tests/assignment-leftmost.sh`) and the fixtures they read, the workflow and `heavy-scope.sh` | Daily and in release verification |
+| `gitleaks-helper.yml` | `native/gitleaks-helper/`, `scripts/build-gitleaks-helper.sh`, `scripts/gitleaks-helper-notices.sh`, `bench/gitleaks-helper/`, `plugins/agent-guard/bin/agent-guard`, `plugins/agent-guard/bin/lib/`, `plugins/agent-guard/config/gitleaks.toml`, `plugins/agent-guard/config/gitleaks-helper.sha256`, `tests/gitleaks-helper*.sh`, `tests/helpers/`, `tests/fixtures/fake-gitleaks-helper.py`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `.github/scripts/gitleaks-helper-scope.sh`, `.github/scripts/helper-call-sites.sh`, the workflow and `heavy-scope.sh`. A pull request runs the Linux leg, and the macOS leg only when the helper itself changes. `tests/run.sh` and `tests/fixtures/` as a whole are left out on purpose: most merged pull requests change them. | On a push to `main`, daily and in release verification, both platforms (release verification takes the macOS check from the push) |
+
+The workflows below never run on a pull request, so a pull request that touches
 the files below does not get them automatically. Before merging such a pull
 request, dispatch the workflow on its branch and read the result:
 
@@ -403,14 +419,12 @@ gh workflow run <file> -R github.com/94soon/agent-guard --ref <branch>
 ```
 
 A dispatch on a branch runs every job on that branch's head, the same as the
-daily run, and starts no other workflow.
+daily run, and starts no other workflow. The same dispatch runs a path-filtered
+workflow in full.
 
 | Workflow file | Files it covers |
 | --- | --- |
 | `mutation-check.yml` | `plugins/agent-guard/bin/agent-guard`, `plugins/agent-guard/bin/lib/`, `plugins/agent-guard/config/`, `tests/mutations.json`, `tests/mutation-check.sh`, and any test, helper or fixture a listed test runs (`tests/*.sh`, `tests/*.py`, `tests/helpers/`, `tests/fixtures/`) |
-| `legacy-tools.yml` | `plugins/agent-guard/`, `tests/helpers/`, `tests/fixtures/`, and the jq 1.6 and awk tests it runs (`tests/unit-nul-redaction.sh`, `tests/printenv-argument-contract.sh`, `tests/policy-pack*.sh`, `tests/unit-audit-retention.sh`, `tests/post-tool-serialization-recovery.sh`, `tests/redaction-wrapped-values.sh`, `tests/key-name-masking.sh`, `tests/assignment-leftmost.sh`) |
-| `native-redaction.yml` | `native/`, `bench/native/`, `scripts/devtools.sh`, `scripts/build-hook-core.sh`, `scripts/bump-release-version.sh`, `plugins/agent-guard/bin/agent-guard`, `plugins/agent-guard/bin/lib/`, `plugins/agent-guard/hooks/launch.sh`, `plugins/agent-guard/config/`, `tests/` |
-| `gitleaks-helper.yml` | `native/gitleaks-helper/`, `scripts/build-gitleaks-helper.sh`, `scripts/gitleaks-helper-notices.sh`, `bench/gitleaks-helper/compare-off.sh`, `.github/scripts/gitleaks-helper-scope.sh`, `.github/scripts/helper-call-sites.sh`, `plugins/agent-guard/bin/agent-guard`, `plugins/agent-guard/bin/lib/`, `plugins/agent-guard/config/gitleaks.toml`, `tests/gitleaks-helper*.sh`, `tests/fixtures/` |
 | `native-platforms.yml` | `native/`, `scripts/build-native-artifact.sh`, `scripts/build-gitleaks-helper.sh`, `scripts/build-hook-core.sh`, `scripts/install-native-test-tools.sh`, `plugins/agent-guard/`, and the install and packaging tests it runs (`tests/native-*.sh`, `tests/native-hook-*.sh`, `tests/gitleaks-helper*.sh`, `tests/packaged-performance-gate.sh`, `tests/tempdir-failure.sh`, `tests/bootstrap-update.sh`) |
 | `performance.yml` | The packaged performance jobs: `bench/native/`, `native/devtools/`, `scripts/build-native-artifact.sh`, `scripts/install-native-test-tools.sh`, `plugins/agent-guard/.claude-plugin/plugin.json`, `.github/workflows/performance.yml`, `.github/scripts/performance-scope.sh`. A pull request still runs the shell instruction count job. |
 | `hol-plugin-scanner.yml` | The plugin tree. A pull request still runs it; dispatch it to scan another branch. |
