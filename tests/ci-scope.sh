@@ -2,6 +2,7 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 pass=0
+pr_legs=4
 check() {
   event=$1 branch=$2 scope=$3 changed=${4-} tests=${5:-true}
   actual=$(printf '%s' "$changed" | sh "$ROOT/.github/scripts/ci-scope.sh" "$event" "$branch" ${ordinary+"$ordinary"})
@@ -18,17 +19,22 @@ check() {
   macos_legs=$(printf '%s\n' "$macos" | jq '[.[] | select(.os == "macos-latest" and (.suite | type) == "string" and (.shards | type) == "string" and .timeout_minutes == 25)] | length') \
     || { printf 'not ok - macos is JSON for %s\n' "$event"; exit 1; }
   [ "$macos_legs" = "$(printf '%s\n' "$macos" | jq length)" ] || { printf 'not ok - every macOS leg is complete for %s\n' "$event"; exit 1; }
-  # An ordinary pull request with no readable list gets the two macOS legs.
+  # An ordinary pull request with no readable list gets the pull request's
+  # macOS legs: the core and the three scanner parts.
   legs=${6-}
   if [ -z "$legs" ]; then
-    case "$scope" in full) legs=9 ;; *) legs=0 ;; esac
-    case "$scope:$changed:$branch" in subset::release/*) ;; subset::*) legs=2 ;; esac
+    case "$scope" in full) legs=11 ;; *) legs=0 ;; esac
+    case "$scope:$changed:$branch" in subset::release/*) ;; subset::*) legs=$pr_legs ;; esac
   fi
   [ "$macos_legs" = "$legs" ] || { printf 'not ok - macOS legs for %s/%s [%s]: %s\n' "$event" "$branch" "$changed" "$macos_legs"; exit 1; }
-  if [ "$macos_legs" = 2 ]; then
-    [ "$(printf '%s\n' "$macos" | jq -r 'map(.bundle + " " + .shards) | join(",")')" = 'core 1,scanner 4' ] \
+  if [ "$scope" = subset ] && [ "$macos_legs" = "$pr_legs" ]; then
+    [ "$(printf '%s\n' "$macos" | jq -r 'map(.bundle + " " + .shards + "/" + (.part // "")) | join(",")')" \
+      = 'core 1/,scanner 4/1,scanner-cache 4/2,scanner-failure 4/3' ] \
       || { printf 'not ok - a pull request runs the core and scanner macOS legs: %s\n' "$macos"; exit 1; }
   fi
+  # The macOS run step passes a leg's part, as the Linux one does.
+  [ "$scope" != full ] || printf '%s\n' "$macos" | jq -e '[.[] | select(.shards == "4") | .part] == ["1","2","3"]' >/dev/null \
+    || { printf 'not ok - a full run runs the three scanner parts on macOS\n'; exit 1; }
   actual=$(printf '%s\n' "$actual" | grep -v '^include=\|^macos=')
   expected=$(printf '%s\ntests=%s' "$expected" "$tests")
   if [ "$actual" != "$expected" ]; then
@@ -69,20 +75,20 @@ check pull_request feature/docs subset 'docs/installation.md
 plugins/agent-guard/bin/agent-guard' true
 check pull_request feature/docs subset 'CHANGELOG.md' true
 check pull_request feature/docs subset 'docs.sh' true
-check pull_request feature/docs subset '"docs/a\tb.md"' true 2
+check pull_request feature/docs subset '"docs/a\tb.md"' true "$pr_legs"
 check pull_request feature/docs subset '' true
 check pull_request release/v1.2.3 subset 'docs/installation.md' false
 check pull_request release/v1.2.3 subset 'plugins/agent-guard/bin/agent-guard' false
 check push main full 'docs/installation.md' true
-# A pull request that changes a macOS-sensitive file runs two macOS legs.
+# A pull request that changes a macOS-sensitive file runs the macOS legs.
 for path in install.sh bootstrap.sh plugins/agent-guard/hooks/launch.sh \
     native/gitleaks-helper/internal/local/peer_darwin.go scripts/build-hook-core.sh \
     scripts/install-native-test-tools.sh tests/fixtures/fork-crash.c \
     .github/scripts/ci-scope.sh .github/workflows/ci.yml '"a\tb"'; do
-  check pull_request feature/mac subset "$path" true 2
+  check pull_request feature/mac subset "$path" true "$pr_legs"
 done
 check pull_request feature/mac subset 'docs/installation.md
-install.sh' true 2
+install.sh' true "$pr_legs"
 for path in plugins/agent-guard/bin/agent-guard native/gitleaks-helper/internal/local/peer_linux.go \
     tools/install.sh tests/native-install.sh; do
   check pull_request feature/mac subset "$path" true 0
@@ -117,6 +123,7 @@ macos_job=$(awk '/^  test-shard-macos:$/ { on = 1; next } on && /^  [a-z-]+:$/ {
 printf '%s\n' "$macos_job" | grep -Fxq '    name: ${{ matrix.suite }} (${{ matrix.os }})' \
   && printf '%s\n' "$macos_job" | grep -Fxq '        include: ${{ fromJSON(needs.secret-guard.outputs.macos) }}' \
   && printf '%s\n' "$macos_job" | grep -Fxq '      max-parallel: 4' \
+  && printf '%s\n' "$macos_job" | grep -Fxq '          AGENT_GUARD_TEST_PART: ${{ matrix.part }}' \
   && printf '%s\n' "$macos_job" | grep -Fq "needs.secret-guard.outputs.macos != '[]'" \
   || { printf 'not ok - the macOS legs are one capped job named by suite and OS\n'; exit 1; }
 linux_job=$(awk '/^  test-shard:$/ { on = 1; next } on && /^  [a-z-]+:$/ { exit } on' "$ROOT/.github/workflows/ci.yml")

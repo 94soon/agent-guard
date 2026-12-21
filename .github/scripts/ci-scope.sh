@@ -3,7 +3,7 @@
 #
 #   sh .github/scripts/ci-scope.sh EVENT HEAD_REF [ORDINARY] < changed-paths
 #
-# Pull requests run Linux, plus two macOS legs when they change a file whose
+# Pull requests run Linux, plus four macOS legs when they change a file whose
 # behaviour differs there (mac_paths below), and a pull request other than
 # release/* that changes only documentation skips the suites. A release pull
 # request skips
@@ -31,12 +31,13 @@ elif [ "$1" = push ] && [ "${3-}" = true ]; then
 fi
 
 # Each macOS entry supplies every matrix field. A pull request gets only the
-# core (partition 1) and scanner (partition 4) legs: all nine take over 30
-# minutes at the job's four-runner cap (75 to 90 minutes at two, measured
-# 2026-12-07..13), while these two reach the CLI, host adapters, Git and the
-# scanner.
+# core (partition 1) and scanner (partition 4) legs: all the others take over
+# 30 minutes at the job's four-runner cap (75 to 90 minutes at two, measured
+# 2026-12-07..13), while these reach the CLI, host adapters, Git and the
+# scanner. Partition 4 runs as its three parts, as on Linux: whole, it took
+# 18 minutes on macOS, over the 15 a heavy job may take.
 core='{"os":"macos-latest","bundle":"core","timeout_minutes":25,"suite":"Core, host adapters and Git","shards":"1"}'
-scanner='{"os":"macos-latest","bundle":"scanner","timeout_minutes":25,"suite":"CLI, scanner and output","shards":"4"}'
+scanner='{"os":"macos-latest","bundle":"scanner","timeout_minutes":25,"suite":"CLI, scanner and output (part 1)","shards":"4","part":"1"},{"os":"macos-latest","bundle":"scanner-cache","timeout_minutes":25,"suite":"CLI, scanner and output (part 2)","shards":"4","part":"2"},{"os":"macos-latest","bundle":"scanner-failure","timeout_minutes":25,"suite":"CLI, scanner and output (part 3)","shards":"4","part":"3"}'
 mac_paths='install\.sh|bootstrap\.sh|plugins/agent-guard/hooks/launch\.sh|native/gitleaks-helper/internal/local/[^/]*_darwin\.go|scripts/build-[^/]*\.sh|scripts/install-native-test-tools\.sh|tests/fixtures/fork-crash\.c|\.github/scripts/ci-scope\.sh|\.github/workflows/ci\.yml'
 
 tests=true

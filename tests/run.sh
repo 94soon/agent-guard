@@ -240,8 +240,8 @@ for ci_list in include macos; do
   ci_navigation_hosts="$ci_navigation_hosts$ci_list: $(printf '%s\n' "$ci_include" | jq -r '.[].navigation_host // empty' | sort | tr '\n' ' ')"
 done
 if [ -n "$suite_shards" ] && [ "$suite_shards" = '1 2 3 4 5 6 7 8 9 ' ] \
-  && [ "$ci_shards" = 'include: 1 2 3 4 4 4 5 5 6 7 8 9 macos: 1 2 3 4 5 5 6 7 8 ' ] \
-  && [ "$ci_scanner_parts" = 'include: 1 2 3 macos: full ' ] \
+  && [ "$ci_shards" = 'include: 1 2 3 4 4 4 5 5 6 7 8 9 macos: 1 2 3 4 4 4 5 5 6 7 8 ' ] \
+  && [ "$ci_scanner_parts" = 'include: 1 2 3 macos: 1 2 3 ' ] \
   && [ "$ci_navigation_hosts" = 'include: claude codex macos: claude codex ' ]; then
   ok "every test shard and navigation host runs in the CI matrix"
 else

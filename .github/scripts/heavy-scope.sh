@@ -13,9 +13,11 @@
 # A file a job reads that is not listed below needs an `unlisted` line, read by
 # tests/path-scope-closure.sh: workflow, path regex, reason. The first ones are
 # files most merged pull requests touch, so listing them would run these long
-# jobs on almost every pull request; the workflows run on main after the merge
-# instead (push and workflow_dispatch run every job), and a behaviour change
-# usually changes native/ as well.
+# jobs on almost every pull request. Every other event runs every job instead:
+# the push to main after the merge for native-redaction and gitleaks-helper,
+# and for all five their daily schedule and workflow_dispatch (native-platforms,
+# bash-parity and legacy-tools have no push trigger, so a merge waits for the
+# schedule or a dispatch). A behaviour change usually changes native/ as well.
 #
 # A `data` line (same fields) names a selected file a job reads but never runs,
 # so the files it names in turn are not the job's reads.

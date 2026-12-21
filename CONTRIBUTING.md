@@ -436,7 +436,7 @@ repeated on macOS what the push had already run on Linux, and every tool the
 Linux jobs install is pinned by checksum. OS checks run before a release, not
 for each push: the macOS legs, Native platform artifacts and the warm gitleaks
 helper's macOS job run in release verification (or a manual dispatch). A pull
-request gets them only for the files they cover: two macOS legs and Native
+request gets them only for the files they cover: four macOS legs and Native
 platform artifacts for platform files, the helper's macOS job for the helper
 itself. Any failed lookup runs everything. Plugin Validation and HOL scan
 have the same triggers but own different checks; they are not duplicate suite
@@ -509,7 +509,8 @@ pass, and passes when the scope skipped them all: `Native redactor gate`,
 changes `install.sh`, `bootstrap.sh`, `plugins/agent-guard/hooks/launch.sh`,
 `native/gitleaks-helper/internal/local/*_darwin.go`, `scripts/build-*.sh`,
 `scripts/install-native-test-tools.sh`, `tests/fixtures/fork-crash.c`,
-`ci-scope.sh` or `ci.yml` runs two of them, partition 1 and partition 4; see
+`ci-scope.sh` or `ci.yml` runs four of them, partition 1 and the three parts
+of partition 4; see
 [Test partitions](#test-partitions).
 
 `tests/path-scope-closure.sh` (Lint job) fails when a job reads a tracked file its path filter does not select: add the path to the filter, or an `# unlisted: WORKFLOW REGEX reason` line in `heavy-scope.sh`; paths built at run time are not seen, and the content of the extension-less `bin/agent-guard` is not followed.
@@ -633,9 +634,10 @@ order. CI runs them all on Linux for every PR, except that a PR from a
 `release/` branch skips them. The macOS partitions run, each on a runner of
 its own, in release verification, manual runs and other pushes; ordinary
 PR-merge pushes to main run Linux only. A PR that changes a platform file (see
-[Path-filtered checks](#path-filtered-checks)) also runs two macOS legs,
-partition 1 and partition 4: all nine take over 30 minutes at the four-runner
-cap (`.github/scripts/ci-scope.sh`). Fixtures stay
+[Path-filtered checks](#path-filtered-checks)) also runs four macOS legs,
+partition 1 and the three parts of partition 4 (whole, it took 18 minutes on
+macOS, over the 15-minute heavy-job budget): all of them take over 30 minutes
+at the four-runner cap (`.github/scripts/ci-scope.sh`). Fixtures stay
 local to each partition, and moved groups initialize their own repositories,
 configuration and sessions.
 
@@ -730,13 +732,15 @@ that wiring and that a change to the config, a suite or the driver runs the
 job.
 
 Partition 1 checks that every partition is present in the matrix: partitions
-1, 2, 3, 6 and 7 twice each (the Linux bundle and a macOS entry), every other
-partition once, and the Claude and Codex navigation entries without a gap or a
-duplicate. `tests/partition-membership.sh` checks the other side: every suite
+1, 2, 3, 6, 7 and 8 once in the Linux bundles and once among the macOS legs,
+partition 4 as its three parts on each, partition 5 once per navigation host
+on each, partition 9 on Linux only, and the Claude and Codex navigation
+entries without a gap or a duplicate.
+`tests/partition-membership.sh` checks the other side: every suite
 that `tests/run.sh` starts sits in exactly one partition block, and every other
 test file is started by a workflow, a suite or the Makefile. The full matrix
-therefore has 13 test jobs (5 on Linux, 8 on macOS); an ordinary PR runs the 5
-Linux jobs, plus 2 macOS legs for a platform file. Each core parent waits for every child and fails the job if any
+therefore has 20 test jobs (9 on Linux, 11 on macOS); an ordinary PR runs the 9
+Linux jobs, plus 4 macOS legs for a platform file. Each core parent waits for every child and fails the job if any
 child fails or its output cannot be collected.
 
 ## Run lifecycle
