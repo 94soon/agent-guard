@@ -84,7 +84,8 @@
     "old": "if (match(head, /^[0-9]+[:-]/) && RLENGTH > best) best = RLENGTH",
     "new": "if (match(head, /^[0-9:]+[:-]/) && RLENGTH > best) best = RLENGTH",
     "tests": [
-      "tests/key-name-masking.sh"
+      "tests/key-name-masking.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -94,7 +95,8 @@
     "old": "      if (w !~ /[A-Za-z]/) return best\n",
     "new": "",
     "tests": [
-      "tests/key-name-masking.sh"
+      "tests/key-name-masking.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -104,7 +106,8 @@
     "old": "if (match(substr(head, n + 1), /^:[0-9]+:/) && n + RLENGTH > best)",
     "new": "if (match(substr(head, n + 1), /^:[0-9]+[:-]/) && n + RLENGTH > best)",
     "tests": [
-      "tests/key-name-masking.sh"
+      "tests/key-name-masking.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -114,7 +117,8 @@
     "old": "if (match(head, /^[ \\t]*[0-9]+\\t/)) best = RLENGTH",
     "new": "if (match(head, /^[ \\t]*[0-9]+[ \\t]/)) best = RLENGTH",
     "tests": [
-      "tests/key-name-masking.sh"
+      "tests/key-name-masking.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -124,7 +128,8 @@
     "old": "&& start + matched_length - 1 <= 1024) {",
     "new": "&& start + matched_length - 1 <= 1048576) {",
     "tests": [
-      "tests/key-name-masking.sh"
+      "tests/key-name-masking.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -134,7 +139,8 @@
     "old": "key_line_start = (head ~ /^[+-]?[ \\t\\r]*((export",
     "new": "key_line_start = (head ~ /[+-]?[ \\t\\r]*((export",
     "tests": [
-      "tests/key-name-masking.sh"
+      "tests/key-name-masking.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -144,7 +150,8 @@
     "old": "        else if (!(vw[i] in ident_word) && !(vw[i] in root_word)) return 0",
     "new": "        else if (0) return 0",
     "tests": [
-      "tests/key-name-masking.sh"
+      "tests/key-name-masking.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -156,7 +163,8 @@
     "tests": [
       "tests/prompt-prose-placeholder.sh",
       "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh"
+      "tests/handback-values.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -168,7 +176,8 @@
     "tests": [
       "tests/prompt-prose-placeholder.sh",
       "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh"
+      "tests/handback-values.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -180,7 +189,8 @@
     "tests": [
       "tests/prompt-prose-placeholder.sh",
       "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh"
+      "tests/handback-values.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -192,7 +202,8 @@
     "tests": [
       "tests/prompt-prose-placeholder.sh",
       "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh"
+      "tests/handback-values.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -204,7 +215,8 @@
     "tests": [
       "tests/prompt-prose-placeholder.sh",
       "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh"
+      "tests/handback-values.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -216,7 +228,8 @@
     "tests": [
       "tests/prompt-prose-placeholder.sh",
       "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh"
+      "tests/handback-values.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -278,7 +291,8 @@
     "tests": [
       "tests/prompt-prose-placeholder.sh",
       "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh"
+      "tests/handback-values.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -290,7 +304,8 @@
     "tests": [
       "tests/prompt-prose-placeholder.sh",
       "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh"
+      "tests/handback-values.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -302,7 +317,8 @@
     "tests": [
       "tests/prompt-prose-placeholder.sh",
       "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh"
+      "tests/handback-values.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -314,7 +330,8 @@
     "tests": [
       "tests/prompt-prose-placeholder.sh",
       "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh"
+      "tests/handback-values.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -326,7 +343,8 @@
     "tests": [
       "tests/prompt-prose-placeholder.sh",
       "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh"
+      "tests/handback-values.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -338,7 +356,8 @@
     "tests": [
       "tests/prompt-prose-placeholder.sh",
       "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh"
+      "tests/handback-values.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -350,7 +369,8 @@
     "tests": [
       "tests/prompt-prose-placeholder.sh",
       "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh"
+      "tests/handback-values.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -362,7 +382,8 @@
     "tests": [
       "tests/prompt-prose-placeholder.sh",
       "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh"
+      "tests/handback-values.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -374,7 +395,8 @@
     "tests": [
       "tests/prompt-prose-placeholder.sh",
       "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh"
+      "tests/handback-values.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -386,7 +408,8 @@
     "tests": [
       "tests/prompt-prose-placeholder.sh",
       "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh"
+      "tests/handback-values.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -398,7 +421,8 @@
     "tests": [
       "tests/prompt-prose-placeholder.sh",
       "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh"
+      "tests/handback-values.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -410,7 +434,8 @@
     "tests": [
       "tests/prompt-prose-placeholder.sh",
       "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh"
+      "tests/handback-values.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -420,7 +445,8 @@
     "old": "if (quote == \"`\" && span ~",
     "new": "if (span ~",
     "tests": [
-      "tests/handback-values.sh"
+      "tests/handback-values.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -430,7 +456,8 @@
     "old": "span ~ /^[A-Za-z_][A-Za-z0-9_]*=$/",
     "new": "span ~ /=$/",
     "tests": [
-      "tests/handback-values.sh"
+      "tests/handback-values.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -440,7 +467,8 @@
     "old": "span ~ /^[A-Za-z_][A-Za-z0-9_]*=$/",
     "new": "span ~ /^[A-Za-z_][A-Za-z0-9_]*[=:]$/",
     "tests": [
-      "tests/handback-values.sh"
+      "tests/handback-values.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -450,7 +478,8 @@
     "old": "      return last\n",
     "new": "      return 1\n",
     "tests": [
-      "tests/handback-values.sh"
+      "tests/handback-values.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -460,7 +489,8 @@
     "old": "        last = 0\n",
     "new": "",
     "tests": [
-      "tests/handback-values.sh"
+      "tests/handback-values.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -470,7 +500,8 @@
     "old": "+=`$/) return 0\n",
     "new": "+=`$/) continue\n",
     "tests": [
-      "tests/handback-values.sh"
+      "tests/handback-values.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -480,7 +511,8 @@
     "old": "w !~ /^`[a-z_]+=`$/",
     "new": "w !~ /^`[a-z0-9_]+=`$/",
     "tests": [
-      "tests/handback-values.sh"
+      "tests/handback-values.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -490,7 +522,8 @@
     "old": "        if (value_word(name)) return 0\n",
     "new": "",
     "tests": [
-      "tests/handback-values.sh"
+      "tests/handback-values.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -8542,7 +8575,8 @@
     "old": "v ~ /^(redacted|value|agent_guard_redacted)$/",
     "new": "v ~ /^(redacted|agent_guard_redacted)$/",
     "tests": [
-      "tests/handback-values.sh"
+      "tests/handback-values.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -8552,7 +8586,8 @@
     "old": "if (substr(k, 1, 10) == \"[REDACTED]\") {",
     "new": "if (0) {",
     "tests": [
-      "tests/handback-values.sh"
+      "tests/handback-values.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -8562,7 +8597,8 @@
     "old": "if (k == \"\" || k ~ (\"^(\" hangul \")+$\")) continue",
     "new": "continue",
     "tests": [
-      "tests/handback-values.sh"
+      "tests/handback-values.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -8572,7 +8608,8 @@
     "old": "\"[\\\"'`]?[=:]\")) continue",
     "new": "\"[\\\"'`]?[=:]\")) {}",
     "tests": [
-      "tests/handback-values.sh"
+      "tests/handback-values.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -8593,6 +8630,7 @@
     "new": "",
     "tests": [
       "tests/handback-values.sh",
+      "tests/unit-masking-decisions.sh",
       "tests/redaction-doc-prose.sh"
     ]
   },
@@ -8603,7 +8641,8 @@
     "old": "      sub(/^[,.;:)!?]+/, \"\", rest)\n",
     "new": "",
     "tests": [
-      "tests/handback-values.sh"
+      "tests/handback-values.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -8952,7 +8991,8 @@
     "old": "      return text \"\\n\" leaf_tail\n    }",
     "new": "      return text\n    }",
     "tests": [
-      "tests/handback-values.sh"
+      "tests/handback-values.sh",
+      "tests/unit-masking-decisions.sh"
     ]
   },
   {

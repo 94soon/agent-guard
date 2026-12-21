@@ -1,6 +1,7 @@
 [
   {
     "id": "bare-reference",
+    "hook": true,
     "expected": "pass",
     "classification": "must-pass",
     "description": "an unquoted environment-variable reference",
@@ -50,6 +51,7 @@
   },
   {
     "id": "literal-value",
+    "hook": true,
     "expected": "block",
     "classification": "must-fail",
     "description": "a real value",

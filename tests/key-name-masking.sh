@@ -3,10 +3,12 @@
 # identifier that repeats the field name is source code, so output masking
 # leaves it and the prompt guard passes it. Every such `pass` line sits next
 # to a `mask` line that must stay masked, and the config-shaped literals in
-# `still_masked` stay masked whatever their entropy. Each case runs on both
-# hosts: Claude PostToolUse rewrites updatedToolOutput, Codex PostToolUse
-# blocks and returns the same sanitized text in additionalContext, and
-# UserPromptSubmit decides the same text the same way on both.
+# `still_masked` stay masked whatever their entropy. tests/unit-masking-decisions.sh
+# judges every such line by calling the detector. Here the pairs marked `hook`
+# run on both hosts: Claude PostToolUse rewrites updatedToolOutput, Codex
+# PostToolUse blocks and returns the same sanitized text in additionalContext,
+# and UserPromptSubmit decides the same text the same way on both. The long
+# line cases below time the hooks.
 # AGENT_GUARD_KEY_NAME_REDACT=on restores masking by key name alone.
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
@@ -123,9 +125,10 @@ case $part in
 esac
 
 if [ "$part" != records ]; then
-count=$(jq '.pairs | length' "$FIXTURE") || exit 1
-i=0
-while [ "$i" -lt "$count" ]; do
+# The pairs marked `hook` run on both hosts. tests/unit-masking-decisions.sh
+# judges every pair, every still_masked line and the diff by calling the
+# detector, without a hook.
+for i in $(jq -r '.pairs | to_entries[] | select(.value.hook == true) | .key' "$FIXTURE"); do
   label=$(jq -r ".pairs[$i].label" "$FIXTURE")
   pass=$(fill ".pairs[$i].pass")
   legacy=$(fill ".pairs[$i].legacy")
@@ -145,56 +148,13 @@ while [ "$i" -lt "$count" ]; do
     post_case "$host" "$label (mask, key-name masking on)" "$mask" "$masked"
     unset AGENT_GUARD_KEY_NAME_REDACT
   done
-  i=$((i + 1))
-done
-
-count=$(jq '.still_masked | length' "$FIXTURE") || exit 1
-i=0
-while [ "$i" -lt "$count" ]; do
-  label=$(jq -r ".still_masked[$i].label" "$FIXTURE")
-  text=$(fill ".still_masked[$i].stdout")
-  masked=$(fill ".still_masked[$i].masked")
-  for host in claude codex; do
-    post_case "$host" "$label" "$text" "$masked"
-    prompt_case "$host" "$label" "$text" 2
-  done
-  i=$((i + 1))
 done
 
 # The reported shape: a diff of schema code whose field is named credential.
-# The whole diff stays readable; one literal added to it is still masked and
-# the field lines around it are not.
 [ -s "$DIFF_FIXTURE" ] || { fail "diff fixture is missing"; exit 1; }
 diff_text=$(cat "$DIFF_FIXTURE")
-leak_line="+  credential: \"$rnd\","
 # A context line. tests/output-text-shapes.sh runs added lines.
 env_line=" PASSWORD=$weak"
-for host in claude codex; do
-  post_case "$host" "schema diff" "$diff_text" ""
-  prompt_case "$host" "schema diff" "$diff_text" 0
-  post_case "$host" "schema diff with a literal" \
-    "$diff_text
-$leak_line
-$env_line" \
-    "$diff_text
-+  credential: \"[REDACTED]\",
- PASSWORD=[REDACTED]"
-  prompt_case "$host" "schema diff with a literal" "$diff_text
-$leak_line" 2
-done
-# Only an unset, empty or exact `off` value keeps the default; a typo selects
-# the stricter masking instead of silently keeping the looser one.
-for value in '' off; do
-  AGENT_GUARD_KEY_NAME_REDACT=$value
-  export AGENT_GUARD_KEY_NAME_REDACT
-  post_case claude "schema diff (setting '$value')" "$diff_text" ""
-done
-for value in on ON true 1 onn; do
-  AGENT_GUARD_KEY_NAME_REDACT=$value
-  export AGENT_GUARD_KEY_NAME_REDACT
-  prompt_case claude "schema diff (setting '$value')" "$diff_text" 2
-done
-unset AGENT_GUARD_KEY_NAME_REDACT
 
 # `agent-guard exec` masks plaintext through the same detector.
 printf '%s\n' "$diff_text" >"$CASE_ROOT/exec-in"
@@ -210,17 +170,10 @@ else
   ok "exec masks the password literal next to the schema diff"
 fi
 
-# A field far into its line is in mid-line, so the exemption stops when the
-# key's delimiter ends more than 1024 bytes into the line. The limit also bounds the work: without it
-# the line-start pattern tried every start position of a long line, and one
-# 260 KB line kept the hook busy for minutes instead of well under a second.
-near=$(printf '%1000s' '')
-far=$(printf '%1100s' '')
-for host in claude codex; do
-  post_case "$host" "field 1,000 bytes into its line" "${near}credential: CredentialSchema," ""
-  post_case "$host" "field 1,100 bytes into its line" \
-    "${far}credential: CredentialSchema," "${far}credential: [REDACTED],"
-done
+# A field is in mid-line when the key's delimiter ends more than 1024 bytes
+# into the line; the limit also bounds the work. Without it the line-start
+# pattern tried every start position of a long line, and one 260 KB line kept
+# the hook busy for minutes instead of well under a second.
 # The line goes through files: one argument cannot hold 260 KB.
 head -c 260000 /dev/zero | LC_ALL=C tr '\0' a >"$CASE_ROOT/long-line"
 [ "$(wc -c <"$CASE_ROOT/long-line" | tr -d ' ')" -eq 260000 ] \
