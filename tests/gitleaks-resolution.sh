@@ -523,6 +523,66 @@ for mode in open closed; do
   fi
 done
 
+# `check` also gives a timed-out version probe one more try, and only then.
+ONCE_BIN="$CASE_ROOT/once-slow-bin"
+mkdir -p "$ONCE_BIN"
+sed -e "s|@SLEEP@|$REAL_SLEEP|g" >"$ONCE_BIN/gitleaks" <<'STUB'
+#!/bin/sh
+printf 'probe\n' >>"$0.log"
+if [ ! -e "$0.slowed" ]; then
+  : >"$0.slowed"
+  exec '@SLEEP@' 6
+fi
+printf '8.31.0\n'
+STUB
+chmod +x "$ONCE_BIN/gitleaks"
+run_check "$EMPTY_PRIVATE" "$ORIGINAL_PATH" "$ONCE_BIN/gitleaks"
+status=$?
+if [ "$status" -eq 0 ] && [ "$(wc -l <"$ONCE_BIN/gitleaks.log" | tr -d ' ')" = 2 ]; then
+  ok "check retries a version probe that timed out once"
+else
+  not_ok "check retries a version probe that timed out once (status $status)"
+fi
+FAIL_ONCE_BIN="$CASE_ROOT/fail-fast-bin"
+make_scanner "$FAIL_ONCE_BIN/gitleaks" '8.31.0' 1
+MOCK_GITLEAKS_LOG="$CASE_ROOT/fail-fast.log"
+export MOCK_GITLEAKS_LOG
+run_check "$EMPTY_PRIVATE" "$ORIGINAL_PATH" "$FAIL_ONCE_BIN/gitleaks"
+status=$?
+unset MOCK_GITLEAKS_LOG
+if [ "$status" -eq 2 ] && [ "$(wc -l <"$CASE_ROOT/fail-fast.log" | tr -d ' ')" = 1 ]; then
+  ok "check does not retry a version probe that fails"
+else
+  not_ok "check does not retry a version probe that fails (status $status)"
+fi
+
+# A wrapper that will run its command unmasked has a failed check recorded: one
+# line holding a time and a reason code. A plain or passing check writes none.
+UNMASKED="$CASE_ROOT/unmasked-state/agent-guard/unmasked.jsonl"
+record_check() {
+  env AGENT_GUARD_LOG_MODE=on XDG_STATE_HOME="$CASE_ROOT/unmasked-state" \
+    AGENT_GUARD_GITLEAKS_CONFIG="$ROOT/plugins/agent-guard/config/gitleaks.toml" \
+    AGENT_GUARD_GITLEAKS_BIN="$1" \
+    "$GUARD" check $2 >"$CASE_ROOT/out" 2>"$CASE_ROOT/err"
+}
+record_check "$FAIL_ONCE_BIN/gitleaks" ''
+record_check "$ONCE_BIN/gitleaks" --record-unmasked
+if [ ! -e "$UNMASKED" ]; then
+  ok "a plain or passing check records no unmasked run"
+else
+  not_ok "a plain or passing check records no unmasked run"
+fi
+record_check "$FAIL_ONCE_BIN/gitleaks" --record-unmasked
+record_check "$SLOW_BIN/gitleaks" --record-unmasked
+if jq -es 'map(.reason) == ["gitleaks-failed", "gitleaks-timeout"]
+      and all(.[]; keys == ["reason", "schema", "time"] and .schema == 1 and .time > 0)' \
+      "$UNMASKED" >/dev/null \
+   && [ -n "$(find "$UNMASKED" -perm 600)" ]; then
+  ok "a failed check records a time and a reason code in a private file"
+else
+  not_ok "a failed check records a time and a reason code in a private file"
+fi
+
 for diagnostic_host in claude codex; do
   rm -f "$SLOW_SCAN_MARKER"
   printf '%s' '{"session_id":"slow-clean-post","tool_name":"Read","tool_response":"ordinary build status"}' \
