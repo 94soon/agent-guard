@@ -10,10 +10,19 @@
 # plain report, and a Claude PostToolUse for the Agent tool. A `{{SECRET}}`
 # or `{{DIGITS}}` token is replaced at run time with random characters, so the
 # repository holds no credential-shaped literal.
+#
+# Only the rows marked `"hook": true` run here, a pair that passes and a pair
+# that blocks. tests/unit-masking-decisions.sh judges every row of the same
+# fixtures by calling the detector, without a hook.
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 GUARD=${AGENT_GUARD_TEST_BINARY:-$ROOT/plugins/agent-guard/bin/agent-guard}
-FIXTURES=${AGENT_GUARD_TEST_FIXTURES:-$(ls "$ROOT"/tests/fixtures/handback-*.json)}
+# A fixture file named by the caller runs whole.
+if [ -n "${AGENT_GUARD_TEST_FIXTURES:-}" ]; then
+  FIXTURES=$AGENT_GUARD_TEST_FIXTURES PICK='.[]'
+else
+  FIXTURES=$(ls "$ROOT"/tests/fixtures/handback-*.json) PICK='.[] | select(.hook == true)'
+fi
 CASE=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-handback.XXXXXX") || exit 1
 CASE=$(CDPATH= cd -- "$CASE" && pwd -P) || exit 1
 trap 'rm -rf "$CASE"' EXIT HUP INT TERM
@@ -66,7 +75,7 @@ for fixture in $FIXTURES; do
     failed=$((failed + 1))
     continue
   }
-  jq -c '.[]' "$fixture" >"$CASE/rows" || exit 1
+  jq -c "$PICK" "$fixture" >"$CASE/rows" || exit 1
   while IFS= read -r row; do
     expected=$(printf '%s' "$row" | jq -r '.expected')
     name=$(printf '%s' "$row" | jq -r '.id + " (" + .classification + "): " + .description')
@@ -105,4 +114,5 @@ for fixture in $FIXTURES; do
   done <"$CASE/rows"
 done
 printf '%s hand-back value checks, %s failed\n' "$checked" "$failed"
+[ "$checked" -gt 0 ] || { printf 'not ok - no row ran\n'; failed=1; }
 [ "$failed" -eq 0 ]
