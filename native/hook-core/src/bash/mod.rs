@@ -28,7 +28,12 @@
 //! | `bash_cwd_change`, `cwd_inert_argument` | `cwd::change`, `cwd::Inert` |
 //! | `bash_command_may_rebase_relative_paths` | `cwd::may_rebase`  |
 //! | `bash_command_rebase_target`          | `cwd::rebase_target`  |
+//! | `candidate_matches_deny` and its `candidate_*` helpers | `allow::matches_deny` |
+//! | `normalize_path`, `resolve_path` with `bash_env_exception_path_is_safe` | `allow::normalize`, `allow::is_safe` |
+//! | `env_exception_literal_shell_token`, `env_exception_pathspec_token` | `allow::literal_token`, `allow::pathspec_token` |
+//! | `bash_strip_allowed_tokens`           | `allow::strip_allowed_tokens` |
 
+pub(crate) mod allow;
 pub(crate) mod cwd;
 pub(crate) mod deny_path;
 pub(crate) mod scan;

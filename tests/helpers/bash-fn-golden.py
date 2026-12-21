@@ -88,7 +88,65 @@ FUNCTIONS = {
         "modes": ["", "echo"],
         "inputs": lambda: cwd_texts(),
     },
+    # Against the bundled list, in an empty directory with HOME unset.
+    "candidate_matches_deny": {
+        "bodies": ["candidate_deny_verdict", "deny_match_counts_characters", "text_is_printable_ascii",
+                   "deny_wildcard_rules_match", "deny_rules_by_character", "candidate_parent_matches_deny",
+                   "candidate_matches_raw_deny", "candidate_has_default_env_exception", "candidate_is_allowed",
+                   "candidate_is_env_source_module", "deny_pattern_allows_env_exception"],
+        "setup": "DENY_READ_PATHS=$BUNDLED DENY_READ_PATHS_CUSTOM=0 DENY_SCAN_FAILED=0",
+        "call": 'candidate_matches_deny "$text"',
+        "inputs": lambda: deny_names(),
+    },
+    "bash_strip_allowed_tokens": {
+        "bodies": ["git_command_records", "git_command_records_to", "producer_signal_mark",
+                   "shell_command_words", "shell_command_words_to", "shell_words_marker", "shell_words_append",
+                   "shell_words_print", "bash_command_sources_script", "cwd_inert_argument", "bash_cwd_change",
+                   "bash_command_may_rebase_relative_paths", "bash_command_rebase_target",
+                   "env_exception_literal_shell_token", "env_exception_pathspec_token",
+                   "bash_env_exception_path_is_safe", "normalize_path", "resolve_path", "candidate_matches_deny",
+                   "candidate_deny_verdict", "deny_match_counts_characters", "text_is_printable_ascii",
+                   "deny_wildcard_rules_match", "deny_rules_by_character", "candidate_parent_matches_deny",
+                   "candidate_matches_raw_deny", "candidate_has_default_env_exception", "candidate_is_allowed",
+                   "candidate_is_env_source_module", "deny_pattern_allows_env_exception"],
+        "setup": "DENY_READ_PATHS=$BUNDLED DENY_READ_PATHS_CUSTOM=0 DENY_SCAN_FAILED=0",
+        "call": 'bash_strip_allowed_tokens "$text"',
+        "inputs": lambda: cwd_texts() + token_texts(),
+    },
 }
+
+
+# Names on both sides of every template, source-module and deny-list rule.
+def deny_names():
+    stems = [".env", "env", ".envrc", "envrc", "app.env", "app.envrc", ".flaskenv", ".dev.vars", "example",
+             ".env.local", "env.d", "config.env", "x", "", "id", ".env.a"]
+    markers = ["example", "sample", "template", "dist", "tpl", "tmpl", "default", "local"]
+    names = [s + j + m for s in stems for j in ".-_" for m in markers]
+    names += [p + s for p in ["example", "sample", "template", ".example", ".sample", ".template", "a"]
+              for s in [".env", ".envrc", ".env.local"]]
+    names += [s + "." + e for s in stems + ["env.server", "a.env.b.c", "env.a.b", ".env.spec"]
+              for e in ["ts", "py", "swift", "kts", "json", "tsx.bak"]]
+    with open(os.path.join(root, "plugins", "agent-guard", "config", "deny-read-paths.txt"), encoding="utf-8") as f:
+        rules = [line for line in f.read().split("\n") if line and not line.startswith("#")]
+    names += [r.replace("*", fill) for r in rules for fill in ["", "a", ".example", "x/y"]]
+    dirs = ["", "/", "a/", "/a/", "a.env/", ".ssh/", "local.env/sub/", "//", "é/"]
+    some = [".env", ".env.example", "sample.env", "env.ts", "config", "credentials", "id_rsa", "é.pem", "a.pem"]
+    return list(dict.fromkeys(names + [d + n for d in dirs for n in some]))
+
+
+# One command for each way a token can, or cannot, be read as a literal name.
+def token_texts():
+    names = [".env.example", "./.env.sample", "~/.env.example", "'~/.env.example'", "~u/.env.example",
+             "a~/.env.example", "'.env.example'", "\".env.example\"", "'.env.ex''ample'", ".env.\"example\"",
+             "\"$d/.env.example\"", "'$d/.env.example'", "\\.env.example", "*.env.example", ".env.exampl?",
+             "[.]env.example", "{a,.env.example}", "$(x).env.example", "file://.env.example",
+             "file:///r/.env.example", "' .env.example'", "'a;.env.example'", "a|.env.example",
+             "':(glob).env.example'", "\":(literal).env.example\"", "':(literal)a/env.ts'", "':(top).env.example'",
+             "':(glob)*.env.example'", ":(glob).env.example", "':!.env.example'", "env.d.ts", ".env",
+             "a.env/.env.example", ".ssh/config.example", "--file=.env.example", "''", "'"]
+    shapes = ["cat %s", "cat %s .env", "cd ./s && cat %s", "cd $d && cat %s", "cat /a/%s && cd s",
+              "git -C /r diff -- %s", "cat\n%s\n", "cat %s\nls", "%s", "cat 'a\nb' %s"]
+    return [shape % name for shape in shapes for name in names]
 
 
 def seeds_and_variations():

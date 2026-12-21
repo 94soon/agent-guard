@@ -7587,7 +7587,7 @@ echo x86_64
 
     // RUNDIR and CHILD are the process's: one test at a time sets them, and
     // every test that starts a child through run_limited holds this.
-    static RUNDIR_TEST: Mutex<()> = Mutex::new(());
+    pub(crate) static RUNDIR_TEST: Mutex<()> = Mutex::new(());
 
     #[test]
     fn an_output_scan_is_clean_only_with_an_empty_report() {

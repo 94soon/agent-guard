@@ -411,7 +411,7 @@ pub(crate) fn build_caches(env: &Env, root: &Path, text: &str) -> Step<()> {
 mod tests {
     use super::*;
     use crate::golden::cases;
-    use crate::tests::fresh_dir;
+    use crate::tests::{fresh_dir, RUNDIR_TEST};
 
     fn mode_of(name: &str) -> Mode {
         match name {
@@ -449,10 +449,14 @@ mod tests {
 
     #[test]
     fn bash_matches_deny_path_mode_gives_what_the_shell_gives() {
+        // Holds CHILD, which grep runs through.
+        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let dir = fresh_dir("match");
         for case in cases("bash_matches_deny_path_mode") {
             let mode = mode_of(&case.mode);
-            for (locale, expected) in &case.outcomes {
+            // The locales differ only in how grep reads bytes outside ASCII.
+            let locales = if case.input.is_ascii() { 1 } else { 4 };
+            for (locale, expected) in &case.outcomes[..locales] {
                 let tool = |name: &str| {
                     let mut command = Command::new(Path::new("/usr/bin").join(name));
                     command.env_clear();
