@@ -32,6 +32,17 @@ fn plain_base(word: &[u8]) -> Vec<u8> {
     base_name(&bare).to_vec()
 }
 
+// plain_base of a command word that may be written $'tee' or $"tee".
+fn command_base(word: &[u8]) -> Vec<u8> {
+    let mut bare = Vec::with_capacity(word.len());
+    for (i, b) in word.iter().enumerate() {
+        if *b != b'$' || !matches!(word.get(i + 1), Some(b'\'' | b'"')) {
+            bare.push(*b);
+        }
+    }
+    plain_base(&bare)
+}
+
 // env_names_include_secretish for one argument: whether secretish_env_values
 // masks the value of a `NAME=...` line, that is, whether the lowercased name
 // ends in a secret term with only qualifiers after it (`core`, `qualifier` and
@@ -266,7 +277,7 @@ impl Writes {
         if word.iter().all(u8::is_ascii_digit) && matches!(s.get(end), Some(b'<' | b'>')) {
             return;
         }
-        word.retain(|b| !b"'\"".contains(b));
+        word.retain(|b| !b"'\"\\".contains(b));
         let group = self.group();
         if !group.tee_ddash && word == b"--" {
             group.tee_ddash = true;
@@ -279,7 +290,7 @@ impl Writes {
 
     // A command word: tee, or a command that runs another so that tee may follow.
     fn tee_command(&mut self, word: &[u8]) {
-        let base = plain_base(word);
+        let base = command_base(word);
         let command = self.command_position;
         let group = self.group();
         if base == b"tee" && (command || group.wrapped) {
@@ -529,9 +540,9 @@ pub(crate) fn bash_file_write_env_names(text: &[u8]) -> Vec<Vec<u8>> {
         {
             w.tee_word(&s, i);
         }
-        // A command word that starts with a quote or a backslash ("tee").
+        // A command word that starts with a quote, a backslash or $' ($'tee').
         if !double
-            && matches!(c, b'\\' | b'\'' | b'"')
+            && (matches!(c, b'\\' | b'\'' | b'"') || c == b'$' && matches!(next, b'\'' | b'"'))
             && !w.group().want_prog
             && !w.group().eval_word
             && s[..i].last().is_none_or(|b| b" \t\n;|&()".contains(b))

@@ -1557,6 +1557,33 @@
     ]
   },
   {
+    "id": "bash-secret-write-tee-operand-backslash",
+    "rule": "bash_file_write_env_names: a backslash in a tee operand is dropped before it is read",
+    "old": "      gsub(/[\\\\\\047\"]/, \"\", w)\n      if (!tee_ddash[d]",
+    "new": "      gsub(/[\\047\"]/, \"\", w)\n      if (!tee_ddash[d]",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-tee-ansi-quote",
+    "rule": "bash_file_write_env_names: $' and $\" before a command name are quoting",
+    "old": "      gsub(/\\$[\\047\"]/, \"\\\"\", w)\n",
+    "new": "\n",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-tee-ansi-start",
+    "rule": "bash_file_write_env_names: a command word that starts with $' or $\" is read",
+    "old": "|| (c == \"$\" && substr(s, i + 1, 1) ~ /[\\047\"]/))",
+    "new": ")",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
     "id": "bash-secret-write-tee-quote-start",
     "rule": "bash_file_write_env_names: a command word that starts with a quote or a backslash is read",
     "old": "{ e = word_end(s, i); tee_command(substr(s, i, e - i)) }",
