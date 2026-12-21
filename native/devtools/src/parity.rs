@@ -906,6 +906,15 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
         .take(length)
         .collect()
     };
+    let hex = digest("synthetic uuid");
+    let uuid = [
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32],
+    ]
+    .join("-");
     let vars = [
         ("{{REPO}}", sandbox.repo.clone()),
         ("{{KEY_BLOCK}}", key_block()),
@@ -914,6 +923,7 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
             format!("{}{}", "ghp_", &digest("synthetic token")[..36]),
         ),
         ("{{HEX}}", digest("synthetic value")[..40].to_owned()),
+        ("{{UUID}}", uuid),
         // Long plain texts of an exact length, for the size limits of a hook input.
         ("{{TEXT_65536}}", filler(65536)),
         ("{{TEXT_65537}}", filler(65537)),

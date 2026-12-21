@@ -8223,8 +8223,8 @@
   },
   {
     "id": "personal-exception-read-needs-root",
-    "rule": "personal exceptions: a read exception needs a root",
-    "old": "    elif $c == \"read\" and ($s.repository | has(\"root\") | not) then",
+    "rule": "personal exceptions: a read or output exception needs a root",
+    "old": "    elif $c != \"secret\" and ($s.repository | has(\"root\") | not) then",
     "new": "    elif false then",
     "tests": [
       "tests/personal-exceptions.sh"
@@ -8305,8 +8305,8 @@
   {
     "id": "personal-exception-link-followed",
     "rule": "personal exceptions: a link as the last name keeps the block",
-    "old": "  [ ! -L \"$2\" ] || return 1\n  pe_dir=",
-    "new": "  pe_dir=",
+    "old": "    [ ! -L \"$2\" ] || return 1\n    pe_dir=",
+    "new": "    pe_dir=",
     "tests": [
       "tests/personal-exceptions.sh"
     ]
@@ -8397,6 +8397,42 @@
     "rule": "personal exceptions: a secret exception applies only once audited",
     "old": "    'Y '*) personal_exception_audit secret \"${psc_verdict#Y }\" allow ;;",
     "new": "    'Y '*) personal_exception_audit secret \"${psc_verdict#Y }\" allow; return 0 ;;",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
+    "id": "personal-exception-output-tool-ignored",
+    "rule": "personal exceptions: an output exception applies only to the tools its scope names",
+    "old": "    select(.check == $check and ($check != \"output\" or any(.scope.tools[]; . == $tool)))",
+    "new": "    select(.check == $check and ($check != \"output\" or true))",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
+    "id": "personal-exception-output-key-ignored",
+    "rule": "personal exceptions: an output exception with a key takes only the finding under that key name",
+    "old": "    and ($s.key == null or $s.key == ($f | name));",
+    "new": "    and ($s.key == null or true);",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
+    "id": "personal-exception-output-uuid-unanchored",
+    "rule": "personal exceptions: the uuid shape takes a value that is exactly a uuid, not one that holds a uuid",
+    "old": "else $f.Secret | test(\"\\\\A[0-9a-f]{8}-",
+    "new": "else $f.Secret | test(\"[0-9a-f]{8}-",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
+    "id": "personal-exception-output-audit-failure-kept",
+    "rule": "personal exceptions: an output exception whose use cannot be recorded takes nothing",
+    "old": "personal_exception_audit output \"$por_used\" allow || por_used='[]'",
+    "new": "personal_exception_audit output \"$por_used\" allow || :",
     "tests": [
       "tests/personal-exceptions.sh"
     ]
