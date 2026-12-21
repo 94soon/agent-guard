@@ -10,6 +10,11 @@ serde_json = { version = "=1.0.145", features = ["preserve_order", "arbitrary_pr
 # Pin the transitive ordered-map dependency to the compiler's supported MSRV.
 indexmap = "=2.11.4"
 
+[features]
+# The Bash engine of 94S-3307 (check_bash_command ported to Rust). Release
+# builds (scripts/build-hook-core.sh with no third argument) leave it off.
+bash-engine = []
+
 [profile.release]
 lto = true
 codegen-units = 1

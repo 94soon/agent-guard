@@ -38,16 +38,7 @@ done
 
 make_gitleaks() { # $1 directory
   mkdir -p "$1"
-  cat >"$1/gitleaks" <<'STUB'
-#!/bin/sh
-printf '%s %s\n' "$0" "${1:-}" >>"$AG_TEST_GITLEAKS_LOG"
-case "${1:-}" in
-  version) printf '%s\n' 8.30.1 ;;
-  stdin) cat >/dev/null ;;
-esac
-exit 0
-STUB
-  chmod +x "$1/gitleaks"
+  cp "$ROOT/tests/fixtures/mock-gitleaks" "$1/gitleaks"
 }
 
 LEGACY="$CASE/legacy-bin"      # holds gitleaks; set only as AGENT_GUARD_BIN_DIR
@@ -64,7 +55,7 @@ run() { # $1 home, then settings; the command follows "--"
   set -- env -u AGENT_GUARD_BIN_DIR -u AGENT_GUARD_GITLEAKS_BIN_DIR -u AGENT_GUARD_GITLEAKS_BIN \
     -u AGENT_GUARD_GITLEAKS_HELPER -u AGENT_GUARD_SHELL_INIT_VERSION -u AGENT_GUARD_INFRA_FAILURE_MODE \
     HOME="$home" XDG_STATE_HOME="$CASE/state" PATH="$TOOLS" AGENT_GUARD_LOG_MODE=off \
-    AGENT_GUARD_RELEASE_CHECK=off AGENT_GUARD_CODEX_TRUST_CHECK=off AG_TEST_GITLEAKS_LOG="$CASE/log" \
+    AGENT_GUARD_RELEASE_CHECK=off AGENT_GUARD_CODEX_TRUST_CHECK=off AGENT_GUARD_TEST_GITLEAKS_LOG="$CASE/log" \
     AGENT_GUARD_WARNING_DIR="$CASE/warn" "$@"
   "$@" >"$CASE/out" 2>"$CASE/err" </dev/null
   echo "$?" >"$CASE/status"
@@ -79,7 +70,7 @@ scan() { # settings... -> runs one PreToolUse Write scan
   env -u AGENT_GUARD_BIN_DIR -u AGENT_GUARD_GITLEAKS_BIN_DIR -u AGENT_GUARD_GITLEAKS_BIN \
     -u AGENT_GUARD_GITLEAKS_HELPER -u AGENT_GUARD_INFRA_FAILURE_MODE \
     HOME="$home" XDG_STATE_HOME="$CASE/state" PATH="$TOOLS" AGENT_GUARD_LOG_MODE=off \
-    AG_TEST_GITLEAKS_LOG="$CASE/log" AGENT_GUARD_WARNING_DIR="$CASE/warn" "$@" \
+    AGENT_GUARD_TEST_GITLEAKS_LOG="$CASE/log" AGENT_GUARD_WARNING_DIR="$CASE/warn" "$@" \
     "$GUARD" hook-pre-tool <"$CASE/in" >"$CASE/out" 2>"$CASE/err"
   echo "$?" >"$CASE/status"
 }
@@ -153,7 +144,7 @@ run "$H" AGENT_GUARD_BIN_DIR="$LINKS" "$GUARD" scan-path "$CASE/clean"
 expect "control: scan-path with an installer link directory has no notice" '! notice "$CASE/err"'
 run "$H" AGENT_GUARD_BIN_DIR="$LINKS" "$GUARD" setup
 expect "control: setup that installs nothing has no notice for an installer link directory" '! notice "$CASE/err"'
-env -u HOME PATH="$TOOLS" XDG_STATE_HOME="$CASE/state" AGENT_GUARD_LOG_MODE=off AG_TEST_GITLEAKS_LOG="$CASE/log" \
+env -u HOME PATH="$TOOLS" XDG_STATE_HOME="$CASE/state" AGENT_GUARD_LOG_MODE=off AGENT_GUARD_TEST_GITLEAKS_LOG="$CASE/log" \
   AGENT_GUARD_BIN_DIR="$LINKS" AGENT_GUARD_GITLEAKS_BIN="$NEW/gitleaks" \
   "$GUARD" scan-path "$CASE/clean" >"$CASE/out" 2>"$CASE/err"
 no_home_status=$?
@@ -165,12 +156,9 @@ ARCH="$CASE/archive"
 make_gitleaks "$ARCH/payload"
 tar -czf "$ARCH/gitleaks.tar.gz" -C "$ARCH/payload" gitleaks
 SUM=$(shasum -a 256 "$ARCH/gitleaks.tar.gz" | awk '{print $1}')
-cat >"$TOOLS/curl" <<STUB
-#!/bin/sh
-while [ "\$#" -gt 0 ]; do [ "\$1" = -o ] && { shift; exec cp '$ARCH/gitleaks.tar.gz' "\$1"; }; shift; done
-exit 2
-STUB
-chmod +x "$TOOLS/curl"
+cp "$ROOT/tests/helpers/fake-curl" "$TOOLS/curl"
+printf 'match *-o *\nbody gitleaks.tar.gz\n' >"$ARCH/archive.rule"
+export FAKE_RESPONSES="$ARCH"
 H="$CASE/home-install"
 run "$H" AGENT_GUARD_BIN_DIR="$LINKS" AGENT_GUARD_GITLEAKS_HELPER=off \
   "$GUARD" setup --install --gitleaks-version 8.30.1 --gitleaks-checksum "$SUM"

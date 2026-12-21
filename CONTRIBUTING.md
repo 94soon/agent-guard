@@ -266,12 +266,42 @@ of the plugin whose launcher offers the core every call: the core must defer
 each PreToolUse call there (`defer policy-pack`), so its own check holds
 without the launcher's, and answer a prompt or a PostToolUse call as without
 a pack, since a pack decides neither (it applies after a tool only to a file
-the CLI scans directly, which the core leaves to it). All three corpora are written by `native/hook-core/corpus.py`.
+the CLI scans directly, which the core leaves to it, and an output exception
+only removes findings, which the core never answers: it defers an output that
+holds one). All three corpora are written by `native/hook-core/corpus.py`.
 
 Before trusting a result, qualify the comparison on the machine at hand: a
 build against itself must report no difference (run it twice), and
 `tests/devtools.sh` shows that a changed message and a changed deny list are
 both found.
+
+## Bash check parity
+
+The Rust hook core is to give every Bash call the answer the shell CLI gives:
+decision, exit status, the bytes of the block message and of the deny JSON,
+the audit record and the state files. The shell stays the reference. These
+tools show the two agree; the first three run in `bash-parity.yml` (macOS
+arm64, the one platform with a core), on a pull request that touches the shell
+code, the core, the fixtures or the tools (a sample of the calls), every day
+and when dispatched (all of them):
+
+| Tool | What it shows |
+| --- | --- |
+| `sh tests/bash-fn-golden.sh` | The tables in `tests/fixtures/bash-fn/<function>.jsonl` are what each shell function (`shell_command_words`, `git_command_records`, `bash_join_quoted_words`, `bash_quoting_may_hide_name`, `bash_pattern_copies`, `shell_quoting_unmodelled`) gives for each input (the Bash commands of the fixtures, `tests/run.sh` and the deny rules, and fixed-seed variations) under each of the locales unset, `C`, `en_US.UTF-8` and `ko_KR.UTF-8`, with the system awk and grep. `native/hook-core/src/golden.rs` reads them for the unit test of a Rust port. Adding a function is adding a row to `FUNCTIONS` in `tests/helpers/bash-fn-golden.py`. |
+| `sh tests/bash-differential.sh DEVTOOLS SCANNER JQ OUT STRIDE GENERATED ORACLE` | A Bash call through the launcher with the core ends as the CLI alone ends it (`cli-differential --candidate-native --native-allow Bash` over `native/hook-core/bash_corpus.py`), and then `ORACLE` generated commands, in parallel, compared on output (`native/hook-core/bash_oracle.py`). A control with one deny rule removed must fail. A build of the core with cargo features (the third argument of `scripts/build-hook-core.sh`, such as `bash-engine`): dispatch the workflow with `core_features`. |
+| `sh tests/helpers/bash-replay.sh SCANNER JQ INPUTS OUT` | Recorded hook inputs (one JSON object a line) run through the shell twice and the core once, in a sandbox under `/tmp` that kills any process touching the real state directory. `OUT/results.jsonl` holds the command's sha256, the two decisions and the rule, never the command; the commands that differ are in `OUT/differences.private` (mode 600). |
+
+`tests/repo-rules.sh` makes the golden tables part of a change to the shell
+code: `tests/fixtures/bash-fn/SOURCES` holds the checksums of the Bash check's
+files (`bin/lib/bash-paths.sh`, `git-gate.sh`, `shell-words.sh`,
+`config/deny-bash-patterns.txt`, `config/deny-read-paths.txt`) and of its
+functions in `bin/agent-guard` and `bin/lib/masking.sh`
+(`tests/helpers/bash-parity-sources.sh`), and the Lint job fails when they
+differ. After such a change, run `sh tests/bash-fn-golden.sh --update` on a Mac,
+read the table diff, and commit it; a function that is already ported to Rust
+changes there in the same pull request. The awk and grep are the system's: a
+runner whose version differs from the Mac that made the tables fails the check
+and names the versions.
 
 ## Rule mutation check
 
@@ -297,11 +327,15 @@ and the test stops at that row.
 
 When you change a listed rule, update its mutation so that it still applies.
 When a review finds a loosened copy of a rule that passes the suite, add the
-missing test row and the mutant. Never weaken a mutant to make it pass. The
-`Rule mutation check` workflow runs every group nightly and in release
-verification, six at a time, not on pull requests; `tests/run.sh` checks that
-the workflow lists every test file the list names, and that each `old` still
-occurs exactly once.
+missing test row and the mutant. Never weaken a mutant to make it pass. A pull
+request runs only the mutants `.github/scripts/mutation-select.sh` selects for
+its change, in one job, when the selection fits the time cap in the workflow
+(`MAX_MUTANTS`, 30); otherwise the job is skipped and `Rule mutation gate`
+passes, and the `Rule mutation check` workflow runs every group on the push to
+`main`, nightly and in release verification, six at a time. `sh
+tests/mutation-select.sh` tests the selector and that step. To run a deferred
+selection before merging, dispatch the workflow on the branch:
+`gh workflow run mutation-check.yml --ref <branch>`.
 
 ## Red, green, then refactor
 
@@ -338,12 +372,13 @@ There is no nightly test run: it skipped a `main` that had not changed, so it
 repeated on macOS what the push had already run on Linux, and every tool the
 Linux jobs install is pinned by checksum. OS checks run before a release, not
 for each pull request or push: the macOS legs, Native platform artifacts and
-the warm gitleaks helper's macOS job run only in release verification (or a
-manual dispatch). Any failed lookup runs everything. Plugin Validation and HOL scan
+the warm gitleaks helper's macOS job run in release verification (or a
+manual dispatch), the helper's macOS job also on a pull request that changes the
+helper itself. Any failed lookup runs everything. Plugin Validation and HOL scan
 have the same triggers but own different checks; they are not duplicate suite
 runs. The heavy workflows listed under
-[Checks that do not run on pull requests](#checks-that-do-not-run-on-pull-requests)
-run daily and in release verification instead. The release workflow relies on the existing check names and does not
+[Path-filtered checks](#path-filtered-checks) run on a pull request only when
+it changes what they cover, and daily and in release verification. The release workflow relies on the existing check names and does not
 rerun the suite itself. The required check/workflow mapping lives in
 `.github/release-checks.tsv`; dispatch and publication both read it.
 The release candidate runs the full matrix once. Publication reuses those
@@ -368,8 +403,9 @@ differs, and publication downloads the artifacts and the hook core from that
 run (`scripts/prepare-native-release.sh` accepts a dispatch on `main` or on a
 release branch). Its check, and the warm gitleaks helper's
 `Warm gitleaks helper (macos-15)` check, are in `.github/release-checks.tsv`,
-so publication needs both at the release SHA. The helper workflow runs daily
-and when dispatched, never for a pull request or a push to `main`.
+so publication needs both at the release SHA. The helper workflow runs daily,
+on a push to `main`, when dispatched, and on a pull request that changes what it covers (see
+[Path-filtered checks](#path-filtered-checks)).
 
 | Check | Coverage |
 | --- | --- |
@@ -383,7 +419,7 @@ and when dispatched, never for a pull request or a push to `main`.
 | Plugin Layout | Codex, Claude, marketplaces, release archive, and submission metadata |
 | HOL Plugin Scanner | Independent plugin scanner |
 | PR ticket | The PR body names a Linear ticket, `94S-<number>`. `Fixes 94S-123` closes the ticket on merge; `Refs 94S-123` or `Part of 94S-123` links it without closing, for the earlier PRs of a multi-PR ticket. Dependabot PRs and the `release/v*` PRs of `github-actions[bot]` pass. An outside contributor has no ticket, so the check fails until a maintainer creates one and edits the PR body, which re-runs it. The release workflow dispatches `pr-ticket.yml` on its release branch because its PR starts no `pull_request` run |
-| Rule mutations fail a test (group) | Each hand-written rule mutant fails a listed test; every group runs daily, and release verification dispatches every group at the release SHA |
+| Rule mutations fail a test (group) | Each hand-written rule mutant fails a listed test; every group runs on a push to `main` and daily, and release verification takes them from the push or dispatches every group at the release SHA. A pull request runs `Rule mutations fail a test (selected)` for its selected mutants instead, behind `Rule mutation gate` |
 
 Only the Linux scanner job (partition 4) and the Linux Codex navigation job
 install the pinned, checksum-verified real scanner, the second for the rule
@@ -392,9 +428,26 @@ suite's mock. No cache is used: downloading the small
 pinned archive keeps checksum verification at the point of use. Plugin Layout
 runs the validator's `--all` mode; submission validation stays separate.
 
-## Checks that do not run on pull requests
+## Path-filtered checks
 
-These workflows run daily and when dispatched, so a pull request that touches
+These workflows are too slow to run on every pull request. Each of the first
+four starts on every pull request (a workflow that a path filter keeps from
+starting leaves its required check pending) and skips its jobs unless the pull
+request changes a path it covers (`.github/scripts/heavy-scope.sh`; the
+mutation check picks mutants with `.github/scripts/mutation-select.sh`). A gate job
+that always runs fails if the scope failed or a job the scope selected did not
+pass, and passes when the scope skipped them all: `Native redactor gate`,
+`Legacy tools gate`, `Gitleaks helper gate` and `Rule mutation gate`. Require
+the gates, not the jobs.
+
+| Workflow file | Runs on a pull request that changes | Otherwise runs |
+| --- | --- | --- |
+| `native-redaction.yml` | `native/` except `native/gitleaks-helper/`, `bench/native/`, `scripts/devtools.sh`, `scripts/build-hook-core.sh`, `scripts/bump-release-version.sh`, `plugins/agent-guard/hooks/launch.sh`, `plugins/agent-guard/hooks.json`, `plugins/agent-guard/hooks/hooks.json`, `tests/native-*.sh`, `tests/devtools.sh`, `tests/redaction-plan.sh`, `tests/fixtures/native-*`, `tests/fixtures/cli-differential.json`, `tests/fixtures/masking-fixture-hashes.json`, `tests/fixtures/mock-gitleaks`, `tests/selected-bash-locations.json`, `tests/audit-log.sh`, `tests/helpers/`, `plugins/agent-guard/config/deny-read-paths.txt`, `deny-bash-patterns.txt` and `gitleaks.toml`, `.github/workflows/ci.yml` (the jobs read the scanner version and checksum from it), the workflow and `heavy-scope.sh` | On `main` after the merge, daily and in release verification. `plugins/agent-guard/bin/agent-guard`, `bin/lib/` and `tests/run.sh` are left out on purpose: most merged pull requests change them, and one that changes behaviour usually changes `native/` too. Fix a failure on `main` before the next pull request. |
+| `mutation-check.yml` | The mutants of the functions, literals and listed tests the pull request edits (`mutation-select.sh`), when at most 30 fit in 15 minutes. A change to the checker, the selector, the workflow, shared test code or other code the selector cannot map selects every mutant, and so does a larger selection: the gate then passes and the mutants wait for the main push. | On a push to `main`, daily and in release verification, every group |
+| `legacy-tools.yml` | `plugins/agent-guard/bin/`, `config/` and `hooks/`, `tests/helpers/`, the jq 1.6 and awk tests it runs (`tests/unit-nul-redaction.sh`, `tests/printenv-argument-contract.sh`, `tests/policy-pack*.sh`, `tests/unit-audit-retention.sh`, `tests/post-tool-serialization-recovery.sh`, `tests/redaction-wrapped-values.sh`, `tests/key-name-masking.sh`, `tests/assignment-leftmost.sh`) and the fixtures they read, the workflow and `heavy-scope.sh` | Daily and in release verification |
+| `gitleaks-helper.yml` | `native/gitleaks-helper/`, `scripts/build-gitleaks-helper.sh`, `scripts/gitleaks-helper-notices.sh`, `bench/gitleaks-helper/`, `plugins/agent-guard/bin/agent-guard`, `plugins/agent-guard/bin/lib/`, `plugins/agent-guard/config/gitleaks.toml`, `plugins/agent-guard/config/gitleaks-helper.sha256`, `tests/gitleaks-helper*.sh`, `tests/helpers/`, `tests/fixtures/fake-gitleaks-helper.py`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `.github/scripts/gitleaks-helper-scope.sh`, `.github/scripts/helper-call-sites.sh`, the workflow and `heavy-scope.sh`. A pull request runs the Linux leg, and the macOS leg only when the helper itself changes. `tests/run.sh` and `tests/fixtures/` as a whole are left out on purpose: most merged pull requests change them. | On a push to `main`, daily and in release verification, both platforms (release verification takes the macOS check from the push) |
+
+The workflows below never run on a pull request, so a pull request that touches
 the files below does not get them automatically. Before merging such a pull
 request, dispatch the workflow on its branch and read the result:
 
@@ -403,14 +456,11 @@ gh workflow run <file> -R github.com/94soon/agent-guard --ref <branch>
 ```
 
 A dispatch on a branch runs every job on that branch's head, the same as the
-daily run, and starts no other workflow.
+daily run, and starts no other workflow. The same dispatch runs a path-filtered
+workflow in full.
 
 | Workflow file | Files it covers |
 | --- | --- |
-| `mutation-check.yml` | `plugins/agent-guard/bin/agent-guard`, `plugins/agent-guard/bin/lib/`, `plugins/agent-guard/config/`, `tests/mutations.json`, `tests/mutation-check.sh`, and any test, helper or fixture a listed test runs (`tests/*.sh`, `tests/*.py`, `tests/helpers/`, `tests/fixtures/`) |
-| `legacy-tools.yml` | `plugins/agent-guard/`, `tests/helpers/`, `tests/fixtures/`, and the jq 1.6 and awk tests it runs (`tests/unit-nul-redaction.sh`, `tests/printenv-argument-contract.sh`, `tests/policy-pack*.sh`, `tests/unit-audit-retention.sh`, `tests/post-tool-serialization-recovery.sh`, `tests/redaction-wrapped-values.sh`, `tests/key-name-masking.sh`, `tests/assignment-leftmost.sh`) |
-| `native-redaction.yml` | `native/`, `bench/native/`, `scripts/devtools.sh`, `scripts/build-hook-core.sh`, `scripts/bump-release-version.sh`, `plugins/agent-guard/bin/agent-guard`, `plugins/agent-guard/bin/lib/`, `plugins/agent-guard/hooks/launch.sh`, `plugins/agent-guard/config/`, `tests/` |
-| `gitleaks-helper.yml` | `native/gitleaks-helper/`, `scripts/build-gitleaks-helper.sh`, `scripts/gitleaks-helper-notices.sh`, `bench/gitleaks-helper/compare-off.sh`, `.github/scripts/gitleaks-helper-scope.sh`, `.github/scripts/helper-call-sites.sh`, `plugins/agent-guard/bin/agent-guard`, `plugins/agent-guard/bin/lib/`, `plugins/agent-guard/config/gitleaks.toml`, `tests/gitleaks-helper*.sh`, `tests/fixtures/` |
 | `native-platforms.yml` | `native/`, `scripts/build-native-artifact.sh`, `scripts/build-gitleaks-helper.sh`, `scripts/build-hook-core.sh`, `scripts/install-native-test-tools.sh`, `plugins/agent-guard/`, and the install and packaging tests it runs (`tests/native-*.sh`, `tests/native-hook-*.sh`, `tests/gitleaks-helper*.sh`, `tests/packaged-performance-gate.sh`, `tests/tempdir-failure.sh`, `tests/bootstrap-update.sh`) |
 | `performance.yml` | The packaged performance jobs: `bench/native/`, `native/devtools/`, `scripts/build-native-artifact.sh`, `scripts/install-native-test-tools.sh`, `plugins/agent-guard/.claude-plugin/plugin.json`, `.github/workflows/performance.yml`, `.github/scripts/performance-scope.sh`. A pull request still runs the shell instruction count job. |
 | `hol-plugin-scanner.yml` | The plugin tree. A pull request still runs it; dispatch it to scan another branch. |
@@ -517,7 +567,7 @@ configuration and sessions.
 | 5 | Shell navigation (Claude), Shell navigation (Codex) | Shell navigation, split by host, plus `tests/hook-launcher.sh` (moved from partition 1) in the Claude worker |
 | 6 | Core, host adapters and Git (with 1 and 3 on Linux; `Core, host adapters and Git (partition 6)` on macOS) | The suites moved from partition 1 that each run the hook hundreds of times: the search, gh/jq program, here-document, environment-lookup, tool-coverage, plugin-management and long-input suites |
 | 7 | Command policies (with 2 and 8 on Linux; `Command policies (partition 7)` on macOS) | `tests/bash-path-text-data.sh`, moved from partition 2, and `tests/message-value-prose.sh`, moved from partition 3 |
-| 8 | Command policies (with 2 and 7 on Linux; `Command policies (partition 8)` on macOS) | `tests/deny-rule-characters.sh`, moved from partition 3 |
+| 8 | Command policies (with 2 and 7 on Linux; `Command policies (partition 8)` on macOS) | `tests/deny-rule-characters.sh`, moved from partition 3, and `tests/unresolved-read-operand.sh`, `tests/env-example-files.sh` and `tests/shell-command-words.sh`, which `tests/bash-path-text-data.sh` used to start |
 | 9 | Command policies (partition 9), Linux only | `tests/gate-producer-signal.sh`, moved from partition 8; it skips on macOS, so no macOS leg exists |
 
 Partitions are balanced by measured macOS job time, not assertion count. On

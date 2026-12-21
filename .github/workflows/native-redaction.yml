@@ -1,15 +1,66 @@
 name: Experimental native redactor
-# Run the same native contracts nightly and at the release verification SHA.
+# Run the same native contracts nightly, at the release verification SHA, on
+# main after a merge, and on a pull request that changes what they cover (see
+# .github/scripts/heavy-scope.sh). The workflow starts on every pull request, so
+# the required gate always reports; the jobs skip when nothing they cover changed.
 on:
   schedule:
     - cron: '39 17 * * *'
   workflow_dispatch:
+  pull_request:
+  push:
+    branches:
+      - main
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 permissions:
   contents: read
 
 jobs:
+  scope:
+    name: Native redactor scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.scope.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          # A pull request checks out its merge commit; its first parent is the base.
+          fetch-depth: 2
+          persist-credentials: false
+      - id: scope
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed"
+          else
+            : > "$RUNNER_TEMP/changed"
+          fi
+          sh .github/scripts/heavy-scope.sh native-redaction "$GITHUB_EVENT_NAME" < "$RUNNER_TEMP/changed" >> "$GITHUB_OUTPUT"
+  gate:
+    # Branch protection requires this name. It passes when the jobs ran and
+    # passed, or when the scope skipped them all; a skipped job alone looks
+    # the same as one skipped by a failure before it.
+    name: Native redactor gate
+    needs: [scope, contracts, scanner-partitions, hook-core-linux-arm, developer-tools]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Require the jobs the scope selected
+        env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
+          RUN: ${{ needs.scope.outputs.run }}
+          RESULTS: ${{ needs.contracts.result }} ${{ needs.scanner-partitions.result }} ${{ needs.hook-core-linux-arm.result }} ${{ needs.developer-tools.result }}
+        run: sh .github/scripts/heavy-gate.sh
   contracts:
     name: Native redactor contracts
+    needs: scope
+    if: needs.scope.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -29,6 +80,8 @@ jobs:
           cargo +1.85.1 fmt --manifest-path native/hook-core/Cargo.toml --check
           cargo +1.85.1 clippy --manifest-path native/hook-core/Cargo.toml --locked --all-targets -- -D warnings
           cargo +1.85.1 test --manifest-path native/hook-core/Cargo.toml --locked
+          cargo +1.85.1 clippy --manifest-path native/hook-core/Cargo.toml --locked --all-targets --features bash-engine -- -D warnings
+          cargo +1.85.1 test --manifest-path native/hook-core/Cargo.toml --locked --features bash-engine
       - name: Pin reference jq
         run: |
           curl -fL https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-amd64 -o "$RUNNER_TEMP/jq"
@@ -74,6 +127,8 @@ jobs:
     # Parts 2 and 3 of partition 4: the gitleaks-heavy suites (readiness cache,
     # killed hook processes, .gitleaksignore) that ran inside the contracts job.
     name: Native scanner partition (part ${{ matrix.part }})
+    needs: scope
+    if: needs.scope.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -118,6 +173,8 @@ jobs:
     # The core's open flags differ by kernel and architecture; ubuntu-latest
     # covers x86_64 in the contracts job, this covers aarch64.
     name: Native hook core tests (aarch64 Linux)
+    needs: scope
+    if: needs.scope.outputs.run == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     steps:
@@ -138,7 +195,8 @@ jobs:
 
   developer-tools:
     name: Developer tools (${{ matrix.os }})
-    # macOS runners queue for hours: release PRs and manual runs only.
+    needs: scope
+    if: needs.scope.outputs.run == 'true'
     runs-on: ${{ matrix.os }}
     # The macOS native hook differential alone took 14 minutes for 371 cases
     # (2026-12-06); runner speed varies up to 2x.

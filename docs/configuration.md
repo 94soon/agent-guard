@@ -888,7 +888,7 @@ outcome.
 | `audit` | `PreToolUse` | The call goes on and is recorded |
 | `mask` | `PostToolUse` | The tool's output reaches the model with each text `match` finds replaced by `[REDACTED]`; the call is not blocked. See [Masking output](#masking-output) |
 | `show`, `pass-by-ref` | reserved | Accepted and skipped: default masking applies. `sinks` and `ttl` are accepted on `pass-by-ref` only |
-| `allow` | `PreToolUse`, `PostToolUse` | Personal packs only: lets one finding through a read or secret check; see [Personal exceptions](#personal-exceptions) |
+| `allow` | `PreToolUse`, `PostToolUse`; `output` checks `PostToolUse`, `PostToolUseFailure` | Personal packs only: lets one finding through a read, secret or output check; see [Personal exceptions](#personal-exceptions) |
 
 Rules from both layers are evaluated together and the strictest effect of an
 enforced rule wins: `deny`, then `ask`, then `warn`, then `audit`. A personal
@@ -1141,7 +1141,7 @@ is `true` when the limits above made every string masked; `decision` is
 ### Personal exceptions
 
 A personal pack can let one known finding through a check that would block
-it, with an `allow` rule. Two checks take an exception:
+it, with an `allow` rule. Three checks take an exception:
 
 - `read`: a [deny-read-paths](#policy-files-and-shell-integration) entry on
   the path a file tool reads (`Read`, `NotebookRead` and the `path` of
@@ -1149,7 +1149,10 @@ it, with an `allow` rule. Two checks take an exception:
 - `secret`: a heuristic finding of the secret scan in what a file tool
   writes (`Write`, `Edit`, `MultiEdit` and `NotebookEdit` on
   `PreToolUse`, and on `PostToolUse` the one file such a call wrote when
-  the working-tree backstop does not cover it).
+  the working-tree backstop does not cover it);
+- `output`: a heuristic finding of the secret scan in a tool's output, which
+  `PostToolUse` masks and `PostToolUseFailure` reports (see
+  [Tool output](#tool-output) below).
 
 ```json
 {
@@ -1179,6 +1182,19 @@ it, with an `allow` rule. Two checks take an exception:
         "path": "test/fixtures/dummy-*.pem",
         "deny_rule": "*.pem"
       }
+    },
+    {
+      "id": "usage-test-key-uuid",
+      "events": ["PostToolUse", "PostToolUseFailure"],
+      "effect": "allow",
+      "check": "output",
+      "scope": {
+        "repository": { "root": "/Users/me/src/werft" },
+        "tools": ["Bash"],
+        "finding": { "rule": "generic-api-key", "key": "key", "value_shape": "uuid" }
+      },
+      "expires": "2027-06-30",
+      "message": "randomUUID() person ids in the usage tests"
     }
   ]
 }
@@ -1186,7 +1202,8 @@ it, with an `allow` rule. Two checks take an exception:
 
 An allow rule has `id`, `events`, `effect`, `check` and `scope`, and may
 have `expires`, `message` and `description`; it takes no `when` or `mode`.
-Each part of `scope` must hold for the file:
+Each part of `scope` must hold for the file (for `output`, for the tool and
+the event's directory; see [Tool output](#tool-output)):
 
 - `repository`: the work tree that holds the file's real directory.
   `root` is the real absolute path of its top (`git rev-parse
@@ -1194,8 +1211,9 @@ Each part of `scope` must hold for the file:
   `/Users/me/src/werft-*` for sibling worktrees, and that name needs one
   character that is not `*`, `?` or a bracket expression. `remote` is
   `host/owner/repository` of the `origin` remote, read from the work tree's
-  Git config. With both, both must match. A `read` exception needs `root`:
-  the agent can change a remote, and a read exception has no value to pin.
+  Git config. With both, both must match. A `read` or `output` exception
+  needs `root`: the agent can change a remote, a read exception has no value
+  to pin, and an output exception may name a shape instead of a value.
 - `path`: a shell pattern for the file's path in that work tree, in which
   `*` also matches `/`. It must not be absolute or hold a `.` or `..`
   part, and it needs one character that is not `*`, `?` or `/` outside a
@@ -1236,6 +1254,7 @@ that check's finding:
   `..` part and only plain path characters; the path is placed in the
   event's working directory and its links are followed before the scope is
   compared.
+- `output`: see [Tool output](#tool-output).
 - Each use adds an audit record with `"effect":"allow"`, the check, the
   pack, the rule, the finding's rule id and the expiry date, never a value
   or a path. The record is written first: when it cannot be written
@@ -1249,7 +1268,7 @@ that check's finding:
 ```
 
 Exceptions do not reach the Bash command text, deny-bash-patterns, the
-lines `apply_patch` adds, output masking, or the repository scans
+lines `apply_patch` adds, prompts, MCP input, or the repository scans
 (`scan-staged`, `scan-working-tree`, `scan-path`, the commit check and
 CI). The `PostToolUse` working-tree backstop is one of those repository
 scans: it reads the added lines of every changed file as one text and cannot
@@ -1262,6 +1281,57 @@ decision belongs to the repository, whose other contributors and CI scan the
 same files; the commit check would stop the commit without it anyway. A
 file the backstop does not cover, such as a gitignored path, gets the
 exception on `PostToolUse` as well.
+
+#### Tool output
+
+An `output` exception takes a heuristic finding in what a tool printed. It
+applies to `PostToolUse`, which masks the finding, and to `PostToolUseFailure`,
+which warns that a failed call's output was not masked; its `events` list only
+those two. It does not reach a prompt, a Bash command, MCP input or what a file
+tool writes (that is `secret`). The example above lets the UUID that
+`randomUUID()` puts after a `key` name in `node` output through, which a
+failed test prints as `key: '<uuid>',`; the value changes on every run and is
+in no file, so no value or path can name it.
+
+`scope` holds `repository`, `tools` and `finding`, and no `path`:
+
+- `repository` needs `root`. It is compared with the work tree of the event's
+  `cwd`, taken as a real path; an event with no `cwd`, or one outside a work
+  tree, takes no exception. The scope is the hook's `cwd` repository, not the
+  path a tool read: the output of a read of another path made from inside that
+  repository also passes when it matches `key` and shape.
+- `tools` lists 1 to 16 exact tool names, such as `Bash`; the event's tool must
+  be one of them. A name is no pattern.
+- `finding.rule` is as for `secret`. Exactly one of `value`, `value_sha256` and
+  `value_shape` names the value. `value_shape` is `uuid`, the lowercase form
+  `8-4-4-4-12` of hexadecimal digits that `randomUUID()` writes, and the only
+  shape there is: a pattern of your own is not accepted. It needs `key`; with
+  `value` or `value_sha256` `key` is optional.
+- `key` is 1 to 64 characters of letters, digits and `_ . $ -`, compared with
+  case. The finding takes it when the name before the first `=`, `:`, `=>` or
+  `:=` of the text gitleaks matched, with spaces and quotes removed, is `key`:
+  `key: '<uuid>'` and `{"key":"<uuid>"}` have it; `obj.key`, `foo_key` and
+  `apiKey` do not.
+
+The exception removes only the findings it covers. A value that another
+finding or detector also names (another key, a provider rule, an assignment
+such as `token: …`, a bearer token, a JWT or a known environment value) is
+still masked wherever it appears in the output, and a failed call still warns.
+An output over the scan size limit, more findings than the record limit and a
+scan that could not run are handled as without an exception.
+
+The default allowlist is not widened to this shape for everyone: Heroku API
+keys, Vault AppRole `secret_id` values and several other credentials are
+UUIDs, and a configuration object printed as `{ key: '<uuid>' }` is held back
+by this one rule. Only you, in your personal pack, decide that a repository's
+test output is safe, and the exception names the repository, the tool, the key
+and the shape. A repository's own `.gitleaks.toml` is not read for tool output:
+a clone you do not trust, or an agent editing the file during the session,
+could otherwise turn the check off.
+
+```json
+{"schema":1,"time":1796000000,"run_id":"1796000000-Ab3dE6","host":"claude","event":"PostToolUse","tool":"Bash","layer":"personal","pack":"werft-fixtures","pack_version":1,"rule":"usage-test-key-uuid","effect":"allow","check":"output","finding_rule":"generic-api-key","expires":"2027-06-30","decision":"allow"}
+```
 
 `agent-guard doctor` lists the exceptions it would read by pack and rule
 name, those without an expiry date, those that have expired, and whether an
@@ -1357,7 +1427,7 @@ Other settings:
 | `AGENT_GUARD_SCAN_INPUT_MAX_BYTES` | Positive integer `>= 10485760`; default `10485760` (10 MiB, split into thirds per producer, so `scan-staged` and each `scan-working-tree` component get 3495253 bytes by default). It can only raise the budget: smaller, non-numeric, or overlong (19+ digit) values keep the default. A larger budget scans more input; it never excludes anything from scanning. |
 | `AGENT_GUARD_RELEASE_CHECK` | `on` (default) or `off`; `doctor`, `plugin status`, and the `plugin update` no-op skip the latest-release lookup when off. |
 | `AGENT_GUARD_HOOK_TIMING` | Unset (default): off. `on` makes the hook launcher append one line per hook call to a file for the UTC day, `hook-timing-YYYY-MM-DD.log`, in the private state directory, keeping 14 days within 64 MiB ([PRIVACY.md](../PRIVACY.md) has the file layout and what is removed when): a format number (`2`), the end time, the host, the hook, which path ran (`shell`, `native`, or `none` when no binary ran), the exit status the host sees, the wall milliseconds from the launcher's policy decision until the background writer reads the clock (the host's own process start and the launcher's argument checks are not included; the writer's start adds about a fork, more on a saturated CPU), and the tool name. The launcher reads the hook input only for the native core (`AGENT_GUARD_NATIVE_HOOKS` unset, `on` or `ab`, on macOS arm64 with a core), so only those calls name their tool, and only a name of letters, digits, `_`, `.` and `-` up to 64 bytes; every other record has `-` there. A record written before the tool name was added is format `1` and ends at the milliseconds. With `AGENT_GUARD_NATIVE_HOOKS=ab` every record is format `3`, which adds the arm (`n`, `s` or `-`) and the core's answer (see that setting). It never records command text, tool input, prompts, file paths or session identifiers, and it does not depend on `AGENT_GUARD_LOG_MODE`. Only a hook that blocks when its check cannot run is timed (`PreToolUse`, `UserPromptSubmit`, `PostToolUse` and `PostToolUseFailure` under the default or `closed` policy): the launcher stays to see it end. Every other call (`Stop`, `SessionStart`, every hook under `AGENT_GUARD_INFRA_FAILURE_MODE=open`, and a call with an unsupported host or hook name) reads no clock and writes nothing, so timing never changes how such a hook ends. |
-| `AGENT_GUARD_NATIVE_HOOKS` | Unset or empty (default) and `on`: a fast path for a Claude `PreToolUse` or `PostToolUse` call, and a Claude or Codex `UserPromptSubmit` call, that blocks when its check cannot run: on macOS arm64 (`uname -sm` answers `Darwin arm64`) the hook launcher first offers the call to the native core `libexec/agent-guard-hook` packaged in the plugin, when its `.sha256` file matches (checked with `sha256sum`, or `shasum -a 256` without it, on every call). `off` turns it off. The launcher offers a `PreToolUse` call only when its input could name `Read`, `Write` or `Edit`, the tools the core answers: it holds one of `"Read"`, `"Write"` or `"Edit"` as written, or a `\u00` escape, or `grep -F` cannot tell. Any other tool goes to the CLI with the saved input without starting the core, and under `ab` picks no arm. So does `Bash` under `on`; `ab` offers a `Bash` call to the core too, which answers it only when it can show from the command text alone that the CLI would pass it with no output (anything with `$`, a backtick, a glob character, a here-document, a code word such as `sh -c` or `eval`, a protected-path name, a match of the deny-pattern list, or a `git` or `gh` use other than a read-only one is left to the CLI), the working directory is one `cd` enters, and the CLI would write nothing for it: both of its protected-path regex files for this release, list and locale already exist, and so does a fresh clean entry for the same command text in the `AGENT_GUARD_SCAN_CACHE` cache ([compatibility and hardening switches](#compatibility-and-hardening-switches)), so the first run of a command is always the CLI's. The core answers only with the exact `bin/agent-guard`, `bin/lib` files and deny list it was built from, and only a `Read` it can show the CLI would allow with no output, or a `Write` or `Edit` whose proposed text gitleaks (through the warm helper client when one is selected) scans clean with no output, or a prompt that gitleaks scans clean the same way and in which the CLI's own assignment check (its `awk` program, read from the embedded CLI) finds nothing and prints nothing, while no notice of a blocked injected message waits in the warning directory, or the output of a Claude tool other than `apply_patch` and a Figma `mcp__` tool whose strings gitleaks scans clean the same way, with the CLI's JSON report arguments and file size limit, and in whose string values the CLI's assignment check in its JSON mode finds nothing, after, for `Bash`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit` and `mcp__` tools, the changed-file backstop run as the CLI runs it (the same `git` commands from the same directories, the lines the two diffs add and the untracked files each scanned clean from where the CLI scans them, and a file tool's target either absent or a file Git tracks or lists as untracked), writing the same audit event; beside a [policy pack](#policy-packs) it answers a `PreToolUse` call or a tool's output only when the CLI's own pack program applies no rule and refuses no pack (a pack does not apply to a prompt); for anything else it exits without output and the CLI runs as usual, as it does when the core is missing, does not match, crashes or has not ended within 3 seconds. The input is saved for that hand-over in a private run directory ([PRIVACY.md](../PRIVACY.md)). A `Write` to a lock file the CLI filters (`go.sum`, `package-lock.json`, `yarn.lock`, `Cargo.lock`, `uv.lock`), any other tool, a prompt that is empty, is not a string, or holds a control character other than tab, newline and carriage return, a tool output with a key or string that holds such a control character or names `base64`, `mimeType` or the CLI's live-probe sentinel, a string that holds `bearer` in any case or `eyJ`, or a compact JSON text that could pass 262,144 bytes, a `PostToolUse` call whose `tool_input` is not an object, a backstop whose working directory is not an absolute path without `.`, `..` or empty parts, whose `git` call fails or answers otherwise than expected, whose added lines or untracked files include a lock file the CLI filters, whose diff holds a NUL byte, whose untracked file name passes 200 bytes, or whose file tool target exists outside what the backstop covered (the CLI scans that file directly) or exists while the `realpath` on `PATH` is not `/bin/realpath`, and a scan or assignment check that finds something, prints anything, fails or runs past 1 second (it is then killed with its process group) are all left to the CLI, as is a call with an installed helper while the `uname` on `PATH` is not `/usr/bin/uname`, with any `UNAME_` variable set (it changes what `uname` answers the CLI), or with a relative `PWD`. A call made while the CLI has upkeep to do in its state directory is left to it too: creating the directory, the hourly check for leftover run directories, a gitleaks probe older than 10 minutes, or audit retention, which removes a batch at a time so that a full log leaves about one call in a hundred to the CLI. Any other `AGENT_GUARD_` setting can change what the CLI does or prints, so a call with one is left to the CLI too, except those this hook does not read or the core follows: this setting, `AGENT_GUARD_HOOK_TIMING`, `AGENT_GUARD_RELEASE_CHECK`, `AGENT_GUARD_GITLEAKS_HELPER` other than an absolute path (no helper client), `AGENT_GUARD_LOG_MODE=on`, `AGENT_GUARD_INFRA_FAILURE_MODE=closed`, and the `AGENT_GUARD_SHELL_INIT_VERSION` marker that the shell integration exports into every hook of a session started from such a shell. The hand-over changes no Agent Guard state; the helper's own state can change, because a scan the core ran before leaving a call to the CLI went through the helper client: the `gitleaks-helper` directory in the state directory, the `<key>.sock`, `<key>.lock`, `<key>.spawn` and `<key>.unsupported` entries in it (`<key>`: 20 lowercase hexadecimal characters), the helper daemon the client starts, and the time of its last request. With `AGENT_GUARD_HOOK_TIMING=on` a call the core answered is recorded with the path `native`. Only macOS arm64 has a core. Releases ship it in the plugin's `libexec` through the marketplace: the release tag is a commit beside `main` that adds it, and both catalogs fetch the plugin from that tag ([installation](installation.md)). A release candidate (a `vX.Y.Z-rc.N` tag and prerelease that `release-candidate.yml` cuts for measurement, never the latest release) carries it in the plugin's `libexec`; elsewhere build it with `scripts/build-hook-core.sh aarch64-apple-darwin <plugin root>/libexec`, which writes `agent-guard-hook` and its `.sha256` there, and refuses to build while `bin/agent-guard` or `bin/lib` differs from the release the core was reviewed against (`native/hook-core/reviewed-cli.sha256`). Without a core, and with `off` or any value other than `on` or `ab`, the launcher runs no extra command; on another platform it runs only `uname`, and the CLI answers before the input is saved. `ab` is a measurement mode that behaves as `on` unless `AGENT_GUARD_HOOK_TIMING=on`; with timing, each call offered to the core picks an arm from the parity of its start millisecond once its input is saved: even runs the core (arm `n`), odd skips it as a deferral would and the CLI answers (arm `s`). The record is format `3`: the timing fields, the arm (`-` when none was picked), and for arm `n` the core's answer read from a private `mktemp` file passed to the core alone as `AGENT_GUARD_NATIVE_TRACE` (unless already set) and deleted once the core ends: the first line that is not `helper`, after `helper ` when such lines came first, from the first 64 bytes, keeping only `a-z`, `0-9`, space and `-` (`-` when there is none). |
+| `AGENT_GUARD_NATIVE_HOOKS` | Unset or empty (default) and `on`: a fast path for a Claude `PreToolUse` or `PostToolUse` call, and a Claude or Codex `UserPromptSubmit` call, that blocks when its check cannot run: on macOS arm64 (`uname -sm` answers `Darwin arm64`) the hook launcher first offers the call to the native core `libexec/agent-guard-hook` packaged in the plugin, when its `.sha256` file matches (checked with `sha256sum`, or `shasum -a 256` without it, on every call). `off` turns it off. The launcher offers a `PreToolUse` call only when its input could name `Read`, `Write` or `Edit`, the tools the core answers: it holds one of `"Read"`, `"Write"` or `"Edit"` as written, or a `\u00` escape, or `grep -F` cannot tell. Any other tool goes to the CLI with the saved input without starting the core, and under `ab` picks no arm. So does `Bash` under `on`; `ab` offers a `Bash` call to the core too, which answers it only when it can show from the command text alone that the CLI would pass it with no output (anything with `$`, a backtick, a glob character, a here-document, a code word such as `sh -c` or `eval`, a protected-path name, a match of the deny-pattern list, or a `git` or `gh` use other than a read-only one is left to the CLI), the working directory is one `cd` enters, and the CLI would write nothing for it: both of its protected-path regex files for this release, list and locale already exist, and so does a fresh clean entry for the same command text in the `AGENT_GUARD_SCAN_CACHE` cache ([compatibility and hardening switches](#compatibility-and-hardening-switches)), so the first run of a command is always the CLI's. The core answers only with the exact `bin/agent-guard`, `bin/lib` files and deny list it was built from, and only a `Read` it can show the CLI would allow with no output, or a `Write` or `Edit` whose proposed text gitleaks (through the warm helper client when one is selected) scans clean with no output, or a prompt that gitleaks scans clean the same way and in which the CLI's own assignment check (its `awk` program, read from the embedded CLI) finds nothing and prints nothing, while no notice of a blocked injected message waits in the warning directory, or the output of a Claude tool other than `apply_patch` and a Figma `mcp__` tool whose strings gitleaks scans clean the same way, with the CLI's JSON report arguments and file size limit, and in whose string values the CLI's assignment check in its JSON mode finds nothing, after, for `Bash`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit` and `mcp__` tools, the changed-file backstop run as the CLI runs it (the same `git` commands from the same directories, the lines the two diffs add and the untracked files each scanned clean from where the CLI scans them, and a file tool's target either absent or a file Git tracks or lists as untracked), writing the same audit event; beside a [policy pack](#policy-packs) it answers a `PreToolUse` call or a tool's output only when the CLI's own pack program applies no rule and refuses no pack (a pack does not apply to a prompt); for anything else it exits without output and the CLI runs as usual, as it does when the core is missing, does not match, crashes or has not ended within 3 seconds. The input is saved for that hand-over in a private run directory ([PRIVACY.md](../PRIVACY.md)). A `Write` to a lock file the CLI filters (`go.sum`, `package-lock.json`, `yarn.lock`, `Cargo.lock`, `uv.lock`), any other tool, a prompt that is empty, is not a string, or holds a control character other than tab, newline and carriage return, a tool output with a key or string that holds such a control character or names `base64`, `mimeType` or the CLI's live-probe sentinel, a string that holds `bearer` in any case or `eyJ`, or a compact JSON text that could pass 262,144 bytes, a `PostToolUse` call whose `tool_input` is not an object, a backstop whose working directory is not an absolute path without `.`, `..` or empty parts, whose `git` call fails or answers otherwise than expected, whose added lines or untracked files include a lock file the CLI filters, whose diff holds a NUL byte, whose untracked file name passes 200 bytes, or whose file tool target exists outside what the backstop covered (the CLI scans that file directly) or exists while the `realpath` on `PATH` is not `/bin/realpath`, and a scan or assignment check that finds something, prints anything, fails or runs past 1 second (it is then killed with its process group) are all left to the CLI, as is a call with an installed helper while the `uname` on `PATH` is not `/usr/bin/uname`, with any `UNAME_` variable set (it changes what `uname` answers the CLI), or with a relative `PWD`. A call made while the CLI has upkeep to do in its state directory is left to it too: creating the directory, the hourly check for leftover run directories, a gitleaks probe older than 10 minutes, or audit retention, which removes a batch at a time so that a full log leaves about one call in a hundred to the CLI. Any other `AGENT_GUARD_` setting can change what the CLI does or prints, so a call with one is left to the CLI too, except those this hook does not read or the core follows: this setting, `AGENT_GUARD_HOOK_TIMING`, `AGENT_GUARD_RELEASE_CHECK`, `AGENT_GUARD_GITLEAKS_HELPER` other than an absolute path (no helper client), `AGENT_GUARD_LOG_MODE=on`, `AGENT_GUARD_INFRA_FAILURE_MODE=closed`, and the `AGENT_GUARD_SHELL_INIT_VERSION` marker that the shell integration exports into every hook of a session started from such a shell. The hand-over changes no Agent Guard state; the helper's own state can change, because a scan the core ran before leaving a call to the CLI went through the helper client: the `gitleaks-helper` directory in the state directory, the `<key>.sock`, `<key>.lock`, `<key>.spawn` and `<key>.unsupported` entries in it (`<key>`: 20 lowercase hexadecimal characters), the helper daemon the client starts, and the time of its last request. With `AGENT_GUARD_HOOK_TIMING=on` a call the core answered is recorded with the path `native`. Only macOS arm64 has a core. Releases ship it in the plugin's `libexec` through the marketplace: the release tag is a commit beside `main` that adds it, and both catalogs fetch the plugin from that tag ([installation](installation.md)). A release candidate (a `vX.Y.Z-rc.N` tag and prerelease that `release-candidate.yml` cuts for measurement, never the latest release) carries it in the plugin's `libexec`; elsewhere build it with `scripts/build-hook-core.sh aarch64-apple-darwin <plugin root>/libexec`, which writes `agent-guard-hook` and its `.sha256` there, and refuses to build while `bin/agent-guard` or `bin/lib` differs from the release the core was reviewed against (`native/hook-core/reviewed-cli.sha256`). Without a core, and with `off` or any value other than `on` or `ab`, the launcher runs no extra command; on another platform it runs only `uname`, and the CLI answers before the input is saved. `ab` is a measurement mode that behaves as `on` unless `AGENT_GUARD_HOOK_TIMING=on`; with timing, each call offered to the core picks an arm from the parity of its start millisecond once its input is saved: even runs the core (arm `n`), odd skips it as a deferral would and the CLI answers (arm `s`). The record is format `3`: the timing fields, the arm (`-` when none was picked), and for arm `n` the core's answer read from a private `mktemp` file passed to the core alone as `AGENT_GUARD_NATIVE_TRACE` (unless already set) and deleted once the core ends: the first line that is not `helper`, after `helper ` when such lines came first, from the first 64 bytes, keeping only `a-z`, `0-9`, space and `-` (`-` when there is none). The core ends that line with the build it is, ` core-<short commit>` (`dev` for a build outside `scripts/build-hook-core.sh`), so a record names the core that answered; a core built with the experimental `bash-engine` feature adds `-bash`, and no release carries that feature. |
 
 PII settings, used with [PII handling](#pii-handling):
 

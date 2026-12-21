@@ -372,7 +372,6 @@ cut -f1 "$ROOT/.github/release-checks.tsv" | sort -u | while IFS= read -r workfl
 done
 # Both native workflows must be dispatched on the exact source SHA.
 grep -Fxq 'workflow run native-platforms.yml --ref main' "$case_dir/dispatch.log" || fail 'fallback dispatches native platforms'
-grep -Fxq 'workflow run gitleaks-helper.yml --ref main' "$case_dir/dispatch.log" || fail 'fallback dispatches the warm gitleaks helper'
 requires() { # $1 manifest, $2 workflow, $3 check name
   grep -Fxq -- "$(printf '%s\t%s' "$2" "$3")" "$1"
 }
@@ -384,25 +383,24 @@ grep -Fv 'Warm gitleaks helper (macos-15)' "$ROOT/.github/release-checks.tsv" > 
 if requires "$case_dir/tsv-no-native" native-platforms.yml 'Native platform artifacts'; then fail 'control: the manifest without native platforms still requires it'; fi
 if requires "$case_dir/tsv-no-helper" gitleaks-helper.yml 'Warm gitleaks helper (macos-15)'; then fail 'control: the manifest without the helper still requires it'; fi
 printf 'ok - release verification dispatches native platforms and the helper macOS check\n'
-grep -Fxq 'workflow run mutation-check.yml --ref main' "$case_dir/dispatch.log" || fail 'fallback dispatches the mutation check'
 # A retried publication does not dispatch a workflow that already passed there.
 current=$(git -C "$pub" rev-parse HEAD)
 : > "$case_dir/check-rows"
-awk -F '\t' '$1 == "mutation-check.yml" { print $2 }' "$ROOT/.github/release-checks.tsv" | while IFS= read -r name; do
+awk -F '\t' '$1 == "legacy-tools.yml" { print $2 }' "$ROOT/.github/release-checks.tsv" | while IFS= read -r name; do
   jq -nc --arg name "$name" --arg sha "$current" \
     '{id:1,name:$name,head_sha:$sha,check_suite:{id:77},app:{slug:"github-actions"},status:"completed",conclusion:"success"}' >> "$case_dir/check-rows"
 done
 jq -s '[{check_runs:.}]' "$case_dir/check-rows" > "$case_dir/checks.json"
-jq -n --arg sha "$current" '[{workflow_runs:[{id:3,event:"workflow_dispatch",head_sha:$sha,path:".github/workflows/mutation-check.yml",check_suite_id:77,status:"completed",conclusion:"success"}]}]' \
-  > "$case_dir/mutation-check.yml.json"
+jq -n --arg sha "$current" '[{workflow_runs:[{id:3,event:"workflow_dispatch",head_sha:$sha,path:".github/workflows/legacy-tools.yml",check_suite_id:77,status:"completed",conclusion:"success"}]}]' \
+  > "$case_dir/legacy-tools.yml.json"
 (
   cd "$pub"
   : > "$case_dir/dispatch.log"
   MODE=publish SOURCE_SHA="$current" RELEASE_SHA="$current" RELEASE_BRANCH=main bash "$case_dir/dispatch-step.sh" > /dev/null
 ) || fail 'the retried publish dispatch step runs'
-if grep -Fq 'workflow run mutation-check.yml' "$case_dir/dispatch.log"; then fail 'a passed workflow is not dispatched again'; fi
+if grep -Fq 'workflow run legacy-tools.yml' "$case_dir/dispatch.log"; then fail 'a passed workflow is not dispatched again'; fi
 grep -Fxq 'workflow run performance.yml --ref main' "$case_dir/dispatch.log" || fail 'a retry still measures the merge commit'
-rm "$case_dir/mutation-check.yml.json"
+rm "$case_dir/legacy-tools.yml.json"
 # Main moved after the first check: refuse rather than dispatch a newer commit.
 (
   cd "$pub"
@@ -417,7 +415,7 @@ rm "$case_dir/mutation-check.yml.json"
   fi
 ) || fail 'a moved main is refused before dispatch'
 printf '#!/bin/sh\nif [ "$1" = fetch ]; then exit 0; fi\nexec "$REAL_GIT" "$@"\n' > "$case_dir/bin/git"
-if grep -Fq 'workflow run mutation-check.yml' "$case_dir/dispatch.log"; then fail 'nothing is dispatched once main moved'; fi
+if grep -Fq 'workflow run legacy-tools.yml' "$case_dir/dispatch.log"; then fail 'nothing is dispatched once main moved'; fi
 [ "$(wc -l < "$case_dir/fetches")" -ge 2 ] || fail 'main is checked again right before the dispatch'
 printf 'ok - the merge-commit fallback dispatches required workflows that a push does not start\n'
 

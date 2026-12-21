@@ -1,58 +1,71 @@
 #!/usr/bin/env sh
+# The shared stand-in for gitleaks. It answers `version`, `stdin` and `dir`,
+# finds a scan input that holds the suite marker or a PRIVATE KEY, and writes
+# the same report shape as gitleaks: a JSON array, [] when clean.
+# tests/gitleaks-contract.sh checks that shape against the real binary.
+#
+# Test settings, all optional:
+#   AGENT_GUARD_TEST_GITLEAKS_MODE=fail  every command but `version` fails with
+#       an error on stderr and the exit code AGENT_GUARD_TEST_GITLEAKS_EXIT
+#       (default 2), as a scanner that cannot run
+#   AGENT_GUARD_TEST_GITLEAKS_LOG=FILE   append "<this path> <command>" per call
+#   AGENT_GUARD_TEST_SCAN_CAPTURE=DIR    copy each stdin input to DIR
 set -u
 
 mode=${1:-}
+[ -z "${AGENT_GUARD_TEST_GITLEAKS_LOG:-}" ] || printf '%s %s\n' "$0" "$mode" >>"$AGENT_GUARD_TEST_GITLEAKS_LOG"
+if [ "${AGENT_GUARD_TEST_GITLEAKS_MODE:-}" = fail ] && [ "$mode" != version ]; then
+  printf '%s\n' 'synthetic gitleaks failure' >&2
+  exit "${AGENT_GUARD_TEST_GITLEAKS_EXIT:-2}"
+fi
+
 case "$mode" in
-  stdin)
+  stdin|dir)
     shift
     report_path=''
+    config=''
+    found=0
     while [ "$#" -gt 0 ]; do
       case "$1" in
         --report-path) shift; report_path=${1:-} ;;
         --report-path=*) report_path=${1#--report-path=} ;;
-      esac
-      shift
-    done
-    # tests/gitleaks-helper-corpus.sh sets this to collect every scanned
-    # input of the suite, unchanged, for the warm-helper differential.
-    if [ -n "${AGENT_GUARD_TEST_SCAN_CAPTURE:-}" ]; then
-      capture=$(mktemp "$AGENT_GUARD_TEST_SCAN_CAPTURE/input.XXXXXXXX") || exit 2
-      # Under a caller's `ulimit -f` a large copy fails, and so does this
-      # mock; capture runs report those cases as failures.
-      cat >"$capture" || exit 2
-      input=$(cat "$capture")
-    else
-      input=$(cat)
-    fi
-    case "$input" in
-      *AGENT_GUARD_TEST_SECRET*|*"PRIVATE KEY"*)
-        [ -n "$report_path" ] && printf '%s\n' '[{"Secret":"AGENT_GUARD_TEST_SECRET"}]' >"$report_path"
-        printf '%s\n' "Finding: REDACTED"
-        exit 1
-        ;;
-      *)
-        [ -n "$report_path" ] && printf '%s\n' '[]' >"$report_path"
-        exit 0
-        ;;
-    esac
-    ;;
-  dir)
-    shift
-    for arg in "$@"; do
-      case "$arg" in
-        -*|--*) continue ;;
+        --config|-c) shift; config=${1:-} ;;
+        --config=*) config=${1#--config=} ;;
+        -*) ;;
         *)
-          if [ -f "$arg" ] && grep -Eq 'AGENT_GUARD_TEST_SECRET|PRIVATE KEY' "$arg"; then
-            printf '%s\n' "Finding: REDACTED"
-            exit 1
-          fi
-          if [ -d "$arg" ] && grep -R -E -q 'AGENT_GUARD_TEST_SECRET|PRIVATE KEY' "$arg" 2>/dev/null; then
-            printf '%s\n' "Finding: REDACTED"
-            exit 1
+          if [ "$mode" = dir ] && [ -e "$1" ] && grep -R -E -q 'AGENT_GUARD_TEST_SECRET|PRIVATE KEY' "$1" 2>/dev/null; then
+            found=1
           fi
           ;;
       esac
+      shift
     done
+    if [ -n "$config" ] && [ ! -r "$config" ]; then
+      printf '%s\n' "failed to load config: $config" >&2
+      exit 1
+    fi
+    if [ "$mode" = stdin ]; then
+      # tests/gitleaks-helper-corpus.sh sets this to collect every scanned
+      # input of the suite, unchanged, for the warm-helper differential.
+      if [ -n "${AGENT_GUARD_TEST_SCAN_CAPTURE:-}" ]; then
+        capture=$(mktemp "$AGENT_GUARD_TEST_SCAN_CAPTURE/input.XXXXXXXX") || exit 2
+        # Under a caller's `ulimit -f` a large copy fails, and so does this
+        # mock; capture runs report those cases as failures.
+        cat >"$capture" || exit 2
+        input=$(cat "$capture")
+      else
+        input=$(cat)
+      fi
+      case "$input" in
+        *AGENT_GUARD_TEST_SECRET*|*"PRIVATE KEY"*) found=1 ;;
+      esac
+    fi
+    if [ "$found" -eq 1 ]; then
+      [ -z "$report_path" ] || printf '%s\n' '[{"RuleID":"mock-rule","Secret":"AGENT_GUARD_TEST_SECRET"}]' >"$report_path"
+      printf '%s\n' "Finding: REDACTED"
+      exit 1
+    fi
+    [ -z "$report_path" ] || printf '%s\n' '[]' >"$report_path"
     exit 0
     ;;
   version)

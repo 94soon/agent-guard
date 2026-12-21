@@ -328,12 +328,9 @@ cat >"$CASE/bin/jq" <<EOF
 printf '%s\n' "\$*" >>"$CASE/jq-calls"
 exec "$REAL_JQ" "\$@"
 EOF
-cat >"$CASE/bin/gitleaks" <<EOF
-#!/bin/sh
-printf '%s\n' "\${1:-}" >>"$CASE/gitleaks-calls"
-exec sh "$ROOT/tests/fixtures/mock-gitleaks" "\$@"
-EOF
+cp "$ROOT/tests/fixtures/mock-gitleaks" "$CASE/bin/gitleaks"
 chmod 755 "$CASE/bin/jq" "$CASE/bin/gitleaks"
+export AGENT_GUARD_TEST_GITLEAKS_LOG="$CASE/gitleaks-calls"
 export PATH="$CASE/bin:$PATH" HOME="$CASE/home" XDG_STATE_HOME="$CASE/state"
 export AGENT_GUARD_GITLEAKS_BIN="$CASE/bin/gitleaks" AGENT_GUARD_RELEASE_CHECK=off
 export AGENT_GUARD_GITLEAKS_CONFIG="$ROOT/plugins/agent-guard/config/gitleaks.toml"
@@ -361,7 +358,7 @@ no_field_jq() {
 hook hook-pre-tool '{"session_id":"s","tool_name":"Bash","tool_input":{"command":"ls"}}'
 check "safe Bash command is allowed" [ "$?" -eq 0 ]
 check "Bash PreToolUse reads its input fields without one jq run each" no_field_jq
-check "Bash PreToolUse still scans the command with gitleaks" grep -qx stdin "$CASE/gitleaks-calls"
+check "Bash PreToolUse still scans the command with gitleaks" grep -q ' stdin$' "$CASE/gitleaks-calls"
 
 hook hook-pre-tool '{"session_id":"s","tool_name":"Bash","tool_input":{"command":"cat .env"}}'
 check "protected-path Bash command is still denied" [ "$?" -eq 2 ]
@@ -381,7 +378,7 @@ hook hook-post-tool '{"session_id":"s","tool_name":"Bash","tool_input":{"command
 check "clean Bash PostToolUse passes" [ "$?" -eq 0 ]
 check "Bash PostToolUse reads its input fields without one jq run each" no_field_jq
 check "a clean work tree adds no working-tree scanner run" \
-  [ "$(grep -cx stdin "$CASE/gitleaks-calls")" -eq 1 ]
+  [ "$(grep -c ' stdin$' "$CASE/gitleaks-calls")" -eq 1 ]
 
 hook hook-post-tool '{"session_id":"s","tool_name":"Bash","tool_input":{"command":"echo"},"tool_response":{"stdout":"token AGENT_GUARD_TEST_SECRET here\n","stderr":"","interrupted":false}}'
 check "a secret in tool output is masked with success, not an error" [ "$?" -eq 0 ]

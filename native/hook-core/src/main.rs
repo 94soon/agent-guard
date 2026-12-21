@@ -3,8 +3,9 @@
 //! It answers only when it can prove the shell CLI would allow the call with
 //! no output and the same state change: one finished audit event. Anything
 //! else exits 3 before any state changes, and the launcher runs the shell CLI
-//! on a second copy of the same input. It never blocks and never runs the
-//! shell itself.
+//! on a second copy of the same input. It never runs the shell itself, and a
+//! release build never blocks: only a `bash-engine` build (the port of the
+//! CLI's Bash check, see `bash/`) answers with another verdict than allow.
 //!
 //! Soundness rule for the deny-read match: every approximation errs towards
 //! "matches", which defers. Exceptions (tracked files, env templates) are not
@@ -22,6 +23,13 @@ use std::path::{Path, PathBuf};
 use std::process::exit;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+#[cfg(feature = "bash-engine")]
+mod bash;
+#[cfg(test)]
+mod golden;
+mod verdict;
+use verdict::Verdict;
 
 // The CLI this core was reviewed against, byte for byte, and the bundled deny
 // list it reads. A different bin/agent-guard or deny list defers every call.
@@ -246,21 +254,21 @@ fn main() {
                 unsafe { kill(-*pid, SIGKILL) };
             }
             cleanup();
-            trace("defer deadline");
+            answer_trace("defer deadline");
             exit(EXIT_DEFER);
         }
     });
     let args: Vec<OsString> = std::env::args_os().collect();
     let code = match run(&args) {
-        Ok(()) => {
-            trace("allow");
-            0
+        Ok(verdict) => {
+            answer_trace(verdict.word());
+            verdict.exit()
         }
         Err(reason) => {
             cleanup();
             match BASH_FEATURES.get() {
-                Some(features) => trace(&format!("defer {reason} feat-{features}")),
-                None => trace(&format!("defer {reason}")),
+                Some(features) => answer_trace(&format!("defer {reason} feat-{features}")),
+                None => answer_trace(&format!("defer {reason}")),
             }
             EXIT_DEFER
         }
@@ -277,6 +285,24 @@ fn cleanup() {
             let _ = fs::remove_dir(dir);
         }
     }
+}
+
+// The core that wrote a trace line: the short commit scripts/build-hook-core.sh
+// builds from ("dev" for another build), and "-bash" for a bash-engine build.
+// A timing record keeps the line, so a measurement can tell the cores apart.
+const CORE_BUILD: &str = match option_env!("AGENT_GUARD_CORE_ID") {
+    Some(id) => id,
+    None => "dev",
+};
+
+// The line that ends a call: its answer, then the core. The command is never in it.
+fn answer_trace(line: &str) {
+    let bash = if cfg!(feature = "bash-engine") {
+        "-bash"
+    } else {
+        ""
+    };
+    trace(&format!("{line} core-{CORE_BUILD}{bash}"));
 }
 
 // AGENT_GUARD_NATIVE_TRACE names an absolute file that receives one line per
@@ -342,7 +368,7 @@ fn hook_of(args: &[OsString]) -> Step<Hook> {
     Ok(Hook { host, command })
 }
 
-fn run(args: &[OsString]) -> Step<()> {
+fn run(args: &[OsString]) -> Step<Verdict> {
     let hook = hook_of(args)?;
     if !cfg!(target_os = "macos") {
         // The stat formats and probe-cache identity below are the BSD ones.
@@ -397,6 +423,8 @@ fn run(args: &[OsString]) -> Step<()> {
     rundir_reap_idle(&env.state_dir, &key, start)?;
     let gitleaks = resolve_gitleaks(&env)?;
     let (probe, version) = probe_cache_fresh(&env.state_dir, &gitleaks, start)?;
+    #[cfg_attr(not(feature = "bash-engine"), allow(unused_mut))]
+    let mut verdict = Verdict::Allow;
     match &call {
         Call::Read(leaves) => {
             for leaf in leaves {
@@ -446,12 +474,34 @@ fn run(args: &[OsString]) -> Step<()> {
         }
         Call::Bash { text, .. } => {
             deny_path_caches_present(&env, &root)?;
-            clean_cache_hit(&env, &root, text, start, uid, &probe, &version)?;
+            let key = clean_cache_key(&env, &root, text, start, uid, &probe, &version)?;
+            if !clean_cache_entry_hit(&key) {
+                // Step 6 of check_bash_command: the scan the CLI runs on a miss.
+                #[cfg(feature = "bash-engine")]
+                if let Some(stderr) =
+                    bash::scan::miss(&env, &root, &gitleaks, &version, text, &key)?
+                {
+                    verdict = Verdict::Block {
+                        stderr,
+                        reason: None,
+                    };
+                }
+                #[cfg(not(feature = "bash-engine"))]
+                return Err("bash-scan-cache");
+            }
+        }
+        #[cfg(feature = "bash-engine")]
+        Call::Block(stderr) => {
+            verdict = Verdict::Block {
+                stderr: stderr.clone(),
+                reason: None,
+            };
         }
     }
-    commit(&env.state_dir, uid, start, hook)?;
+    commit(&env.state_dir, uid, start, hook, &verdict)?;
     cleanup();
-    Ok(())
+    verdict.emit(hook);
+    Ok(verdict)
 }
 
 fn now() -> Step<u64> {
@@ -572,7 +622,13 @@ enum Call {
     Post(Option<Backstop>, Option<Output>),
     // A Bash command bash_call passed: the text check_bash_command reads (the
     // command less its trailing newlines) and JV_WORKDIR, which it enters.
-    Bash { text: String, workdir: String },
+    Bash {
+        text: String,
+        workdir: String,
+    },
+    // A Bash command the engine blocks, with the stderr text of the block.
+    #[cfg(feature = "bash-engine")]
+    Block(String),
 }
 
 #[derive(Debug, PartialEq)]
@@ -877,6 +933,10 @@ fn bash_call(obj: &serde_json::Map<String, Value>, tool_input: &Value) -> Step<C
     // JV_COMMAND, read with jq -r into a substitution: trailing newlines go.
     let text = command.trim_end_matches('\n');
     let probe = live_probe_in(CLI_BIN, b"\nLIVE_PRE_TOOL_PROBE=")?;
+    #[cfg(feature = "bash-engine")]
+    if let Some(stderr) = bash::live_probe_block(text, probe) {
+        return Ok(Call::Block(stderr));
+    }
     if text.is_empty() || !bash_text_proven(text, &features, &words, probe) {
         return Err(reason);
     }
@@ -1744,20 +1804,24 @@ fn deny_path_caches_present(env: &Env, root: &Path) -> Step<()> {
 const CLEAN_CACHE_EMPTY_SUM: &[u8] =
     b"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
-// gitleaks_clean_cache_key and gitleaks_clean_cache_hit: the entry the CLI
-// would find for text, named by the same hash tool over the same key text.
-fn clean_cache_hit(
-    env: &Env,
-    root: &Path,
-    text: &str,
+// gitleaks_clean_cache_key: where the CLI keeps a clean verdict for the text,
+// named by the same hash tool over the same key text. A hit reads the entry
+// (clean_cache_entry_hit), the Bash engine's store writes it.
+struct CleanKey {
+    hasher: &'static Path,
+    #[cfg_attr(not(feature = "bash-engine"), allow(dead_code))]
+    config_path: String,
+    dir: String,
+    entry: String,
+    config_sum: Vec<u8>,
+    // AG_AUDIT_START: the time an entry must be fresh at, and the one it stores.
     start: u64,
     uid: u32,
-    probe: &str,
-    version: &str,
-) -> Step<()> {
-    const R: &str = "bash-scan-cache";
-    // gitleaks_clean_cache_hasher: never from PATH.
-    let hasher = ["/usr/bin/sha256sum", "/bin/sha256sum", "/usr/bin/shasum"]
+}
+
+// gitleaks_clean_cache_hasher: never from PATH.
+fn clean_cache_hasher() -> Option<&'static Path> {
+    ["/usr/bin/sha256sum", "/bin/sha256sum", "/usr/bin/shasum"]
         .into_iter()
         .map(Path::new)
         .find(|p| {
@@ -1766,7 +1830,19 @@ fn clean_cache_hit(
                 && p.parent()
                     .is_some_and(|d| fs::symlink_metadata(d).is_ok_and(|m| m.is_dir()))
         })
-        .ok_or(R)?;
+}
+
+fn clean_cache_key(
+    env: &Env,
+    root: &Path,
+    text: &str,
+    start: u64,
+    uid: u32,
+    probe: &str,
+    version: &str,
+) -> Step<CleanKey> {
+    const R: &str = "bash-scan-cache";
+    let hasher = clean_cache_hasher().ok_or(R)?;
     // GITLEAKS_CONFIG, the bundled config: hashed by path and named in the key.
     let config = root.join("config/gitleaks.toml");
     let config_path = config.to_str().ok_or(R)?;
@@ -1792,6 +1868,26 @@ fn clean_cache_hit(
     }
     key.extend_from_slice(text.as_bytes());
     key.push(b'\n');
+    let out = clean_cache_hash(hasher, &["-", config_path, "/dev/null"], Some(key))?;
+    let mut sums = clean_cache_sums(&out, 3).ok_or(R)?;
+    let (config_sum, entry_sum) = (sums.pop().ok_or(R)?, sums.pop().ok_or(R)?);
+    let dir = format!("{}/gitleaks-clean", env.state_dir);
+    let entry = format!("{dir}/{}", String::from_utf8_lossy(&entry_sum));
+    Ok(CleanKey {
+        hasher,
+        config_path: config_path.to_string(),
+        dir,
+        entry,
+        config_sum,
+        start,
+        uid,
+    })
+}
+
+// gitleaks_clean_cache_hash: the hash tool over args, with input on its
+// standard input when there is any, as LC_ALL=C and without perl's settings.
+fn clean_cache_hash(hasher: &Path, args: &[&str], input: Option<Vec<u8>>) -> Step<Vec<u8>> {
+    const R: &str = "bash-scan-cache";
     let mut command = std::process::Command::new(hasher);
     if hasher.ends_with("shasum") {
         command.args(["-a", "256"]);
@@ -1808,9 +1904,13 @@ fn clean_cache_hit(
         command.env_remove(perl);
     }
     command
-        .args(["-", config_path, "/dev/null"])
+        .args(args)
         .env("LC_ALL", "C")
-        .stdin(std::process::Stdio::piped())
+        .stdin(if input.is_some() {
+            std::process::Stdio::piped()
+        } else {
+            std::process::Stdio::null()
+        })
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());
     let mut reader = None;
@@ -1818,8 +1918,8 @@ fn clean_cache_hit(
         &mut command,
         ["bash-hash-start", "bash-hash-timeout"],
         |child| {
-            if let Some(mut stdin) = child.stdin.take() {
-                std::thread::spawn(move || stdin.write_all(&key));
+            if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+                std::thread::spawn(move || stdin.write_all(&input));
             }
             if let Some(stdout) = child.stdout.take() {
                 reader = Some(std::thread::spawn(move || {
@@ -1830,59 +1930,73 @@ fn clean_cache_hit(
         },
     )?;
     let out = reader.ok_or(R)?.join().map_err(|_| R)?.map_err(|_| R)?;
-    if status.code() != Some(0) {
-        return Err(R);
-    }
-    let [entry_sum, config_sum] = clean_cache_sums(&out).ok_or(R)?;
-    let dir = format!("{}/gitleaks-clean", env.state_dir);
-    let entry = format!("{dir}/{}", String::from_utf8_lossy(&entry_sum));
-    // file_stat entry -P of the tool, its directory, the cache directory and
-    // the entry (gitleaks_clean_cache_modes_ok with hit).
-    let stat = |p: &Path| fs::symlink_metadata(p).ok();
-    let (Some(tool), Some(tool_dir), Some(cache), Some(file)) = (
-        stat(hasher),
-        hasher.parent().and_then(stat),
-        stat(Path::new(&dir)),
-        stat(Path::new(&entry)),
-    ) else {
-        return Err(R);
-    };
-    let unwritable = |m: &fs::Metadata| m.mode() & 0o022 == 0;
-    if !(cache.is_dir()
-        && file.is_file()
-        && tool.uid() == 0
-        && unwritable(&tool)
-        && tool_dir.uid() == 0
-        && unwritable(&tool_dir)
-        && cache.uid() == uid
-        && cache.mode() & 0o7777 == 0o700
-        && file.uid() == uid
-        && file.nlink() == 1
-        && unwritable(&file)
-        && [&tool, &tool_dir, &cache, &file]
-            .iter()
-            .all(|m| m.ctime() >= 0))
-    {
-        return Err(R);
-    }
-    let mut head = Vec::new();
-    fs::File::open(&entry)
-        .and_then(|f| f.take(1024).read_to_end(&mut head))
-        .map_err(|_| R)?;
-    if clean_cache_entry_fresh(&head, &config_sum, start) {
-        Ok(())
+    if status.code() == Some(0) {
+        Ok(out)
     } else {
         Err(R)
     }
 }
 
-// gitleaks_clean_cache_sums over the hash tool's output for the key, the
-// config and /dev/null: three distinct SHA-256 sums, the last that of nothing.
-fn clean_cache_sums(out: &[u8]) -> Option<[Vec<u8>; 2]> {
+fn unwritable(meta: &fs::Metadata) -> bool {
+    meta.mode() & 0o022 == 0
+}
+
+// The first three stat lines of gitleaks_clean_cache_modes_ok: the hash tool
+// and its directory root's and writable by nobody else, the cache directory
+// this user's and 0700.
+fn clean_cache_trusted(
+    tool: &fs::Metadata,
+    tool_dir: &fs::Metadata,
+    cache: &fs::Metadata,
+    uid: u32,
+) -> bool {
+    cache.is_dir()
+        && tool.uid() == 0
+        && unwritable(tool)
+        && tool_dir.uid() == 0
+        && unwritable(tool_dir)
+        && cache.uid() == uid
+        && cache.mode() & 0o7777 == 0o700
+        && [tool, tool_dir, cache].iter().all(|m| m.ctime() >= 0)
+}
+
+// gitleaks_clean_cache_hit: a fresh entry of this key, one nobody else could
+// write. Any other state is a miss. The stat is file_stat entry -P of the
+// tool, its directory, the cache directory and the entry (modes_ok, hit).
+fn clean_cache_entry_hit(key: &CleanKey) -> bool {
+    let stat = |p: &Path| fs::symlink_metadata(p).ok();
+    let (Some(tool), Some(tool_dir), Some(cache), Some(file)) = (
+        stat(key.hasher),
+        key.hasher.parent().and_then(stat),
+        stat(Path::new(&key.dir)),
+        stat(Path::new(&key.entry)),
+    ) else {
+        return false;
+    };
+    if !(clean_cache_trusted(&tool, &tool_dir, &cache, key.uid)
+        && file.is_file()
+        && file.uid() == key.uid
+        && file.nlink() == 1
+        && unwritable(&file)
+        && file.ctime() >= 0)
+    {
+        return false;
+    }
+    let mut head = Vec::new();
+    fs::File::open(&key.entry)
+        .and_then(|f| f.take(1024).read_to_end(&mut head))
+        .is_ok()
+        && clean_cache_entry_fresh(&head, &key.config_sum, key.start)
+}
+
+// gitleaks_clean_cache_sums over the hash tool's output for its operands, the
+// last of them /dev/null: that many distinct SHA-256 sums, the last that of
+// nothing. The sums of the other operands, in order.
+fn clean_cache_sums(out: &[u8], operands: usize) -> Option<Vec<Vec<u8>>> {
     // A command substitution drops every trailing newline.
     let end = out.iter().rposition(|b| *b != b'\n').map_or(0, |i| i + 1);
     let lines: Vec<&[u8]> = out[..end].split(|b| *b == b'\n').collect();
-    if lines.len() != 3 {
+    if lines.len() != operands {
         return None;
     }
     let sums: Vec<&[u8]> = lines
@@ -1891,14 +2005,12 @@ fn clean_cache_sums(out: &[u8]) -> Option<[Vec<u8>; 2]> {
         .collect();
     let hex = |s: &[u8]| s.len() == 64 && s.iter().all(|b| b"0123456789abcdef".contains(b));
     if !sums.iter().all(|s| hex(s))
-        || sums[0] == sums[1]
-        || sums[0] == sums[2]
-        || sums[1] == sums[2]
-        || sums[2] != CLEAN_CACHE_EMPTY_SUM
+        || (1..sums.len()).any(|i| sums[..i].contains(&sums[i]))
+        || sums[operands - 1] != CLEAN_CACHE_EMPTY_SUM
     {
         return None;
     }
-    Some([sums[0].to_vec(), sums[1].to_vec()])
+    Some(sums[..operands - 1].iter().map(|s| s.to_vec()).collect())
 }
 
 // Three read -r lines of an entry: format 1, the config's sum, and a time
@@ -2698,6 +2810,25 @@ fn scan_clean(
     text: &[u8],
     from: ScanFrom,
 ) -> Step<()> {
+    let (code, output) = scan_run(env, root, gitleaks, version, text, from)?;
+    match code {
+        Some(0) if output.metadata().map_err(|_| "scan-file")?.len() == 0 => Ok(()),
+        Some(0) => Err("scan-output"),
+        Some(1) => Err("scan-finding"),
+        _ => Err("scan-status"),
+    }
+}
+
+// The scan of scan_clean: gitleaks's exit code (none for a signal) and the
+// file that holds what it printed to either stream.
+fn scan_run(
+    env: &Env,
+    root: &Path,
+    gitleaks: &str,
+    version: &str,
+    text: &[u8],
+    from: ScanFrom,
+) -> Step<(Option<i32>, fs::File)> {
     let dir = rundir()?;
     if matches!(from, ScanFrom::Hook(_)) {
         match fs::symlink_metadata(dir.join(".gitleaksignore")) {
@@ -2746,12 +2877,7 @@ fn scan_clean(
             trace("helper");
         }
     })?;
-    match status.code() {
-        Some(0) if output.metadata().map_err(|_| "scan-file")?.len() == 0 => Ok(()),
-        Some(0) => Err("scan-output"),
-        Some(1) => Err("scan-finding"),
-        _ => Err("scan-status"),
-    }
+    Ok((status.code(), output))
 }
 
 // hook_post_tool's changed-file backstops for a mutation tool:
@@ -4162,6 +4288,8 @@ fn deny_read_clear(value: &str, home: &str, patterns: &[Vec<u8>]) -> Step<()> {
     Ok(())
 }
 
+// One field per audit_record argument of the CLI.
+#[allow(clippy::too_many_arguments)]
 fn audit_record(
     hook: Hook,
     run_id: &str,
@@ -4170,16 +4298,19 @@ fn audit_record(
     outcome: &str,
     exit: &str,
     duration: u64,
+    reason: Option<&str>,
 ) -> String {
     let Hook { host, command } = hook;
+    let reason = reason.map_or("null".to_string(), |word| format!("\"{word}\""));
     format!(
-        "{{\"schema\":1,\"run_id\":\"{run_id}\",\"time\":{time},\"version\":\"{CLI_VERSION}\",\"command\":\"{command}\",\"host\":\"{host}\",\"phase\":\"{phase}\",\"outcome\":\"{outcome}\",\"exit_code\":{exit},\"duration_seconds\":{duration},\"reason\":null}}\n"
+        "{{\"schema\":1,\"run_id\":\"{run_id}\",\"time\":{time},\"version\":\"{CLI_VERSION}\",\"command\":\"{command}\",\"host\":\"{host}\",\"phase\":\"{phase}\",\"outcome\":\"{outcome}\",\"exit_code\":{exit},\"duration_seconds\":{duration},\"reason\":{reason}}}\n"
     )
 }
 
-// The one state change of an allowed call: the audit event audit_begin and
-// audit_finish would leave. A failure removes the file and defers.
-fn commit(state_dir: &str, uid: u32, start: u64, hook: Hook) -> Step<()> {
+// The one state change of an answered call: the audit event audit_begin and
+// audit_finish would leave for this verdict. A failure removes the file and
+// defers.
+fn commit(state_dir: &str, uid: u32, start: u64, hook: Hook, verdict: &Verdict) -> Step<()> {
     let mut committed = COMMIT.lock().map_err(|_| "commit")?;
     if START.get().is_some_and(|start| start.elapsed() > COMMIT_BY) {
         return Err("late");
@@ -4200,15 +4331,17 @@ fn commit(state_dir: &str, uid: u32, start: u64, hook: Hook) -> Step<()> {
             return Err("audit-mode");
         }
         let end = now()?.max(start);
-        let mut text = audit_record(hook, &run_id, start, "started", "pending", "null", 0);
+        let (outcome, exit, reason) = verdict.audit();
+        let mut text = audit_record(hook, &run_id, start, "started", "pending", "null", 0, None);
         text.push_str(&audit_record(
             hook,
             &run_id,
             end,
             "finished",
-            "pass",
-            "0",
+            outcome,
+            &exit.to_string(),
             end - start,
+            reason,
         ));
         // One write and no fsync, as the CLI appends its records: nothing
         // here waits on the disk once the file exists.
@@ -4972,7 +5105,7 @@ mod tests {
         let scanned = |text: &str| match call(text) {
             Ok(Call::Scan(bytes)) => Ok(bytes),
             Ok(Call::Read(_)) => Err("read"),
-            Ok(Call::Prompt(_) | Call::Post(..) | Call::Bash { .. }) => Err("call"),
+            Ok(_) => Err("call"),
             Err(reason) => Err(reason),
         };
         assert_eq!(
@@ -5100,7 +5233,9 @@ mod tests {
             assert_eq!(of(command), Ok(code), "{command:?}");
             assert!(reason_code_shape(code), "{code}");
         }
-        // The probe word first, before any feature it holds.
+        // The probe word first, before any feature it holds. The engine
+        // blocks it instead (the_live_probe_is_blocked_by_the_engine).
+        #[cfg(not(feature = "bash-engine"))]
         assert_eq!(of(&format!("echo {probe}")), Ok("bash-word"));
         assert!(!probe.to_ascii_lowercase().contains("agent-guard"));
         // Each character class before the later ones.
@@ -5321,7 +5456,8 @@ mod tests {
         ] {
             assert!(of(command).is_err(), "{command:?}");
         }
-        assert_eq!(of(&format!("echo {probe}")), Err("bash-word"));
+        // No call of this kind: a defer, or with the engine a block.
+        assert!(of(&format!("echo {probe}")).is_err());
         // JV_WORKDIR: the first of .tool_input.workdir, .tool_input.cwd and
         // .cwd, a directory name `cd` enters as written.
         let ls = |input: Value, cwd: Value| call(input, cwd).map(|(_, workdir)| workdir);
@@ -5575,10 +5711,15 @@ mod tests {
             |a: &str, b: &str, c: &str| format!("{a}  -\n{b}  /c/gitleaks.toml\n{c}  /dev/null\n");
         let (a, b) = (sum('a'), sum('b'));
         assert_eq!(
-            clean_cache_sums(out(&a, &b, empty).as_bytes()),
-            Some([a.clone().into_bytes(), b.clone().into_bytes()])
+            clean_cache_sums(out(&a, &b, empty).as_bytes(), 3),
+            Some(vec![a.clone().into_bytes(), b.clone().into_bytes()])
         );
         let two = format!("{a}  -\n{empty}  /dev/null\n");
+        // The two operands of the store's second look at the config.
+        assert_eq!(
+            clean_cache_sums(two.as_bytes(), 2),
+            Some(vec![a.clone().into_bytes()])
+        );
         let escaped = format!("\\{a}  -\n{b}  x\n{empty}  /dev/null\n");
         for bad in [
             out(&a, &a, empty),
@@ -5589,7 +5730,7 @@ mod tests {
             escaped,
             format!("{}x\n", out(&a, &b, empty)),
         ] {
-            assert_eq!(clean_cache_sums(bad.as_bytes()), None, "{bad:?}");
+            assert_eq!(clean_cache_sums(bad.as_bytes(), 3), None, "{bad:?}");
         }
         let start = 2_000_000_000;
         let entry = |time: &str| format!("1\n{b}\n{time}\n");
@@ -7275,9 +7416,66 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
             command: "hook-user-prompt",
         };
         assert_eq!(
-            audit_record(hook, "1-AbC123", 1, "finished", "pass", "0", 0),
+            audit_record(hook, "1-AbC123", 1, "finished", "pass", "0", 0, None),
             format!("{{\"schema\":1,\"run_id\":\"1-AbC123\",\"time\":1,\"version\":\"{CLI_VERSION}\",\"command\":\"hook-user-prompt\",\"host\":\"codex\",\"phase\":\"finished\",\"outcome\":\"pass\",\"exit_code\":0,\"duration_seconds\":0,\"reason\":null}}\n")
         );
+        assert!(audit_record(
+            hook,
+            "1-AbC123",
+            1,
+            "finished",
+            "blocked",
+            "2",
+            0,
+            Some("secret-rule")
+        )
+        .ends_with("\"exit_code\":2,\"duration_seconds\":0,\"reason\":\"secret-rule\"}\n"));
+    }
+
+    #[test]
+    fn the_deny_object_gate_is_the_clis() {
+        let work = fresh_dir("block-json");
+        let functions = [
+            "claude_block_json_supported",
+            "semver_at_least",
+            "semver_fields",
+        ];
+        let body = "AGENT_GUARD_HOOK_HOST=claude AI_AGENT=$1\nif claude_block_json_supported; then echo yes; else echo no; fi\n";
+        let mut taken = 0;
+        for ai_agent in [
+            "claude-code_2-1-289_harness",
+            "claude-code_2-1-214_h",
+            "claude-code_2-1-214",
+            "claude-code_2-1-213_h",
+            "claude-code_2-1_h",
+            "claude-code_2-1-214-5_h",
+            "claude-code_2-1-215-_h",
+            "claude-code_2-1-215--_h",
+            "claude-code_-2-1-215_h",
+            "claude-code_2--215_h",
+            "claude-code_2-1-214000_h",
+            "claude-code_02-01-0214_h",
+            "claude-code_2-1-99999_h",
+            "claude-code_3-0-0_h",
+            "claude-code_a-1-300_h",
+            "claude-code__h",
+            "claude-code_",
+            "codex_2-1-300_h",
+            "",
+        ] {
+            let shell = cli_functions(&work, &functions, body, &[OsStr::new(ai_agent)], b"");
+            let core = verdict::block_json_supported("claude", ai_agent.as_bytes());
+            assert_eq!(core, shell == b"yes\n", "{ai_agent:?}");
+            taken += usize::from(core);
+        }
+        // Some of those are taken, some not: a gate that agreed by refusing
+        // everything would pass above.
+        assert_eq!(taken, 7);
+        assert!(!verdict::block_json_supported(
+            "codex",
+            b"claude-code_2-1-300_h"
+        ));
+        fs::remove_dir_all(&work).unwrap();
     }
 
     #[test]

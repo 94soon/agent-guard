@@ -1,0 +1,222 @@
+#!/bin/sh
+# native-hook-bash-scan.sh PLUGIN_ROOT: a native hook core built with the
+# bash-engine feature scans a Bash command's text as the CLI does (step 6 of
+# check_bash_command) and shares its clean-verdict cache. A secret ends the
+# call with the CLI's status, standard output, standard error and audit event
+# (but for the run id, time and duration); a clean scan leaves the entry and
+# marker the CLI would leave, and each engine hits what the other stored; every
+# state in which the CLI would report a scanner that could not run is left to
+# the CLI, whose answer is then the CLI's own. PLUGIN_ROOT holds the release
+# core in libexec, which must keep deferring a miss. macOS arm64 only.
+#
+# The scanner is the native stand-in of bench/process-count: the core takes a
+# gitleaks only when it is a native executable (a script has no probe-cache
+# identity), so tests/fixtures/mock-gitleaks, a script, is deferred every time.
+set -u
+src=${1:?plugin root with libexec/agent-guard-hook required}
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P) || exit 2
+[ -x "$src/libexec/agent-guard-hook" ] || { echo "no native core in $src/libexec" >&2; exit 2; }
+# A short path: the helper socket the scanner client opens lives under it.
+work=$(mktemp -d /tmp/agr.XXXX) || exit 2
+trap 'rm -rf "$work"' EXIT
+work=$(CDPATH= cd -- "$work" && pwd -P) || exit 2
+cp -R "$src" "$work/release"
+cp -R "$src" "$work/engine"
+sh "$ROOT/scripts/build-hook-core.sh" aarch64-apple-darwin "$work/engine/libexec" bash-engine >/dev/null || exit 2
+mkdir -p "$work/home/.agent-guard/bin" "$work/tmp" "$work/repo" "$work/bin"
+chmod 700 "$work/tmp" "$work/home/.agent-guard/bin"
+cc -O2 -o "$work/home/.agent-guard/bin/gitleaks" "$ROOT/bench/process-count/fake-gitleaks.c" || exit 2
+# The tools the CLI and the core look up, and no gitleaks of the machine's.
+ln -s "$(command -v jq)" "$work/bin/jq"
+tools="/usr/bin:/bin:/usr/sbin:/sbin:$work/bin"
+fail=0
+n=0
+ok() { echo "ok - $1"; }
+bad() {
+  echo "not ok - $1" >&2
+  echo "# last trace: $(tr '\n' '|' <"$work/trace" 2>/dev/null)" >&2
+  fail=1
+}
+# check LABEL CONDITION...: the condition's words run as a command.
+check() { check_label=$1; shift; if "$@"; then ok "$check_label"; else bad "$check_label"; fi; }
+
+# run PLUGIN SETTING STATE AI_AGENT COMMAND [NAME=VALUE...]: the status, standard
+# output, standard error and trace of the call, in $work/{status,out,err,trace}.
+# The state directory is the one XDG_STATE_HOME names; its scanner calls are
+# counted in $work/calls.STATE (stdin scans), and a command is a Bash call.
+run() {
+  plugin=$1 setting=$2 state=$3 agent=$4 command=$5
+  shift 5
+  rm -f "$work/trace"
+  jq -nc --arg c "$command" --arg d "$work/repo" \
+    '{session_id:"scan",hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c},cwd:$d}' \
+    | (cd "$work/repo" && env -i PATH="$tools" HOME="$work/home" XDG_STATE_HOME="$work/$state" TMPDIR="$work/tmp" \
+      FAKE_GITLEAKS_CALLS="$work/calls.$state" ${agent:+AI_AGENT="$agent"} \
+      AGENT_GUARD_NATIVE_HOOKS="$setting" AGENT_GUARD_NATIVE_TRACE="$work/trace" "$@" \
+      sh "$work/$plugin/hooks/launch.sh" claude hook-pre-tool "$work/$plugin") >"$work/out" 2>"$work/err"
+  echo $? >"$work/status"
+}
+keep() {
+  for part in status out err trace; do
+    cp "$work/$part" "$work/$part.$1" 2>/dev/null || : >"$work/$part.$1"
+  done
+}
+new_state() {
+  state=$1
+  mkdir -p "$work/$state"
+  chmod 700 "$work/$state"
+  : >"$work/calls.$state"
+}
+scans() { grep -cx stdin "$work/calls.$1" 2>/dev/null || :; }
+store() { echo "$work/$1/agent-guard/gitleaks-clean"; }
+# The audit lines of the newest event of a state, less what differs per call.
+event_of() {
+  newest=$(ls -t "$work/$1/agent-guard"/event-* | sed -n 1p)
+  jq -c 'del(.run_id, .time, .duration_seconds)' "$newest" | sed -n '$p'
+}
+core_line() { printf '%s\n' "$1" | grep -Eq "^$2 core-[0-9a-z]+-bash\$"; }
+# warm STATE: a clean call of the CLI leaves the state directory, probe cache,
+# protected-path caches (the glob is what builds the shell-expanded one) and
+# the config marker the core needs before it answers.
+warm() {
+  new_state "$1"
+  run "${2:-engine}" off "$1" '' 'ls *.md'
+  [ "$(cat "$work/status")" = 0 ] || { echo "warm-up failed: $(cat "$work/err")" >&2; exit 2; }
+}
+agent_new=claude-code_2-1-300_harness
+agent_old=claude-code_2-1-213_harness
+
+# --- the clean verdict is shared both ways, and left the same
+warm s1
+before=$(scans s1)
+run engine ab s1 '' 'echo from-core'
+keep core
+check 'a clean miss: the core answers' core_line "$(cat "$work/trace.core")" allow
+check 'a clean miss: the core scanned once, without the helper' test "$(($(scans s1) - before))" = 1
+check 'a clean miss: the call passes in silence' test "$(cat "$work/status.core")$(cat "$work/out.core")$(cat "$work/err.core")" = 0
+before=$(scans s1)
+run engine off s1 '' 'echo from-core'
+check 'the CLI hits the entry the core stored: no scan' test "$(($(scans s1) - before))" = 0
+run engine off s1 '' 'echo from-cli'
+before=$(scans s1)
+run engine ab s1 '' 'echo from-cli'
+keep hit
+check 'the core hits the entry the CLI stored: it answers' core_line "$(cat "$work/trace.hit")" allow
+check 'the core hits the entry the CLI stored: no scan' test "$(($(scans s1) - before))" = 0
+check 'the core hit leaves one trace line' test "$(grep -c '' "$work/trace.hit")" = 1
+# What each engine left: three lines (format, config sum, time), 0600, in a 0700 directory.
+entries=$(ls "$(store s1)" | grep -E '^[0-9a-f]{64}$')
+check 'three entries: warm-up, the core and the CLI' test "$(printf '%s\n' "$entries" | grep -c .)" = 3
+heads=$(for e in $entries; do sed -n '1,2p' "$(store s1)/$e"; done | sort -u | grep -c .)
+check 'the entries share one format line and one config sum' test "$heads" = 2
+shapes=$(for e in $entries; do
+  printf '%s:%s:%s\n' "$(sed -n '$=' "$(store s1)/$e")" "$(stat -f %Lp "$(store s1)/$e")" "$(sed -n 3p "$(store s1)/$e" | grep -Ec '^[0-9]{10}$')"
+done | sort -u)
+check 'every entry: 3 lines, mode 600, a ten digit time' test "$shapes" = '3:600:1'
+check 'the cache directory is 0700' test "$(stat -f %Lp "$(store s1)")" = 700
+# A stale entry misses, and the new one replaces it through a temporary name
+# and one rename.
+run engine ab s1 '' 'echo goes-stale'
+stale=$(ls "$(store s1)" | grep -E '^[0-9a-f]{64}$' | grep -vxF "$entries")
+printf '1\n%s\n1000000000\n' "$(sed -n 2p "$(store s1)/$stale")" >"$(store s1)/$stale"
+before=$(scans s1)
+run engine ab s1 '' 'echo goes-stale'
+check 'a stale entry: the core scanned again' test "$(($(scans s1) - before))" = 1
+check 'a stale entry is replaced' test "$(sed -n 3p "$(store s1)/$stale" | grep -Ec '^[0-9]{10}$')" = 1
+check 'the replacement is 0600 and no temporary file is left' \
+  test "$(stat -f %Lp "$(store s1)/$stale"):$(ls "$(store s1)" | grep -c '^tmp\.')" = 600:0
+
+# --- a secret: the CLI's block, byte for byte
+warm s2
+for agent in "$agent_new" "$agent_old" ''; do
+  run engine off s2 "$agent" 'echo PRIVATE KEY'
+  keep cli
+  cli_event=$(event_of s2)
+  before=$(scans s2)
+  run engine ab s2 "$agent" 'echo PRIVATE KEY'
+  keep engine
+  engine_event=$(event_of s2)
+  label="a secret, AI_AGENT=${agent:-unset}"
+  check "$label: status 2" test "$(cat "$work/status.engine")" = 2
+  check "$label: the core blocked" core_line "$(cat "$work/trace.engine")" block
+  check "$label: the core scanned once" test "$(($(scans s2) - before))" = 1
+  for part in status out err; do
+    check "$label: $part equals the CLI's" cmp -s "$work/$part.cli" "$work/$part.engine"
+  done
+  check "$label: the audit event equals the CLI's" test "$cli_event" = "$engine_event"
+  check "$label: the audit event is a block without a reason" \
+    test "$engine_event" = '{"schema":1,"version":"'"$(sed -n 's/^VERSION=//p' "$ROOT/plugins/agent-guard/bin/agent-guard" | sed -n 1p)"'","command":"hook-pre-tool","host":"claude","phase":"finished","outcome":"blocked","exit_code":2,"reason":null}'
+  if [ "$agent" = "$agent_new" ]; then
+    check "$label: the deny object carries the stderr" \
+      test "$(jq -r '.hookSpecificOutput.permissionDecision' "$work/out.engine")" = deny
+  else
+    check "$label: no deny object" test ! -s "$work/out.engine"
+  fi
+  echo "# stderr: $(tr '\n' '|' <"$work/err.engine")"
+done
+check 'a secret is never stored' test "$(ls "$(store s2)" | grep -Ec '^[0-9a-f]{64}$')" = 1
+echo "# audit: $engine_event"
+
+# --- no marker: the core leaves the first scan of a config to the CLI, and answers after it
+new_state s3
+# A secret leaves no marker; the glob builds the protected-path caches.
+run engine off s3 '' 'ls *.md PRIVATE KEY'
+check 'the setup call is a block without a marker' test "$(ls "$(store s3)" 2>/dev/null | grep -c '^config-')" = 0
+before=$(scans s3)
+run engine ab s3 '' 'echo first'
+keep marker
+check 'no marker: the core defers before it scans' test "$(sed -n 1p "$work/trace.marker" | cut -d' ' -f1-2)" = 'defer scan-marker'
+check 'no marker: the CLI scanned, once' test "$(($(scans s3) - before))" = 1
+check 'the CLI left a marker' test "$(ls "$(store s3)" | grep -c '^config-')" = 1
+marker=$(ls "$(store s3)" | grep '^config-')
+check 'the marker is this release and checker format' test "$(cat "$(store s3)/$marker")" = "$(sed -n 's/^VERSION=//p' "$ROOT/plugins/agent-guard/bin/agent-guard" | sed -n 1p):1"
+before=$(scans s3)
+run engine ab s3 '' 'echo second'
+check 'a marker: the core answers' core_line "$(cat "$work/trace")" allow
+check 'a marker: the core scanned' test "$(($(scans s3) - before))" = 1
+check 'the core left the marker as it was' test "$(cat "$(store s3)/$marker")" = "$(sed -n 's/^VERSION=//p' "$ROOT/plugins/agent-guard/bin/agent-guard" | sed -n 1p):1"
+
+# --- a scanner that could not run: the core defers, and the CLI's answer is the whole answer
+scanner=$work/home/.agent-guard/bin/gitleaks
+hidden=
+# defers LABEL REASON [NAME=VALUE...]: one command through the CLI alone in one
+# state and through the core in another, each warmed the same way (a clean scan
+# stores, so the second call in one state would hit). With $hidden set, the
+# scanner is out of reach for both.
+defers() {
+  label=$1 reason=$2
+  shift 2
+  warm "$label-cli"
+  warm "$label-core"
+  [ -z "$hidden" ] || mv "$scanner" "$work/gitleaks.away"
+  run engine off "$label-cli" '' "echo $label" AGENT_GUARD_INFRA_FAILURE_MODE=closed "$@"
+  keep cli
+  run engine ab "$label-core" '' "echo $label" AGENT_GUARD_INFRA_FAILURE_MODE=closed "$@"
+  keep engine
+  [ -z "$hidden" ] || mv "$work/gitleaks.away" "$scanner"
+  check "$label: the core defers ($reason)" test "$(sed -n '$p' "$work/trace.engine" | cut -d' ' -f1-2)" = "defer $reason"
+  for part in status out err; do
+    check "$label: $part equals the CLI's" cmp -s "$work/$part.cli" "$work/$part.engine"
+  done
+}
+defers scanner-error scan-status FAKE_GITLEAKS_STDIN_EXIT=2
+check 'a scanner error blocks under the closed policy' test "$(cat "$work/status.engine")" = 2
+defers scanner-signal scan-status FAKE_GITLEAKS_STDIN_EXIT=segv
+defers scanner-noise scan-output FAKE_GITLEAKS_STDIN_NOISE=1
+defers scanner-slow scan-timeout FAKE_GITLEAKS_STDIN_SLEEP=2
+check 'a slow clean scan passes' test "$(cat "$work/status.engine")" = 0
+hidden=1
+defers no-scanner path-missing
+hidden=
+check 'no scanner blocks under the closed policy' test "$(cat "$work/status.engine")" = 2
+
+# --- the release core still leaves a miss to the CLI, and answers a hit
+warm s5 release
+run release off s5 '' 'echo release-hit'
+run release ab s5 '' 'echo release-hit'
+check 'release core: a hit is answered' test "$(cut -d' ' -f1 "$work/trace")" = allow
+before=$(scans s5)
+run release ab s5 '' 'echo release-miss'
+check 'release core: a miss is left to the CLI' test "$(cut -d' ' -f1-2 "$work/trace")" = 'defer bash-scan-cache'
+check 'release core: the CLI scanned the miss' test "$(($(scans s5) - before))" = 1
+exit "$fail"

@@ -2839,13 +2839,23 @@ detect_output_secret_records() (
       [ -s "$detector_report" ] || detector_fail
       # Validate and extract in one parser invocation. Partial records a
       # parser error leaves in the private records file are never printed:
-      # detector_fail discards the file before the final cat.
-      jq -sc --rawfile s "$detector_strings" "$JQ_REF_NAMED_COMMIT"'
-        if length == 0 or any(.[]; type != "array")
-        then error("invalid scanner report") else .[] end
-        | .[]? | select(ref_named_commit($s) | not) | (.Secret // empty)
-        | select(type == "string" and length > 0)' \
-        "$detector_report" >>"$detector_records" 2>/dev/null || detector_fail
+      # detector_fail discards the file before the final cat. A personal
+      # output exception that takes this tool and work tree leaves out the
+      # findings it names (set by PostToolUse and PostToolUseFailure only).
+      if [ -n "${AG_OUTPUT_EXCEPTIONS:-}" ]; then
+        jq -c --rawfile s "$detector_strings" \
+          "$JQ_REF_NAMED_COMMIT"'map(select(ref_named_commit($s) | not))' \
+          "$detector_report" >"$detector_work_a" 2>/dev/null \
+          && personal_output_records "$detector_work_a" >>"$detector_records" \
+          || detector_fail
+      else
+        jq -sc --rawfile s "$detector_strings" "$JQ_REF_NAMED_COMMIT"'
+          if length == 0 or any(.[]; type != "array")
+          then error("invalid scanner report") else .[] end
+          | .[]? | select(ref_named_commit($s) | not) | (.Secret // empty)
+          | select(type == "string" and length > 0)' \
+          "$detector_report" >>"$detector_records" 2>/dev/null || detector_fail
+      fi
       rm -f "$detector_report"
       detector_report=
   fi
@@ -4309,6 +4319,7 @@ redact_tool_output() {
     ag_known_value_base=$(hook_input_run jq -r '.cwd // empty' 2>/dev/null) \
       || ag_known_value_base=
   fi
+  [ "$secrets_on" -eq 0 ] || personal_output_scope
 
   resp=
   if ! resp=$(hook_input_run jq -c '.tool_response // empty' 2>/dev/null); then

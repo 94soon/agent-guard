@@ -1,0 +1,72 @@
+# exit status|tool|path or command|directory|hook
+# 2: the rule list in deny-rule-characters-rules.txt blocks it; 0: it passes.
+# A path is relative to the repository; a Bash row is a command. The last
+# field says where tests/deny-rule-characters.sh runs the row through the hook:
+# h under each shell, l under each shell and locale, o once, none: only
+# tests/unit-deny-rule-characters.sh calls the functions with it. A "box" row
+# is a committed file of a repository whose directory name has a two-byte
+# character in it, and only a hook sees that.
+# a file tool: "?", a range and a negated bracket expression
+2|Read|notes-é.txt||h
+0|Read|notes-éé.txt||h
+2|Read|memo-한.md||l
+0|Read|memo-x.md||
+2|Read|log-😀.txt||
+0|Read|log-b.txt||
+2|Read|notes-a.txt||
+0|Read|notes-ab.txt||
+# two characters are two of them, not the bytes of one
+2|Read|pair-é한.txt||
+0|Read|pair-é.txt||
+# a set and a range go by code point in every locale
+2|Read|seal-한.txt||
+0|Read|seal-힣.txt||
+2|Read|span-한.txt||
+0|Read|span-a.txt||
+2|Read|kind-q.txt||
+0|Read|kind-é.txt||
+# also between ASCII letters of the two cases
+0|Read|kind-Q.txt||
+2|Read|log-Q.txt||
+# and so does a plain name under a rule that has such a character
+2|Read|tag-z.txt||
+0|Read|tag-B.txt||
+# a protected directory above the name
+2|Read|memo-한.md/inner.txt||
+0|Read|memo-한글.md/inner.txt||
+# the rules without "?" or "[" decide as before
+2|Read|인증-한.seal||
+2|Read|vault-한/list.txt||
+0|Read|인증-한.txt||
+# a shell command: a "?" in a word, where an entry has a three-byte character
+2|Bash|cat 메?-1.md||h
+2|Bash|cat 메모-1.md||
+0|Bash|cat 가나-1.md||h
+# and as many "?" as that character has bytes, for a shell that expands a
+# glob byte by byte
+2|Bash|cat ledger-?.md||
+2|Bash|cat ledger-???.md||
+2|Bash|cat ledger-??*.md||
+2|Bash|cat m*?n.rc||
+0|Bash|cat ledger-??.md||
+# a character that is not ASCII before the first ASCII letter of an entry:
+# that letter still holds a word to the entry
+2|Bash|cat ??????d*.log||
+2|Bash|cat ??d*.log||
+2|Bash|cat 초안*.log||
+0|Bash|cat ??????x*.log||
+# a word is read one way throughout: as many "?" as the entry has
+# characters, or as it has bytes, and no count between the two
+2|Bash|cat trio-??.txt||
+2|Bash|cat trio-????.txt||
+0|Bash|cat trio-???.txt||
+# where the shell expands byte by byte a star may take over in the middle of
+# a character: the bytes before it, or after it, are one-byte wildcards
+2|Bash|cat ledger-??*d||
+2|Bash|cat .*??x||
+2|Bash|cat q??*||
+0|Bash|cat ledger-??.m*||
+# a committed file, by a relative path: a rule that holds a slash still
+# decides, and a rule that is only a name does not
+2|Read|list.txt|box|o
+0|Read|stamp.seal|box|o

@@ -204,14 +204,17 @@ in_navigation_host() {
 if in_shard 1; then
 run_expect 0 "CI scope keeps reduced checks separate from release evidence" sh "$ROOT/tests/ci-scope.sh"
 run_expect 0 "workflow_dispatch runs never share a cancellable concurrency group" sh "$ROOT/tests/workflow-concurrency.sh"
+run_expect 0 "path-filtered heavy workflows run for the paths they cover, skip otherwise and end in a gate" sh "$ROOT/tests/heavy-scope.sh"
 run_expect 0 "PR ticket check accepts a 94S ticket or a release/dependabot PR and resolves a manual run to one PR head" sh "$ROOT/tests/pr-ticket.sh"
 run_expect 0 "CI records completed suite timings and warns on job time budget" sh "$ROOT/tests/ci-timing.sh"
 run_expect 0 "every suite runs in exactly one partition and the suites moved to balance the macOS jobs stay where they were measured" sh "$ROOT/tests/partition-membership.sh"
 run_expect 0 "core function contracts" sh "$ROOT/tests/unit-core.sh"
+run_expect 0 "the shared fake gh and curl match rules, fail without one and log calls" sh "$ROOT/tests/fake-github-tools.sh"
 run_expect 0 "no awk or jq program reaches Linux's limit on one argument" sh "$ROOT/tests/argv-program-size.sh"
 run_expect 0 "rule mutation list and workflow groups are valid" sh "$ROOT/tests/mutation-check.sh" --lint
 run_expect 0 "mutation workflow groups cover every mutation exactly once" sh "$ROOT/tests/mutation-groups.sh"
 run_expect 0 "only a failing row catches a mutant, and a caught test stops at that row" sh "$ROOT/tests/mutation-verdicts.sh"
+run_expect 0 "a pull request runs the mutants of the functions it changes within the time cap, and defers the rest to the main push" sh "$ROOT/tests/mutation-select.sh"
 run_expect 0 "framing producer contracts" sh "$ROOT/tests/unit-framing.sh"
 run_expect 0 "deny-path character producer contracts" sh "$ROOT/tests/unit-deny-path.sh"
 run_expect 0 "probe eligibility contracts" sh "$ROOT/tests/unit-probe.sh"
@@ -364,27 +367,14 @@ mkdir -p "$bootstrap_fixture/bin"
   cd "$bootstrap_fixture" || exit 1
   shasum -a 256 agent-guard-2.0.0.tar.gz >agent-guard-2.0.0.tar.gz.sha256
 )
-cat >"$bootstrap_fixture/bin/curl" <<'STUB'
-#!/bin/sh
-out=
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-    -o) shift; out=${1:-} ;;
-  esac
-  shift
-done
-case "$out" in
-  *.tar.gz) cp "$BOOTSTRAP_FIXTURE/agent-guard-2.0.0.tar.gz" "$out" ;;
-  *.tar.gz.sha256) cp "$BOOTSTRAP_FIXTURE/agent-guard-2.0.0.tar.gz.sha256" "$out" ;;
-  *) exit 2 ;;
-esac
-STUB
-chmod +x "$bootstrap_fixture/bin/curl"
+cp "$ROOT/tests/helpers/fake-curl" "$bootstrap_fixture/bin/curl"
+printf 'match *-o *.tar.gz\nbody agent-guard-2.0.0.tar.gz\n' >"$bootstrap_fixture/1-archive.rule"
+printf 'match *-o *.tar.gz.sha256\nbody agent-guard-2.0.0.tar.gz.sha256\n' >"$bootstrap_fixture/2-checksum.rule"
 
 for bootstrap_mode in on off; do
   bootstrap_home="$TESTTMP/bootstrap-$bootstrap_mode"
   mkdir -p "$bootstrap_home"
-  BOOTSTRAP_FIXTURE="$bootstrap_fixture" \
+  FAKE_RESPONSES="$bootstrap_fixture" \
   AGENT_GUARD_VERSION=2.0.0 \
   AGENT_GUARD_HOME="$bootstrap_home/agent-guard" \
   AGENT_GUARD_BIN_DIR="$bootstrap_home/bin" \
@@ -2555,18 +2545,12 @@ run_expect 2 "prompt guard dies loudly on an unsupported PII mode" \
 # concatenated documents on stdout, so a host parsing stdout as one document
 # dropped the promised warning entirely. Assert a single document that still
 # carries both facts — `grep systemMessage` alone passes on the broken shape.
-printf '%s\n' \
-  '#!/bin/sh' \
-  'case "${1:-}" in' \
-  '  version) printf "%s\\n" "8.30.1"; exit 0 ;;' \
-  '  *) exit 3 ;;' \
-  'esac' >"$MOCK_BIN/gitleaks-broken"
-chmod +x "$MOCK_BIN/gitleaks-broken"
 prompt_infra_case() { # $1 host, $2 warning dir
   printf '%s' "$prompt_guard_env_json" \
     | AGENT_GUARD_HOOK_HOST="$1" AGENT_GUARD_PROMPT_GUARD_MODE=warn \
       AGENT_GUARD_INFRA_FAILURE_MODE=open \
-      AGENT_GUARD_GITLEAKS_BIN="$MOCK_BIN/gitleaks-broken" \
+      AGENT_GUARD_GITLEAKS_BIN="$MOCK_BIN/gitleaks" \
+      AGENT_GUARD_TEST_GITLEAKS_MODE=fail AGENT_GUARD_TEST_GITLEAKS_EXIT=3 \
       AGENT_GUARD_WARNING_DIR="$2" \
       "$AG_CLI" hook-user-prompt
 }
@@ -2602,7 +2586,8 @@ fi
 # Block mode after the same infrastructure failure must not leave a stray
 # response object on stdout either: exit 2 carries the reason on stderr.
 printf '%s' "$prompt_guard_env_json" \
-  | AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_GITLEAKS_BIN="$MOCK_BIN/gitleaks-broken" \
+  | AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_GITLEAKS_BIN="$MOCK_BIN/gitleaks" \
+    AGENT_GUARD_TEST_GITLEAKS_MODE=fail AGENT_GUARD_TEST_GITLEAKS_EXIT=3 \
     AGENT_GUARD_INFRA_FAILURE_MODE=open \
     AGENT_GUARD_WARNING_DIR="$TESTTMP/prompt-warn-dir-block" \
     "$AG_CLI" hook-user-prompt >"$OUT" 2>"$ERR"
@@ -5440,7 +5425,9 @@ grep -E 'mode [0-9]|owned|owner|access control|directory above|work tree|HOME in
 fi # end of shard 2
 
 if in_shard 3; then
-run_expect 0 "the commit/push gate reads a word that may be git, =git and a git-commit or git-push file as git" \
+run_expect 0 "the commit/push gate judges a word that may be git, =git and a git-commit or git-push file as git" \
+  sh "$ROOT/tests/unit-gate-git-words.sh"
+run_expect 0 "the hook blocks, warns or scans as the gate judges a word that may be git, =git and a git-commit or git-push file" \
   sh "$ROOT/tests/gate-git-words.sh"
 
 # `git commit -a`, a pathspec, --include and --only make Git stage tracked
@@ -6073,10 +6060,13 @@ run_expect 0 "a gh query program in any segment or loop body reads as program te
 fi # end of shard 7
 
 if in_shard 8; then
-# Partition 3 took 17 to 19 minutes on macOS before this suite joined it, and
-# the suite alone took 433 seconds there: the job hit its 25-minute limit at
-# the v3.15.1 release. tests/partition-membership.sh keeps it here.
+# Partition 3 took 17 to 19 minutes on macOS before the hook rows of this suite
+# joined it, and they alone took 433 seconds there: the job hit its 25-minute
+# limit at the v3.15.1 release. The function rows are now their own unit suite,
+# and the hook suite keeps a few rows. tests/partition-membership.sh keeps both here.
 run_expect 0 "a deny-read rule matches whole characters in every shell and locale" \
+  sh "$ROOT/tests/unit-deny-rule-characters.sh"
+run_expect 0 "a deny-read rule matches whole characters on the hook path under each shell and locale, and a failed match protects the path" \
   sh "$ROOT/tests/deny-rule-characters.sh"
 run_expect 0 "the failed-process record belongs to one hook call and keeps a marked run out of the caches" \
   sh "$ROOT/tests/producer-signal-unit.sh"
@@ -6098,6 +6088,16 @@ run_expect 0 "the protected-path regex cache refuses a line, a directory, a stal
 # About 40 hook runs with the stub scanner, in the lightest macOS partition.
 run_expect 0 "AGENT_GUARD_WRITE_SECRET_MODE=suggest blocks a Claude file write and shows it with found values replaced, or shows nothing it cannot replace exactly" \
   sh "$ROOT/tests/write-secret-suggest.sh"
+# These three ran inside bash-path-text-data.sh, about 60 percent of its time
+# (unresolved-read-operand.sh alone 185 of 355 seconds locally), in the
+# partition-2 macOS job. Each now starts here, the lightest macOS partition.
+# tests/partition-membership.sh keeps them here.
+run_expect 0 "a file operand built from a substitution or variable the scan cannot resolve follows the infrastructure-failure policy" \
+  sh "$ROOT/tests/unresolved-read-operand.sh"
+run_expect 0 "tracked env example files pass, and text that only names one is not a path" \
+  sh "$ROOT/tests/env-example-files.sh"
+run_expect 0 "word splitting for the env-template and rg exclusion exceptions" \
+  sh "$ROOT/tests/shell-command-words.sh"
 fi # end of shard 8
 
 # Linux only (it skips elsewhere): about 9 minutes, so it has a runner of its
@@ -7749,22 +7749,18 @@ run_expect 0 "setup with all deps present exits 0" "$AG_CLI" setup
 RELEASE_BIN="$TMP_ROOT/release-bin"
 mkdir -p "$RELEASE_BIN"
 RELEASE_CURL_LOG="$TMP_ROOT/release-curl.log"
-cat >"$RELEASE_BIN/curl" <<'EOF'
-#!/bin/sh
-printf '%s\n' "$*" >>"$MOCK_RELEASE_LOG"
-printf '%s' "$MOCK_RELEASE_URL"
-exit "${MOCK_RELEASE_STATUS:-0}"
-EOF
-chmod +x "$RELEASE_BIN/curl"
-export MOCK_RELEASE_LOG="$RELEASE_CURL_LOG"
+cp "$ROOT/tests/helpers/fake-curl" "$RELEASE_BIN/curl"
+mkdir "$RELEASE_BIN/rules"
+export FAKE_CALL_LOG="$RELEASE_CURL_LOG" FAKE_RESPONSES="$RELEASE_BIN/rules"
 INSTALLED_VERSION=$("$AG_CLI" version | awk 'NR == 1 { print $2 }')
 NEWER_VERSION=$(printf '%s\n' "$INSTALLED_VERSION" | awk -F. '{ printf "%s.%s.%s", $1, $2, $3 + 1 }')
 RELEASE_TAG_URL='https://github.com/94soon/agent-guard/releases/tag/v'
 
 run_release_doctor() {
   : >"$RELEASE_CURL_LOG"
-  MOCK_RELEASE_URL=$1 MOCK_RELEASE_STATUS=${2:-0} AGENT_GUARD_RELEASE_CHECK=${3:-on} \
-    PATH="$RELEASE_BIN:$PATH" "$AG_CLI" doctor >"$OUT" 2>"$ERR"
+  if [ "${2:-0}" -eq 0 ]; then printf 'match *\nredirect %s\n' "$1"; else printf 'match *\nexit %s\n' "$2"; fi \
+    >"$RELEASE_BIN/rules/latest.rule"
+  AGENT_GUARD_RELEASE_CHECK=${3:-on} PATH="$RELEASE_BIN:$PATH" "$AG_CLI" doctor >"$OUT" 2>"$ERR"
 }
 
 AGENT_GUARD_RELEASE_CHECK=off "$AG_CLI" doctor >"$OUT" 2>"$ERR"
@@ -8698,18 +8694,9 @@ fi
 
 ERROR_BIN="$TMP_ROOT/error-bin"
 mkdir -p "$ERROR_BIN"
-cat > "$ERROR_BIN/gitleaks" <<'EOSH'
-#!/usr/bin/env sh
-if [ "${1:-}" = version ]; then
-  printf '%s\n' '8.30.1-error-fixture'
-  exit 0
-fi
-echo "synthetic gitleaks failure" >&2
-exit 3
-EOSH
-chmod +x "$ERROR_BIN/gitleaks"
+cp "$ROOT/tests/fixtures/mock-gitleaks" "$ERROR_BIN/gitleaks"
 
-PATH="$ERROR_BIN:$PATH" "$AG_CLI" scan-path "$CLEAN_DIR" >"$OUT" 2>"$ERR"
+PATH="$ERROR_BIN:$PATH" AGENT_GUARD_TEST_GITLEAKS_MODE=fail AGENT_GUARD_TEST_GITLEAKS_EXIT=3 "$AG_CLI" scan-path "$CLEAN_DIR" >"$OUT" 2>"$ERR"
 status=$?
 if [ "$status" -eq 2 ]; then
   ok "scan-path fail-closes when gitleaks itself errors"
@@ -8740,7 +8727,7 @@ else
   sed 's/^/  stderr: /' "$ERR"
 fi
 
-PATH="$ERROR_BIN:$PATH" sh -c '
+PATH="$ERROR_BIN:$PATH" AGENT_GUARD_TEST_GITLEAKS_MODE=fail AGENT_GUARD_TEST_GITLEAKS_EXIT=3 sh -c '
   printf "%s" "{\"session_id\":\"scanner-error-open\",\"tool_name\":\"Write\",\"tool_input\":{\"content\":\"x\"}}" \
     | AGENT_GUARD_WARNING_DIR="'"$TESTTMP"'/scanner-error-warnings" \
       "'"$PLUGIN_ROOT"'/bin/agent-guard" hook-pre-tool
@@ -8753,7 +8740,7 @@ else
   sed 's/^/  stderr: /' "$ERR"
 fi
 
-PATH="$ERROR_BIN:$PATH" AGENT_GUARD_INFRA_FAILURE_MODE=closed sh -c '
+PATH="$ERROR_BIN:$PATH" AGENT_GUARD_TEST_GITLEAKS_MODE=fail AGENT_GUARD_TEST_GITLEAKS_EXIT=3 AGENT_GUARD_INFRA_FAILURE_MODE=closed sh -c '
   printf "%s" "{\"session_id\":\"scanner-error-closed\",\"tool_name\":\"Write\",\"tool_input\":{\"content\":\"x\"}}" \
     | AGENT_GUARD_WARNING_DIR="'"$TESTTMP"'/scanner-error-warnings" \
       "'"$PLUGIN_ROOT"'/bin/agent-guard" hook-pre-tool

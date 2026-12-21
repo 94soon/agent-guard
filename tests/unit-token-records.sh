@@ -33,16 +33,7 @@ unset AGENT_GUARD_RUNDIR
 mkdir "$CASE/scan" "$CASE/tmp"
 TMPDIR=$CASE/tmp
 : >"$CASE/gitleaks.toml"
-cat >"$CASE/gitleaks" <<'EOF'
-#!/bin/sh
-cat >/dev/null
-while [ "$#" -gt 0 ]; do
-  [ "$1" != --report-path ] || { printf '[]\n' >"$2"; exit 0; }
-  shift
-done
-exit 2
-EOF
-chmod +x "$CASE/gitleaks"
+cp "$ROOT/tests/fixtures/mock-gitleaks" "$CASE/gitleaks"
 GITLEAKS_READY_BIN=$CASE/gitleaks GITLEAKS_CONFIG=$CASE/gitleaks.toml
 GITLEAKS_HOOK_INPUT_FLAG=--ignore-gitleaks-allow
 output_scan_input_exceeds_cap() { return 1; }

@@ -863,6 +863,7 @@
     "old": "  if shell_quoting_unmodelled \"$1\"; then\n    git_c_records=",
     "new": "  if false; then\n    git_c_records=",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -873,6 +874,7 @@
     "old": "            [ \"$shell_code_status\" -ne 0 ] || ! shell_quoting_unmodelled \"${shell_code#*:}\" || shell_code_status=quoting\n",
     "new": "            :\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -3857,7 +3859,8 @@
     "old": "      ?:*'['*|0:*'?'*) return 0 ;;\n",
     "new": "      ?:*'['*|0:*'?'*) return 1 ;;\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -3867,7 +3870,8 @@
     "old": "    tfe_verdict=$(deny_rules_by_character tree \"$tfe_real\" \"/$tfe_path\" 2>/dev/null) \\\n      && [ \"$tfe_verdict\" = clear ] || exit 1\n",
     "new": "",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -3877,7 +3881,8 @@
     "old": "    dec_rest=$dec_split dec_lines=1\n",
     "new": "    :\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -3887,7 +3892,8 @@
     "old": "  [ \"${dec_ascii_pins-0}\" -eq 0 ] && ! text_is_printable_ascii \"$1\"\n}",
     "new": "  return 1\n}",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -3897,7 +3903,8 @@
     "old": "    for (r = 1; r <= 3; r++) {",
     "new": "    for (r = 1; r <= 1; r++) {",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -3907,7 +3914,8 @@
     "old": "      if (P[i + 1] != \".\" && (length(c) > 1 || c >= \"\\200\")) return 1\n",
     "new": "",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -3917,7 +3925,8 @@
     "old": "    esac\n  fi\n  return 2\n}",
     "new": "    esac\n  fi\n  return 1\n}",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -3927,7 +3936,8 @@
     "old": "      else if (dirs && k > kn && S[s] == \"/\" && s > 1 && (s > 2 || S[1] != \"/\")) return 1\n",
     "new": "      else if (0 && k > kn && S[s] == \"/\" && s > 1 && (s > 2 || S[1] != \"/\")) return 1\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -3937,7 +3947,8 @@
     "old": "      if (c >= lo && c <= hi) hit = 1\n",
     "new": "      if (c == lo || c == hi) hit = 1\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -3947,7 +3958,8 @@
     "old": "    if (b >= \"\\302\" && b <= \"\\337\") return utf8_tail(c) ? 2 : 0\n",
     "new": "    if (b >= \"\\302\" && b <= \"\\337\") return 0\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -3957,7 +3969,8 @@
     "old": "      ?:*'['*|0:*'?'*) return 0 ;;\n",
     "new": "      0:*'['*|0:*'?'*) return 0 ;;\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -3967,7 +3980,8 @@
     "old": "  if dwm_verdict=$(deny_rules_by_character path \"$1\" 2>/dev/null); then",
     "new": "  dwm_verdict=$(deny_rules_by_character path \"$1\" 2>/dev/null)\n  if :; then",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -3977,7 +3991,8 @@
     "old": "  [ \"$dec_failed\" -eq 0 ] || return 2\n  converted=$dprf_out\n",
     "new": "  converted=$dprf_out\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -3987,7 +4002,8 @@
     "old": "          sx_c=\"($sx_char_literal|$sx_bytes)\"\n",
     "new": "          :\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -3997,7 +4013,8 @@
     "old": "          sx_bytes='(\\?|\\*|\\[[^]]+\\]){'$dec_bytes'}'\n",
     "new": "          sx_bytes='(\\?|\\[[^]]+\\]){'$dec_bytes'}'\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4006,7 +4023,8 @@
     "old": "      if [ \"$DENY_SCAN_FAILED\" -eq 1 ]; then\n",
     "new": "      if false; then\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4016,7 +4034,8 @@
     "old": "  [ \"$sx_reading\" -eq 1 ] || dec_ascii_pins=1\n",
     "new": "  [ \"$sx_reading\" -ge 1 ] || dec_ascii_pins=1\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4026,7 +4045,8 @@
     "old": "        if (P[i + 1] == \".\" && m - i > 4) return 1\n",
     "new": "        if (P[i + 1] == \".\" && m - i > 99) return 1\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4036,7 +4056,8 @@
     "old": "  matches_deny_path \"$1\" && [ \"$DENY_SCAN_FAILED\" -eq 0 ]\n",
     "new": "  matches_deny_path \"$1\"\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4046,7 +4067,8 @@
     "old": "  DENY_SCAN_FAILED=1\n  return 0\n}",
     "new": "  DENY_SCAN_FAILED=1\n  return 1\n}",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4056,7 +4078,8 @@
     "old": "          if (!(lo in CLASS)) return 1\n",
     "new": "          if (!(lo in CLASS)) return 0\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4066,7 +4089,8 @@
     "old": "        if [ \"$dec_bytes\" -gt 1 ] && [ \"$sx_reading\" -eq 3 ]; then\n          sx_bytes=",
     "new": "        if [ \"$dec_bytes\" -gt 1 ] && [ \"$sx_reading\" -eq 3 ]; then\n          sx_char_literal=${sx_c#?}; sx_char_literal=${sx_char_literal%?}\n          sx_bytes=",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4076,7 +4100,8 @@
     "old": "    sx_close=\"${sx_part:+|$sx_part})?$sx_close\"\n",
     "new": "    sx_close=\")?$sx_close\"\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4086,7 +4111,8 @@
     "old": "    sx_out=\"$sx_out${sx_part:+|$sx_part})?\"\n",
     "new": "    sx_out=\"$sx_out)?\"\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4096,7 +4122,8 @@
     "old": "    if [ -n \"$sca_part\" ]; then\n",
     "new": "    if false; then\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4106,7 +4133,8 @@
     "old": "  [ \"$dec_failed\" -eq 0 ] || return 2\n  [ -n \"$sx_out\" ] || return 0\n",
     "new": "  [ \"$dec_failed\" -eq 0 ] || return 0\n  [ -n \"$sx_out\" ] || return 0\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4115,7 +4143,8 @@
     "old": "    [ \"$uo_status\" -ne 2 ] || exit 2\n    [ \"$uo_status\" -ne 3 ] || exit 3\n",
     "new": "    [ \"$uo_status\" -ne 3 ] || exit 3\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4125,7 +4154,8 @@
     "old": "        [ \"$uo_status\" -ne 2 ] || exit 2\n        [ \"$uo_status\" -ne 3 ] || uo_unknown=1\n",
     "new": "        [ \"$uo_status\" -ne 3 ] || uo_unknown=1\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4135,7 +4165,8 @@
     "old": "      [ \"$DENY_SCAN_FAILED\" -eq 0 ] || exit 2\n",
     "new": "",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4145,7 +4176,8 @@
     "old": "        if (P[i + 1] == \"=\") return 1\n",
     "new": "        if (P[i + 1] == \"=\") return 0\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4155,7 +4187,8 @@
     "old": "    [ \"$?\" -ne 2 ] || exit 1\n    kv_values=\n",
     "new": "    kv_values=\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4165,7 +4198,8 @@
     "old": "          if (P[i + 1] != \".\" || m - i > 4) return 1\n",
     "new": "          if (P[i + 1] == \".\" && m - i > 4) return 1\n",
     "tests": [
-      "tests/deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh",
+      "tests/unit-deny-rule-characters.sh"
     ]
   },
   {
@@ -4405,6 +4439,7 @@
     "old": "    if [ \"$gfb_unknown\" -eq 1 ]; then\n      gfb_git=1\n",
     "new": "    if [ \"$gfb_unknown\" -eq 1 ]; then\n      gfb_git=0\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4415,6 +4450,7 @@
     "old": "          1[!0]*)\n            git_gate_fallback_hit commit\n",
     "new": "          ?[!0]*)\n            git_gate_fallback_hit commit\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4425,6 +4461,7 @@
     "old": "            ! git_runs_past_option \"$gfb_word\" || continue\n            gfb_git=0\n",
     "new": "            continue\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4435,6 +4472,7 @@
     "old": "            ! git_runs_past_option \"$gfb_word\" || continue\n",
     "new": "",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4445,6 +4483,7 @@
     "old": "            if git_option_takes_value \"$gfb_word\"; then gfb_git=2; gfb_opt=$gfb_word; continue; fi\n",
     "new": "",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4455,6 +4494,7 @@
     "old": "        elif git_word_file_name \"$gfb_word\"; then\n          gfb_name=${gfb_word##*/}\n",
     "new": "        elif git_word_file_name \"$gfb_word\"; then\n          gfb_name=\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4465,6 +4505,7 @@
     "old": "        elif git_word_file_name \"$gfb_word\"; then\n",
     "new": "        elif false; then\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4475,6 +4516,7 @@
     "old": "        elif git_default_word_is_git \"$gfb_word\"; then\n",
     "new": "        elif false; then\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4485,6 +4527,7 @@
     "old": "  gdw_reading=$(default_word_mark \"\\\"$1\\\"\") || return 1\n",
     "new": "  gdw_reading=${1#*:-}\n  gdw_reading=${gdw_reading%\\}}\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4495,6 +4538,7 @@
     "old": "    *) gfb_name=${1#=} ;;\n",
     "new": "    *) gfb_name=$1 ;;\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4505,6 +4549,7 @@
     "old": "        0git-commit|0git-push) git_gate_fallback_hit \"${gfb_name#git-}\" ;;\n",
     "new": "",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4515,6 +4560,7 @@
     "old": "          0=*) git_word_name=${token#=} ;;\n",
     "new": "",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4525,6 +4571,7 @@
     "old": "          git-commit|git-push)\n            shift\n            set -- 0git \"0${git_word_name#git-}\" \"$@\"\n            continue\n            ;;\n",
     "new": "",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4535,6 +4582,7 @@
     "old": "git-commit|git-push|*[/=]git-commit|*[/=]git-push|commit|push|",
     "new": "commit|push|",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4545,6 +4593,7 @@
     "old": "          '$:'??*[-=+]*) git_gate_fallback_code \"${gfb_inner%\"${gfb_inner#?}\"}${gfb_inner#??*[-=+]}\" records ;;\n",
     "new": "",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4555,6 +4604,7 @@
     "old": "        git_gate_fallback_code \"$gfb_inner\" records\n",
     "new": "",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4565,6 +4615,7 @@
     "old": "          ?0*) [ \"$gfb_glued\" -eq 1 ] || gfb_git=0 ;;\n",
     "new": "          ?0*) gfb_git=0 ;;\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4575,6 +4626,7 @@
     "old": "      1*'$:3{')\n        shift\n        gfb_brace=1\n",
     "new": "      2*'$:3{')\n        shift\n        gfb_brace=1\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4585,6 +4637,7 @@
     "old": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*|*[\\\\\\'\\\"]*) ;;\n    *) return 0 ;;\n",
     "new": "    *[Gg][Ii][Tt]*|*[\\*\\?\\[\\{]*|*[\\\\\\'\\\"]*) ;;\n    *) return 0 ;;\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4595,6 +4648,7 @@
     "old": "                    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*) git_fb_want=1 ;;\n",
     "new": "                    *[Gg][Ii][Tt]*|*[\\*\\?\\[\\{]*) git_fb_want=1 ;;\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4605,6 +4659,7 @@
     "old": "                [04]01)\n",
     "new": "                001)\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4615,6 +4670,7 @@
     "old": "    if [ \"${2-}\" = records ]; then gfb_records=$1; else gfb_records=$(git_command_records \"$1\") || exit 1; fi\n",
     "new": "    if [ \"${2-}\" = records ]; then gfb_records=$(git_command_records \"$(printf '%s\\n' \"$1\" | sed 's/^.//' | tr '\\n' ' ')\"); else gfb_records=$(git_command_records \"$1\") || exit 1; fi\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4625,6 +4681,7 @@
     "old": "  [ \"$gfb_hit$gfb_sub\" = 1commit ] || gfb_sub=$1\n",
     "new": "  gfb_sub=$1\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4635,6 +4692,7 @@
     "old": "    *\"$gdw_name\"*\"$gdw_name\"*) return 1 ;;\n",
     "new": "",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4645,6 +4703,7 @@
     "old": "      [14]-*) ;;\n",
     "new": "",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4655,6 +4714,7 @@
     "old": "        if is_assignment_token \"$gfb_word\"; then\n          :\n        elif git_default_word_is_git \"$gfb_word\"; then\n",
     "new": "        if git_default_word_is_git \"$gfb_word\"; then\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4665,6 +4725,7 @@
     "old": "      1*) is_assignment_token \"$gfb_word\" || gfb_unknown=1 ;;\n",
     "new": "      1*) gfb_unknown=1 ;;\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4675,6 +4736,7 @@
     "old": "            if git_runs_past_option \"$gfb_word\"; then continue; fi\n",
     "new": "",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4685,6 +4747,7 @@
     "old": "|--config-env|--attr-source|--shallow-file) return 0 ;;\n",
     "new": "|--config-env|--shallow-file) return 0 ;;\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4695,6 +4758,7 @@
     "old": "|--attr-source|--shallow-file) return 0 ;;\n",
     "new": "|--attr-source) return 0 ;;\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4705,6 +4769,7 @@
     "old": "                  git_option_unlisted=$token\n                  token=commit\n",
     "new": "                  continue\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4715,6 +4780,7 @@
     "old": "                  if [ \"$git_head_unknown\" -eq 1 ] || git_runs_past_option \"$token\"; then continue; fi\n",
     "new": "                  if git_runs_past_option \"$token\"; then continue; fi\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4725,6 +4791,7 @@
     "old": "                      git_runs_past_option \"$token\" && continue\n",
     "new": "                      continue\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4735,6 +4802,7 @@
     "old": "                  if [ \"$git_head_unknown\" -eq 1 ] || git_runs_past_option \"$token\"; then continue; fi\n                  git_stops_at_option",
     "new": "                  if [ \"$git_head_unknown\" -eq 1 ]; then continue; fi\n                  git_stops_at_option",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4745,6 +4813,7 @@
     "old": "                  git_stops_at_option \"$token\" && break\n",
     "new": "",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4755,6 +4824,7 @@
     "old": "          *\"{$gfb_spelled}\"*) gfb_brace=0 ;;\n",
     "new": "",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4765,6 +4835,7 @@
     "old": "          *'}'[!\\ \\\t\\;\\&\\|\\)\\<\\>]*) ;;\n",
     "new": "",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4775,6 +4846,7 @@
     "old": "          *'}'[!\\ \\\t\\;\\&\\|\\)\\<\\>]*) ;;\n          *) gfb_brace=0 ;;\n",
     "new": "          *'}'[!\\ \\\t\\;\\&\\|\\)\\<\\>]*) ;;\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4785,6 +4857,7 @@
     "old": "                0';'|0'&&'|0'||'|0'|'|'3&'|'3)') continue ;;\n",
     "new": "                '3)') continue ;;\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4795,6 +4868,7 @@
     "old": "          '$:'??*[-=+]*) git_gate_fallback_code",
     "new": "          *:??*[-=+]*) git_gate_fallback_code",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4835,6 +4909,7 @@
     "old": "        *) return 1 ;;\n      esac\n      ;;\n  esac\n  git_gate_inert_head \"${1##*/}\"",
     "new": "        *) ;;\n      esac\n      ;;\n  esac\n  git_gate_inert_head \"${1##*/}\"",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4845,6 +4920,7 @@
     "old": "        /bin|/usr/bin|/usr/local/bin|/opt/homebrew/bin|/sbin|/usr/sbin) ;;\n",
     "new": "        /bin*|/usr/bin*|/usr/local/bin|/opt/homebrew/bin|/sbin|/usr/sbin) ;;\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4855,6 +4931,7 @@
     "old": "        /bin|/usr/bin|/usr/local/bin|/opt/homebrew/bin|/sbin|/usr/sbin) ;;\n",
     "new": "        /bin|/usr/bin|/usr/local|/usr/local/bin|/opt/homebrew/bin|/sbin|/usr/sbin) ;;\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4865,6 +4942,7 @@
     "old": "            git_gate_fallback_hit commit\n",
     "new": "            git_gate_fallback_hit \"$gfb_word\"\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4875,6 +4953,7 @@
     "old": "              gfb_val=1\n",
     "new": "              gfb_val=0\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4885,6 +4964,7 @@
     "old": "          [12]0-*)\n",
     "new": "          10-*)\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4895,6 +4975,7 @@
     "old": "          [02][14]-*)\n",
     "new": "          0[14]-*)\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4905,6 +4986,7 @@
     "old": "    -*=*) gfb_name=${1#*=}; gfb_guess=1 ;;\n",
     "new": "",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4915,6 +4997,7 @@
     "old": "        if git_gate_name_may_be_git \"$gfb_name\"; then\n          gfb_unknown=1\n",
     "new": "        if git_gate_name_may_be_git \"$gfb_name\"; then\n          gfb_unknown=0\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4925,6 +5008,7 @@
     "old": "  for gnm_name in git Git gIt giT GIt GiT gIT GIT; do\n",
     "new": "  for gnm_name in git; do\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4935,6 +5019,7 @@
     "old": "                case \"$gfb_file\" in $gfb_name) gfb_name=$gfb_file; break ;; esac\n",
     "new": "                :\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4945,6 +5030,7 @@
     "old": "                    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*) git_fb_want=1 ;;\n",
     "new": "                    *[Gg][Ii][Tt]*|*[\\$\\`]*) git_fb_want=1 ;;\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4955,6 +5041,7 @@
     "old": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*|*[\\\\\\'\\\"]*) ;;\n    *) return 0 ;;\n",
     "new": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\\\\\'\\\"]*) ;;\n    *) return 0 ;;\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4965,6 +5052,7 @@
     "old": "          gfb_git=1\n          gfb_sure=0\n          gfb_val=0\n        fi\n        continue\n",
     "new": "          gfb_git=0\n          gfb_sure=0\n          gfb_val=0\n        fi\n        continue\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4975,6 +5063,7 @@
     "old": "      '3!')\n        if [ \"$gfb_git\" -eq 0 ]; then\n",
     "new": "      '3!')\n        if :; then\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4985,6 +5074,7 @@
     "old": "        set -- $gbr_words ${gbr_git:+'3!'} \"$@\"\n",
     "new": "        set -- ${gbr_git:+'3!'} \"$@\"\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -4995,6 +5085,7 @@
     "old": "    if git_gate_literal_may_be_git \"$gbr_word\" || git_gate_literal_may_be_git \"$gbr_left$gbr_word\"; then\n",
     "new": "    if git_gate_literal_may_be_git \"$gbr_word\"; then\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -5005,6 +5096,7 @@
     "old": "    elif [ -n \"$gbr_right\" ] && {",
     "new": "    elif false && {",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -5015,6 +5107,7 @@
     "old": "      gbr_git=1\n      gbr_count=$((gbr_count + 1))\n",
     "new": "      gbr_git=1\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -5025,6 +5118,7 @@
     "old": "..*) gbr_list=1; gbr_rest='?' ;;\n",
     "new": "..*) gbr_list=1 ;;\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -5035,6 +5129,7 @@
     "old": "      '3{') gbr_depth=$((gbr_depth + 1)); gbr_seen=0; continue ;;\n",
     "new": "      '3{') return 1 ;;\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -5045,6 +5140,7 @@
     "old": "        *[\\$\\`]*) gbr_words=\"$gbr_words$gbr_kind$gbr_word\n\" ;;\n",
     "new": "        *[\\$\\`]*) gbr_words=\"${gbr_words}0$gbr_word\n\" ;;\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -5055,6 +5151,7 @@
     "old": "            if [ \"$git_fb_skip\" -eq 0 ] && git_gate_fallback_braces '' \"$@\"; then\n",
     "new": "            if false; then\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -5065,6 +5162,7 @@
     "old": "                        *[Gg][Ii][Tt]*|*[\\\\\\'\\\"]*) git_fb_want=1 ;;\n",
     "new": "                        *[\\\\\\'\\\"]*) git_fb_want=1 ;;\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -5075,6 +5173,7 @@
     "old": "                        *[Gg][Ii][Tt]*|*[\\\\\\'\\\"]*) git_fb_want=1 ;;\n",
     "new": "                        *[Gg][Ii][Tt]*) git_fb_want=1 ;;\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -5085,6 +5184,7 @@
     "old": "                    *[\\\\\\'\\\"]*)\n                      case \"$*\" in\n",
     "new": "                    *[\\'\\\"]*)\n                      case \"$*\" in\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -5095,6 +5195,7 @@
     "old": "                    *[\\\\\\'\\\"]*)\n                      case \"$*\" in\n",
     "new": "                    *[\\\\\\\"]*)\n                      case \"$*\" in\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -5105,6 +5206,7 @@
     "old": "                    *[\\\\\\'\\\"]*)\n                      case \"$*\" in\n",
     "new": "                    *[\\\\\\']*)\n                      case \"$*\" in\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -5115,6 +5217,7 @@
     "old": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*|*[\\\\\\'\\\"]*) ;;\n    *) return 0 ;;\n",
     "new": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*) ;;\n    *) return 0 ;;\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -5125,6 +5228,7 @@
     "old": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*|*[\\\\\\'\\\"]*) ;;\n    *) return 0 ;;\n",
     "new": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*|*[\\'\\\"]*) ;;\n    *) return 0 ;;\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -5135,6 +5239,7 @@
     "old": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*|*[\\\\\\'\\\"]*) ;;\n    *) return 0 ;;\n",
     "new": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*|*[\\\\\\\"]*) ;;\n    *) return 0 ;;\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -5145,6 +5250,7 @@
     "old": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*|*[\\\\\\'\\\"]*) ;;\n    *) return 0 ;;\n",
     "new": "    *[Gg][Ii][Tt]*|*[\\$\\`]*|*[\\*\\?\\[\\{]*|*[\\\\\\']*) ;;\n    *) return 0 ;;\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -5155,6 +5261,7 @@
     "old": "          14-*)\n",
     "new": "          1[14]-*)\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -5165,6 +5272,7 @@
     "old": "            git_gate_fallback_hit \"$gfb_word\"\n            gfb_git=1\n",
     "new": "            git_gate_fallback_hit \"$gfb_word\"\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -7638,6 +7746,7 @@
     "old": "                -C:1*) git_split_c=1 ;;\n",
     "new": "                -C:1*) ;;\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -7648,6 +7757,7 @@
     "old": "                -C:1*:0commit) ;;\n",
     "new": "                -C:1*:0commit-never) ;;\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -7658,6 +7768,7 @@
     "old": "          git_split_c=0\n",
     "new": "          :\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -7668,6 +7779,7 @@
     "old": "            10-[!-]*) git_split_hooks=1 ;;\n",
     "new": "            10-[!-]*) git_hooks_off=1 ;;\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -7678,6 +7790,7 @@
     "old": "or write the path out\"\n        exit 2\n",
     "new": "or write the path out\"\n        :\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -7688,6 +7801,7 @@
     "old": "              effective_c_dynamic=1\n              git_spec=1\n            else\n",
     "new": "              effective_c_dynamic=1\n            else\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -7698,6 +7812,7 @@
     "old": "                effective_c_dynamic=1\n                git_spec=1\n              fi\n",
     "new": "                effective_c_dynamic=1\n              fi\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -7708,6 +7823,7 @@
     "old": "              -c|--config-env) git_config_skips_hooks \"${git_arg#?}\" && git_hooks_off=1 ;;\n",
     "new": "              -c|--config-env) : ;;\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -7718,6 +7834,7 @@
     "old": "              [04]--config-env=*) git_config_skips_hooks \"${git_arg#?--config-env=}\" && git_hooks_off=1 ;;\n",
     "new": "              [04]--config-env=*) ;;\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -7728,6 +7845,7 @@
     "old": "              0[A-Za-z]*) git_spec=0 ;;\n",
     "new": "              0[A-Za-z]*) ;;\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -7738,6 +7856,7 @@
     "old": "            [ \"$1\" = '3&' ] || [ \"$git_redir_bare\" -eq 0 ] || gws_target=1\n",
     "new": "            :\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -7778,6 +7897,7 @@
     "old": "        *'>:'*|*'<:'*|*:?'>'*|*:?'<'*) return 1 ;;\n",
     "new": "        *:?'>'*|*:?'<'*) return 1 ;;\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -7788,6 +7908,7 @@
     "old": "        *'>:'*|*'<:'*|*:?'>'*|*:?'<'*) return 1 ;;\n",
     "new": "        *'>:'*|*'<:'*) return 1 ;;\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -7798,6 +7919,7 @@
     "old": "      3'{'|3'}') ;;\n      *)\n        git_record_ends_command \"$gws_prev\"",
     "new": "      *)\n        git_record_ends_command \"$gws_prev\"",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -7808,6 +7930,7 @@
     "old": "    '{'*'}'[\\<\\>]*) git_redir_op=${git_redir_op#*'}'} ;;\n",
     "new": "",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -7818,6 +7941,7 @@
     "old": "    *:'>'|*:'>>'|*:'<'|*:'<>'|*:'>|'|*:'<<'|*:'<<-'|*:'<<<') git_redir_bare=1 ;;\n",
     "new": "    *:'>'|*:'>>'|*:'<'|*:'<>'|*:'>|') git_redir_bare=1 ;;\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -7828,6 +7952,7 @@
     "old": "      '3&:'?'>'*|'3&:'?'<'*)\n        shift\n        git_redir_n=$((git_redir_n + 1))\n",
     "new": "      '3&:'?'>'*x|'3&:'?'<'*x)\n        shift\n        git_redir_n=$((git_redir_n + 1))\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -7838,6 +7963,7 @@
     "old": "            if git_option_takes_value \"$token\"; then\n              git_redirects_ahead \"$@\"\n              shift \"$git_redir_n\"\n",
     "new": "            if git_option_takes_value \"$token\"; then\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -7848,6 +7974,7 @@
     "old": "    git_redirects_ahead \"$@\"\n    shift \"$git_redir_n\"\n    gch_word=${1-}\n",
     "new": "    gch_word=${1-}\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -7858,6 +7985,7 @@
     "old": "    gch_word=${gch_word%%[<>]*}\n",
     "new": "",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -7868,6 +7996,7 @@
     "old": "          [ \"$stage_skip_next\" -ne 0 ] && continue\n          case \"${1-}\" in\n            ?'>'*|?'<'*) continue ;;\n",
     "new": "          [ \"$stage_skip_next\" -ne 0 ] && continue\n          case \"${1-}\" in\n            0'>'*|0'<'*) continue ;;\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -7878,6 +8007,7 @@
     "old": "        [ \"$add_after_redirect\" -eq 1 ] && continue\n        case \"${1-}\" in\n          ?'>'*|?'<'*) continue ;;\n",
     "new": "        [ \"$add_after_redirect\" -eq 1 ] && continue\n        case \"${1-}\" in\n          0'>'*|0'<'*) continue ;;\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -7888,6 +8018,7 @@
     "old": "        git_record_ends_command \"$gfb_prev\" \"$gfb_kind$gfb_word\" \"${1-}\" || continue\n",
     "new": "",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -7898,6 +8029,7 @@
     "old": "    if [ \"$gfb_git\" -ne 0 ] && git_redirect_word \"$gfb_kind$gfb_word\"; then\n",
     "new": "    if false && git_redirect_word \"$gfb_kind$gfb_word\"; then\n",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -7908,6 +8040,7 @@
     "old": "if (gate != \"\" && c == \"|\" && n != \"|\" && redir_at == NR \":\" (i - 1)",
     "new": "if (0 && c == \"|\" && n != \"|\" && redir_at == NR \":\" (i - 1)",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -7918,6 +8051,7 @@
     "old": "if (gate != \"\" && c == \"{\" && !started",
     "new": "if (0 && c == \"{\" && !started",
     "tests": [
+      "tests/unit-gate-git-words.sh",
       "tests/gate-git-words.sh"
     ]
   },
@@ -8089,8 +8223,8 @@
   },
   {
     "id": "personal-exception-read-needs-root",
-    "rule": "personal exceptions: a read exception needs a root",
-    "old": "    elif $c == \"read\" and ($s.repository | has(\"root\") | not) then",
+    "rule": "personal exceptions: a read or output exception needs a root",
+    "old": "    elif $c != \"secret\" and ($s.repository | has(\"root\") | not) then",
     "new": "    elif false then",
     "tests": [
       "tests/personal-exceptions.sh"
@@ -8171,8 +8305,8 @@
   {
     "id": "personal-exception-link-followed",
     "rule": "personal exceptions: a link as the last name keeps the block",
-    "old": "  [ ! -L \"$2\" ] || return 1\n  pe_dir=",
-    "new": "  pe_dir=",
+    "old": "    [ ! -L \"$2\" ] || return 1\n    pe_dir=",
+    "new": "    pe_dir=",
     "tests": [
       "tests/personal-exceptions.sh"
     ]
@@ -8263,6 +8397,42 @@
     "rule": "personal exceptions: a secret exception applies only once audited",
     "old": "    'Y '*) personal_exception_audit secret \"${psc_verdict#Y }\" allow ;;",
     "new": "    'Y '*) personal_exception_audit secret \"${psc_verdict#Y }\" allow; return 0 ;;",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
+    "id": "personal-exception-output-tool-ignored",
+    "rule": "personal exceptions: an output exception applies only to the tools its scope names",
+    "old": "    select(.check == $check and ($check != \"output\" or any(.scope.tools[]; . == $tool)))",
+    "new": "    select(.check == $check and ($check != \"output\" or true))",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
+    "id": "personal-exception-output-key-ignored",
+    "rule": "personal exceptions: an output exception with a key takes only the finding under that key name",
+    "old": "    and ($s.key == null or $s.key == ($f | name));",
+    "new": "    and ($s.key == null or true);",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
+    "id": "personal-exception-output-uuid-unanchored",
+    "rule": "personal exceptions: the uuid shape takes a value that is exactly a uuid, not one that holds a uuid",
+    "old": "else $f.Secret | test(\"\\\\A[0-9a-f]{8}-",
+    "new": "else $f.Secret | test(\"[0-9a-f]{8}-",
+    "tests": [
+      "tests/personal-exceptions.sh"
+    ]
+  },
+  {
+    "id": "personal-exception-output-audit-failure-kept",
+    "rule": "personal exceptions: an output exception whose use cannot be recorded takes nothing",
+    "old": "personal_exception_audit output \"$por_used\" allow || por_used='[]'",
+    "new": "personal_exception_audit output \"$por_used\" allow || :",
     "tests": [
       "tests/personal-exceptions.sh"
     ]
