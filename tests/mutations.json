@@ -1305,8 +1305,8 @@
   {
     "id": "bash-secret-write-redirect-ignored",
     "rule": "bash_file_write_env_names: a > or >> redirect to a file marks the pipeline",
-    "old": "          else kind = \"file\"\n",
-    "new": "          else kind = \"dev\"\n",
+    "old": "      return \"file\"\n    }\n    # Judge",
+    "new": "      return \"dev\"\n    }\n    # Judge",
     "tests": [
       "tests/secret-env-file-write.sh"
     ]
@@ -1388,8 +1388,8 @@
   {
     "id": "bash-secret-write-devnull-is-file",
     "rule": "bash_file_write_env_names: a redirect to /dev/null writes no file",
-    "old": "          if (t == \"/dev/null\") kind = \"null\"\n",
-    "new": "          if (t == \"/dev/null\") kind = \"file\"\n",
+    "old": "      if (t == \"/dev/null\") return \"null\"\n",
+    "new": "      if (t == \"/dev/null\") return \"file\"\n",
     "tests": [
       "tests/secret-env-file-write.sh"
     ]
@@ -1406,7 +1406,7 @@
   {
     "id": "bash-secret-write-heredoc-null-ignored",
     "rule": "bash_file_write_env_names: a here-document read by a /dev/null command writes no file",
-    "old": "      for (h = hd_mark + 1; h <= hd_n; h++) hd_null[h] = (fdk[d, 1] == \"null\")\n",
+    "old": "      for (h = hd_mark + 1; h <= hd_n; h++) hd_null[h] = (fdk[d, 1] == \"null\" && !tee_file[d])\n",
     "new": "      for (h = hd_mark + 1; h <= hd_n; h++) hd_null[h] = 1\n",
     "tests": [
       "tests/secret-env-file-write.sh"
@@ -1480,6 +1480,87 @@
     "rule": "bash_file_write_env_names: a here-document read by a /dev/null command adds no name",
     "old": "          if (!hd_expand[h] || hd_null[h]) continue\n",
     "new": "          if (!hd_expand[h]) continue\n",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-tee-ignored",
+    "rule": "bash_file_write_env_names: a file operand of tee takes what flows into tee",
+    "old": "      if (fdk[d, 1] == \"file\" || tee_file[d]) emit(names[d])\n",
+    "new": "      if (fdk[d, 1] == \"file\") emit(names[d])\n",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-tee-heredoc",
+    "rule": "bash_file_write_env_names: a here-document read by tee with a file operand is read",
+    "old": "(fdk[d, 1] == \"null\" && !tee_file[d])",
+    "new": "(fdk[d, 1] == \"null\")",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-tee-options",
+    "rule": "bash_file_write_env_names: an option of tee is no file operand",
+    "old": "!(tee[d] == 1 && w ~ /^-./)",
+    "new": "!(0)",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-tee-device",
+    "rule": "bash_file_write_env_names: a tee operand that is a device writes no file",
+    "old": "&& target_kind(w) == \"file\") tee_file[d] = 1",
+    "new": "&& w != \"\") tee_file[d] = 1",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-tee-input",
+    "rule": "bash_file_write_env_names: a descriptor number or an input source is no tee operand",
+    "old": "      if (p == in_word || (w ~ /^[0-9]+$/ && substr(s, e, 1) ~ /[<>]/)) return\n",
+    "new": "\n",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-tee-wrapped",
+    "rule": "bash_file_write_env_names: tee behind command or env is read",
+    "old": "if (bw == \"tee\" && (cmdpos || wrapped[d])) tee[d] = 1",
+    "new": "if (bw == \"tee\" && cmdpos) tee[d] = 1",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-tee-continuation",
+    "rule": "bash_file_write_env_names: a backslash-newline is no tee operand",
+    "old": " && substr(s, i, 2) != \"\\\\\\n\" &&\n",
+    "new": " &&\n",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-fd-leading-zero",
+    "rule": "bash_file_write_env_names: a descriptor with a leading zero is the same descriptor",
+    "old": "fd = num + 0\n",
+    "new": "fd = num\n",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-dup-leading-zero",
+    "rule": "bash_file_write_env_names: a duplication source with a leading zero is the same descriptor",
+    "old": "            if (m != \"\") m = m + 0\n",
+    "new": "\n",
     "tests": [
       "tests/secret-env-file-write.sh"
     ]

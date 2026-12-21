@@ -137,7 +137,29 @@ A
 $EXAMPLE_SECRET_TOKEN
 B'
 
+# tee writes its file operands, and a leading zero does not change a descriptor.
+for c in '| tee notes/note.md' '| tee -a notes/note.md' '| tee notes/a.md notes/b.md' \
+  '| tee -- notes/note.md' '| tee /dev/null notes/note.md' '| tee "notes/note.md" >/dev/null' \
+  '| tee >/dev/null notes/note.md' '| command tee notes/note.md' '| env tee notes/note.md' \
+  '| /usr/bin/tee notes/note.md' '| tee -a \
+  notes/note.md' '01> notes/note.md' '01>> notes/note.md' '02> notes/note.md >&02'; do
+  check 2 "echo \"\$EXAMPLE_SECRET_TOKEN\" $c"
+done
+check 2 'tee notes/note.md <<< "$EXAMPLE_SECRET_TOKEN"'
+check 2 'tee notes/note.md >/dev/null <<EOF
+$EXAMPLE_SECRET_TOKEN
+EOF'
+check 2 'bash -c '"'"'echo "$EXAMPLE_SECRET_TOKEN" | tee notes/note.md'"'"
+
 # Must pass: neighbours that write no secret value to a file.
+for c in '| tee' '| tee -a' '| tee /dev/null' '| tee /dev/stderr' '| tee /dev/stdout >/dev/null' \
+  '| tee 2>notes/err.log' '| tee 2>/dev/null' '| tee </dev/null' '| tee \
+  -a /dev/null' '>/dev/null | tee notes/note.md' '| grep -c tee' '02> notes/err.log'; do
+  check 0 "echo \"\$EXAMPLE_SECRET_TOKEN\" $c"
+done
+check 0 'tee /dev/null <<< "$EXAMPLE_SECRET_TOKEN"'
+check 0 'tee -a <<< "$EXAMPLE_SECRET_TOKEN"'
+check 0 'echo "$EXAMPLE_NOTE" | tee notes/note.md'
 check 0 'echo "$EXAMPLE_NOTE" > notes/note.md'
 check 0 'echo "hello world" > notes/note.md'
 check 0 'cat > notes/note.md <<EOF
