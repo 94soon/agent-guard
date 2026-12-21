@@ -266,7 +266,9 @@ of the plugin whose launcher offers the core every call: the core must defer
 each PreToolUse call there (`defer policy-pack`), so its own check holds
 without the launcher's, and answer a prompt or a PostToolUse call as without
 a pack, since a pack decides neither (it applies after a tool only to a file
-the CLI scans directly, which the core leaves to it). All three corpora are written by `native/hook-core/corpus.py`.
+the CLI scans directly, which the core leaves to it, and an output exception
+only removes findings, which the core never answers: it defers an output that
+holds one). All three corpora are written by `native/hook-core/corpus.py`.
 
 Before trusting a result, qualify the comparison on the machine at hand: a
 build against itself must report no difference (run it twice), and
@@ -437,6 +439,8 @@ that always runs fails if the scope failed or a job the scope selected did not
 pass, and passes when the scope skipped them all: `Native redactor gate`,
 `Legacy tools gate`, `Gitleaks helper gate` and `Rule mutation gate`. Require
 the gates, not the jobs.
+
+`tests/path-scope-closure.sh` (Lint job) fails when a job reads a tracked file its path filter does not select: add the path to the filter, or an `# unlisted: WORKFLOW REGEX reason` line in `heavy-scope.sh`; paths built at run time are not seen.
 
 | Workflow file | Runs on a pull request that changes | Otherwise runs |
 | --- | --- | --- |

@@ -458,3 +458,6 @@ jobs:
         # Here and not in tests/run.sh: a documentation-only pull request skips
         # the suites, and these rules are mostly about documents.
         run: sh tests/repo-rules.sh
+
+      - name: Path filters cover the files their jobs read
+        run: sh tests/path-scope-closure.sh
