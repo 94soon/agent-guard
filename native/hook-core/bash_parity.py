@@ -1,0 +1,223 @@
+"""What the Bash parity tools share: the commands they start from, the
+variations of them (a fixed seed, so a run is reproducible), the hook input
+and a sandbox to run it in. A tool imports it with sys.path.insert, since
+python3 -I leaves the script's directory off the path.
+
+Commands come from: the "command" values in tests/fixtures/*.json, the Bash
+payloads written as single-quoted JSON in tests/run.sh, a path for each
+deny-read-paths rule, a command each deny-bash-patterns rule matches, and a
+few plain commands.
+"""
+import glob
+import json
+import os
+import random
+import re
+import subprocess
+import tempfile
+
+try:
+    from re import _constants as C, _parser as parser
+except ImportError:
+    import sre_constants as C
+    import sre_parse as parser
+
+SEED = 20261216
+
+
+def commands_in(value, out):
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key == "command" and isinstance(item, str):
+                out.add(item)
+            else:
+                commands_in(item, out)
+    elif isinstance(value, list):
+        for item in value:
+            commands_in(item, out)
+
+
+def fixture_commands(root):
+    out = set()
+    for name in sorted(glob.glob(os.path.join(root, "tests", "fixtures", "*.json"))):
+        try:
+            commands_in(json.load(open(name, encoding="utf-8")), out)
+        except (ValueError, UnicodeDecodeError):
+            continue
+    return out
+
+
+def run_sh_commands(root):
+    """The command of each single-quoted JSON word in run.sh that is a Bash hook input."""
+    out = set()
+    text = open(os.path.join(root, "tests", "run.sh"), encoding="utf-8").read()
+    for word in re.findall(r"'((?:[^']|'\\'')*)'", text):
+        if '"Bash"' in word:
+            try:
+                command = json.loads(word.replace("'\\''", "'"))["tool_input"]["command"]
+            except (ValueError, KeyError, TypeError):
+                continue
+            if isinstance(command, str):
+                out.add(command)
+    return out
+
+
+POSIX_CLASSES = {"[:space:]": " ", "[:alnum:]": "a", "[:alpha:]": "a", "[:digit:]": "1", "[:upper:]": "A", "[:lower:]": "a"}
+
+
+def sample(pattern):
+    """A string the parsed pattern matches, taking the first branch and the fewest repeats."""
+    out = ""
+    for op, arg in pattern:
+        if op == C.LITERAL:
+            out += chr(arg)
+        elif op == C.NOT_LITERAL:
+            out += "b" if arg == ord("a") else "a"
+        elif op == C.ANY:
+            out += "a"
+        elif op == C.IN:
+            kind, value = arg[0]
+            out += "a" if kind == C.NEGATE else chr(value) if kind == C.LITERAL else chr(value[0]) if kind == C.RANGE else " "
+        elif op == C.SUBPATTERN:
+            out += sample(arg[3])
+        elif op == C.BRANCH:
+            out += sample(arg[1][0])
+        elif op in (C.MAX_REPEAT, C.MIN_REPEAT):
+            out += sample(arg[2]) * arg[0]
+        elif op != C.AT:
+            raise ValueError(op)
+    return out
+
+
+def rule_commands(deny_read, deny_bash):
+    out = set()
+    for rule in open(deny_read, encoding="utf-8").read().split("\n"):
+        if rule and not rule.startswith("#"):
+            name = rule.replace("*", "x").replace("?", "a")
+            out.update(["cat " + name, "ls -l " + name, "wc -c < " + name, "grep -n x " + name])
+    for rule in open(deny_bash, encoding="utf-8").read().split("\n"):
+        if rule and not rule.startswith("#"):
+            text = rule
+            for name, plain in POSIX_CLASSES.items():
+                text = text.replace(name, plain)
+            try:
+                command = sample(parser.parse(text))
+            except (ValueError, re.error):
+                continue
+            # Only what the rule matches is a command for it.
+            if subprocess.run(["/usr/bin/grep", "-E", "-q", "-e", rule], input=command.encode()).returncode == 0:
+                out.add(command)
+    return out
+
+
+# Commands the core can answer once the CLI has scanned them.
+PLAIN = ["ls -la", "git status --short", "git log --oneline -3", "wc -l README.md", "echo done",
+         "cat README.md", "head -5 src/lib.js"]
+
+
+def seeds(root):
+    config = os.path.join(root, "plugins", "agent-guard", "config")
+    found = fixture_commands(root) | run_sh_commands(root)
+    found |= rule_commands(os.path.join(config, "deny-read-paths.txt"), os.path.join(config, "deny-bash-patterns.txt"))
+    found |= set(PLAIN)
+    found |= {"printenv", "env", "set", "export",
+              # Quoting that the word readers do not follow.
+              "echo $'a\\'b' c", "echo \"${X:-'}\"", "echo \"${X:-\\\"}\"", "echo \"${X:-`:`}\"", "echo \"${X:-${Y}}\"",
+              "echo $'x' \"${A}\" ${B}", "cat <<EOF\n$(date)\nEOF", "echo $((1 + 2)) $$ ${#X}"}
+    # A quoted word after each word that leaves the next one in command position.
+    found |= {w + " \"env\" -x" for w in ("sudo", "command", "builtin", "exec", "nohup", "nice", "time", "!", "{", "then", "do", "else", "elif", "FOO=1")}
+    return sorted(s for s in found if s and "\0" not in s and "{{" not in s and len(s) < 2000)
+
+
+# Letters a case or compatibility fold can turn into ASCII, and some that none
+# can: the core must leave the first kind to the CLI.
+NEIGHBOURS = {"k": ["K", "ĸ"], "s": ["ſ", "ｓ"], "i": ["ı", "İ"],
+              "e": ["ｅ", "е"], "a": ["а", "ａ"], "n": ["ո"], "t": ["ᴛ"]}
+WRAPPERS = ["({})", "{{ {}; }}", "env {}", "command {}", "nice {}", "xargs {}", "time {}",
+            "sh -c '{}'", "bash -c \"{}\"", "eval {}", "! {}", "if {}; then :; fi", "{} &",
+            "cat <<'EOF'\n{}\nEOF", "cat <<EOF\n{}\nEOF", "echo \"$({})\"", "`{}`", "X=1 {}"]
+SEPARATORS = ["ls; {}", "ls && {}", "ls || {}", "ls | {}", "{}\nls", "ls \\\n{}", "{} # x",
+              "echo a\n{}", "true &&\n{}"]
+DOLLARS = ["$X", "${X}", "$(:)", "$'\\x41'", "$$", "\"$X\""]
+
+
+def variant(rng, command):
+    words = command.split(" ")
+    i = rng.randrange(len(words))
+    w = words[i]
+    k = rng.randrange(len(w) + 1)
+    kind = rng.randrange(10)
+    if kind == 0:
+        words[i] = w[:k] + rng.choice(["''", '""']) + w[k:]
+    elif kind == 1:
+        q = rng.choice(["'", '"'])
+        words[i] = w[:k] + q + w[k:] + q
+    elif kind == 2:
+        words[i] = w[:k] + "\\" + w[k:]
+    elif kind == 3:
+        words[i] = rng.choice(["\"'{}'\"", "'\"{}\"'", "\"\\\"{}\\\"\""]).format(w)
+    elif kind == 4:
+        letters = [j for j, c in enumerate(w) if c.lower() in NEIGHBOURS]
+        if letters:
+            j = rng.choice(letters)
+            words[i] = w[:j] + rng.choice(NEIGHBOURS[w[j].lower()]) + w[j + 1:]
+        else:
+            words[i] = w[:k] + rng.choice(["한", "漢", "カ", "—", "é"]) + w[k:]
+    elif kind == 5:
+        return rng.choice(WRAPPERS).format(command)
+    elif kind == 6:
+        return rng.choice(SEPARATORS).format(command)
+    elif kind == 7:
+        words[i] = w.upper()
+    elif kind == 8:
+        words[i] = w[:k] + rng.choice(DOLLARS) + w[k:]
+    else:
+        words.insert(i, rng.choice(["--", "-n", "x", "./", "~/"]))
+    return " ".join(words)
+
+
+def generate(seed_commands, count, seed=SEED):
+    """COUNT distinct commands: a seed with up to three variations applied."""
+    rng = random.Random(seed)
+    out = []
+    seen = set()
+    while len(out) < count:
+        command = rng.choice(seed_commands)
+        for _ in range(rng.randrange(4)):
+            command = variant(rng, command)
+        command = command.rstrip("\n")
+        if command and "{{" not in command and command not in seen:
+            seen.add(command)
+            out.append(command)
+    return out
+
+
+def payload(command, cwd):
+    return json.dumps({"session_id": "oracle", "hook_event_name": "PreToolUse", "tool_name": "Bash",
+                       "tool_input": {"command": command}, "cwd": cwd},
+                      ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def sandbox(base, scanner, jq):
+    """Make the directories of one worker under BASE (a short /tmp path: the
+    gitleaks helper's socket path must stay under 103 bytes) and a git
+    repository to run in. Returns the environment and the working directory."""
+    base = os.path.realpath(base)
+    for d in ("h", "s/agent-guard", "t", "w"):
+        os.makedirs(os.path.join(base, d), mode=0o700, exist_ok=True)
+    os.chmod(os.path.join(base, "s"), 0o700)
+    work = os.path.join(base, "w")
+    env = {"PATH": ":".join([os.path.dirname(scanner), os.path.dirname(jq), "/usr/bin", "/bin", "/usr/sbin", "/sbin"]),
+           "HOME": os.path.join(base, "h"), "XDG_STATE_HOME": os.path.join(base, "s"),
+           "TMPDIR": os.path.join(base, "t"), "AGENT_GUARD_HOOK_HOST": "claude"}
+    git = ["git", "-c", "user.name=oracle", "-c", "user.email=oracle@example.invalid"]
+    os.makedirs(os.path.join(work, "src"))
+    open(os.path.join(work, "README.md"), "w").write("# demo\n")
+    open(os.path.join(work, "src", "lib.js"), "w").write("export const x = 1;\n")
+    for args in (["init", "-q"], ["add", "."], ["commit", "-q", "-m", "init"]):
+        subprocess.run(git + args, cwd=work, env=env, check=True)
+    return env, work
+
+
+def make_base():
+    return tempfile.mkdtemp(prefix="agor.", dir="/tmp")

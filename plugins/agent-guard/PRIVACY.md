@@ -153,14 +153,15 @@ is done.
 With `AGENT_GUARD_NATIVE_HOOKS=ab` as well (an A/B measurement of the native
 core below; without timing it is the same as `on`), each record adds two
 fields: the arm (`n` when the core ran, `s` when the call was picked to skip
-it, `-` when no arm was picked) and the core's answer (such as `allow`,
-`defer scan-finding`, or `helper allow` when the gitleaks helper ran), at
-most 64 bytes holding only lowercase letters, digits, spaces and `-`, or `-`
-when there is none. To read that answer the launcher creates one more file
-in `TMPDIR` (`agent-guard-trace.<random>`, by `mktemp`, mode 0600), passes its
-name to the core alone as `AGENT_GUARD_NATIVE_TRACE` unless that is already
-set, and deletes it once the core ends. The core writes only its answer
-there, never call content.
+it, `-` when no arm was picked) and the core's answer (its word, `allow`,
+`notice`, `block`, or `defer` and a reason such as `defer scan-finding`,
+then `core-` and the short commit the core was built from, all after `helper`
+when the gitleaks helper ran), at most 64 bytes holding only lowercase
+letters, digits, spaces and `-`, or `-` when there is none. To read that answer
+the launcher creates one more file in `TMPDIR` (`agent-guard-trace.<random>`,
+by `mktemp`, mode 0600), passes its name to the core alone as
+`AGENT_GUARD_NATIVE_TRACE` unless that is already set, and deletes it once the
+core ends. The core writes only its answer there, never call content.
 
 On macOS arm64 with the hook core in the plugin, and unless
 `AGENT_GUARD_NATIVE_HOOKS` is `off` (or any value other than `on` or `ab`),

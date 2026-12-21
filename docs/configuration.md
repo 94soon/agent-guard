@@ -881,7 +881,7 @@ outcome.
 | `audit` | `PreToolUse` | The call goes on and is recorded |
 | `mask` | `PostToolUse` | The tool's output reaches the model with each text `match` finds replaced by `[REDACTED]`; the call is not blocked. See [Masking output](#masking-output) |
 | `show`, `pass-by-ref` | reserved | Accepted and skipped: default masking applies. `sinks` and `ttl` are accepted on `pass-by-ref` only |
-| `allow` | `PreToolUse`, `PostToolUse` | Personal packs only: lets one finding through a read or secret check; see [Personal exceptions](#personal-exceptions) |
+| `allow` | `PreToolUse`, `PostToolUse`; `output` checks `PostToolUse`, `PostToolUseFailure` | Personal packs only: lets one finding through a read, secret or output check; see [Personal exceptions](#personal-exceptions) |
 
 Rules from both layers are evaluated together and the strictest effect of an
 enforced rule wins: `deny`, then `ask`, then `warn`, then `audit`. A personal
@@ -1134,7 +1134,7 @@ is `true` when the limits above made every string masked; `decision` is
 ### Personal exceptions
 
 A personal pack can let one known finding through a check that would block
-it, with an `allow` rule. Two checks take an exception:
+it, with an `allow` rule. Three checks take an exception:
 
 - `read`: a [deny-read-paths](#policy-files-and-shell-integration) entry on
   the path a file tool reads (`Read`, `NotebookRead` and the `path` of
@@ -1142,7 +1142,10 @@ it, with an `allow` rule. Two checks take an exception:
 - `secret`: a heuristic finding of the secret scan in what a file tool
   writes (`Write`, `Edit`, `MultiEdit` and `NotebookEdit` on
   `PreToolUse`, and on `PostToolUse` the one file such a call wrote when
-  the working-tree backstop does not cover it).
+  the working-tree backstop does not cover it);
+- `output`: a heuristic finding of the secret scan in a tool's output, which
+  `PostToolUse` masks and `PostToolUseFailure` reports (see
+  [Tool output](#tool-output) below).
 
 ```json
 {
@@ -1172,6 +1175,19 @@ it, with an `allow` rule. Two checks take an exception:
         "path": "test/fixtures/dummy-*.pem",
         "deny_rule": "*.pem"
       }
+    },
+    {
+      "id": "usage-test-key-uuid",
+      "events": ["PostToolUse", "PostToolUseFailure"],
+      "effect": "allow",
+      "check": "output",
+      "scope": {
+        "repository": { "root": "/Users/me/src/werft" },
+        "tools": ["Bash"],
+        "finding": { "rule": "generic-api-key", "key": "key", "value_shape": "uuid" }
+      },
+      "expires": "2027-06-30",
+      "message": "randomUUID() person ids in the usage tests"
     }
   ]
 }
@@ -1179,7 +1195,8 @@ it, with an `allow` rule. Two checks take an exception:
 
 An allow rule has `id`, `events`, `effect`, `check` and `scope`, and may
 have `expires`, `message` and `description`; it takes no `when` or `mode`.
-Each part of `scope` must hold for the file:
+Each part of `scope` must hold for the file (for `output`, for the tool and
+the event's directory; see [Tool output](#tool-output)):
 
 - `repository`: the work tree that holds the file's real directory.
   `root` is the real absolute path of its top (`git rev-parse
@@ -1187,8 +1204,9 @@ Each part of `scope` must hold for the file:
   `/Users/me/src/werft-*` for sibling worktrees, and that name needs one
   character that is not `*`, `?` or a bracket expression. `remote` is
   `host/owner/repository` of the `origin` remote, read from the work tree's
-  Git config. With both, both must match. A `read` exception needs `root`:
-  the agent can change a remote, and a read exception has no value to pin.
+  Git config. With both, both must match. A `read` or `output` exception
+  needs `root`: the agent can change a remote, a read exception has no value
+  to pin, and an output exception may name a shape instead of a value.
 - `path`: a shell pattern for the file's path in that work tree, in which
   `*` also matches `/`. It must not be absolute or hold a `.` or `..`
   part, and it needs one character that is not `*`, `?` or `/` outside a
@@ -1229,6 +1247,7 @@ that check's finding:
   `..` part and only plain path characters; the path is placed in the
   event's working directory and its links are followed before the scope is
   compared.
+- `output`: see [Tool output](#tool-output).
 - Each use adds an audit record with `"effect":"allow"`, the check, the
   pack, the rule, the finding's rule id and the expiry date, never a value
   or a path. The record is written first: when it cannot be written
@@ -1242,7 +1261,7 @@ that check's finding:
 ```
 
 Exceptions do not reach the Bash command text, deny-bash-patterns, the
-lines `apply_patch` adds, output masking, or the repository scans
+lines `apply_patch` adds, prompts, MCP input, or the repository scans
 (`scan-staged`, `scan-working-tree`, `scan-path`, the commit check and
 CI). The `PostToolUse` working-tree backstop is one of those repository
 scans: it reads the added lines of every changed file as one text and cannot
@@ -1255,6 +1274,57 @@ decision belongs to the repository, whose other contributors and CI scan the
 same files; the commit check would stop the commit without it anyway. A
 file the backstop does not cover, such as a gitignored path, gets the
 exception on `PostToolUse` as well.
+
+#### Tool output
+
+An `output` exception takes a heuristic finding in what a tool printed. It
+applies to `PostToolUse`, which masks the finding, and to `PostToolUseFailure`,
+which warns that a failed call's output was not masked; its `events` list only
+those two. It does not reach a prompt, a Bash command, MCP input or what a file
+tool writes (that is `secret`). The example above lets the UUID that
+`randomUUID()` puts after a `key` name in `node` output through, which a
+failed test prints as `key: '<uuid>',`; the value changes on every run and is
+in no file, so no value or path can name it.
+
+`scope` holds `repository`, `tools` and `finding`, and no `path`:
+
+- `repository` needs `root`. It is compared with the work tree of the event's
+  `cwd`, taken as a real path; an event with no `cwd`, or one outside a work
+  tree, takes no exception. The scope is the hook's `cwd` repository, not the
+  path a tool read: the output of a read of another path made from inside that
+  repository also passes when it matches `key` and shape.
+- `tools` lists 1 to 16 exact tool names, such as `Bash`; the event's tool must
+  be one of them. A name is no pattern.
+- `finding.rule` is as for `secret`. Exactly one of `value`, `value_sha256` and
+  `value_shape` names the value. `value_shape` is `uuid`, the lowercase form
+  `8-4-4-4-12` of hexadecimal digits that `randomUUID()` writes, and the only
+  shape there is: a pattern of your own is not accepted. It needs `key`; with
+  `value` or `value_sha256` `key` is optional.
+- `key` is 1 to 64 characters of letters, digits and `_ . $ -`, compared with
+  case. The finding takes it when the name before the first `=`, `:`, `=>` or
+  `:=` of the text gitleaks matched, with spaces and quotes removed, is `key`:
+  `key: '<uuid>'` and `{"key":"<uuid>"}` have it; `obj.key`, `foo_key` and
+  `apiKey` do not.
+
+The exception removes only the findings it covers. A value that another
+finding or detector also names (another key, a provider rule, an assignment
+such as `token: …`, a bearer token, a JWT or a known environment value) is
+still masked wherever it appears in the output, and a failed call still warns.
+An output over the scan size limit, more findings than the record limit and a
+scan that could not run are handled as without an exception.
+
+The default allowlist is not widened to this shape for everyone: Heroku API
+keys, Vault AppRole `secret_id` values and several other credentials are
+UUIDs, and a configuration object printed as `{ key: '<uuid>' }` is held back
+by this one rule. Only you, in your personal pack, decide that a repository's
+test output is safe, and the exception names the repository, the tool, the key
+and the shape. A repository's own `.gitleaks.toml` is not read for tool output:
+a clone you do not trust, or an agent editing the file during the session,
+could otherwise turn the check off.
+
+```json
+{"schema":1,"time":1796000000,"run_id":"1796000000-Ab3dE6","host":"claude","event":"PostToolUse","tool":"Bash","layer":"personal","pack":"werft-fixtures","pack_version":1,"rule":"usage-test-key-uuid","effect":"allow","check":"output","finding_rule":"generic-api-key","expires":"2027-06-30","decision":"allow"}
+```
 
 `agent-guard doctor` lists the exceptions it would read by pack and rule
 name, those without an expiry date, those that have expired, and whether an

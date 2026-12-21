@@ -16,6 +16,7 @@
  * file whose absence makes one stdin scan create it and end with SIGSEGV;
  * FAKE_GITLEAKS_STDIN_SAVE names a file each stdin scan appends its input to;
  * FAKE_GITLEAKS_STDIN_NOISE prints an error line and exits 0;
+ * FAKE_GITLEAKS_STDIN_SLEEP sleeps that many seconds before it answers;
  * FAKE_GITLEAKS_STDIN_APPEND names a file that each stdin scan appends a line
  * to (a config edited while the scan runs); FAKE_GITLEAKS_STDIN_RELINK_TARGET
  * and FAKE_GITLEAKS_STDIN_RELINK_LINK point that link at that target during
@@ -129,6 +130,8 @@ int main(int argc, char **argv) {
           fclose(a);
         }
       }
+      const char *nap = getenv("FAKE_GITLEAKS_STDIN_SLEEP");
+      if (nap && *nap) sleep((unsigned)atoi(nap));
       const char *save = getenv("FAKE_GITLEAKS_STDIN_SAVE");
       const char *segv_once = getenv("FAKE_GITLEAKS_STDIN_SEGV_ONCE");
       if (save && *save) {

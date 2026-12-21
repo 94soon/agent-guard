@@ -26,6 +26,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[cfg(feature = "bash-engine")]
 mod bash;
+#[cfg(test)]
+mod golden;
 mod verdict;
 use verdict::Verdict;
 
@@ -472,7 +474,21 @@ fn run(args: &[OsString]) -> Step<Verdict> {
         }
         Call::Bash { text, .. } => {
             deny_path_caches_present(&env, &root)?;
-            clean_cache_hit(&env, &root, text, start, uid, &probe, &version)?;
+            let key = clean_cache_key(&env, &root, text, start, uid, &probe, &version)?;
+            if !clean_cache_entry_hit(&key) {
+                // Step 6 of check_bash_command: the scan the CLI runs on a miss.
+                #[cfg(feature = "bash-engine")]
+                if let Some(stderr) =
+                    bash::scan::miss(&env, &root, &gitleaks, &version, text, &key)?
+                {
+                    verdict = Verdict::Block {
+                        stderr,
+                        reason: None,
+                    };
+                }
+                #[cfg(not(feature = "bash-engine"))]
+                return Err("bash-scan-cache");
+            }
         }
         #[cfg(feature = "bash-engine")]
         Call::Block(stderr) => {
@@ -1788,20 +1804,24 @@ fn deny_path_caches_present(env: &Env, root: &Path) -> Step<()> {
 const CLEAN_CACHE_EMPTY_SUM: &[u8] =
     b"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
-// gitleaks_clean_cache_key and gitleaks_clean_cache_hit: the entry the CLI
-// would find for text, named by the same hash tool over the same key text.
-fn clean_cache_hit(
-    env: &Env,
-    root: &Path,
-    text: &str,
+// gitleaks_clean_cache_key: where the CLI keeps a clean verdict for the text,
+// named by the same hash tool over the same key text. A hit reads the entry
+// (clean_cache_entry_hit), the Bash engine's store writes it.
+struct CleanKey {
+    hasher: &'static Path,
+    #[cfg_attr(not(feature = "bash-engine"), allow(dead_code))]
+    config_path: String,
+    dir: String,
+    entry: String,
+    config_sum: Vec<u8>,
+    // AG_AUDIT_START: the time an entry must be fresh at, and the one it stores.
     start: u64,
     uid: u32,
-    probe: &str,
-    version: &str,
-) -> Step<()> {
-    const R: &str = "bash-scan-cache";
-    // gitleaks_clean_cache_hasher: never from PATH.
-    let hasher = ["/usr/bin/sha256sum", "/bin/sha256sum", "/usr/bin/shasum"]
+}
+
+// gitleaks_clean_cache_hasher: never from PATH.
+fn clean_cache_hasher() -> Option<&'static Path> {
+    ["/usr/bin/sha256sum", "/bin/sha256sum", "/usr/bin/shasum"]
         .into_iter()
         .map(Path::new)
         .find(|p| {
@@ -1810,7 +1830,19 @@ fn clean_cache_hit(
                 && p.parent()
                     .is_some_and(|d| fs::symlink_metadata(d).is_ok_and(|m| m.is_dir()))
         })
-        .ok_or(R)?;
+}
+
+fn clean_cache_key(
+    env: &Env,
+    root: &Path,
+    text: &str,
+    start: u64,
+    uid: u32,
+    probe: &str,
+    version: &str,
+) -> Step<CleanKey> {
+    const R: &str = "bash-scan-cache";
+    let hasher = clean_cache_hasher().ok_or(R)?;
     // GITLEAKS_CONFIG, the bundled config: hashed by path and named in the key.
     let config = root.join("config/gitleaks.toml");
     let config_path = config.to_str().ok_or(R)?;
@@ -1836,6 +1868,26 @@ fn clean_cache_hit(
     }
     key.extend_from_slice(text.as_bytes());
     key.push(b'\n');
+    let out = clean_cache_hash(hasher, &["-", config_path, "/dev/null"], Some(key))?;
+    let mut sums = clean_cache_sums(&out, 3).ok_or(R)?;
+    let (config_sum, entry_sum) = (sums.pop().ok_or(R)?, sums.pop().ok_or(R)?);
+    let dir = format!("{}/gitleaks-clean", env.state_dir);
+    let entry = format!("{dir}/{}", String::from_utf8_lossy(&entry_sum));
+    Ok(CleanKey {
+        hasher,
+        config_path: config_path.to_string(),
+        dir,
+        entry,
+        config_sum,
+        start,
+        uid,
+    })
+}
+
+// gitleaks_clean_cache_hash: the hash tool over args, with input on its
+// standard input when there is any, as LC_ALL=C and without perl's settings.
+fn clean_cache_hash(hasher: &Path, args: &[&str], input: Option<Vec<u8>>) -> Step<Vec<u8>> {
+    const R: &str = "bash-scan-cache";
     let mut command = std::process::Command::new(hasher);
     if hasher.ends_with("shasum") {
         command.args(["-a", "256"]);
@@ -1852,9 +1904,13 @@ fn clean_cache_hit(
         command.env_remove(perl);
     }
     command
-        .args(["-", config_path, "/dev/null"])
+        .args(args)
         .env("LC_ALL", "C")
-        .stdin(std::process::Stdio::piped())
+        .stdin(if input.is_some() {
+            std::process::Stdio::piped()
+        } else {
+            std::process::Stdio::null()
+        })
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());
     let mut reader = None;
@@ -1862,8 +1918,8 @@ fn clean_cache_hit(
         &mut command,
         ["bash-hash-start", "bash-hash-timeout"],
         |child| {
-            if let Some(mut stdin) = child.stdin.take() {
-                std::thread::spawn(move || stdin.write_all(&key));
+            if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+                std::thread::spawn(move || stdin.write_all(&input));
             }
             if let Some(stdout) = child.stdout.take() {
                 reader = Some(std::thread::spawn(move || {
@@ -1874,59 +1930,73 @@ fn clean_cache_hit(
         },
     )?;
     let out = reader.ok_or(R)?.join().map_err(|_| R)?.map_err(|_| R)?;
-    if status.code() != Some(0) {
-        return Err(R);
-    }
-    let [entry_sum, config_sum] = clean_cache_sums(&out).ok_or(R)?;
-    let dir = format!("{}/gitleaks-clean", env.state_dir);
-    let entry = format!("{dir}/{}", String::from_utf8_lossy(&entry_sum));
-    // file_stat entry -P of the tool, its directory, the cache directory and
-    // the entry (gitleaks_clean_cache_modes_ok with hit).
-    let stat = |p: &Path| fs::symlink_metadata(p).ok();
-    let (Some(tool), Some(tool_dir), Some(cache), Some(file)) = (
-        stat(hasher),
-        hasher.parent().and_then(stat),
-        stat(Path::new(&dir)),
-        stat(Path::new(&entry)),
-    ) else {
-        return Err(R);
-    };
-    let unwritable = |m: &fs::Metadata| m.mode() & 0o022 == 0;
-    if !(cache.is_dir()
-        && file.is_file()
-        && tool.uid() == 0
-        && unwritable(&tool)
-        && tool_dir.uid() == 0
-        && unwritable(&tool_dir)
-        && cache.uid() == uid
-        && cache.mode() & 0o7777 == 0o700
-        && file.uid() == uid
-        && file.nlink() == 1
-        && unwritable(&file)
-        && [&tool, &tool_dir, &cache, &file]
-            .iter()
-            .all(|m| m.ctime() >= 0))
-    {
-        return Err(R);
-    }
-    let mut head = Vec::new();
-    fs::File::open(&entry)
-        .and_then(|f| f.take(1024).read_to_end(&mut head))
-        .map_err(|_| R)?;
-    if clean_cache_entry_fresh(&head, &config_sum, start) {
-        Ok(())
+    if status.code() == Some(0) {
+        Ok(out)
     } else {
         Err(R)
     }
 }
 
-// gitleaks_clean_cache_sums over the hash tool's output for the key, the
-// config and /dev/null: three distinct SHA-256 sums, the last that of nothing.
-fn clean_cache_sums(out: &[u8]) -> Option<[Vec<u8>; 2]> {
+fn unwritable(meta: &fs::Metadata) -> bool {
+    meta.mode() & 0o022 == 0
+}
+
+// The first three stat lines of gitleaks_clean_cache_modes_ok: the hash tool
+// and its directory root's and writable by nobody else, the cache directory
+// this user's and 0700.
+fn clean_cache_trusted(
+    tool: &fs::Metadata,
+    tool_dir: &fs::Metadata,
+    cache: &fs::Metadata,
+    uid: u32,
+) -> bool {
+    cache.is_dir()
+        && tool.uid() == 0
+        && unwritable(tool)
+        && tool_dir.uid() == 0
+        && unwritable(tool_dir)
+        && cache.uid() == uid
+        && cache.mode() & 0o7777 == 0o700
+        && [tool, tool_dir, cache].iter().all(|m| m.ctime() >= 0)
+}
+
+// gitleaks_clean_cache_hit: a fresh entry of this key, one nobody else could
+// write. Any other state is a miss. The stat is file_stat entry -P of the
+// tool, its directory, the cache directory and the entry (modes_ok, hit).
+fn clean_cache_entry_hit(key: &CleanKey) -> bool {
+    let stat = |p: &Path| fs::symlink_metadata(p).ok();
+    let (Some(tool), Some(tool_dir), Some(cache), Some(file)) = (
+        stat(key.hasher),
+        key.hasher.parent().and_then(stat),
+        stat(Path::new(&key.dir)),
+        stat(Path::new(&key.entry)),
+    ) else {
+        return false;
+    };
+    if !(clean_cache_trusted(&tool, &tool_dir, &cache, key.uid)
+        && file.is_file()
+        && file.uid() == key.uid
+        && file.nlink() == 1
+        && unwritable(&file)
+        && file.ctime() >= 0)
+    {
+        return false;
+    }
+    let mut head = Vec::new();
+    fs::File::open(&key.entry)
+        .and_then(|f| f.take(1024).read_to_end(&mut head))
+        .is_ok()
+        && clean_cache_entry_fresh(&head, &key.config_sum, key.start)
+}
+
+// gitleaks_clean_cache_sums over the hash tool's output for its operands, the
+// last of them /dev/null: that many distinct SHA-256 sums, the last that of
+// nothing. The sums of the other operands, in order.
+fn clean_cache_sums(out: &[u8], operands: usize) -> Option<Vec<Vec<u8>>> {
     // A command substitution drops every trailing newline.
     let end = out.iter().rposition(|b| *b != b'\n').map_or(0, |i| i + 1);
     let lines: Vec<&[u8]> = out[..end].split(|b| *b == b'\n').collect();
-    if lines.len() != 3 {
+    if lines.len() != operands {
         return None;
     }
     let sums: Vec<&[u8]> = lines
@@ -1935,14 +2005,12 @@ fn clean_cache_sums(out: &[u8]) -> Option<[Vec<u8>; 2]> {
         .collect();
     let hex = |s: &[u8]| s.len() == 64 && s.iter().all(|b| b"0123456789abcdef".contains(b));
     if !sums.iter().all(|s| hex(s))
-        || sums[0] == sums[1]
-        || sums[0] == sums[2]
-        || sums[1] == sums[2]
-        || sums[2] != CLEAN_CACHE_EMPTY_SUM
+        || (1..sums.len()).any(|i| sums[..i].contains(&sums[i]))
+        || sums[operands - 1] != CLEAN_CACHE_EMPTY_SUM
     {
         return None;
     }
-    Some([sums[0].to_vec(), sums[1].to_vec()])
+    Some(sums[..operands - 1].iter().map(|s| s.to_vec()).collect())
 }
 
 // Three read -r lines of an entry: format 1, the config's sum, and a time
@@ -2742,6 +2810,25 @@ fn scan_clean(
     text: &[u8],
     from: ScanFrom,
 ) -> Step<()> {
+    let (code, output) = scan_run(env, root, gitleaks, version, text, from)?;
+    match code {
+        Some(0) if output.metadata().map_err(|_| "scan-file")?.len() == 0 => Ok(()),
+        Some(0) => Err("scan-output"),
+        Some(1) => Err("scan-finding"),
+        _ => Err("scan-status"),
+    }
+}
+
+// The scan of scan_clean: gitleaks's exit code (none for a signal) and the
+// file that holds what it printed to either stream.
+fn scan_run(
+    env: &Env,
+    root: &Path,
+    gitleaks: &str,
+    version: &str,
+    text: &[u8],
+    from: ScanFrom,
+) -> Step<(Option<i32>, fs::File)> {
     let dir = rundir()?;
     if matches!(from, ScanFrom::Hook(_)) {
         match fs::symlink_metadata(dir.join(".gitleaksignore")) {
@@ -2790,12 +2877,7 @@ fn scan_clean(
             trace("helper");
         }
     })?;
-    match status.code() {
-        Some(0) if output.metadata().map_err(|_| "scan-file")?.len() == 0 => Ok(()),
-        Some(0) => Err("scan-output"),
-        Some(1) => Err("scan-finding"),
-        _ => Err("scan-status"),
-    }
+    Ok((status.code(), output))
 }
 
 // hook_post_tool's changed-file backstops for a mutation tool:
@@ -5629,10 +5711,15 @@ mod tests {
             |a: &str, b: &str, c: &str| format!("{a}  -\n{b}  /c/gitleaks.toml\n{c}  /dev/null\n");
         let (a, b) = (sum('a'), sum('b'));
         assert_eq!(
-            clean_cache_sums(out(&a, &b, empty).as_bytes()),
-            Some([a.clone().into_bytes(), b.clone().into_bytes()])
+            clean_cache_sums(out(&a, &b, empty).as_bytes(), 3),
+            Some(vec![a.clone().into_bytes(), b.clone().into_bytes()])
         );
         let two = format!("{a}  -\n{empty}  /dev/null\n");
+        // The two operands of the store's second look at the config.
+        assert_eq!(
+            clean_cache_sums(two.as_bytes(), 2),
+            Some(vec![a.clone().into_bytes()])
+        );
         let escaped = format!("\\{a}  -\n{b}  x\n{empty}  /dev/null\n");
         for bad in [
             out(&a, &a, empty),
@@ -5643,7 +5730,7 @@ mod tests {
             escaped,
             format!("{}x\n", out(&a, &b, empty)),
         ] {
-            assert_eq!(clean_cache_sums(bad.as_bytes()), None, "{bad:?}");
+            assert_eq!(clean_cache_sums(bad.as_bytes(), 3), None, "{bad:?}");
         }
         let start = 2_000_000_000;
         let entry = |time: &str| format!("1\n{b}\n{time}\n");

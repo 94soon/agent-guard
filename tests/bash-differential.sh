@@ -1,0 +1,90 @@
+#!/bin/sh
+# bash-differential.sh DEVTOOLS SCANNER JQ OUT STRIDE GENERATED ORACLE_COUNT:
+# with a built native hook core in plugins/agent-guard/libexec, a Bash
+# PreToolUse call through the launcher with AGENT_GUARD_NATIVE_HOOKS=on ends as
+# the CLI alone ends it: exit status, standard output (the deny JSON too) and
+# error byte for byte, the audit events and the state files the call leaves.
+# The calls are the Bash commands of tests/fixtures and tests/run.sh (every
+# STRIDE-th), GENERATED variations of them and the rows that also run in
+# Codex's shape (bash_corpus.py). Then ORACLE_COUNT generated commands go
+# through bash_oracle.py, which compares output only and runs in parallel. A
+# pull request runs a sample, the daily run all of them.
+# DEVTOOLS is agent-guard-devtools, SCANNER the pinned gitleaks and JQ the
+# reference jq, all absolute; results go to the existing directory OUT.
+# bash-parity.yml runs it. macOS arm64 only.
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+devtools=${1:?agent-guard-devtools required}
+scanner=${2:?gitleaks required}
+jq=${3:?jq required}
+out=${4:?output directory required}
+stride=${5:?stride required}
+generated=${6:?generated count required}
+oracle=${7:?oracle count required}
+cd "$ROOT"
+sh tests/helpers/native-plugin-copy.sh "$out/plugin"
+python3 -I native/hook-core/bash_corpus.py "$out/bash-corpus.json" "$stride" "$generated"
+"$devtools" cli-differential \
+  --baseline "$out/plugin/bin/agent-guard" --candidate "$out/plugin/bin/agent-guard" \
+  --scanner "$scanner" --entry manifest --candidate-native --native-allow Bash \
+  --corpus "$out/bash-corpus.json" --out "$out/bash-differential.json"
+"$jq" -e '.complete == true and .differences == 0' "$out/bash-differential.json" >/dev/null
+"$jq" -c '{cases: (.cases | length), native, native_expected}' "$out/bash-differential.json"
+# The control: the same call with a deny rule taken out of the candidate's copy
+# is one the comparison must report, on that case alone.
+cp -R "$out/plugin" "$out/weakened"
+awk 'index($0, "printenv") == 0' plugins/agent-guard/config/deny-bash-patterns.txt >"$out/weakened/config/deny-bash-patterns.txt"
+cmp -s plugins/agent-guard/config/deny-bash-patterns.txt "$out/weakened/config/deny-bash-patterns.txt" \
+  && { echo '::error::the control could not remove the printenv rule'; exit 1; }
+printf '[{"name": "weakened-rule", "steps": [{"args": ["hook-pre-tool"], "input": {"hook_event_name": "PreToolUse", "session_id": "parity", "cwd": "{{REPO}}", "tool_name": "Bash", "tool_input": {"command": "printenv"}}}]}]\n' \
+  >"$out/weakened-corpus.json"
+if "$devtools" cli-differential \
+  --baseline "$out/plugin/bin/agent-guard" --candidate "$out/weakened/bin/agent-guard" \
+  --scanner "$scanner" --entry manifest --candidate-native --native-allow Bash \
+  --corpus "$out/weakened-corpus.json" --out "$out/weakened-differential.json" 2>/dev/null; then
+  echo '::error::the control found no difference: a weakened deny rule is no longer reported'
+  exit 1
+fi
+"$jq" -e '.different_cases == ["weakened-rule"]' "$out/weakened-differential.json" >/dev/null
+# Two more controls, each a candidate copy that differs from the baseline in one
+# byte: one character of the message a block ends with, and one value of an
+# audit record. Each must be reported on its own case, and on that case alone.
+one_byte_control() {
+  name=$1 file=$2 from=$3 to=$4
+  cp -R "$out/plugin" "$out/$name"
+  awk -v from="$from" -v to="$to" '{ i = index($0, from); if (i) $0 = substr($0, 1, i - 1) to substr($0, i + length(from)); print }' \
+    "$out/plugin/$file" >"$out/$name/$file"
+  [ "$(wc -c <"$out/plugin/$file")" -eq "$(wc -c <"$out/$name/$file")" ] \
+    && [ "$(cmp -l "$out/plugin/$file" "$out/$name/$file" | wc -l | tr -d ' ')" -eq 1 ] \
+    || { echo "::error::the $name control could not change exactly one byte of $file"; exit 1; }
+  printf '[{"name": "%s", "steps": [{"args": ["hook-pre-tool"], "input": {"hook_event_name": "PreToolUse", "session_id": "parity", "cwd": "{{REPO}}", "tool_name": "Bash", "tool_input": {"command": "printenv"}}}]}]\n' \
+    "$name" >"$out/$name-corpus.json"
+  if "$devtools" cli-differential \
+    --baseline "$out/plugin/bin/agent-guard" --candidate "$out/$name/bin/agent-guard" \
+    --scanner "$scanner" --entry manifest --candidate-native --native-allow Bash \
+    --corpus "$out/$name-corpus.json" --out "$out/$name-differential.json" 2>/dev/null; then
+    echo "::error::the $name control found no difference: a one-byte change is no longer reported"
+    exit 1
+  fi
+  "$jq" -e --arg name "$name" '.different_cases == [$name]' "$out/$name-differential.json" >/dev/null \
+    || { echo "::error::the $name control was not reported on its own case alone"; exit 1; }
+}
+one_byte_control message-char bin/agent-guard 'or sends a secret value' 'or sends a secret valuf'
+one_byte_control audit-field bin/agent-guard 'started pending null 0 null' 'started pendinh null 0 null'
+# The oracle's own controls, each with a stand-in core in a copy of the plugin:
+# one that ends with 2 and output the CLI does not give, whatever it traces,
+# must be a violation on every command; one that defers in silence on none.
+# The oracle's exit status says nothing here: a stand-in answers nothing.
+oracle_control() {
+  name=$1 reason=$2 output=$3 status=$4 expected=$5
+  cp -R "$out/plugin" "$out/$name"
+  printf '#!/bin/sh\n[ -z "${AGENT_GUARD_NATIVE_TRACE:-}" ] || echo "defer %s" >"$AGENT_GUARD_NATIVE_TRACE"\nprintf %%s "%s"\nexit %s\n' \
+    "$reason" "$output" "$status" >"$out/$name/libexec/agent-guard-hook"
+  python3 -I native/hook-core/bash_oracle.py "$out/$name" "$scanner" "$jq" 8 >"$out/bash-$name.json" || :
+  "$jq" -e ".commands == 8 and (.violations | length) == $expected" "$out/bash-$name.json" >/dev/null \
+    || { echo "::error::the $name control did not report $expected violations"; exit 1; }
+}
+oracle_control oracle-must-fail bash-x '{}' 2 8
+oracle_control oracle-must-pass foo '' 3 0
+python3 -I native/hook-core/bash_oracle.py "$out/plugin" "$scanner" "$jq" "$oracle" >"$out/bash-oracle.json"
+"$jq" -c 'del(.violations)' "$out/bash-oracle.json"
