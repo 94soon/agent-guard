@@ -3,6 +3,7 @@
 //! bash_neutralize_literal_substitutions.
 
 use std::collections::HashMap;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 
 use serde_json::Value;
@@ -784,7 +785,7 @@ impl Heredocs<'_> {
         };
         let tool = event.get("tool_input");
         let outer = or_empty(event.get("cwd"))?;
-        let inner = or_empty(super::super::jq_first([
+        let inner = or_empty(crate::jq_first([
             tool.and_then(|t| t.get("workdir")),
             tool.and_then(|t| t.get("cwd")),
         ]))?;
@@ -985,8 +986,6 @@ impl Heredocs<'_> {
         }
     }
 }
-
-use std::os::unix::ffi::OsStrExt;
 
 // A command name of the records is cd, pushd or popd.
 fn changes_directory(records: &[u8]) -> bool {

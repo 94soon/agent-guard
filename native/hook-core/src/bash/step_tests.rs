@@ -61,6 +61,11 @@ fn heredocs() -> Heredocs<'static> {
     }
 }
 
+// Held by every test here that runs grep, which goes through run_limited.
+fn one_child() -> std::sync::MutexGuard<'static, ()> {
+    crate::RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 #[test]
 fn the_inert_commands_are_the_clis() {
     let data = include_str!("../../../../plugins/agent-guard/bin/lib/data-inert-commands.sh");
@@ -163,6 +168,7 @@ fn the_second_looks_give_what_the_shell_gives() {
 fn a_match_is_placed_where_the_shell_places_it() {
     // grep follows the locale, which the core's child inherits; the tables of
     // the other locales agree unless the text is not ASCII.
+    let _one = one_child();
     for case in cases("bash_match_words") {
         if !case.input.is_ascii() {
             continue;
@@ -185,6 +191,7 @@ fn a_match_is_placed_where_the_shell_places_it() {
 
 #[test]
 fn the_container_boundary_gives_what_the_shell_gives() {
+    let _one = one_child();
     for case in cases("container_session_boundary") {
         let got = step(b"", case.mode.as_bytes(), "claude")
             .container_refusal(case.input.as_bytes(), b"/r/stack")
@@ -210,14 +217,25 @@ fn refusal(command: &str, host: &str) -> Option<String> {
 
 #[test]
 fn a_deny_match_is_reported_in_the_hosts_words() {
-    for (host, advice) in [
-        ("claude", "Read files with the Read tool,"),
-        ("codex", "with a shell command on that file alone,"),
-    ] {
+    let _one = one_child();
+    // The CLI's dp_read and dp_next, Codex's first. The differential reaches
+    // Claude's alone: the launcher gives no Codex PreToolUse call to the core.
+    let cli = std::str::from_utf8(crate::CLI_BIN).unwrap();
+    let advice = |name: &str| -> Vec<&str> {
+        cli.lines()
+            .filter_map(|l| l.trim().strip_prefix(name)?.strip_suffix('\''))
+            .collect()
+    };
+    let (read, next) = (advice("dp_read='"), advice("dp_next='"));
+    for (at, host) in ["codex", "claude"].into_iter().enumerate() {
         let report = refusal("ls && printenv", host).unwrap();
         assert!(report.starts_with("agent-guard: blocked risky shell command by deny pattern\n"));
         assert!(report.contains(" at word 3 of the command"), "{report}");
-        assert!(report.contains(advice), "{report}");
+        assert!(
+            report.contains(&format!(" {}, and let", read[at])),
+            "{report}"
+        );
+        assert!(report.contains(&format!(": {}; if", next[at])), "{report}");
     }
     let quoted = refusal("bash -c 'printenv'", "claude").unwrap();
     assert!(
@@ -236,6 +254,7 @@ fn a_deny_match_is_reported_in_the_hosts_words() {
 // The CLI fails closed on a pattern grep cannot read.
 #[test]
 fn a_pattern_grep_rejects_refuses_the_command() {
+    let _one = one_child();
     let root = std::env::temp_dir().join(format!("agr-patterns-{}", std::process::id()));
     std::fs::create_dir_all(root.join("config")).unwrap();
     std::fs::write(root.join("config/deny-bash-patterns.txt"), "(\n").unwrap();

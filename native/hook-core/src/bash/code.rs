@@ -73,7 +73,6 @@ pub(crate) fn neutralize_search_words(shell: Shell, text: &[u8]) -> Option<Vec<u
     let n = w.len();
     // awk's words, counted from 1.
     w.insert(0, b"");
-    let at = |w: &[&[u8]], k: usize| -> Vec<u8> { w.get(k).map_or(Vec::new(), |v| v.to_vec()) };
     let rebinds = |v: &&[u8]| {
         is_one_of(
             v,
@@ -135,13 +134,11 @@ pub(crate) fn neutralize_search_words(shell: Shell, text: &[u8]) -> Option<Vec<u
         }
         let mut j = e + 1;
         while ok && j <= n && w[j] == b"|" {
-            let filter = at(&w, j + 1);
-            if j + 1 > n
-                || !is_one_of(
-                    &filter,
-                    "wc head tail sort uniq tr cut nl grep egrep fgrep column cat",
-                )
-            {
+            let filter = w.get(j + 1).copied().unwrap_or_default();
+            if !is_one_of(
+                filter,
+                "wc head tail sort uniq tr cut nl grep egrep fgrep column cat",
+            ) {
                 ok = false;
                 break;
             }

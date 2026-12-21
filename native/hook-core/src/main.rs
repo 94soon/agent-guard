@@ -238,6 +238,10 @@ static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new
 static BASH_FEATURES: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 // The scanner while it runs, so the deadline stops it before deferring.
 static CHILD: Mutex<Option<c_int>> = Mutex::new(None);
+// RUNDIR and CHILD are the process's: one test at a time sets them, and every
+// test that starts a child through run_limited holds this.
+#[cfg(test)]
+static RUNDIR_TEST: Mutex<()> = Mutex::new(());
 
 fn main() {
     START.get_or_init(std::time::Instant::now);
@@ -7590,10 +7594,6 @@ echo x86_64
         fs::remove_dir_all(&root).unwrap();
         fs::remove_dir_all(&bin).unwrap();
     }
-
-    // RUNDIR and CHILD are the process's: one test at a time sets them, and
-    // every test that starts a child through run_limited holds this.
-    static RUNDIR_TEST: Mutex<()> = Mutex::new(());
 
     #[test]
     fn an_output_scan_is_clean_only_with_an_empty_report() {

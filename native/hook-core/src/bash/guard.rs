@@ -1,5 +1,7 @@
 //! bash_personal_config_write and container_session_boundary.
 
+use std::os::unix::ffi::OsStrExt;
+
 use serde_json::Value;
 
 use super::patterns::Step3;
@@ -206,5 +208,3 @@ impl Step3<'_> {
         )))
     }
 }
-
-use std::os::unix::ffi::OsStrExt;
