@@ -204,6 +204,7 @@ in_navigation_host() {
 if in_shard 1; then
 run_expect 0 "CI scope keeps reduced checks separate from release evidence" sh "$ROOT/tests/ci-scope.sh"
 run_expect 0 "workflow_dispatch runs never share a cancellable concurrency group" sh "$ROOT/tests/workflow-concurrency.sh"
+run_expect 0 "path-filtered heavy workflows run for the paths they cover, skip otherwise and end in a gate" sh "$ROOT/tests/heavy-scope.sh"
 run_expect 0 "PR ticket check accepts a 94S ticket or a release/dependabot PR and resolves a manual run to one PR head" sh "$ROOT/tests/pr-ticket.sh"
 run_expect 0 "CI records completed suite timings and warns on job time budget" sh "$ROOT/tests/ci-timing.sh"
 run_expect 0 "every suite runs in exactly one partition and the suites moved to balance the macOS jobs stay where they were measured" sh "$ROOT/tests/partition-membership.sh"
@@ -6084,6 +6085,16 @@ run_expect 0 "the protected-path regex cache refuses a line, a directory, a stal
 # About 40 hook runs with the stub scanner, in the lightest macOS partition.
 run_expect 0 "AGENT_GUARD_WRITE_SECRET_MODE=suggest blocks a Claude file write and shows it with found values replaced, or shows nothing it cannot replace exactly" \
   sh "$ROOT/tests/write-secret-suggest.sh"
+# These three ran inside bash-path-text-data.sh, about 60 percent of its time
+# (unresolved-read-operand.sh alone 185 of 355 seconds locally), in the
+# partition-2 macOS job. Each now starts here, the lightest macOS partition.
+# tests/partition-membership.sh keeps them here.
+run_expect 0 "a file operand built from a substitution or variable the scan cannot resolve follows the infrastructure-failure policy" \
+  sh "$ROOT/tests/unresolved-read-operand.sh"
+run_expect 0 "tracked env example files pass, and text that only names one is not a path" \
+  sh "$ROOT/tests/env-example-files.sh"
+run_expect 0 "word splitting for the env-template and rg exclusion exceptions" \
+  sh "$ROOT/tests/shell-command-words.sh"
 fi # end of shard 8
 
 # Linux only (it skips elsewhere): about 9 minutes, so it has a runner of its
