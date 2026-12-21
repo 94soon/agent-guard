@@ -127,6 +127,18 @@ printf '%s\n' "$linux_job" | grep -Fxq '        os: [ubuntu-latest]' || { printf
 grep -Fxq '      fork_sweep: ${{ steps.scope.outputs.fork_sweep }}' "$ROOT/.github/workflows/ci.yml" \
   && printf '%s\n' "$linux_job" | grep -Fxq '          AGENT_GUARD_TEST_FORK_SWEEP: ${{ needs.secret-guard.outputs.fork_sweep }}' \
   || { printf 'not ok - the shard job passes the fork sweep the scope chose\n'; exit 1; }
+# The bundle runner takes every leg's partition list: it checks the list
+# before it needs a runner's directories.
+sh "$ROOT/.github/scripts/ci-scope.sh" workflow_dispatch main </dev/null \
+  | sed -nE 's/^(include|macos)=//p' | jq -r '.[].shards' | sort -u \
+  | while IFS= read -r shards; do
+    # shellcheck disable=SC2086
+    said=$(env -u RUNNER_TEMP bash "$ROOT/.github/scripts/run-test-bundle.sh" $shards 2>&1) || :
+    case $said in
+      *RUNNER_TEMP*) ;;
+      *) printf 'not ok - the bundle runner refuses the partitions %s: %s\n' "$shards" "$said"; exit 1 ;;
+    esac
+  done
 # Every macOS check name release.yml requires is a leg of a full run.
 full_macos=$(sh "$ROOT/.github/scripts/ci-scope.sh" workflow_dispatch main </dev/null | sed -n 's/^macos=//p' \
   | jq -r '.[] | "\(.suite) (\(.os))"')
