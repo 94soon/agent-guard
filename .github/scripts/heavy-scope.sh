@@ -61,7 +61,7 @@ case "${1:?workflow name required}" in
   gitleaks-helper)
     paths="native/gitleaks-helper/.+|scripts/(build-gitleaks-helper|gitleaks-helper-notices)\.sh|bench/gitleaks-helper/.+|plugins/agent-guard/bin/(agent-guard|lib/.+)|plugins/agent-guard/config/(gitleaks\.toml|gitleaks-helper\.sha256)|tests/gitleaks-helper[^/]*\.sh|tests/helpers/.+|LICENSE|THIRD_PARTY_NOTICES\.md|tests/fixtures/fake-gitleaks-helper\.py|\.github/scripts/(gitleaks-helper-scope|helper-call-sites)\.sh|\.github/workflows/gitleaks-helper\.yml|$self" ;;
   native-platforms)
-    paths="native/.+|bench/native/.+|bench/process-count/fake-gitleaks\.c|install\.sh|bootstrap\.sh|plugins/agent-guard/hooks/launch\.sh|scripts/(build-native-artifact|build-gitleaks-helper|build-hook-core|build-release-tarball|gitleaks-helper-notices|install-native-test-tools|prepare-native-release)\.sh|tests/(native-[^/]+|gitleaks-helper[^/]*|packaged-performance-gate|tempdir-failure|bootstrap-update|audit-log|deny-read-mask-allow)\.sh|\.github/workflows/native-platforms\.yml|$self" ;;
+    paths="native/.+|bench/native/.+|bench/process-count/fake-gitleaks\.c|install\.sh|bootstrap\.sh|plugins/agent-guard/hooks/launch\.sh|scripts/(build-native-artifact|build-gitleaks-helper|build-hook-core|build-release-tarball|gitleaks-helper-notices|install-native-test-tools|prepare-native-release)\.sh|tests/(native-[^/]+|gitleaks-helper[^/]*|packaged-performance-gate|tempdir-failure|bootstrap-update|audit-log|deny-read-mask-allow)\.sh|\.github/workflows/native-platforms\.yml|\.github/scripts/merge-hook-core-parts\.sh|$self" ;;
   *) echo "unknown workflow: $1" >&2; exit 2 ;;
 esac
 

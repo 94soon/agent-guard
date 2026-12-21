@@ -315,6 +315,17 @@ the CLI scans directly, which the core leaves to it, and an output exception
 only removes findings, which the core never answers: it defers an output that
 holds one). All three corpora are written by `native/hook-core/corpus.py`.
 
+`AGENT_GUARD_DIFFERENTIAL_SHARD=K/N` (default `1/1`) makes
+`tests/native-hook-differential.sh` run only the cases of
+`tests/fixtures/native-hook-differential.json` whose position modulo `N` is
+`K-1`; part 1 also runs the Bash oracle and the comparison controls, and part
+2 (part 1 when `N` is 1) the policy pack. `native-platforms.yml` builds the
+core once and runs three parts on separate macOS runners;
+`.github/scripts/merge-hook-core-parts.sh` then joins their reports into the
+one `Native hook core (aarch64-apple-darwin)` uploads, and fails when a part is
+missing, incomplete or has a difference, or when the parts do not hold every
+case of the corpus exactly once (`tests/merge-hook-core-parts.sh`).
+
 Before trusting a result, qualify the comparison on the machine at hand: a
 build against itself must report no difference (run it twice), and
 `tests/devtools.sh` shows that a changed message and a changed deny list are

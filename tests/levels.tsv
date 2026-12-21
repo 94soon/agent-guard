@@ -82,6 +82,7 @@ long-input.sh	integration	50
 mask-allow-source.sh	unit	5
 mask-file.sh	integration	9
 merge-commit-candidate.sh	integration	26
+merge-hook-core-parts.sh	meta	3
 message-value-prose.sh	integration	626
 mutation-check.sh	meta	3
 mutation-groups.sh	meta	2
