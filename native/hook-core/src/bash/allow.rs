@@ -95,7 +95,7 @@ fn is_template(path: &[u8]) -> bool {
 }
 
 // candidate_is_env_source_module: a code file such as `env.d.ts`.
-fn is_source_module(path: &[u8]) -> bool {
+pub(super) fn is_source_module(path: &[u8]) -> bool {
     let name = base(path);
     let Some(dot) = name.iter().rposition(|b| *b == b'.') else {
         return false;
@@ -170,7 +170,7 @@ pub(super) fn normalize(path: &[u8], home: &[u8]) -> Vec<u8> {
 
 // bash_env_exception_path_is_safe: neither the name nor the file it resolves
 // to is deny-listed. `cwd` is the directory the CLI's scan runs in.
-fn is_safe(path: &[u8], cwd: &Path) -> bool {
+pub(super) fn is_safe(path: &[u8], cwd: &Path) -> bool {
     if matches_deny(path) {
         return false;
     }
@@ -261,27 +261,32 @@ pub(crate) fn strip_allowed_tokens(text: &[u8], cwd: &Path, home: &[u8]) -> Vec<
                 is_safe(&normalize(&[target, &b"/"[..], &path].concat(), home), cwd)
             })
     };
-    // shell_words_append.
+    let keep = words
+        .split(|b| *b == b'\n')
+        .filter(|w| !w.is_empty())
+        .filter(|&token| {
+            let (magic, value) = match literal_token(token, newline) {
+                Some(value) => (None, value.to_vec()),
+                None => match pathspec_token(token, newline) {
+                    Some((magic, value)) => (Some(magic), value),
+                    None => (None, Vec::new()),
+                },
+            };
+            !(!value.is_empty()
+                && has_env_exception(&value)
+                && safe(&value)
+                && magic.is_none_or(|magic| {
+                    safe(&[b":(", magic, b")", &value].concat())
+                        && safe(&[b":", magic, &value].concat())
+                }))
+        });
+    print_words(keep, newline)
+}
+
+pub(super) fn print_words<'a>(words: impl IntoIterator<Item = &'a [u8]>, newline: u8) -> Vec<u8> {
     let mut result = Vec::new();
     let mut after_newline = false;
-    for token in words.split(|b| *b == b'\n').filter(|w| !w.is_empty()) {
-        let (magic, value) = match literal_token(token, newline) {
-            Some(value) => (None, value.to_vec()),
-            None => match pathspec_token(token, newline) {
-                Some((magic, value)) => (Some(magic), value),
-                None => (None, Vec::new()),
-            },
-        };
-        if !value.is_empty()
-            && has_env_exception(&value)
-            && safe(&value)
-            && magic.is_none_or(|magic| {
-                safe(&[b":(", magic, b")", &value].concat())
-                    && safe(&[b":", magic, &value].concat())
-            })
-        {
-            continue;
-        }
+    for token in words {
         let marker = token == [newline];
         if !marker && !after_newline && !result.is_empty() {
             result.push(b' ');

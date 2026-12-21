@@ -102,6 +102,17 @@ def writes(seeds):
     return list(dict.fromkeys(seeds + out))
 
 
+def exception_inputs(seeds):
+    words = ["!*.env", "'!a.env'", "'!a b'", "!{a,b}", "'!{a,b}'", "!a\\b", "!$x", "!.env;cat",
+             ":!*.env", ":^.env", "':(exclude)*.env'", "'!x\ny'", "env.ts", "src/env.js", "'foo env.ts'"]
+    return list(dict.fromkeys([s for s in seeds if s.startswith(("echo ", "printf ", "rg ", "git "))] +
+                              [p + w for p in ("rg -g ", "rg --iglob=", "sudo rg --glob ", "git diff -- ",
+                               "git log -- ", "git --literal-pathspecs diff -- ", "cat ", "echo ", "printf %s ",
+                               "git commit -m ") for w in words] +
+                              ["echo 'use env.ts now'", "echo 'go > now' > f", "echo 'go' >> f", "echo 'go' | cat",
+                               "git commit -m 'edit src/env.js, again'", "printf '%s' 'x env.ts'"]))
+
+
 def cat_inputs(_):
     paths = [".env", "./.env", "x/../.env", "~/.env", "~other/.env", "-x.env", "-", "a.env b.env",
              "a.env\n", "'x.env'", "$f.env", "x+.env", "x@y.env", "x~.env", "일.env", "ordinary", ""]
@@ -177,6 +188,19 @@ FUNCTIONS = {
     "bash_pattern_copies": {"bodies": ["bash_quoting_may_hide_name", "bash_join_quoted_words"],
                             "call": 'bash_pattern_copies "$text"', "globals": ["pc_text"]},
     "shell_quoting_unmodelled": {"bodies": ["producer_signal_mark"], "call": 'shell_quoting_unmodelled "$text"'},
+    "bash_strip_echo_literal_text": {"bodies": [], "inputs": exception_inputs,
+                                     "call": 'bash_strip_echo_literal_text "$text"'},
+    "bash_strip_exclusion_operands": {
+        "shell": "/bin/dash", "libs": ["bash-paths.sh", "shell-words.sh", "git-gate.sh"],
+        "bodies": ["producer_signal_mark"], "inputs": exception_inputs,
+        "call": 'bash_strip_exclusion_operands "$text"',
+    },
+    "bash_strip_source_module_prose": {
+        "shell": "/bin/dash", "libs": ["bash-paths.sh", "shell-words.sh", "git-gate.sh"],
+        "bodies": ["producer_signal_mark", "normalize_path", "resolve_path"], "inputs": exception_inputs,
+        "setup": "DENY_READ_PATHS=$BUNDLED DENY_READ_PATHS_CUSTOM=0 DENY_SCAN_FAILED=0",
+        "call": 'bash_strip_source_module_prose "$text"',
+    },
     "cat_mask_target": {
         "shell": "/bin/dash",
         "bodies": ["normalize_path", "deny_path_match_is_confirmed", "matches_deny_path", "candidate_matches_deny",

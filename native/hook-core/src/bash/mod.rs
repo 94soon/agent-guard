@@ -44,6 +44,7 @@
 //! | `deny_read_masked_block` | `protected::masked_block` |
 //! | `cat_mask_target`, `mask_file_format`, `mask_file_render`, `masked_view` | `mask::target`, `mask::format`, `mask::render`, `mask::view` |
 //! | `hook_warning_due`, `warning_state_path` | `warning::due`, `warning::unresolved_due` |
+//! | `bash_strip_echo_literal_text`, `bash_strip_exclusion_operands`, `bash_strip_source_module_prose` | `exceptions::echo_text`, `exceptions::exclusions`, `exceptions::prose` |
 //! | `is_git_commit_or_push` and the functions of bin/lib/git-gate.sh it calls | `git_gate` (the same names) |
 //! | `default_word_mark`                   | `git_gate::records::default_word_mark` |
 //! | `check_git_command`, a command with no commit or push | `git_gate::clear` |
@@ -58,6 +59,8 @@ pub(crate) mod braces;
 pub(crate) mod cwd;
 pub(crate) mod deny_path;
 pub(crate) mod env_write;
+#[allow(dead_code)]
+pub(crate) mod exceptions;
 // Step 7 is not wired into the call yet: the steps before it are not ported.
 #[allow(dead_code)]
 pub(crate) mod git_gate;
