@@ -67,18 +67,13 @@ STEPS = {'gitleaks-rules': ('.github/workflows/ci.yml', 'Real gitleaks rule suit
 
 
 def step_lines(workflow, step):
-    """(line number, text) of the run: line or block of one named step."""
-    lines, on, block = [], False, None
+    """(line number, text) of the one-line run: of one named step."""
+    lines, on = [], False
     for number, line in enumerate(read(workflow), 1):
         if re.match(r'\s*- name: ', line):
-            on, block = line.split('- name: ', 1)[1] == step, None
-        elif on and block is not None and (not line.strip() or len(line) - len(line.lstrip()) > block):
-            lines.append((number, line))
-        elif on and (match := re.match(r'(\s*)run:\s*(.*)', line)):
-            if match[2].startswith(('|', '>')):
-                block = len(match[1])
-            else:
-                lines.append((number, match[2]))
+            on = line.split('- name: ', 1)[1] == step
+        elif on and (match := re.match(r'\s*run: ([^|>].*)', line)):
+            lines.append((number, match[1]))
     return lines
 
 
