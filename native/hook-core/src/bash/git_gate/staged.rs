@@ -46,11 +46,6 @@ pub(super) fn check(
         return Err("bash-git-unresolved");
     }
     let git = host.program("git").ok_or("bash-git-missing")?;
-    let workdir = if workdir.is_empty() {
-        host.cwd.as_os_str().as_bytes()
-    } else {
-        workdir
-    };
     let mut found = String::new();
     // Every group is scanned, also past a finding. `G` leads each one.
     for group in lines.split(|line| line == b"G").skip(1) {

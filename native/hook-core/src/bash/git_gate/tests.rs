@@ -603,7 +603,12 @@ fn a_commit_or_push_is_scanned_and_blocked_as_the_cli_does_it() {
         let got = check(
             &host,
             command.as_bytes(),
-            repo.as_os_str().as_bytes(),
+            // No workdir is the hook's own directory.
+            if number == 0 {
+                b""
+            } else {
+                repo.as_os_str().as_bytes()
+            },
             &mut |label, text, from| {
                 let scanner = scanner.to_str().unwrap();
                 crate::bash::scan::repo(&env, &root, scanner, "8.30.1", label, text, from)
