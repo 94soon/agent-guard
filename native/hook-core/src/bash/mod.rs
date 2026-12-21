@@ -22,6 +22,8 @@
 //! | `deny_path_regex_fragment`, `deny_path_command_regex` | `deny_path::command_regex` |
 //! | `deny_path_cache_store`, `_rules_out` (build) | `deny_path::store_cache`, `deny_path::build_caches` |
 //! | `deny_path_sx_reads_as_literal`       | `deny_path::sx_reads_as_literal` |
+//! | `bash_matches_deny_path_mode`         | `deny_path::matching_entry` |
+//! | `bash_shell_expanded_match_is_pinned` | `deny_path::pinned`   |
 
 pub(crate) mod deny_path;
 pub(crate) mod scan;

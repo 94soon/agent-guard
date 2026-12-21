@@ -50,7 +50,38 @@ FUNCTIONS = {
         "modes": ["literal", "shell-expanded"],
         "inputs": lambda: deny_lists(),
     },
+    # Against the bundled list, with the regex cache a run directory holds.
+    "bash_matches_deny_path_mode": {
+        "bodies": ["deny_path_cache_rules_out", "deny_path_cache_file", "deny_path_cache_store",
+                   "deny_path_cache_complete", "deny_path_sx_reads_as_literal", "deny_path_command_regex",
+                   "bash_shell_expanded_match_is_pinned", "deny_path_entry_pin_regex", "producer_signal_mark",
+                   "producer_signal_seen", "text_pipe", "deny_path_command_regex_set",
+                   "deny_path_regex_fragment", "deny_path_shell_expanded_fragment", "deny_entry_chars",
+                   "deny_entry_next_char", "deny_entry_char_is_alnum", "text_is_printable_ascii",
+                   "deny_rules_by_character", "deny_path_spanning_component_alternatives",
+                   "deny_path_pin_char_pattern", "deny_path_sx_concat", "deny_path_sx_prefixes",
+                   "deny_path_sx_suffixes", "deny_path_char_hex_pattern", "deny_path_shell_expansion_char_pattern"],
+        "setup": ('DENY_READ_PATHS=$BUNDLED AG_STATE_DIR= AGENT_GUARD_RUNDIR=$TMPDIR GREP_TEXT_FILE= '
+                  'DENY_PATH_CACHE_ID= DENY_PATH_RUNDIR_CACHE=on DENY_PATH_SX_LITERAL_LIST='),
+        "call": 'bash_matches_deny_path_mode "$text" "$mode"',
+        "modes": ["literal", "shell-expanded"],
+        "globals": ["deny_path_report", "deny_path_regex"],
+        "inputs": lambda: match_texts(),
+    },
 }
+
+
+# Every sixteenth seed (each loop over the entries costs a process per entry) and
+# one text for each shape the two modes and the pin check read apart.
+def match_texts():
+    return bash_parity.seeds(root)[::16] + [
+        "ls -la", "cat .env", "cat config/.env.local", "cat .e[n]v", "cat .e?v", "cat .e*", "cat ~/.n*",
+        "cat .*v", "cat $'.e\\x6ev'", "grep '(.*?)' x", "sed 's/\\.[^.]*$//' x", "cat *.p8", "cat key.p?",
+        "cat *", "cat .?*", "cat id_[r]sa", "cat ~/.ssh/i*", "cat .aws/cred*", "ls *.json", "cat a.pem",
+        "cat ?????.pem", "cat .[e]nv", "cat /proc/1/environ", "cat /proc/*/envi*", "cat .npm?c",
+        "cat [.]env", "div[id*=\"x\"]", "cat .env é", "cat .e\u00a0v", "cat é/.env", "echo a\\ b .np*",
+        "cat x\t.env\r", "cat .\\x65nv", "cat .e[n\n]v",
+    ]
 
 
 # The bundled deny list, and lists with the shapes it does not hold.
@@ -71,11 +102,12 @@ def deny_lists():
 DRIVER = r"""
 for f in "$FN"/*.sh; do . "$f"; done
 PRODUCER_SIGNAL_FILE= PRODUCER_SIGNAL_STUCK=
-mode=$MODE
+%(setup)s
 i=0
 while [ "$i" -lt "$COUNT" ]; do
   text=$(cat "$CASES/$i"; printf x)
   text=${text%%x}
+  mode=$MODE
   %(reset)s
   %(call)s >"$OUT/$i.o" 2>"$OUT/$i.e"
   printf '%%s' "$?" >"$OUT/$i.s"
@@ -109,10 +141,12 @@ def run(spec, mode, locale, inputs, work, fn_dir):
     driver = DRIVER % {
         "reset": "; ".join(n + "=" for n in names) or ":",
         "call": spec["call"],
+        "setup": spec.get("setup", ":"),
         "capture": "; ".join(f'printf \'%s\' "${{{n}-}}" >"$OUT/$i.{n}"' for n in names) or ":",
     }
     env = {"PATH": "/usr/bin:/bin", "TMPDIR": base, "FN": fn_dir, "CASES": cases, "OUT": out,
-           "COUNT": str(len(inputs)), "MODE": mode}
+           "COUNT": str(len(inputs)), "MODE": mode,
+           "BUNDLED": os.path.join(root, "plugins", "agent-guard", "config", "deny-read-paths.txt")}
     if locale != "unset":
         env["LC_ALL"] = locale
     # An empty directory: a function that looks a relative name up finds none.

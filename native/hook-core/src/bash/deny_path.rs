@@ -2,13 +2,18 @@
 //! regex of a deny-read entry, the regex cache files and the per-entry grep.
 //! An entry with a character outside printable ASCII is left to the CLI, which
 //! reads it once per locale reading; the bundled list holds none.
+// The step that answers with a match is wired after the other steps are ported.
+#![allow(dead_code)]
 
+use std::ffi::OsStr;
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
+use std::process::{Command, Stdio};
 
-use crate::{printable_ascii, random_suffix, Env, Step, DENY_READ_PATHS};
+use crate::{printable_ascii, random_suffix, run_limited, Env, Step, DENY_READ_PATHS};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Mode {
@@ -269,6 +274,118 @@ pub(crate) fn store_cache(list: &[u8], mode: Mode, file: &Path) -> Step<()> {
     Ok(())
 }
 
+/// A `grep` or `tr` to run, as the CLI finds it.
+pub(crate) type Tool<'a> = dyn Fn(&str) -> Step<Command> + 'a;
+
+const SCAN: &str = "bash-path-scan";
+
+// The status and standard output of `command` reading `text` and a newline,
+// which text_pipe gives it.
+fn piped(mut command: Command, args: &[&OsStr], text: &[u8]) -> Step<(Option<i32>, Vec<u8>)> {
+    command
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let input = [text, b"\n"].concat();
+    let mut reader = None;
+    let status = run_limited(
+        &mut command,
+        ["bash-path-start", "bash-path-timeout"],
+        |child| {
+            if let Some(mut stdin) = child.stdin.take() {
+                // A grep that quits early closes the pipe; SIGPIPE is ignored.
+                std::thread::spawn(move || stdin.write_all(&input));
+            }
+            if let Some(mut stdout) = child.stdout.take() {
+                reader = Some(std::thread::spawn(move || {
+                    let mut out = Vec::new();
+                    stdout.read_to_end(&mut out).map(|_| out)
+                }));
+            }
+        },
+    )?;
+    let out = reader.ok_or(SCAN)?.join().map_err(|_| SCAN)?;
+    Ok((status.code(), out.map_err(|_| SCAN)?))
+}
+
+// Whether grep -E finds `regex` in `text`: any status but 0 and 1 is a failed
+// scan, which the CLI blocks on.
+fn finds(tool: &Tool, regex: &[u8], text: &[u8]) -> Step<bool> {
+    let args = [OsStr::new("-Eq"), OsStr::from_bytes(regex)];
+    match piped(tool("grep")?, &args, text)?.0 {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err(SCAN),
+    }
+}
+
+// bash_shell_expanded_match_is_pinned: a match of the shell-expanded regex
+// holds without a one-character star, or a word that matches also pins a
+// letter or digit of the entry.
+fn pinned(tool: &Tool, text: &[u8], entry: &[u8], regex: &[u8]) -> Step<bool> {
+    if finds(tool, &command_regex(entry, Mode::Starless)?, text)? {
+        return Ok(true);
+    }
+    let pins: Vec<String> = entry
+        .iter()
+        .filter(|b| b.is_ascii_alphanumeric())
+        .map(|b| pin(*b))
+        .collect();
+    if pins.is_empty() {
+        return Ok(true);
+    }
+    let split = [r"-s", r"[:space:]<>|;&`$()", r"[\n*]"].map(OsStr::new);
+    let (status, words) = piped(tool("tr")?, &split, text)?;
+    if status != Some(0) {
+        return Err(SCAN);
+    }
+    let args = [OsStr::new("-E"), OsStr::from_bytes(regex)];
+    let lines = words.strip_suffix(b"\n").unwrap_or(&words);
+    let (status, mut words) = piped(tool("grep")?, &args, lines)?;
+    match status {
+        // A bracket can hold a separator, so a split can lose the match.
+        Some(1) => return Ok(true),
+        Some(0) => {}
+        _ => return Err(SCAN),
+    }
+    while words.last() == Some(&b'\n') {
+        words.pop();
+    }
+    finds(tool, pins.join("|").as_bytes(), &words)
+}
+
+// bash_matches_deny_path_mode: the first entry of `list` that matches `text`,
+// with its regex. `cache` is a stored regex file that can rule every entry out.
+pub(crate) fn matching_entry(
+    tool: &Tool,
+    list: &[u8],
+    text: &[u8],
+    mode: Mode,
+    cache: Option<&Path>,
+) -> Step<Option<(Vec<u8>, Vec<u8>)>> {
+    let mode = if mode == Mode::ShellExpanded && sx_reads_as_literal(list, text) {
+        Mode::Literal
+    } else {
+        mode
+    };
+    if let Some(file) = cache {
+        let args = [OsStr::new("-Eq"), OsStr::new("-f"), file.as_os_str()];
+        if piped(tool("grep")?, &args, text)?.0 == Some(1) {
+            return Ok(None);
+        }
+    }
+    for entry in entries(list) {
+        let regex = command_regex(entry, mode)?;
+        if finds(tool, &regex, text)?
+            && (mode == Mode::Literal || pinned(tool, text, entry, &regex)?)
+        {
+            return Ok(Some((entry.to_vec(), regex)));
+        }
+    }
+    Ok(None)
+}
+
 // deny_path_cache_rules_out's build half, for the passes over `text`: the
 // literal cache, and the shell-expanded one a pass may not read as literal. A
 // symlink or a directory under the name stays, as the CLI leaves it.
@@ -321,6 +438,57 @@ mod tests {
                 assert_eq!(
                     (i32::from(stored.is_err()), got),
                     (expected.status, expected.stdout.clone()),
+                    "{:?} {} {locale}",
+                    case.input,
+                    case.mode
+                );
+            }
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn bash_matches_deny_path_mode_gives_what_the_shell_gives() {
+        let dir = fresh_dir("match");
+        for case in cases("bash_matches_deny_path_mode") {
+            let mode = mode_of(&case.mode);
+            for (locale, expected) in &case.outcomes {
+                let tool = |name: &str| {
+                    let mut command = Command::new(Path::new("/usr/bin").join(name));
+                    command.env_clear();
+                    if *locale != "unset" {
+                        command.env("LC_ALL", locale);
+                    }
+                    Ok(command)
+                };
+                // With the cache the CLI's passes have, as built.
+                let cache = dir.join(mode.name());
+                if !cache.exists() {
+                    store_cache(DENY_READ_PATHS, mode, &cache).unwrap();
+                }
+                let cache = (mode == Mode::Literal
+                    || !sx_reads_as_literal(DENY_READ_PATHS, case.input.as_bytes()))
+                .then_some(cache.as_path());
+                let found =
+                    matching_entry(&tool, DENY_READ_PATHS, case.input.as_bytes(), mode, cache)
+                        .unwrap();
+                let status = i32::from(found.is_none());
+                let (entry, regex) = found.unwrap_or_default();
+                let report = match status {
+                    0 => [b"matched deny-read-paths entry '".as_slice(), &entry, b"'"].concat(),
+                    _ => Vec::new(),
+                };
+                let globals = vec![
+                    ("deny_path_report".to_string(), report),
+                    ("deny_path_regex".to_string(), regex),
+                ];
+                let mut shell = expected.globals.clone();
+                shell.sort();
+                let mut got = globals;
+                got.sort();
+                assert_eq!(
+                    (status, got),
+                    (expected.status, shell),
                     "{:?} {} {locale}",
                     case.input,
                     case.mode
