@@ -9092,5 +9092,15 @@
     "tests": [
       "tests/redaction-plan.sh"
     ]
+  },
+  {
+    "id": "bounded-short-option",
+    "rule": "glue_before: a value attached to a short option stands alone",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "        elif ($t | test(\"(^|[ \\n])-[A-Za-z]$\")) then false\n",
+    "new": "",
+    "tests": [
+      "tests/redaction-plan.sh"
+    ]
   }
 ]

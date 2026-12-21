@@ -11128,6 +11128,7 @@ redact_plaintext_framed() {
       c = substr(before, n, 1)
       p = (n >= 2) ? substr(before, n - 1, 1) : ""
       if (p c == ":-") return 0
+      if (before ~ /(^|[ \n])-[A-Za-z]$/) return 0
       if (c ~ /[A-Za-z0-9_-]/) {
         if (c ~ /[A-Za-z]/ && p == "\\") return 0
         if (n == 3 && before ~ /^%[0-9A-Fa-f][0-9A-Fa-f]$/) return 0

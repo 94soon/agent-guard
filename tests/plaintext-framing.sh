@@ -88,6 +88,12 @@ printf '%s' "$(printf '%s\n' '${X-[REDACTED]}' '[REDACTED] ${_a1-[REDACTED]}' \
   "FOO-$L" "{FOO-$L}" "\$FOO-$L" "\${1-$L}" "my-$L")" >"$CASE/expected"
 check 'bounded record after a shell default without a colon'
 
+printf '%s' "$(printf '%s\n' "-p$L" "x -p$L -p$L" "-p$L" \
+  "x-p$L" "--p$L" "x -pp$L" "x -1$L")" >"$CASE/input"
+printf '%s' "$(printf '%s\n' '-p[REDACTED]' 'x -p[REDACTED] -p[REDACTED]' '-p[REDACTED]' \
+  "x-p$L" "--p$L" "x -pp$L" "x -1$L")" >"$CASE/expected"
+check 'bounded record attached to a short option'
+
 printf '%s' "$L-$W" >"$CASE/input"
 printf 'B%s\036S%s\036\n' "$L" "$L" >"$CASE/secrets"
 printf '[REDACTED]-%s' "$W" >"$CASE/expected"

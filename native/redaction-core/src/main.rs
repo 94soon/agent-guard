@@ -131,6 +131,10 @@ fn glue_before(before: &[char]) -> bool {
     if before.ends_with(&[':', '-']) {
         return false;
     }
+    // A value attached to a short option (` -pVALUE`) stands alone.
+    if matches!(before, ['-', l] | [' ' | '\n', '-', l] if l.is_ascii_alphabetic()) {
+        return false;
+    }
     let prev = before.len().checked_sub(2).map(|i| before[i]);
     if name_char(c) || c == '-' {
         let escape = c.is_ascii_alphabetic() && prev == Some('\\');

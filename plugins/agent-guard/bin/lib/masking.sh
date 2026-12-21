@@ -3341,10 +3341,12 @@ redact_tool_response_json() {
     # word character is on its other side, so a sentence-ending period does
     # not. `\n` (a backslash and a letter), a percent escape and the `:-` of
     # a shell default end a name. So does the hyphen of `${NAME-`, which
-    # bounded_replace reads from the whole segment before the occurrence.
+    # bounded_replace reads from the whole segment before the occurrence. A
+    # value attached to a short option (` -pVALUE`) stands alone too.
     def glue_before($t):
       ($t[-1:]) as $c
       | if $c == "" or $t[-2:] == ":-" then false
+        elif ($t | test("(^|[ \n])-[A-Za-z]$")) then false
         elif ($c | test("^[A-Za-z0-9_-]$"))
         then ((($c | test("^[A-Za-z]$")) and $t[-2:-1] == "\\")
               or (($t | length) == 3 and ($t | test("^%[0-9A-Fa-f]{2}$")))
