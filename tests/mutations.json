@@ -9257,8 +9257,18 @@
     "id": "bounded-hyphen-default",
     "rule": "bounded_replace: the hyphen of a ${NAME- shell default ends a name",
     "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "\n                     and ($p[$k - 1] | test(\"\\\\$\\\\{[A-Za-z_][A-Za-z0-9_]*-$\") | not))",
+    "old": " and ($default[$k - 1] | not))",
     "new": ")",
+    "tests": [
+      "tests/redaction-plan.sh"
+    ]
+  },
+  {
+    "id": "bounded-expansion-not-carried",
+    "rule": "bounded_replace: a still open ${NAME is carried past an occurrence inside it",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "(.open + $p[$k - 1]) as $head",
+    "new": "$p[$k - 1] as $head",
     "tests": [
       "tests/redaction-plan.sh"
     ]
@@ -9267,7 +9277,7 @@
     "id": "bounded-short-option",
     "rule": "glue_before: a value attached to a short option stands alone",
     "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "        elif ($t | test(\"(^|[ \\n])-[A-Za-z]$\")) then false\n",
+    "old": "        elif ($t | test(\"(^|[ \\t\\n])-[A-Za-z]$\")) then false\n",
     "new": "",
     "tests": [
       "tests/redaction-plan.sh"

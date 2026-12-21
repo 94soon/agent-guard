@@ -98,11 +98,17 @@ check 'a shell default without a colon ends a name' \
   "$bounded" \
   "$(jq -nc --arg l "$L" '["${X-[REDACTED]}", "[REDACTED] ${_a1-[REDACTED]}",
     "FOO-\($l)", "{FOO-\($l)}", "$FOO-\($l)", "${1-\($l)}", "my-\($l)"]')"
+check 'a variable name that holds the value does not hide its default' \
+  "$(jq -nc --arg w "$W" '["${\($w)_pw-\($w)}", "${\($w)-\($w)}",
+    "${a_\($w)_\($w)-\($w)}", "${\($w)} FOO-\($w)"]')" \
+  "$(jq -nc --arg w "$W" '[{literal: $w, replacement: "[REDACTED]", bounded: true}]')" \
+  "$(jq -nc --arg w "$W" '["${\($w)_pw-[REDACTED]}", "${\($w)-[REDACTED]}",
+    "${a_\($w)_\($w)-[REDACTED]}", "${[REDACTED]} FOO-\($w)"]')"
 check 'a value attached to a short option stands alone' \
-  "$(jq -nc --arg l "$L" '["-p\($l)", "x -p\($l) -p\($l)", "x\n-p\($l)",
+  "$(jq -nc --arg l "$L" '["-p\($l)", "x -p\($l) -p\($l)", "x\n-p\($l)", "x\t-p\($l)",
     "x-p\($l)", "--p\($l)", "x -pp\($l)", "x -1\($l)"]')" \
   "$bounded" \
-  "$(jq -nc --arg l "$L" '["-p[REDACTED]", "x -p[REDACTED] -p[REDACTED]", "x\n-p[REDACTED]",
+  "$(jq -nc --arg l "$L" '["-p[REDACTED]", "x -p[REDACTED] -p[REDACTED]", "x\n-p[REDACTED]", "x\t-p[REDACTED]",
     "x-p\($l)", "--p\($l)", "x -pp\($l)", "x -1\($l)"]')"
 check 'a plain literal beside a bounded one replaces everywhere' \
   "$(jq -nc --arg l "$L" --arg w "$W" '["\($l)-\($w)"]')" \

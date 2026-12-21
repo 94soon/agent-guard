@@ -172,9 +172,13 @@ row "a passphrase is masked in a shell default" \
 row "a passphrase is masked in a shell default without a colon" \
   "  ${PW}: ${PP}${nl}\${X-${PP}}${nl}FOO-${PP}" \
   "  ${PW}: ${M}${nl}\${X-${M}}${nl}FOO-${PP}"
+tab=$(printf '\t')
 row "a passphrase is masked when attached to a short option" \
-  "  ${PW}: ${PP}${nl}mysql -u root -p${PP}${nl}run-p${PP}" \
-  "  ${PW}: ${M}${nl}mysql -u root -p${M}${nl}run-p${PP}"
+  "  ${PW}: ${PP}${nl}mysql -u root -p${PP}${nl}mysql${tab}-p${PP}${nl}run-p${PP}" \
+  "  ${PW}: ${M}${nl}mysql -u root -p${M}${nl}mysql${tab}-p${M}${nl}run-p${PP}"
+row "a variable name that holds the value does not hide its default" \
+  "  ${PW}: ${WEAK}${nl}\${${WEAK}_pw-${WEAK}}" \
+  "  ${PW}: ${M}${nl}\${${WEAK}_pw-${M}}"
 SHA_PLAIN=$(rand_hex 20)
 row "a commit id in an assignment is masked where it is repeated" \
   "api_${tw}=${SHA_PLAIN}${nl}see ${SHA_PLAIN}" "api_${tw}=${M}${nl}see ${M}"

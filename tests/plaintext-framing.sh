@@ -88,11 +88,19 @@ printf '%s' "$(printf '%s\n' '${X-[REDACTED]}' '[REDACTED] ${_a1-[REDACTED]}' \
   "FOO-$L" "{FOO-$L}" "\$FOO-$L" "\${1-$L}" "my-$L")" >"$CASE/expected"
 check 'bounded record after a shell default without a colon'
 
-printf '%s' "$(printf '%s\n' "-p$L" "x -p$L -p$L" "-p$L" \
+TAB=$(printf '\t')
+printf '%s' "$(printf '%s\n' "-p$L" "x -p$L -p$L" "-p$L" "x$TAB-p$L" \
   "x-p$L" "--p$L" "x -pp$L" "x -1$L")" >"$CASE/input"
-printf '%s' "$(printf '%s\n' '-p[REDACTED]' 'x -p[REDACTED] -p[REDACTED]' '-p[REDACTED]' \
+printf '%s' "$(printf '%s\n' '-p[REDACTED]' 'x -p[REDACTED] -p[REDACTED]' '-p[REDACTED]' "x$TAB-p[REDACTED]" \
   "x-p$L" "--p$L" "x -pp$L" "x -1$L")" >"$CASE/expected"
 check 'bounded record attached to a short option'
+
+printf '%s' "$(printf '%s\n' "\${${W}_pw-$W}" "\${$W-$W}" "\${a_${W}_$W-$W}" \
+  "\${$W} FOO-$W")" >"$CASE/input"
+printf 'B%s\036\n' "$W" >"$CASE/secrets"
+printf '%s' "$(printf '%s\n' "\${${W}_pw-[REDACTED]}" "\${$W-[REDACTED]}" "\${a_${W}_$W-[REDACTED]}" \
+  "\${[REDACTED]} FOO-$W")" >"$CASE/expected"
+check 'a variable name that holds the value does not hide its default'
 
 printf '%s' "$L-$W" >"$CASE/input"
 printf 'B%s\036S%s\036\n' "$L" "$L" >"$CASE/secrets"

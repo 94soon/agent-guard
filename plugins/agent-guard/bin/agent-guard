@@ -11214,7 +11214,7 @@ redact_plaintext_framed() {
       c = substr(before, n, 1)
       p = (n >= 2) ? substr(before, n - 1, 1) : ""
       if (p c == ":-") return 0
-      if (before ~ /(^|[ \n])-[A-Za-z]$/) return 0
+      if (before ~ /(^|[ \t\n])-[A-Za-z]$/) return 0
       if (c ~ /[A-Za-z0-9_-]/) {
         if (c ~ /[A-Za-z]/ && p == "\\") return 0
         if (n == 3 && before ~ /^%[0-9A-Fa-f][0-9A-Fa-f]$/) return 0
@@ -11227,9 +11227,9 @@ redact_plaintext_framed() {
       if (c ~ /^[A-Za-z0-9_-]$/) return 1
       return c == "." && substr(after, 2, 1) ~ /^[A-Za-z0-9_]$/
     }
-    function glued(text_before, text_after,   n) {
+    function glued(text_before, text_after, head,   n) {
       # The hyphen of `${NAME-` ends a name, as the `:-` form does.
-      if (text_before ~ /[$][{][A-Za-z_][A-Za-z0-9_]*-$/) return glue_after(text_after)
+      if (head ~ /[$][{][A-Za-z_][A-Za-z0-9_]*-$/) return glue_after(text_after)
       n = length(text_before)
       if (n > 3) text_before = substr(text_before, n - 2)
       return glue_before(text_before) || glue_after(text_after)
@@ -11310,14 +11310,19 @@ redact_plaintext_framed() {
         bounded = bnd[i] && !(value in plain_lit)
         out = ""
         previous = ""
+        expansion = ""
         at = index(buf, value)
         while (at > 0) {
           after = substr(buf, at + length(value), 1)
           if (bounded) {
+            head = expansion substr(buf, 1, at - 1)
             out = out substr(buf, 1, at - 1) \
               (glued(previous substr(buf, 1, at - 1),
-                     substr(buf, at + length(value), 2)) ? value : replacement)
+                     substr(buf, at + length(value), 2), head) ? value : replacement)
             previous = value
+            # A still open `${NAME` may hold this occurrence; carry it past.
+            head = head value
+            expansion = match(head, /[$][{][A-Za-z0-9_]*$/) ? substr(head, RSTART) : ""
           } else if (!contextual || after == "" || after == ORS ||
               after ~ /[ \t,;]/)
             out = out substr(buf, 1, at - 1) replacement

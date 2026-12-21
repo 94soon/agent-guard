@@ -132,7 +132,7 @@ fn glue_before(before: &[char]) -> bool {
         return false;
     }
     // A value attached to a short option (` -pVALUE`) stands alone.
-    if matches!(before, ['-', l] | [' ' | '\n', '-', l] if l.is_ascii_alphabetic()) {
+    if matches!(before, ['-', l] | [' ' | '\t' | '\n', '-', l] if l.is_ascii_alphabetic()) {
         return false;
     }
     let prev = before.len().checked_sub(2).map(|i| before[i]);
@@ -168,6 +168,8 @@ fn replace_bounded(text: &str, spec: &Spec) -> String {
     let parts: Vec<&str> = text.split(&spec.literal).collect();
     let last = parts.len() - 1;
     let mut out = parts[0].to_owned();
+    // Where occurrence k starts in `text`.
+    let mut at = parts[0].len();
     for k in 1..=last {
         // Context comes from the original text: the previous occurrence is
         // part of it, the replacement just written is not.
@@ -180,13 +182,15 @@ fn replace_bounded(text: &str, spec: &Spec) -> String {
         if k < last {
             after.extend(spec.literal.chars().take(2 - after.len()));
         }
-        let glued = glue_before(&before) && !hyphen_default(parts[k - 1]);
+        // NAME may hold earlier occurrences, so this reads the whole text.
+        let glued = glue_before(&before) && !hyphen_default(&text[..at]);
         out.push_str(if glued || glue_after(&after) {
             &spec.literal
         } else {
             &spec.replacement
         });
         out.push_str(parts[k]);
+        at += spec.literal.len() + parts[k].len();
     }
     out
 }
