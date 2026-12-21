@@ -119,6 +119,7 @@ post-tool-failure.sh	integration	5
 post-tool-serialization-recovery.sh	integration	2
 pr-dispatch.sh	meta	60
 pr-ticket.sh	meta	2
+precheck.sh	meta	30
 prefixed-uuid-key.sh	integration	120
 printenv-argument-contract.sh	integration	2
 producer-signal-unit.sh	unit	2
@@ -128,6 +129,7 @@ prompt-issue-reference.sh	integration	120
 prompt-prose-placeholder.sh	integration	3
 prompt-prose-reference.sh	integration	120
 prompt-route-reference.sh	integration	120
+protected-path-rows.sh	integration	240
 public-native-homebrew.sh	e2e	300
 public-native-release.sh	e2e	300
 quoted-bracket-fallback.sh	integration	3

@@ -9,7 +9,7 @@
 # printed. A row fails when the base masks it and the working tree does not
 # (unless its expectation is show), or when a row expected to be masked shows
 # on an output path; "block" rows must also be blocked before the tool runs.
-# --accept names a file of ids whose failures are accepted.
+# --accept names a file of ids whose failures are accepted; CTL never is.
 # Exit: 0 clean, 1 failed rows, 2 usage, 3 could not run.
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
@@ -114,19 +114,25 @@ EOF
   for length in $(printf '%s' "$lengths" | tr ',' ' '); do
     # A bounded read, cut in the shell: where SIGPIPE is ignored, as on GitHub
     # runners, `tr </dev/urandom | head` prints errors or never ends.
-    value=$value$joint$(printf "%.${length}s" "$(head -c 4096 /dev/urandom | LC_ALL=C tr -dc "$charset")")
+    piece=$(printf "%.${length}s" "$(head -c 4096 /dev/urandom | LC_ALL=C tr -dc "$charset")")
+    [ "${#piece}" -eq "$length" ] || return 1
+    value=$value$joint$piece
     joint=$separator
   done
   printf '%s' "$value"
 }
 
 generate() {
-  while :; do
+  # Redraws are capped: a spec too short to ever be steady must not loop.
+  draws=0
+  while [ "$draws" -lt 100 ]; do
+    draws=$((draws + 1))
     g=$(random_value "$1") || return 1
     case $1 in [hH][eE][xX]:*) steady "$g" || continue ;; esac
     printf '%s' "$g"
     return
   done
+  return 1
 }
 
 # The values live in this variable only. Each text ends with a marker line: an
@@ -257,7 +263,8 @@ EOF
     line="$line $cell"
   done
   if [ -n "$regressed$shown" ]; then
-    if [ -n "$accept" ] && grep -Fxq -- "$id" "$accept"; then
+    # A failing control row means the run proves nothing: never accepted.
+    if [ "$id" != CTL ] && [ -n "$accept" ] && grep -Fxq -- "$id" "$accept"; then
       verdict=accepted accepted=$((accepted + 1))
     else
       verdict=FAIL failed=$((failed + 1))

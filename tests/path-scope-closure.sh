@@ -11,7 +11,8 @@
 #
 # Limit: only paths written out as text are seen. A path built at run time
 # ("$ROOT/tests/$name", a glob, Path::join of parts, a directory walk) is not
-# followed; list such files in heavy-scope.sh by hand.
+# followed; list such files in heavy-scope.sh by hand. The content of the
+# extension-less bin/agent-guard is not followed either.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 exec python3 -I - "$ROOT" <<'EOF'

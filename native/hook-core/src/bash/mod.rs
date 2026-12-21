@@ -32,6 +32,9 @@
 //! | `normalize_path`, `resolve_path` with `bash_env_exception_path_is_safe` | `allow::normalize`, `allow::is_safe` |
 //! | `env_exception_literal_shell_token`, `env_exception_pathspec_token` | `allow::literal_token`, `allow::pathspec_token` |
 //! | `bash_strip_allowed_tokens`           | `allow::strip_allowed_tokens` |
+//! | `is_git_commit_or_push` and the functions of bin/lib/git-gate.sh it calls | `git_gate` (the same names) |
+//! | `default_word_mark`                   | `git_gate::records::default_word_mark` |
+//! | `check_git_command`, a command with no commit or push | `git_gate::clear` |
 //! | `check_bash_command`, the secret variable write check | `env_write::secret_write_block` |
 //! | `bash_shell_program_texts`            | `env_write::bash_shell_program_texts` |
 //! | `bash_file_write_env_names`           | `env_write::bash_file_write_env_names` |
@@ -41,6 +44,9 @@ pub(crate) mod allow;
 pub(crate) mod cwd;
 pub(crate) mod deny_path;
 pub(crate) mod env_write;
+// Step 7 is not wired into the call yet: the steps before it are not ported.
+#[allow(dead_code)]
+pub(crate) mod git_gate;
 pub(crate) mod scan;
 pub(crate) mod words;
 

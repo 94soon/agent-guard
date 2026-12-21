@@ -325,7 +325,7 @@ mod tests {
     fn bash_strip_allowed_tokens_gives_what_the_shell_gives() {
         let dir = fresh_dir("allow");
         for case in cases("bash_strip_allowed_tokens") {
-            let got = strip_allowed_tokens(case.input.as_bytes(), &dir, b"");
+            let got = strip_allowed_tokens(case.input.as_bytes(), &dir, b"/h");
             for (locale, expected) in &case.outcomes {
                 assert_eq!(
                     String::from_utf8_lossy(&got),
