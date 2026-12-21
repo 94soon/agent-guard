@@ -9608,9 +9608,10 @@ policy_pack_emit_notice() {
 
 # --- personal exceptions ----------------------------------------------------
 # An allow rule of a personal pack lets one check that is about to block let
-# its finding through: a deny-read entry on the path a file tool reads, or a
+# its finding through: a deny-read entry on the path a file tool reads, a
 # heuristic secret finding, by rule and exact value, in what a file tool
-# writes. Only the personal policy directory holds them (policy_pack_check),
+# writes, or one in a tool's output that the exception names by value or by
+# key and shape. Only the personal policy directory holds them (policy_pack_check),
 # an organization pack can forbid them, and a use is audited before it is
 # made: one that cannot be recorded is not made. POLICY_PACK_EXCEPTIONS holds
 # one JSON object per line, for this hook's event.
@@ -9643,19 +9644,27 @@ git_origin_name() {
 # pe_rel to its path in the work tree; status 1 when there are none. The
 # repository is the work tree that holds the file's real directory; its root
 # is compared with the pattern's last name alone, so it never takes a
-# repository further down.
+# repository further down. For check output $2 is the directory of the event
+# and the exceptions are those that name the tool.
 personal_exception_scope() {
   pe_scoped=
   case $POLICY_PACK_EXCEPTIONS in *'"check":"'"$1"'"'*) ;; *) return 1 ;; esac
   case $2 in /?*) ;; *) return 1 ;; esac
-  [ ! -L "$2" ] || return 1
-  pe_dir=$(CDPATH= cd -P -- "${2%/*}/" 2>/dev/null && pwd -P) || return 1
-  pe_root=$(git -C "$pe_dir" rev-parse --show-toplevel 2>/dev/null) || return 1
-  pe_file="${pe_dir%/}/${2##*/}"
-  case $pe_file in "$pe_root"/?*) pe_rel=${pe_file#"$pe_root"/} ;; *) return 1 ;; esac
+  if [ "$1" = output ]; then
+    # $2 is a directory, and the exception names no path in it.
+    pe_dir=$(CDPATH= cd -P -- "$2/" 2>/dev/null && pwd -P) || return 1
+    pe_root=$(git -C "$pe_dir" rev-parse --show-toplevel 2>/dev/null) || return 1
+    pe_rel=
+  else
+    [ ! -L "$2" ] || return 1
+    pe_dir=$(CDPATH= cd -P -- "${2%/*}/" 2>/dev/null && pwd -P) || return 1
+    pe_root=$(git -C "$pe_dir" rev-parse --show-toplevel 2>/dev/null) || return 1
+    pe_file="${pe_dir%/}/${2##*/}"
+    case $pe_file in "$pe_root"/?*) pe_rel=${pe_file#"$pe_root"/} ;; *) return 1 ;; esac
+  fi
   pe_us=$(printf '\037')
-  pe_rows=$(printf '%s\n' "$POLICY_PACK_EXCEPTIONS" | jq -r --arg check "$1" --arg us "$pe_us" '
-    select(.check == $check)
+  pe_rows=$(printf '%s\n' "$POLICY_PACK_EXCEPTIONS" | jq -r --arg check "$1" --arg us "$pe_us" --arg tool "${tool:-}" '
+    select(.check == $check and ($check != "output" or any(.scope.tools[]; . == $tool)))
     | [.pack + "/" + .rule, .scope.repository.root // "", .scope.repository.remote // "", .scope.path]
     | join($us)') || return 1
   pe_keys=
@@ -9768,22 +9777,26 @@ personal_secret_scope() {
 }
 AG_SECRET_EXCEPTIONS=
 
+# Prints the SHA-256 of the Secret of each finding in gitleaks report $1, in
+# order, as a JSON array; "" for one that is no plain text.
+personal_report_sums() {
+  gitleaks_clean_cache_hasher || return 1
+  jq -r '.[] | .Secret
+      | if type == "string" and (test("[[:cntrl:]]") | not) then . else "" end' "$1" \
+    | while IFS= read -r prs_secret; do
+        prs_sum=
+        [ -z "$prs_secret" ] || prs_sum=$(printf '%s' "$prs_secret" | gitleaks_clean_cache_hash -) || prs_sum=
+        printf '%s\n' "${prs_sum%% *}"
+      done | jq -Rsc 'split("\n") | .[:-1]'
+}
+
 # Status 0 when every finding in gitleaks report $1 is a heuristic one that an
 # exception in AG_SECRET_EXCEPTIONS lets through by rule and exact value, and
 # their use was audited.
 personal_secret_covered() {
   psc_sums='[]'
   case $AG_SECRET_EXCEPTIONS in
-    *'"value_sha256"'*)
-      gitleaks_clean_cache_hasher || return 1
-      psc_sums=$(jq -r '.[] | .Secret
-          | if type == "string" and (test("[[:cntrl:]]") | not) then . else "" end' "$1" \
-        | while IFS= read -r psc_secret; do
-            psc_sum=
-            [ -z "$psc_secret" ] || psc_sum=$(printf '%s' "$psc_secret" | gitleaks_clean_cache_hash -) || psc_sum=
-            printf '%s\n' "${psc_sum%% *}"
-          done | jq -Rsc 'split("\n") | .[:-1]') || return 1
-      ;;
+    *'"value_sha256"'*) psc_sums=$(personal_report_sums "$1") || return 1 ;;
   esac
   psc_verdict=$(printf '%s' "$AG_SECRET_EXCEPTIONS" | jq -r --slurpfile report "$1" --argjson sums "$psc_sums" '
     . as $ex | $report[0]
@@ -9806,6 +9819,64 @@ personal_secret_covered() {
     'N '*) personal_exception_unusable secret "${psc_verdict#N }"; return 1 ;;
     *) return 1 ;;
   esac
+}
+
+# Sets AG_OUTPUT_EXCEPTIONS to the exceptions of check output that name tool
+# $tool and take the work tree of the event's own cwd, or to nothing. Only
+# PostToolUse and PostToolUseFailure call it, where hook_input_run still has
+# the input; no other check reads AG_OUTPUT_EXCEPTIONS. POLICY_PACK_EXCEPTIONS
+# holds the exceptions of the event.
+personal_output_scope() {
+  AG_OUTPUT_EXCEPTIONS=
+  case ${POLICY_PACK_EXCEPTIONS:-} in *'"check":"output"'*) ;; *) return 0 ;; esac
+  pos_cwd=$(hook_input_run jq -r '.cwd | select(type == "string")' 2>/dev/null) || return 0
+  ! personal_exception_scope output "$pos_cwd" || AG_OUTPUT_EXCEPTIONS=$pe_scoped
+}
+AG_OUTPUT_EXCEPTIONS=
+
+# A finding is taken by an exception when its rule is the exception's, its
+# Secret is the exception's value, has its SHA-256 ($sums, by finding) or has
+# the named shape, and, with a key, the name before the first = or : of its
+# Match (spaces and quotes stripped) is that key. With $plan 1 it prints the
+# exceptions that take a finding and can be used, then those that only an
+# expired or forbidden exception takes; otherwise the Secret of each finding
+# that no exception in $ex takes.
+PERSONAL_OUTPUT_JQ='
+def name: (.Match | strings | capture("\\A(?<n>[^=:]*)[=:]") | .n
+  | gsub("\\A[\\s\"\u0027\u0060]+|[\\s\"\u0027\u0060]+\\z"; "")) // null;
+def takes($f; $sum):
+  .scope.finding as $s
+  | $s.rule == $f.RuleID and ($f.Secret | type) == "string"
+    and (if $s.value != null then $s.value == $f.Secret
+         elif $s.value_sha256 != null then $s.value_sha256 == $sum
+         else $f.Secret | test("\\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\z") end)
+    and ($s.key == null or $s.key == ($f | name));
+if length == 0 or any(.[]; type != "array") then error("invalid scanner report") else .[] end
+| [to_entries[] | .key as $i | .value as $f | {f: $f, m: [$ex[] | select(takes($f; $sums[$i]))]}] as $rows
+| if $plan == "1" then
+    ([$rows[].m[] | select((.expired or .forbidden) | not)] | unique_by([.pack, .rule])),
+    ([$rows[] | select(any(.m[]; (.expired or .forbidden) | not) | not) | .m[]] | unique_by([.pack, .rule]))
+  else $rows[] | select(.m == []) | .f.Secret // empty | select(type == "string" and length > 0) end'
+
+# Prints the Secret of each finding in gitleaks report $1 as a JSON string,
+# except those of findings that an exception in AG_OUTPUT_EXCEPTIONS takes.
+# Their use is audited first; one that cannot be recorded takes nothing. An
+# exception that is expired or forbidden takes nothing and says so.
+personal_output_records() {
+  por_sums='[]'
+  case $AG_OUTPUT_EXCEPTIONS in
+    *'"value_sha256"'*) por_sums=$(personal_report_sums "$1") || return 1 ;;
+  esac
+  por_plan=$(jq -sc --argjson ex "$AG_OUTPUT_EXCEPTIONS" --argjson sums "$por_sums" --arg plan 1 \
+    "$PERSONAL_OUTPUT_JQ" "$1" 2>/dev/null) || return 1
+  por_used=${por_plan%%
+*}
+  por_unusable=${por_plan#*
+}
+  [ "$por_unusable" = '[]' ] || personal_exception_unusable output "$por_unusable"
+  [ "$por_used" = '[]' ] || personal_exception_audit output "$por_used" allow || por_used='[]'
+  jq -sc --argjson ex "$por_used" --argjson sums "$por_sums" --arg plan 0 \
+    "$PERSONAL_OUTPUT_JQ" "$1" 2>/dev/null
 }
 
 # The pack engine, one jq program. Input: the pack files; $evs the hook input;
@@ -9888,35 +9959,47 @@ def pk_allow($layer):
     elif has("description") and (.description | pk_text(512) | not) then
       pk_fail("rule \($id): description must be text of up to 512 characters")
     elif (.events | type) != "array" or (.events | length) < 1
-         or any(.events[]; (. == "PreToolUse" or . == "PostToolUse") | not)
-    then pk_fail("rule \($id): events must list PreToolUse or PostToolUse")
+         or any(.events[]; (if $c == "output" then . == "PostToolUse" or . == "PostToolUseFailure"
+                            else . == "PreToolUse" or . == "PostToolUse" end) | not)
+    then pk_fail("rule \($id): events must list \(if $c == "output" then "PostToolUse or PostToolUseFailure" else "PreToolUse or PostToolUse" end)")
     elif has("message") and (.message | pk_text(200) | not) then
       pk_fail("rule \($id): message must be text of up to 200 characters")
-    elif $c != "secret" and $c != "read" then pk_fail("rule \($id): check must be secret or read")
+    elif ($c | IN("secret", "read", "output") | not) then pk_fail("rule \($id): check must be secret, read or output")
     elif has("expires") and (.expires | type == "string" and test("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}\\z")
            and ((try (. + "T00:00:00Z" | fromdateiso8601 | todate | .[0:10]) catch null) == .) | not)
     then pk_fail("rule \($id): expires must be a date written YYYY-MM-DD")
     elif ($s | type) != "object"
-         or ($s | keys - ["repository", "path", (if $c == "read" then "deny_rule" else "finding" end)]) != []
-    then pk_fail("rule \($id): scope must hold only repository, path and \(if $c == "read" then "deny_rule" else "finding" end)")
+         or ($s | keys - ["repository", (if $c == "output" then "tools" else "path" end),
+                           (if $c == "read" then "deny_rule" else "finding" end)]) != []
+    then pk_fail("rule \($id): scope must hold only repository, \(if $c == "output" then "tools" else "path" end) and \(if $c == "read" then "deny_rule" else "finding" end)")
     elif ($s.repository | type) != "object" or ($s.repository | length) < 1
          or ($s.repository | keys - ["root", "remote"]) != []
     then pk_fail("rule \($id): scope.repository must name root, remote or both")
-    elif $c == "read" and ($s.repository | has("root") | not) then
-      pk_fail("rule \($id): a read exception needs scope.repository.root")
+    elif $c != "secret" and ($s.repository | has("root") | not) then
+      pk_fail("rule \($id): a \($c) exception needs scope.repository.root")
     elif ($s.repository | has("root")) and ($s.repository.root | pk_root | not) then
       pk_fail("rule \($id): scope.repository.root must be an absolute path whose last name alone may hold a pattern")
     elif ($s.repository | has("remote")) and ($s.repository.remote | type == "string"
            and test("\\A[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?(/[A-Za-z0-9._~-]{1,128}){2,8}\\z") | not)
     then pk_fail("rule \($id): scope.repository.remote must be host/owner/repository")
-    elif ($s.path | pk_relpath | not) then
+    elif $c == "output" and (($s.tools | type) != "array" or ($s.tools | length) < 1 or ($s.tools | length) > 16
+           or any($s.tools[]; type == "string" and test("\\A[A-Za-z0-9_.:-]{1,128}\\z") | not))
+    then pk_fail("rule \($id): scope.tools must list 1 to 16 exact tool names")
+    elif $c != "output" and ($s.path | pk_relpath | not) then
       pk_fail("rule \($id): scope.path must be a pattern relative to the work tree, with no . or .. part, that names less than every file")
     elif $c == "read" then
       if ($s.deny_rule | pk_text(1024) and length >= 1 and (startswith("#") | not)) then empty
       else pk_fail("rule \($id): scope.deny_rule must be one deny-read-paths entry") end
-    elif ($s.finding | type) != "object" or ($s.finding | keys - ["rule", "value", "value_sha256"]) != []
-         or (($s.finding | has("value")) == ($s.finding | has("value_sha256")))
-    then pk_fail("rule \($id): scope.finding must name rule and either value or value_sha256")
+    elif ($s.finding | type) != "object"
+         or ($s.finding | keys - ["rule", "value", "value_sha256"] - (if $c == "output" then ["key", "value_shape"] else [] end)) != []
+         or ([$s.finding | has("value"), has("value_sha256"), has("value_shape")] | map(select(.)) | length) != 1
+    then pk_fail("rule \($id): scope.finding must name rule and \(if $c == "output" then "exactly one of value, value_sha256 and value_shape" else "either value or value_sha256" end)")
+    elif ($s.finding | has("value_shape")) and $s.finding.value_shape != "uuid" then
+      pk_fail("rule \($id): scope.finding.value_shape must be uuid")
+    elif ($s.finding | has("value_shape")) and ($s.finding | has("key") | not) then
+      pk_fail("rule \($id): scope.finding.key is required with value_shape")
+    elif ($s.finding | has("key")) and ($s.finding.key | type == "string" and test("\\A[A-Za-z0-9_.$-]{1,64}\\z") | not) then
+      pk_fail("rule \($id): scope.finding.key must be 1 to 64 characters of letters, digits and _ . $ -")
     elif ($s.finding.rule | IN("generic-api-key", "agent-guard-reference-id-concatenation") | not) then
       pk_fail("rule \($id): only generic-api-key and agent-guard-reference-id-concatenation findings can be allowed")
     elif ($s.finding | has("value")) and ($s.finding.value | type == "string" and length >= 1 and length <= 1024 | not)
@@ -10730,6 +10813,9 @@ hook_post_tool_failure() {
     return 0
   fi
   failure_tool=$(hook_input_run jq -r '.tool_name // empty' 2>/dev/null)
+  tool=$failure_tool
+  personal_exceptions_load "$input" PostToolUseFailure
+  personal_output_scope
   hook_input_file_release
   if is_figma_mcp_tool "$failure_tool"; then
     failure_output=$(figma_file_key_scan_view "$failure_output")
@@ -12153,7 +12239,7 @@ EOF
 # them. Never a value or a scope.
 doctor_personal_exceptions_report() {
   dpe_input=$(jq -nc --arg d "$PWD" '{tool_name: "doctor", tool_input: {}, cwd: $d}' 2>/dev/null) || return 0
-  dpe_list=$(for dpe_event in PreToolUse PostToolUse; do
+  dpe_list=$(for dpe_event in PreToolUse PostToolUse PostToolUseFailure; do
     ! personal_exceptions_load "$dpe_input" "$dpe_event" || printf '%s\n' "$POLICY_PACK_EXCEPTIONS"
   done)
   [ -n "$dpe_list" ] || return 0

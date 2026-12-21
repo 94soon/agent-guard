@@ -1,7 +1,8 @@
 #!/usr/bin/env sh
 # Personal exceptions (allow rules of a personal policy pack): a deny-read
-# entry on a file tool's path, and a heuristic secret finding by rule and
-# exact value in what a file tool writes. Each must-pass control has
+# entry on a file tool's path, a heuristic secret finding by rule and exact
+# value in what a file tool writes, and a finding by key in a tool's output
+# (PostToolUse masking and the PostToolUseFailure warning). Each must-pass control has
 # must-fail neighbours: another repository, path, value, rule or deny entry,
 # an expired or forbidden exception, an organization deny, packs that pose as
 # personal ones or allow too much, and an audit that cannot be written. A
@@ -23,8 +24,9 @@ export HOME="$CASE/home"
 mkdir -p "$CASE/scanner"
 cat >"$CASE/scanner/gitleaks" <<EOF
 #!/bin/sh
-# stdin: fx_* words are generic-api-key findings, rx_* words
-# agent-guard-reference-id-concatenation ones and pv_* words github-pat ones.
+# stdin: fx_* words and words holding a UUID are generic-api-key findings, rx_* words
+# agent-guard-reference-id-concatenation ones and pv_* words github-pat ones;
+# the Match of each is the line that holds it.
 [ "\${1:-}" = stdin ] || exec "$ROOT/tests/fixtures/mock-gitleaks" "\$@"
 report= redact=
 while [ "\$#" -gt 0 ]; do
@@ -34,10 +36,14 @@ while [ "\$#" -gt 0 ]; do
   esac
   shift
 done
-found=\$(grep -oE '(fx|rx|pv)_[A-Za-z0-9]+' | jq -Rsc --arg r "\$redact" 'split("\n") | map(select(length > 0)
-  | {RuleID: (if startswith("fx_") then "generic-api-key" elif startswith("rx_") then "agent-guard-reference-id-concatenation"
-             else "github-pat" end),
-     Secret: (if \$r == "" then . else "REDACTED" end)})')
+found=\$(awk 'BEGIN { h = "[0-9a-f]"; q = h h h h; u = q q "-" q "-" q "-" q "-" q q q
+    words = "(fx|rx|pv)_[A-Za-z0-9]+|[A-Za-z0-9-]*" u "[A-Za-z0-9-]*" }
+  { rest = \$0; while (match(rest, words)) {
+    print \$0 "\t" substr(rest, RSTART, RLENGTH); rest = substr(rest, RSTART + RLENGTH) } }' \\
+  | jq -Rsc --arg r "\$redact" 'split("\n") | map(select(length > 0) | split("\t") | .[1] as \$w
+  | {RuleID: (if \$w | startswith("pv_") then "github-pat" elif \$w | startswith("rx_") then "agent-guard-reference-id-concatenation"
+             else "generic-api-key" end),
+     Match: .[0], Secret: (if \$r == "" then \$w else "REDACTED" end)})')
 [ -z "\$report" ] || printf '%s\n' "\$found" >"\$report"
 [ "\$found" = '[]' ] && exit 0
 printf 'Finding: REDACTED\n'
@@ -307,6 +313,113 @@ check 'a read exception whose use cannot be recorded is not applied' 'rblocked'
 mark; hook pre-tool "$(read_of "$W/test/fixtures/dummy-a.pem")" AGENT_GUARD_DENY_READ_MODE=mask
 check 'control: the exception lets a read through in mask mode too' 'passed && audited read allow'
 
+# --- Output: a finding of the key in what a tool printed ------------------------------
+# The mock scanner takes the line that holds fx_fixture1 as the Match.
+out_rule() {
+  jq -nc --arg id "$1" --arg root "$W" --argjson more "${2:-$EMPTY}" '{id: $id, events: ["PostToolUse", "PostToolUseFailure"],
+    effect: "allow", check: "output",
+    scope: {repository: {root: $root}, tools: ["Bash"],
+            finding: {rule: "generic-api-key", key: "key", value: "fx_fixture1"}}} * $more'
+}
+# The text goes through printf, a builtin, so a large output is no argument of jq.
+out_event() {
+  printf '%s' "$1" | jq -Rsc --arg d "$W" '{tool_name: "Bash", tool_input: {command: "npm test"},
+    tool_response: {stdout: ., stderr: "", interrupted: false}, cwd: $d, session_id: "personal-exceptions"}'
+}
+fail_event() {
+  printf '%s' "$1" | jq -Rsc --arg d "$W" '{tool_name: "Bash", tool_input: {command: "npm test"}, error: ., cwd: $d, session_id: "personal-exceptions"}'
+}
+KEYLINE='  key: fx_fixture1,'
+MIXED="$KEYLINE
+  key: fx_other,"
+masked() { [ "$status" -eq 0 ] && grep -Fq updatedToolOutput "$CASE/out" && ! grep -Fq fx_fixture1 "$CASE/out"; }
+warned() { grep -Fq 'NOT masked' "$CASE/out"; }
+quiet() { [ "$status" -eq 0 ] && [ ! -s "$CASE/out" ] && ! err_has 'secret-like'; }
+# stays DESCRIPTION OUTPUT [JQ-FILTER [VAR=VALUE...]]: PostToolUse masks and
+# PostToolUseFailure warns, for the event as the filter changes it.
+stays() {
+  stays_desc=$1 stays_text=$2 stays_filter=${3:-.}
+  if [ "$#" -ge 3 ]; then shift 3; else shift "$#"; fi
+  hook post-tool "$(out_event "$stays_text" | jq -c "$stays_filter")" "$@"
+  if masked; then
+    hook post-tool-failure "$(fail_event "$stays_text" | jq -c "$stays_filter")" "$@"
+    if warned; then ok "$stays_desc"; else bad "$stays_desc (the failed call raised no warning)"; fi
+  else
+    bad "$stays_desc"
+  fi
+}
+pack werft.json "$(rules "[$(out_rule out)]")"
+mark; hook post-tool "$(out_event "$KEYLINE")"
+check 'control: an output exception lets the covered line through PostToolUse, with one audit record' \
+  'quiet && audited output allow && tail -n 1 "$AUDIT" | jq -e ".finding_rule == \"generic-api-key\" and .event == \"PostToolUse\" and .tool == \"Bash\"" >/dev/null'
+check 'the audit record holds no value, no path and no key name' '! grep -Fq fx_fixture1 "$AUDIT" && ! grep -Fq "$W" "$AUDIT" && ! grep -Fq "\"key\"" "$AUDIT"'
+mark; hook post-tool-failure "$(fail_event "$KEYLINE")"
+check 'control: the same output of a failed call raises no warning, with one audit record' \
+  'quiet && audited output allow && tail -n 1 "$AUDIT" | jq -e ".event == \"PostToolUseFailure\"" >/dev/null'
+mark; hook post-tool "$(out_event "$KEYLINE")" AGENT_GUARD_HOOK_HOST=codex
+check 'control: Codex PostToolUse takes the exception too' 'quiet && audited output allow'
+stays 'another key name keeps the finding' '  token: fx_fixture1,'
+stays 'another value keeps the finding' '  key: fx_other,'
+stays 'another work tree keeps the finding' "$KEYLINE" ".cwd = \"$OTHER\""
+stays 'a directory outside any work tree keeps the finding' "$KEYLINE" ".cwd = \"$CASE\""
+stays 'an event with no cwd keeps the finding' "$KEYLINE" 'del(.cwd)'
+stays 'another tool keeps the finding' "$KEYLINE" '.tool_name = "Read"'
+hook post-tool "$(out_event "$MIXED")"
+check 'one more finding is masked and the covered value stays readable beside it' \
+  '[ "$status" -eq 0 ] && grep -Fq updatedToolOutput "$CASE/out" && ! grep -Fq fx_other "$CASE/out" && grep -Fq fx_fixture1 "$CASE/out"'
+hook post-tool "$(out_event "$KEYLINE
+  token: fx_fixture1,")"
+check 'a covered value that another finding also names is masked' 'masked'
+hook post-tool-failure "$(fail_event "$MIXED")"
+check 'one more finding makes the failed call warn' 'warned'
+hook post-tool "$(out_event "$MIXED")" AGENT_GUARD_EXPERIMENTAL_REDACTOR=rust
+cp "$CASE/out" "$CASE/out.rust"
+hook post-tool "$(out_event "$MIXED")" AGENT_GUARD_EXPERIMENTAL_REDACTOR=shell
+check 'the Rust and the shell redactor print the same bytes' 'cmp -s "$CASE/out" "$CASE/out.rust"'
+pack werft.json "$(rules "[$(out_rule out '{"events":["PostToolUse"]}')]")"
+hook post-tool-failure "$(fail_event "$KEYLINE")"
+check 'an exception for PostToolUse only does not apply to PostToolUseFailure' 'warned'
+pack werft.json "$(rules "[$(out_rule out '{"events":["PostToolUseFailure"]}')]")"
+hook post-tool "$(out_event "$KEYLINE")"
+check 'an exception for PostToolUseFailure only does not apply to PostToolUse' 'masked'
+hook post-tool-failure "$(fail_event "$KEYLINE")"
+check 'control: it applies to PostToolUseFailure' 'quiet'
+pack werft.json "$(rules "[$(out_rule out)]" | jq -c '.mode = "count"')"
+stays 'a pack in count mode applies no exception' "$KEYLINE"
+pack werft.json "$(rules "[$(out_rule out '{"expires":"2020-01-01"}')]")"
+mark; hook post-tool "$(out_event "$KEYLINE")"
+check 'an expired exception keeps the mask, says so and records it' \
+  'masked && err_has "personal exception werft/out expired on 2020-01-01" && tail -n 1 "$AUDIT" | jq -e ".check == \"output\" and .decision == \"expired\"" >/dev/null'
+pack werft.json "$(rules "[$(out_rule out)]")"
+stays 'with logging off the use cannot be recorded, so the mask stays' "$KEYLINE" . AGENT_GUARD_LOG_MODE=off
+mv "$AUDIT" "$CASE/audit.keep"
+ln -s "$CASE/audit.keep" "$AUDIT"
+stays 'an audit file that is a link takes no record, so the mask stays' "$KEYLINE"
+rm -f "$AUDIT"; mv "$CASE/audit.keep" "$AUDIT"
+UU=$(printf '%s-%s-%s-%s-%s' 3f2a9c1e 7b4d 4e8a 9c6f 1d2b3a4c5e6f)
+pack werft.json "$(rules "[$(out_rule out | jq -c 'del(.scope.finding.value) | .scope.finding.value_shape = "uuid"')]")"
+mark; hook post-tool "$(out_event "  key: '$UU',")"
+check 'control: the uuid shape lets a uuid under its key through' 'quiet && audited output allow'
+stays 'another key name keeps the uuid' "  ident: '$UU',"
+stays 'a uuid with characters before it keeps the finding' "  key: 'x-$UU',"
+stays 'a uuid with characters after it keeps the finding' "  key: '$UU-x',"
+pack werft.json "$(rules "[$(out_rule out)]")"
+# What the exception cannot see keeps its present handling.
+BIG=$(awk 'BEGIN { for (i = 0; i < 25000; i++) printf "0123456789abcdef\n" }')
+unchanged() {
+  unchanged_desc=$1 unchanged_text=$2
+  shift 2
+  hook post-tool "$(out_event "$unchanged_text")" "$@"
+  cp "$CASE/out" "$CASE/out.pack"
+  mv "$PERSONAL/werft.json" "$CASE/werft.json"
+  hook post-tool "$(out_event "$unchanged_text")" "$@"
+  mv "$CASE/werft.json" "$PERSONAL/werft.json"
+  check "$unchanged_desc" 'cmp -s "$CASE/out" "$CASE/out.pack"'
+}
+unchanged 'an output over the scan cap is masked whole with or without the exception' "$KEYLINE
+$BIG"
+unchanged 'with no scanner a PostToolUse call is judged with or without the exception' "$KEYLINE" AGENT_GUARD_GITLEAKS_BIN="$CASE/none"
+
 # --- Packs that cannot hold an exception ----------------------------------------------
 invalid() {
   pack werft.json "$(rules "[$2]")"
@@ -334,6 +447,27 @@ invalid 'an exception with an impossible date makes the pack invalid' "$(secret_
 invalid 'a remote that is a pattern makes the pack invalid' \
   "$(secret_rule p | jq -c '.scope.repository.remote = "github.com/example-org/*"')"
 invalid 'a read exception that names a finding makes the pack invalid' "$(read_rule p | jq -c '.scope.finding = {rule: "generic-api-key", value: "x"}')"
+invalid 'an output exception with only a remote makes the pack invalid' \
+  "$(out_rule p | jq -c '.scope.repository = {remote: "github.com/example-org/werft"}')"
+invalid 'an output exception with no tools makes the pack invalid' "$(out_rule p | jq -c 'del(.scope.tools)')"
+for t in '[]' '["*"]' '["Ba sh"]' '[1]' '["a","b","c","d","e","f","g","h","i","j","k","l","m","n","o","p","q"]'; do
+  invalid "scope.tools $t makes the pack invalid" "$(out_rule p | jq -c --argjson t "$t" '.scope.tools = $t')"
+done
+for f in '{"rule":"generic-api-key","value_shape":"uuid"}' \
+         '{"rule":"generic-api-key","key":"key","value_shape":"hex"}' \
+         '{"rule":"generic-api-key","key":"key","value":"x","value_shape":"uuid"}' \
+         '{"rule":"generic-api-key","key":"a b","value":"x"}' \
+         '{"rule":"github-pat","key":"key","value_shape":"uuid"}' \
+         '{"rule":"generic-api-key","key":"key"}'; do
+  invalid "scope.finding $f makes the pack invalid" "$(out_rule p | jq -c --argjson f "$f" '.scope.finding = $f')"
+done
+invalid 'an output exception with a path makes the pack invalid' "$(out_rule p | jq -c '.scope.path = "*.ts"')"
+invalid 'an output exception for PreToolUse makes the pack invalid' "$(out_rule p | jq -c '.events = ["PreToolUse"]')"
+invalid 'a secret exception with tools makes the pack invalid' "$(secret_rule p | jq -c '.scope.tools = ["Bash"]')"
+invalid 'a secret exception with a key makes the pack invalid' "$(secret_rule p | jq -c '.scope.finding.key = "key"')"
+invalid 'a secret exception with a value_shape makes the pack invalid' \
+  "$(secret_rule p | jq -c 'del(.scope.finding.value) | .scope.finding.value_shape = "uuid"')"
+invalid 'a PostToolUseFailure event on a secret exception makes the pack invalid' "$(secret_rule p | jq -c '.events = ["PostToolUseFailure"]')"
 pack werft.json "$(rules '[]' | jq -c '.rules = [{id: "d", events: ["PreToolUse"], when: {tool_name: "^x$"}, effect: "deny"}] | .personal_exceptions = "forbid"')"
 hook pre-tool "$(read_of "$W/src/x.ts")"
 check 'personal_exceptions in a personal pack makes the pack invalid' 'refused'
@@ -359,10 +493,10 @@ check 'a pack in a HOME inside the work tree stops the call' 'refused'
 rm -rf "$INNER"
 
 # --- doctor ---------------------------------------------------------------------
-pack werft.json "$(rules "[$(secret_rule uuid),$(read_rule pem '{"expires":"2020-01-01"}')]")"
+pack werft.json "$(rules "[$(secret_rule uuid),$(read_rule pem '{"expires":"2020-01-01"}'),$(out_rule out '{"events":["PostToolUseFailure"]}')]")"
 (cd "$W" && AGENT_GUARD_RELEASE_CHECK=off "$GUARD" doctor) >"$CASE/out" 2>"$CASE/err"
 check 'doctor names the exceptions without an expiry date and the expired ones, and no value or scope' \
-  'err_has "personal exceptions  2  (1 read, 1 secret)" && err_has "no expiry date: werft/uuid;" \
+  'err_has "personal exceptions  3  (1 output, 1 read, 1 secret)" && err_has "no expiry date: werft/out, werft/uuid;" \
    && err_has "expired, no longer applied: werft/pem (2020-01-01)" && ! grep -F "personal exceptions" "$CASE/err" | grep -Fq -e fx_fixture1 -e "$W" -e "*.test.ts"'
 
 # --- The organization layer ---------------------------------------------------------
@@ -390,9 +524,17 @@ check 'an organization that forbids personal exceptions keeps the secret block, 
   'sblocked && err_has "an organization policy pack forbids personal exceptions" && tail -n 1 "$AUDIT" | jq -e ".decision == \"forbidden\"" >/dev/null'
 hook pre-tool "$(read_of "$W/test/fixtures/dummy-a.pem")"
 check 'an organization that forbids personal exceptions keeps the read block' 'rblocked && err_has "forbids personal exceptions"'
+pack werft.json "$(rules "[$(out_rule out)]")"
+mark; hook post-tool "$(out_event "$KEYLINE")"
+check 'an organization that forbids personal exceptions keeps the output mask, and says so' \
+  'masked && err_has "an organization policy pack forbids personal exceptions" && tail -n 1 "$AUDIT" | jq -e ".check == \"output\" and .decision == \"forbidden\"" >/dev/null'
 org_pack org.json "$(rules "[$(secret_rule uuid)]" | jq -c '.id = "org"')"
 hook pre-tool "$(write "$W/src/client.test.ts" 'id fx_fixture1')"
 check 'an allow rule in an organization pack makes the pack invalid' 'refused && err_has "allow rules belong to personal packs"'
+org_pack org.json "$(rules "[$(out_rule out)]" | jq -c '.id = "org"')"
+hook post-tool "$(out_event "$KEYLINE")"
+check 'an output exception in an organization pack makes the pack invalid' 'refused && err_has "allow rules belong to personal packs"'
+pack werft.json "$(rules "[$(secret_rule uuid),$(read_rule pem)]")"
 org_pack org.json '{"id":"org","version":1,"personal_exceptions":"allow","rules":[{"id":"r","events":["PreToolUse"],"when":{"tool_name":"^never$"},"effect":"deny"}]}'
 hook pre-tool "$(write "$W/src/client.test.ts" 'id fx_fixture1')"
 check 'personal_exceptions takes only forbid' 'refused'
