@@ -403,6 +403,17 @@ states its removal condition in the pull request that adds it. List it under
 not among the policy settings; `tests/repo-rules.sh` requires its row in
 [Unrecognized values](docs/configuration.md#unrecognized-values).
 
+## Before opening a PR
+
+Commit, then run `make precheck` (or `scripts/precheck.sh BASE`; `BASE`
+defaults to `origin/main`) and paste its last line into the pull request body.
+It fails when the branch lacks `origin/main`, then runs `tests/repo-rules.sh`,
+`make test-unit`, the mutation list lint, the partition and path-filter checks,
+and the changed suites and suites that name a changed file. A suite runs only
+when its `tests/levels.tsv` budget is at most 120 seconds and the total stays
+within 300; the others are named as left to CI. It also runs up to five
+selected rule mutants and prints `scripts/pr-dispatch.sh --plan`.
+
 ## Pull requests
 
 A pull request that changes a path listed under

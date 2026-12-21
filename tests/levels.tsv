@@ -119,6 +119,7 @@ post-tool-failure.sh	integration	5
 post-tool-serialization-recovery.sh	integration	2
 pr-dispatch.sh	meta	60
 pr-ticket.sh	meta	2
+precheck.sh	meta	30
 prefixed-uuid-key.sh	integration	120
 printenv-argument-contract.sh	integration	2
 producer-signal-unit.sh	unit	2
