@@ -624,7 +624,7 @@ impl Search<'_> {
             || ["PATH", "path=", "path+=", "path["]
                 .iter()
                 .any(|w| holds(original, w.as_bytes()))
-            || cwd::sources_script(original)
+            || message::command_sources_script(original)
         {
             return Ok(original.to_vec());
         }

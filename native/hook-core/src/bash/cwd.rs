@@ -4,6 +4,7 @@
 // Called by the template token step, which is wired with the others.
 #![allow(dead_code)]
 
+use super::message::command_sources_script;
 use super::words::git_command_records;
 use crate::holds;
 
@@ -25,26 +26,6 @@ fn separator(word: &[u8]) -> bool {
 
 fn blank(word: &[u8]) -> bool {
     word.iter().any(|b| matches!(b, b' ' | b'\t'))
-}
-
-// bash_command_sources_script.
-pub(crate) fn sources_script(text: &[u8]) -> bool {
-    let mut start = true;
-    for record in split(&records(text)) {
-        if record[0] == b'3' {
-            start = true;
-            continue;
-        }
-        match &record[1..] {
-            word if separator(word) => start = true,
-            b"." | b"source" if start => return true,
-            b"." | b"source" | b"builtin" | b"command" | b"eval" | b"time" | b"!" => {}
-            [first, rest @ ..]
-                if (first.is_ascii_alphabetic() || *first == b'_') && rest.contains(&b'=') => {}
-            _ => start = false,
-        }
-    }
-    false
 }
 
 #[derive(Debug, PartialEq)]
@@ -153,7 +134,7 @@ impl Inert {
 
 // bash_command_may_rebase_relative_paths.
 pub(crate) fn may_rebase(text: &[u8], echo: bool) -> bool {
-    if sources_script(text) {
+    if command_sources_script(text) {
         return true;
     }
     let mut inert = Inert::new(echo);
@@ -196,7 +177,7 @@ pub(crate) fn may_rebase(text: &[u8], echo: bool) -> bool {
 // bash_command_rebase_target: the one static directory, if there is exactly
 // one change of directory and it names it.
 pub(crate) fn rebase_target(text: &[u8], echo: bool) -> Option<Vec<u8>> {
-    if sources_script(text) {
+    if command_sources_script(text) {
         return None;
     }
     let mut inert = Inert::new(echo);
@@ -266,16 +247,6 @@ pub(crate) fn rebase_target(text: &[u8], echo: bool) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
     use crate::golden::cases;
-
-    #[test]
-    fn bash_command_sources_script_gives_what_the_shell_gives() {
-        for case in cases("bash_command_sources_script") {
-            let status = i32::from(!sources_script(case.input.as_bytes()));
-            for (locale, expected) in &case.outcomes {
-                assert_eq!(status, expected.status, "{:?} {locale}", case.input);
-            }
-        }
-    }
 
     #[test]
     fn bash_command_may_rebase_relative_paths_gives_what_the_shell_gives() {
