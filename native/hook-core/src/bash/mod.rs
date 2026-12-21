@@ -9,6 +9,7 @@
 //! | shell                                 | Rust                  |
 //! |---------------------------------------|-----------------------|
 //! | `check_bash_command`, the live probe  | `live_probe_block`    |
+//! | `check_bash_command`, up to the variable write check | `patterns::Step3::check` |
 //! | `scan_shell_command_text` (a miss), `gitleaks_scan`'s finding | `scan::miss`, `scan::finding_text` |
 //! | `gitleaks_clean_cache_store`          | `scan::store_clean`   |
 //! | `gitleaks_clean_cache_key`, `_hit`    | `clean_cache_key`, `clean_cache_entry_hit` (main.rs) |
@@ -19,20 +20,104 @@
 //! | `bash_quoting_may_hide_name`          | `words::bash_quoting_may_hide_name` |
 //! | `bash_join_quoted_words`              | `words::bash_join_quoted_words` |
 //! | `bash_pattern_copies`                 | `words::bash_pattern_copies` |
+//! | `bash_personal_config_write`          | `guard::writes_personal_config` |
+//! | `container_session_boundary`          | `guard::container_refusal` |
+//! | `bash_reads_as_written`               | `message::reads_as_written` |
+//! | `bash_command_sources_script`         | `message::command_sources_script` |
+//! | `message_command_has_glob`            | `message::command_has_glob` |
+//! | `message_value_records`, without `gate` | `message::value_records` |
+//! | `message_heredoc_placeholders`        | `message::heredoc_placeholders` |
+//! | `bash_strip_literal_message_values`, `bash_strip_message_values` | `message::strip_literal_values`, `message::strip_message_values` |
+//! | `heredoc_body_rewrite`                | `heredoc::rewrite`    |
+//! | `literal_consumers_inert`             | `heredoc::consumers_inert` |
+//! | `git_gate_records`, `git_gate_code_records` | `heredoc::gate_records` |
+//! | `bash_strip_heredoc_bodies`, `bash_neutralize_literal_substitutions` | `heredoc::Heredocs` |
+//! | `bash_strip_safe_env_lookups`         | `code::strip_safe_env_lookups` |
+//! | `bash_neutralize_search_words`        | `code::neutralize_search_words` |
+//! | `bash_shell_code_texts`               | `code::shell_code_texts` |
+//! | `deny_patterns_match`, `bash_match_words` | `patterns::Step3` |
+//! | `bash_network_command_scope`          | `patterns::network_command_holds` |
+
+use std::path::Path;
+
+use serde_json::Value;
 
 pub(crate) mod code;
+pub(crate) mod guard;
 pub(crate) mod heredoc;
 pub(crate) mod message;
+pub(crate) mod patterns;
 pub(crate) mod scan;
+#[cfg(test)]
+mod step_tests;
 pub(crate) mod text;
 pub(crate) mod words;
+
+use patterns::{Refusal, Step3};
 
 // The CLI's `info "$PROGRAM: blocked the live PreToolUse probe"; exit 2` for a
 // command that holds the sentinel setup uses to prove PreToolUse is dispatched.
 // The text is `check_bash_command`'s `cmd`, searched as the shell's case does.
-pub(crate) fn live_probe_block(text: &str, probe: &[u8]) -> Option<String> {
-    super::holds(text.as_bytes(), probe)
-        .then(|| "agent-guard: blocked the live PreToolUse probe\n".to_string())
+pub(crate) fn live_probe_block(text: &str, probe: &[u8]) -> Option<Refusal> {
+    super::holds(text.as_bytes(), probe).then(|| Refusal {
+        stderr: "agent-guard: blocked the live PreToolUse probe\n".to_string(),
+        reason: None,
+    })
+}
+
+// The call a step refuses, of a Bash event. None leaves it to parse_call, which
+// also answers the live probe that comes before every step.
+pub(crate) fn refusal(
+    root: &Path,
+    (home, path): (&[u8], &[u8]),
+    host: &str,
+    input: &[u8],
+) -> super::Step<Option<super::Call>> {
+    let Ok(event) = serde_json::from_slice::<Value>(input) else {
+        return Ok(None);
+    };
+    let tool_input = event.get("tool_input");
+    let command = tool_input
+        .and_then(|t| t.get("command"))
+        .and_then(Value::as_str);
+    let (Some("Bash"), Some(command)) = (event.get("tool_name").and_then(Value::as_str), command)
+    else {
+        return Ok(None);
+    };
+    // JV_COMMAND and JV_WORKDIR, read with jq -r into substitutions.
+    let cmd = command.trim_end_matches('\n');
+    let workdir = match super::jq_first([
+        tool_input.and_then(|t| t.get("workdir")),
+        tool_input.and_then(|t| t.get("cwd")),
+        event.get("cwd"),
+    ]) {
+        None => "",
+        Some(Value::String(dir)) => dir.trim_end_matches('\n'),
+        Some(_) => return Ok(None),
+    };
+    let probe = super::live_probe_in(super::CLI_BIN, b"\nLIVE_PRE_TOOL_PROBE=")?;
+    if cmd.is_empty()
+        || cmd.contains('\0')
+        || workdir.contains('\0')
+        || live_probe_block(cmd, probe).is_some()
+    {
+        return Ok(None);
+    }
+    let var =
+        |name| std::env::var_os(name).map_or(Vec::new(), std::os::unix::ffi::OsStringExt::into_vec);
+    let (role, compose) = (var("AGENT_GUARD_SESSION_ROLE"), var("COMPOSE_PROJECT_NAME"));
+    let step = Step3 {
+        shell: text::Shell { path, home },
+        input,
+        role: &role,
+        compose_project: &compose,
+        root,
+        host,
+        grep: super::path_lookup(path, "grep")?,
+    };
+    Ok(step
+        .check(cmd.as_bytes(), workdir.as_bytes())?
+        .map(super::Call::Block))
 }
 
 #[cfg(test)]
@@ -56,7 +141,7 @@ mod tests {
             probe.to_string(),
         ] {
             assert!(
-                matches!(parsed(&command), Ok(Call::Block(text)) if text == "agent-guard: blocked the live PreToolUse probe\n"),
+                matches!(parsed(&command), Ok(Call::Block(r)) if r.stderr == "agent-guard: blocked the live PreToolUse probe\n"),
                 "{command:?}"
             );
         }
