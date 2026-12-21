@@ -229,6 +229,9 @@
 {"input":"grep -o '\\ ENV | sort' commands.txt |é sort -o run.sh; sh run.sh","out":{"status":0,"stdout":"grep -o \u0001 ENV | sort commands.txt |é sort -o run.sh; sh run.sh\n"}}
 {"input":"$(:)cat $'.e\\156v$(:)'","out":{"status":0,"stdout":"$(:)cat .env$(:)\n"}}
 {"input":"jq -'n' -n \"\\$(:)$ENV\"","out":{"status":0,"stdout":"jq -n -n $(:)$ENV\n"}}
+{"input":"echo $$'a\\'b'","out":{"status":0,"stdout":"echo $a'b\n"}}
+{"input":"echo \"$$'\"; env","out":{"status":0,"stdout":"echo $$'; env\n"}}
+{"input":"echo $$$'x'","out":{"status":0,"stdout":"echo $$x\n"}}
 {"input":"cat \\[","out":{"status":0,"stdout":"cat [\n"}}
 {"input":"cat \\[x\\]","out":{"status":0,"stdout":"cat [x]\n"}}
 {"input":"cat \\[x | ]","out":{"status":0,"stdout":"cat [x | ]\n"}}

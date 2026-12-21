@@ -123,14 +123,14 @@ impl Search<'_> {
             if !allow::has_env_exception(name) {
                 continue;
             }
-            let path = allow::normalize(name, self.home);
+            let path = allow::normalize(name, self.shell.home);
             if !allow::is_safe(&path, self.cwd) {
                 continue;
             }
             if !base.is_empty()
                 && !path.starts_with(b"/")
                 && !allow::is_safe(
-                    &allow::normalize(&[base, b"/", &path].concat(), self.home),
+                    &allow::normalize(&[base, b"/", &path].concat(), self.shell.home),
                     self.cwd,
                 )
             {
@@ -178,7 +178,7 @@ impl Search<'_> {
             shape.splice(a..b, [b'_']);
             last = a;
         }
-        if self.plain_home() && shape.contains(&b'~') {
+        if self.shell.home_is_plain_path() && shape.contains(&b'~') {
             let script = parser("bash_strip_program_text", "PT_HOME=$pt_home LC_ALL=C awk '")?;
             // The spans are already applied. Supply the initial string to END.
             let init = format!("BEGIN {{ s=ENVIRON[\"PT_CMD\"] }}\n{script}");
@@ -186,7 +186,7 @@ impl Search<'_> {
                 .awk(
                     init.as_ref(),
                     &[],
-                    &[("PT_CMD", &shape), ("PT_HOME", self.home)],
+                    &[("PT_CMD", &shape), ("PT_HOME", self.shell.home)],
                     b"",
                 )?
                 .ok_or(INVALID)?;

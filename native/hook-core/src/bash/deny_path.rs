@@ -277,7 +277,7 @@ pub(crate) fn store_cache(list: &[u8], mode: Mode, file: &Path) -> Step<()> {
 /// A `grep` or `tr` to run, as the CLI finds it.
 pub(crate) type Tool<'a> = dyn Fn(&str) -> Step<Command> + 'a;
 
-const SCAN: &str = "bash-path-scan";
+pub(super) const SCAN: &str = "bash-path-scan";
 
 // The status and standard output of `command` reading `text` and a newline,
 // which text_pipe gives it.
@@ -386,6 +386,18 @@ pub(crate) fn matching_entry(
     Ok(None)
 }
 
+// Build only when this reading actually reaches the scan. A failed cache
+// write never rules a path out: check each rule instead.
+pub(super) fn cache(state: &Path, id: &str, mode: Mode) -> Option<std::path::PathBuf> {
+    let file = state.join(format!("deny-path-regex-{}-{id}", mode.name()));
+    match fs::symlink_metadata(&file) {
+        Ok(m) if !m.is_file() => return None,
+        Ok(m) if m.len() > 0 => {}
+        _ => store_cache(DENY_READ_PATHS, mode, &file).ok()?,
+    }
+    Some(file)
+}
+
 // deny_path_cache_rules_out's build half, for the passes over `text`: the
 // literal cache, and the shell-expanded one a pass may not read as literal. A
 // symlink or a directory under the name stays, as the CLI leaves it.
@@ -411,7 +423,7 @@ pub(crate) fn build_caches(env: &Env, root: &Path, text: &str) -> Step<()> {
 mod tests {
     use super::*;
     use crate::golden::cases;
-    use crate::tests::{fresh_dir, RUNDIR_TEST};
+    use crate::{tests::fresh_dir, RUNDIR_TEST};
 
     fn mode_of(name: &str) -> Mode {
         match name {

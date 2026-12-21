@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 
-use super::{quote, words};
+use super::{quote, text::captured, words};
 use crate::{holds, Step};
 
 fn body_code(body: &[u8], out: &mut Vec<u8>) {
@@ -127,13 +127,6 @@ pub(super) enum Read {
     Clear,
     Unknown,
     Protected(String),
-}
-
-fn captured(mut bytes: Vec<u8>) -> Vec<u8> {
-    while bytes.last() == Some(&b'\n') {
-        bytes.pop();
-    }
-    bytes
 }
 
 pub(super) fn quoted(path: &[u8]) -> Vec<u8> {

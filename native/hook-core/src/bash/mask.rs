@@ -304,7 +304,7 @@ pub(super) fn block(
 mod tests {
     use super::*;
     use crate::golden::{cases, Outcome};
-    use crate::tests::{fresh_dir, RUNDIR_TEST};
+    use crate::tests::fresh_dir;
 
     #[test]
     fn cat_targets_match_the_shell() {

@@ -142,7 +142,7 @@ impl Search<'_> {
         let bail = parser(name, "nq_bail='")?;
         let dot = parser(name, "nq_dot='")?;
         let both = format!("{bail}|{dot}");
-        let tool = |name: &str| Ok(Command::new(path_lookup(self.path, name)?));
+        let tool = |name: &str| Ok(Command::new(path_lookup(self.shell.path, name)?));
         if deny_path::finds(&tool, both.as_bytes(), text)?
             && (before.is_empty()
                 || deny_path::finds(&tool, bail.as_bytes(), text)?

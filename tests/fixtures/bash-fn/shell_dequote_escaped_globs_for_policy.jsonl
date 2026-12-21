@@ -229,6 +229,9 @@
 {"input":"grep -o '\\ ENV | sort' commands.txt |é sort -o run.sh; sh run.sh","mode":"","out":{"status":0,"stdout":"grep -o  ENV | sort commands.txt |é sort -o run.sh; sh run.sh\n"}}
 {"input":"$(:)cat $'.e\\156v$(:)'","mode":"","out":{"status":1,"stdout":""}}
 {"input":"jq -'n' -n \"\\$(:)$ENV\"","mode":"","out":{"status":0,"stdout":"jq -n -n $(:)$ENV\n"}}
+{"input":"echo $$'a\\'b'","mode":"","out":{"status":0,"stdout":"echo $$a'b\n"}}
+{"input":"echo \"$$'\"; env","mode":"","out":{"status":0,"stdout":"echo $$; env\n"}}
+{"input":"echo $$$'x'","mode":"","out":{"status":0,"stdout":"echo $$$x\n"}}
 {"input":"cat \\[","mode":"","out":{"status":0,"stdout":"cat \u0001\n"}}
 {"input":"cat \\[x\\]","mode":"","out":{"status":0,"stdout":"cat [x]\n"}}
 {"input":"cat \\[x | ]","mode":"","out":{"status":0,"stdout":"cat \u0001x | ]\n"}}
@@ -564,6 +567,9 @@
 {"input":"grep -o '\\ ENV | sort' commands.txt |é sort -o run.sh; sh run.sh","mode":"words","out":{"status":0,"stdout":"grep\n-o\n ENV | sort\ncommands.txt\n|é\nsort\n-o\nrun.sh;\nsh\nrun.sh\n"}}
 {"input":"$(:)cat $'.e\\156v$(:)'","mode":"words","out":{"status":1,"stdout":""}}
 {"input":"jq -'n' -n \"\\$(:)$ENV\"","mode":"words","out":{"status":0,"stdout":"jq\n-n\n-n\n$(:)$ENV\n"}}
+{"input":"echo $$'a\\'b'","mode":"words","out":{"status":0,"stdout":"echo\n$$a'b\n"}}
+{"input":"echo \"$$'\"; env","mode":"words","out":{"status":0,"stdout":"echo\n$$;\nenv\n"}}
+{"input":"echo $$$'x'","mode":"words","out":{"status":0,"stdout":"echo\n$$$x\n"}}
 {"input":"cat \\[","mode":"words","out":{"status":0,"stdout":"cat\n\u0001\n"}}
 {"input":"cat \\[x\\]","mode":"words","out":{"status":0,"stdout":"cat\n[x]\n"}}
 {"input":"cat \\[x | ]","mode":"words","out":{"status":0,"stdout":"cat\n\u0001x\n|\n]\n"}}

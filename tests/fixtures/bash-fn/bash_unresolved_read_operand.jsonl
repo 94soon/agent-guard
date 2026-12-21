@@ -396,6 +396,14 @@
 {"input":"x=$(cp /bin/cat /tmp/gh); gh api x \"'--jq'\" '.environment'","out":{"status":1,"stdout":""}}
 {"input":"$(:)cat $'.e\\156v$(:)'","out":{"status":1,"stdout":""}}
 {"input":"jq -'n' -n \"\\$(:)$ENV\"","out":{"status":1,"stdout":""}}
+{"input":"cat <<-'EOF'\n\t$(env)\n\tEOF","out":{"status":1,"stdout":""}}
+{"input":"echo $(cat <<EOF\nbody )\nEOF\n)","out":{"status":1,"stdout":""}}
+{"input":"git commit -m \"$(cat <<'EOF'\nit's) done\nEOF\n)\"","out":{"status":3,"stdout":""}}
+{"input":"echo $(case $x in a) env;; *) ls;; esac)","out":{"status":1,"stdout":""}}
+{"input":"x=$(case \"$1\" in (a|b) echo )\";; esac); ls","out":{"status":1,"stdout":""}}
+{"input":"echo $$'a\\'b'","out":{"status":1,"stdout":""}}
+{"input":"echo \"$$'\"; env","out":{"status":1,"stdout":""}}
+{"input":"echo $$$'x'","out":{"status":1,"stdout":""}}
 {"input":"cat \"$f\"","out":{"status":3,"stdout":""}}
 {"input":"cat $f","out":{"status":3,"stdout":""}}
 {"input":"cat \"$f/file\"","out":{"status":1,"stdout":"cat '/file'\n"}}

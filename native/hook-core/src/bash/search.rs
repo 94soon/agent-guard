@@ -2,7 +2,7 @@
 //! grammar reports byte ranges only. Rust checks the filesystem and Git
 //! before replacing any operand and rerunning the protected-path passes.
 
-use super::{allow, cwd, deny_path};
+use super::{allow, cwd, deny_path, message, text::captured};
 use crate::*;
 use std::process::Command;
 
@@ -13,8 +13,7 @@ mod program;
 pub(super) struct Search<'a> {
     pub cwd: &'a Path,
     pub dir: &'a Path,
-    pub home: &'a [u8],
-    pub path: &'a [u8],
+    pub shell: super::text::Shell<'a>,
     pub gh_cache: bool,
 }
 
@@ -49,19 +48,6 @@ fn data(name: &str, lib: &str) -> Step<OsString> {
 }
 
 impl Search<'_> {
-    fn plain_home(&self) -> bool {
-        self.home.starts_with(b"/")
-            && self
-                .home
-                .iter()
-                .all(|b| b.is_ascii_alphanumeric() || b"_./@%+,:-".contains(b))
-            && !self.home.split(|b| *b == b'/').any(|v| v == b"..")
-    }
-
-    fn absolute_path(&self) -> bool {
-        self.path.split(|&b| b == b':').all(|p| p.starts_with(b"/"))
-    }
-
     fn awk(
         &self,
         program: &OsStr,
@@ -81,7 +67,7 @@ impl Search<'_> {
         env: &[(&str, &[u8])],
         input: &[u8],
     ) -> Step<Option<Vec<u8>>> {
-        let mut cmd = Command::new(path_lookup(self.path, "awk")?);
+        let mut cmd = Command::new(path_lookup(self.shell.path, "awk")?);
         cmd.env_clear().env("LC_ALL", "C");
         for (key, value) in vars {
             cmd.arg("-v")
@@ -112,8 +98,9 @@ impl Search<'_> {
             || !["cp ", "mv ", "mkdir "]
                 .iter()
                 .any(|m| holds(text, m.as_bytes()))
-            || !self.absolute_path()
+            || !self.shell.path_entries_absolute()
             || self
+                .shell
                 .path
                 .split(|&c| c == b':')
                 .any(|path| Path::new(OsStr::from_bytes(path)).starts_with(self.cwd))
@@ -132,14 +119,13 @@ impl Search<'_> {
         )
     }
 
-    pub(super) fn data_operands(
-        &self,
-        text: &[u8],
-        messages: impl FnOnce(&[u8]) -> Vec<u8>,
-    ) -> Step<Vec<u8>> {
+    pub(super) fn data_operands(&self, text: &[u8]) -> Step<Vec<u8>> {
         let movers = self.mover_segments(text)?;
         let hidden = movers.as_deref().and_then(|rows| swap(text, rows, true));
-        let stripped = messages(hidden.as_deref().unwrap_or(text));
+        let stripped = captured(message::strip_message_values(
+            self.shell,
+            hidden.as_deref().unwrap_or(text),
+        ));
         let out = self.strip_operands(&stripped, false)?;
         Ok(match (hidden, movers) {
             (Some(_), Some(rows)) => swap(&out, &rows, false).unwrap_or_else(|| text.to_vec()),
@@ -159,13 +145,20 @@ impl Search<'_> {
             .map_err(|e| *e)?;
         let names = data("INERT_SEGMENT_COMMANDS_ERE", "data-inert-commands.sh")?;
         let shell = data("SHELL_SET_VARIABLES_ERE", "data-shell-names.sh")?;
-        let plain = self.plain_home();
+        let plain = self.shell.home_is_plain_path();
         let grep = std::env::var_os("GREP_OPTIONS").unwrap_or_default();
         let rg = std::env::var_os("RIPGREP_CONFIG_PATH").unwrap_or_default();
         let vars: [(&str, &[u8]); 8] = [
             ("grep_env", grep.as_bytes()),
             ("rg_env", rg.as_bytes()),
-            ("cd_ok", if self.absolute_path() { b"1" } else { b"" }),
+            (
+                "cd_ok",
+                if self.shell.path_entries_absolute() {
+                    b"1"
+                } else {
+                    b""
+                },
+            ),
             ("home_ok", if plain { b"1" } else { b"" }),
             ("gh_cache", if self.gh_cache { b"1" } else { b"" }),
             ("mode", mode),
@@ -293,6 +286,19 @@ fn base_dir(text: &[u8]) -> Option<Vec<u8>> {
 
 impl Search<'_> {
     pub(super) fn strip_operands(&self, text: &[u8], tracked: bool) -> Step<Vec<u8>> {
+        // Without quoting or escapes a command name that can produce a
+        // non-read span must be present verbatim.
+        if !tracked
+            && !text.iter().any(|c| b"'\"\\".contains(c))
+            && !text.split(|c| b" \t\n;&|".contains(c)).any(|word| {
+                matches!(
+                    word,
+                    b"grep" | b"fgrep" | b"egrep" | b"rg" | b"find" | b"gh" | b"openssl"
+                )
+            })
+        {
+            return Ok(text.to_vec());
+        }
         let rows = self.spans(text, if tracked { b"tracked" } else { b"" })?;
         if rows.is_empty() {
             return Ok(text.to_vec());
@@ -381,7 +387,7 @@ impl Search<'_> {
                 return Ok(false);
             }
         }
-        let git = path_lookup(self.path, "git")?;
+        let git = path_lookup(self.shell.path, "git")?;
         let run = |dir: &Path, args: &[&str], path: Option<&Path>| -> Step<Option<Vec<u8>>> {
             let mut cmd = Command::new(&git);
             cmd.current_dir(dir)
@@ -478,14 +484,17 @@ mod tests {
         Search {
             cwd: dir,
             dir,
-            home: b"/h",
-            path: b"/usr/bin:/bin",
+            shell: crate::bash::text::Shell {
+                home: b"/h",
+                path: b"/usr/bin:/bin",
+            },
             gh_cache: true,
         }
     }
 
     #[test]
     fn file_movers_are_restored_before_the_scan() {
+        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let dir = fresh_dir("movers");
         let s = search(&dir);
         for case in cases("bash_file_mover_segments") {
@@ -509,8 +518,7 @@ mod tests {
             }
         }
         assert_eq!(
-            s.data_operands(b"cp a b; grep .key file", <[u8]>::to_vec)
-                .unwrap(),
+            s.data_operands(b"cp a b; grep .key file").unwrap(),
             b"cp a b; grep _ file"
         );
         fs::remove_dir(dir).unwrap();
@@ -518,6 +526,7 @@ mod tests {
 
     #[test]
     fn operand_spans_match_the_shell() {
+        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let dir = fresh_dir("spans");
         let mut s = search(&dir);
         for name in [
@@ -532,7 +541,7 @@ mod tests {
         ] {
             for case in cases(name) {
                 let input = case.input.as_bytes();
-                s.gh_cache = gh_cache_builtin(input, s.home, |_| None);
+                s.gh_cache = gh_cache_builtin(input, s.shell.home, |_| None);
                 let stdout = match name {
                     "bash_strip_non_read_operands" => s.strip_operands(input, false),
                     "bash_strip_tracked_file_operands" => s.strip_operands(input, true),
@@ -563,6 +572,7 @@ mod tests {
 
     #[test]
     fn only_an_unchanged_regular_file_from_head_qualifies() {
+        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let dir = fs::canonicalize(fresh_dir("tracked")).unwrap();
         let s = search(&dir);
         let git = |args: &[&str]| {

@@ -11,6 +11,9 @@
 {"input":"cat > scripts/scan.py <<'EOF'\nimport \"'re\nPAT'\" = re.compile(r'\\.env(\\.|$)')\nEOF","out":{"status":0,"stdout":"cat > scripts/scan.py <<'EOF'\n"}}
 {"input":"c$(:)at <<'EOF'\njq -r '.name + \".key\"' data.json\nEOF","out":{"status":0,"stdout":"c$(:)at <<'EOF'\n"}}
 {"input":"ls \\\n''if false; then for f i$'\\x41'n a.json; do cat <<'EOF'\ndo\nEOF\ndone; fi; jq -r '.key' \"$f\"; cat <<'EOF'\ndone\nEOF","out":{"status":0,"stdout":"ls \\\n''if false; then for f i$'\\x41'n a.json; do cat <<'EOF'\ndone; fi; jq -r '.key' \"$f\"; cat <<'EOF'\n"}}
+{"input":"cat <<-'EOF'\n\t$(env)\n\tEOF","out":{"status":0,"stdout":"cat <<-'EOF'\n"}}
+{"input":"echo $(cat <<EOF\nbody )\nEOF\n)","out":{"status":0,"stdout":"echo $(cat <<EOF\n)\n"}}
+{"input":"git commit -m \"$(cat <<'EOF'\nit's) done\nEOF\n)\"","out":{"status":0,"stdout":"git commit -m \"$(cat <<'EOF'\nit's) done\nEOF\n)\"\n"}}
 {"input":"cat <<EOF\n$(cat $f)\nEOF","out":{"status":0,"stdout":"cat <<EOF\n: $(cat $f)\n"}}
 {"input":"cat <<EOF\n$(cat\ncat \"$f\")\nEOF","out":{"status":0,"stdout":"cat <<EOF\n: $(cat\ncat \"$f\")\n"}}
 {"input":"cat <<'EOF'\n$(cat $f)\nEOF","out":{"status":0,"stdout":"cat <<'EOF'\n"}}

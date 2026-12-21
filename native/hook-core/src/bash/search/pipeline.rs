@@ -646,7 +646,7 @@ impl Search<'_> {
                 .iter()
                 .any(|s| holds(&text, s.as_bytes()))
             && !holds(&text, b"<<")
-            && self.absolute_path()
+            && self.shell.path_entries_absolute()
         {
             let script = parser("bash_jq_any_segment_vars", "JQ_RAW=$1 LC_ALL=C awk '")?;
             let mut rs = trim_newlines(&git_command_records(&text, false)).to_vec();
