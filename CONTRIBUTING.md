@@ -482,6 +482,9 @@ request, dispatch the workflow on its branch and read the result:
 gh workflow run <file> -R github.com/94soon/agent-guard --ref <branch>
 ```
 
+`scripts/pr-dispatch.sh --plan` lists the workflows a pushed branch needs, and
+`--wait` dispatches them and waits.
+
 A dispatch on a branch runs every job on that branch's head, the same as the
 daily run, and starts no other workflow. The same dispatch runs a path-filtered
 workflow in full.
