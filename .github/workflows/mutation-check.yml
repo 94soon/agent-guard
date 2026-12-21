@@ -1,18 +1,104 @@
 name: Rule mutation check
 
 # Hand-written mutants of the core detection rules must each fail a listed test.
-# Release verification dispatches the same full matrix at the release SHA.
+# A pull request runs only the mutants .github/scripts/mutation-select.sh
+# picks, when they fit in the time cap below; otherwise they wait for the
+# main push, which runs every group like the daily run. Release verification
+# dispatches the same full matrix at the release SHA.
 on:
   schedule:
     - cron: '31 17 * * *'
   workflow_dispatch:
+  pull_request:
+  push:
+    branches:
+      - main
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
+  select:
+    name: Select rule mutations
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      run: ${{ steps.select.outputs.run }}
+      ids: ${{ steps.select.outputs.ids }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A pull request checks out its merge commit; its first parent is the base.
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Select the mutations this run checks
+        id: select
+        env:
+          # Scheduled run 49084563193: 25083 s of groups for 859 mutants = 29.2 s each, 30 in 15 minutes.
+          MAX_MUTANTS: '30'
+        run: |
+          set -eu
+          sh .github/scripts/mutation-select.sh HEAD^1 HEAD >"$RUNNER_TEMP/selected"
+          count=$(wc -l <"$RUNNER_TEMP/selected" | tr -d ' ')
+          run=true
+          if [ "$count" -eq 0 ]; then
+            run=false
+            echo '선택된 mutant가 없다.' >>"$GITHUB_STEP_SUMMARY"
+          elif [ "$(head -n 1 "$RUNNER_TEMP/selected")" = all ] || [ "$count" -gt "$MAX_MUTANTS" ]; then
+            run=false
+            echo "mutant를 PR에서 고를 수 없거나 ${MAX_MUTANTS}개를 넘어 미룬다. main push에서 모든 그룹이 돈다." >>"$GITHUB_STEP_SUMMARY"
+          fi
+          {
+            echo "run=$run"
+            echo "ids=$(tr '\n' ' ' <"$RUNNER_TEMP/selected")"
+          } >>"$GITHUB_OUTPUT"
+
+  selected:
+    name: Rule mutations fail a test (selected)
+    needs: select
+    if: needs.select.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    # 15 minutes of mutants (see MAX_MUTANTS) plus the baseline run of their tests.
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the selected mutations
+        env:
+          AGENT_GUARD_MUTATION_JOBS: '4'
+          IDS: ${{ needs.select.outputs.ids }}
+        run: |
+          # shellcheck disable=SC2086 # the ids are blank-separated words
+          sh tests/mutation-check.sh $IDS
+
+  gate:
+    # Branch protection requires this name. It passes when the selected
+    # mutants ran and passed, or when none had to run.
+    name: Rule mutation gate
+    needs: [select, selected]
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require the jobs the selection chose
+        env:
+          SCOPE_RESULT: ${{ needs.select.result }}
+          RUN: ${{ needs.select.outputs.run }}
+          RESULTS: ${{ needs.selected.result }}
+        run: sh .github/scripts/heavy-gate.sh
+
   mutation-check:
     name: Rule mutations fail a test (${{ matrix.group }})
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
