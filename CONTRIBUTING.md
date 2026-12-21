@@ -16,7 +16,7 @@ organized, how CI runs them and how to read the results.
 | Narrow component comparisons | `tests/framed-leaves.sh` | Framing fast path versus byte-decoder reference, escaping, byte boundaries and explicit detector expectations |
 | awk implementation comparison | `tests/assignment-leftmost.sh` (`legacy-tools.yml` requires mawk, gawk and busybox awk) | 16 fixture lines with more than one assignment: detector values and Claude/Codex PostToolUse output are the same bytes on the awk on `PATH` and on each of mawk, gawk and busybox awk that is installed. `AGENT_GUARD_TEST_REQUIRE_AWKS` turns a missing implementation into a failure. `tests/key-name-masking.sh` compares its detector records the same way; `legacy-tools.yml` runs its two halves in separate jobs with `AGENT_GUARD_TEST_KEY_NAME_PART=records` (all three awks required) and `=hooks` (the hook cases under mawk) |
 | CLI contracts | `tests/deny-read-mask*.sh`, `source-module-prose.sh`, `hook-outcome-contract.sh`, `gitleaks-resolution.sh`, `audit-log.sh`, `redaction-wrapped-values.sh`, `policy-packs.sh` | Exit status, host payloads, diagnostics, masking and infrastructure policy through the CLI. `redaction-wrapped-values.sh` runs every row of `tests/fixtures/redaction-wrapped-values.json` through Claude and Codex PostToolUse and UserPromptSubmit. `policy-packs.sh` runs the organization layer from a copy of the plugin whose fixed path, owner and timer constants it rewrites, and checks that the unmodified CLI reads no variable that would move a layer, that the hook launcher offers the native core no call while a pack is installed, and that the launcher's pack check is the binary's line for line |
-| Plugin hook launcher | `tests/hook-launcher.sh` | `plugins/agent-guard/hooks/launch.sh` driven directly for Claude and Codex under `sh`, `dash` and `bash` over a fake plugin cache: root selection and recovery, closed blocks with a reason, the once-per-session open warning, stdin pass-through, the opt-in `AGENT_GUARD_HOOK_TIMING` record and the default-on `AGENT_GUARD_NATIVE_HOOKS` hand-over to the native core. Not host dispatch |
+| Plugin hook launcher | `tests/hook-launcher.sh`, `tests/hook-launcher-native.sh` | `plugins/agent-guard/hooks/launch.sh` driven directly for Claude and Codex under `sh`, `dash` and `bash` over a fake plugin cache: root selection and recovery, closed blocks with a reason, the once-per-session open warning, stdin pass-through, the opt-in `AGENT_GUARD_HOOK_TIMING` record and the default-on `AGENT_GUARD_NATIVE_HOOKS` hand-over to the native core. Not host dispatch |
 | OS/tool integration | Git fixtures in `tests/run.sh`, permission/ACL/symlink/signal cases, `pii-utf8.sh`, Linux real-gitleaks block, the rule suites of `tests/real-gitleaks-rules.sh` | Actual filesystem, Git and process behavior; Apple awk and scanner differences |
 | Deployment and service integration | `make smoke-test`, archive/Homebrew validation, opt-in `make test-pleno-integration` | Real scanner/tool dependencies, installation and configured service boundaries |
 | Authenticated host E2E | Separate Claude/Codex host-dispatch verification | Host loads and invokes the installed adapter; direct CLI calls or selecting a host environment variable do not establish this |
@@ -641,12 +641,12 @@ configuration and sessions.
 
 | Internal ID | Actions suite | Contents |
 | --- | --- | --- |
-| 1 | Core, host adapters and Git (with 3 and 6 on Linux; alone on macOS) | Core, host adapter and Git contracts, direct unit suites, protected-path fixture suites |
+| 1 | Core, host adapters and Git (with 6 on Linux; alone on macOS) | Core, host adapter and Git contracts, direct unit suites, protected-path fixture suites |
 | 2 | Command policies (with 7 and 8 on Linux; alone on macOS) | Command policies, git aliases and mask suites, plus the Bash text-as-data and operand fixture suites moved from partition 1 |
-| 3 | Core, host adapters and Git (with 1 and 6 on Linux; `Core, host adapters and Git (partition 3)` on macOS) | Auto-staging cases and the heaviest hook fixture suites |
+| 3 | Core, host adapters and Git (partition 3) | Auto-staging cases and the heaviest hook fixture suites, plus `tests/hook-launcher-native.sh`, the first half of the launcher's native hand-over cases |
 | 4 | CLI, scanner and output | Real scanner integration, output masking, PII and shell setup |
-| 5 | Shell navigation (Claude), Shell navigation (Codex) | Shell navigation, split by host, plus `tests/hook-launcher.sh` (moved from partition 1) in the Claude worker |
-| 6 | Core, host adapters and Git (with 1 and 3 on Linux; `Core, host adapters and Git (partition 6)` on macOS) | The suites moved from partition 1 that each run the hook hundreds of times: the search, gh/jq program, here-document, environment-lookup, tool-coverage, plugin-management and long-input suites |
+| 5 | Shell navigation (Claude), Shell navigation (Codex) | Shell navigation, split by host, plus `tests/hook-launcher.sh` (moved from partition 1; its first half of the native hand-over cases is `tests/hook-launcher-native.sh` in partition 3) in the Claude worker |
+| 6 | Core, host adapters and Git (with 1 on Linux; `Core, host adapters and Git (partition 6)` on macOS) | The suites moved from partition 1 that each run the hook hundreds of times: the search, gh/jq program, here-document, environment-lookup, tool-coverage, plugin-management and long-input suites |
 | 7 | Command policies (with 2 and 8 on Linux; `Command policies (partition 7)` on macOS) | `tests/bash-path-text-data.sh`, moved from partition 2, and `tests/message-value-prose.sh`, moved from partition 3 |
 | 8 | Command policies (with 2 and 7 on Linux; `Command policies (partition 8)` on macOS) | `tests/deny-rule-characters.sh`, moved from partition 3, and `tests/unresolved-read-operand.sh`, `tests/env-example-files.sh` and `tests/shell-command-words.sh`, which `tests/bash-path-text-data.sh` used to start |
 | 9 | Command policies (partition 9), Linux only | `tests/gate-producer-signal.sh`, moved from partition 8; it skips on macOS, so no macOS leg exists |
@@ -675,7 +675,11 @@ minutes at most): partition 3 took 22 minutes and partition 7 took 24 before
 minutes on macOS, to partition 8.
 `tests/hook-launcher.sh` (644 to 692 seconds on macOS) moved from partition 1,
 whose macOS job reached the 25-minute limit, to the Claude navigation job, which
-took about 2 minutes. It runs once, in that host's worker. A dispatch then
+took about 2 minutes. It runs once, in that host's worker. On Linux that job
+then took over 10 minutes (hook-launcher 423 seconds of 618 on 2026-12-21), so
+the first half of its native hand-over cases, about half of its time, became
+`tests/hook-launcher-native.sh` in partition 3 (279 seconds then); both suites
+take their shared setup from `tests/helpers/hook-launcher-*.sh`. A dispatch then
 showed partition 6 at 21 minutes and partition 2 at 20.6, so
 `tests/deny-path-regex-cache.sh` (about 5 minutes) moved from 6 to 8, and
 `tests/tracked-file-exception.sh`, `tests/path-operands-only.sh` and

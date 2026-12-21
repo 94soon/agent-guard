@@ -68,6 +68,7 @@ hook-input-signal.sh	integration	176
 hook-input-unit.sh	unit	2
 hook-instruction-count.sh	meta	60
 hook-launcher.sh	integration	639
+hook-launcher-native.sh	integration	300
 hook-outcome-contract.sh	integration	65
 hook-spawn-reduction.sh	integration	30
 jq-env-dump.sh	integration	24
