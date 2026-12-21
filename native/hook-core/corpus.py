@@ -795,8 +795,8 @@ pack_decisions = [
      [pre(wr(generic_text), excepted, B), pre(R, "allow")]),
     # An output exception only removes findings, which the core never answers:
     # it defers each output that holds one, and the CLI decides.
-    ("pack-allow-output", {"p.json": pack([allow_output("{{HEX}}")])}, {},
-     [post(bash_said(generic_text), "defer probe-finding", "allow"),
+    ("pack-allow-output", {"p.json": pack([allow_output("{{UUID}}")])}, {},
+     [post(bash_said("  key: '{{UUID}}',\n"), "defer scan-finding", "allow"),
       post(bash_said(generic_text + "token {{TOKEN}}\n"), "defer probe-finding", RW),
       post(bash_said("nothing\n"), "allow"), post(po(read_out(cust)), "allow")]),
     ("pack-allow-output-not-exact", {"p.json": pack([allow_output("{{HEX}}0")])}, {},
