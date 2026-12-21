@@ -107,7 +107,8 @@ masked_stdout() {
   bundle=$(detect_output_secret_bundle "$response") || return 2
   classify_secret_bundle "$bundle" && [ "$BUNDLE_MODE" = secrets ] || return 2
   [ "$BUNDLE_SECRETS" != '[]' ] || return 0
-  redact_tool_response_json "$response" "$BUNDLE_SECRETS" | jq -j '.stdout'
+  redacted=$(redact_tool_response_json "$response" "$BUNDLE_SECRETS") || return 2
+  printf '%s' "$redacted" | jq -j '.stdout'
 }
 # $1 text, $2 expected: block or pass, $3 name.
 expect_prompt() {
@@ -120,7 +121,8 @@ expect_prompt() {
 # $1 text, $2 expected masked text (empty: left untouched), $3 name. The
 # trailing x keeps a final newline through the substitution.
 expect_masked() {
-  got=$(masked_stdout "$1"; printf x)
+  got=$(masked_stdout "$1" && printf x) \
+    || { result bad "$3: the detector did not run"; return; }
   if [ "${got%x}" = "$2" ]; then result ok "$3"
   else result bad "$3: masked text differs"; fi
 }
@@ -250,7 +252,7 @@ if [ "$PART" -eq 0 ]; then
   (
     secretish_env_values() { :; }
     prompt_verdict "$control_text" && exit 1
-    [ -z "$(masked_stdout "$control_text")" ] || exit 1
+    got=$(masked_stdout "$control_text") && [ -z "$got" ] || exit 1
   ) && result ok "control: a detector that finds nothing lets a secret through" \
     || result bad "control: a detector that finds nothing lets a secret through"
   (
@@ -258,6 +260,11 @@ if [ "$PART" -eq 0 ]; then
     prompt_verdict "no secret here" || exit 1
   ) && result ok "control: a detector that finds everything blocks a clean text" \
     || result bad "control: a detector that finds everything blocks a clean text"
+  (
+    detect_output_secret_bundle() { return 1; }
+    expect_masked "no secret here" '' row | grep -q '^not ok - '
+  ) && result ok "control: a detector that cannot run fails a left-untouched row" \
+    || result bad "control: a detector that cannot run fails a left-untouched row"
 fi
 
 [ "$failed" -eq 0 ]
