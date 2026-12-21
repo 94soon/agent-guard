@@ -686,12 +686,12 @@ rules_driver="$ROOT/tests/real-gitleaks-rules.sh"
 rule_suites=$(sed -n "s/^run_suite '.*' \([a-z0-9-]*[.]sh\)\$/\1/p" "$rules_driver" | LC_ALL=C sort)
 expected_rule_suites=$(printf '%s\n' figma-file-key.sh force-with-lease-sha.sh \
   gitleaks-contract.sh personal-exceptions-gitleaks.sh prefixed-uuid-key.sh prompt-issue-reference.sh prompt-prose-reference.sh prompt-route-reference.sh \
-  redaction-doc-prose.sh reference-id-allowlist.sh search-key-path-operand.sh write-content-object-id.sh \
-  write-suggest-placeholder.sh)
+  redaction-doc-prose.sh reference-id-allowlist.sh search-key-path-operand.sh secret-probes-contract.sh secret-probes.sh \
+  write-content-object-id.sh write-suggest-placeholder.sh)
 [ "$rule_suites" = "$expected_rule_suites" ] || fail "the rule suite driver runs exactly the real-gitleaks suites: $(printf '%s ' $rule_suites)"
 for rule_path in plugins/agent-guard/config/gitleaks.toml tests/real-gitleaks-rules.sh \
     tests/fixtures/prompt-issue-reference.txt tests/fixtures/prompt-prose-reference.txt \
-    tests/fixtures/prompt-route-reference.txt $(printf 'tests/%s ' $rule_suites); do
+    tests/fixtures/prompt-route-reference.txt tests/fixtures/secret-probe-shapes.tsv $(printf 'tests/%s ' $rule_suites); do
   [ -f "$ROOT/$rule_path" ] || fail "a rule suite input exists: $rule_path"
   rule_scope=$(printf '%s' "$rule_path" | sh "$ROOT/.github/scripts/ci-scope.sh" pull_request feature/rules)
   printf '%s\n' "$rule_scope" | grep -Fxq 'tests=true' || fail "a change to $rule_path runs the suites"
@@ -746,19 +746,21 @@ rules_run() { # arguments: environment assignments for the driver
   env "$@" sh "$rules_tmp/tree/tests/real-gitleaks-rules.sh" >"$rules_tmp/out" 2>&1
 }
 rules_run CI= AGENT_GUARD_TEST_REAL_GITLEAKS="$rules_tmp/bin/gitleaks" || fail 'the rule suite driver passes when every suite passes'
-[ "$(grep -c '^ok - ' "$rules_tmp/out")" -eq 13 ] || fail 'the rule suite driver reports each suite'
+[ "$(grep -c '^ok - ' "$rules_tmp/out")" -eq 15 ] || fail 'the rule suite driver reports each suite'
 printf 'echo "not ok - stand-in"\nexit 1\n' >"$rules_tmp/tree/tests/prefixed-uuid-key.sh"
 if rules_run CI= AGENT_GUARD_TEST_REAL_GITLEAKS="$rules_tmp/bin/gitleaks"; then fail 'a failing rule suite fails the driver'; fi
 grep -q '^not ok - .*(prefixed-uuid-key[.]sh, exit 1' "$rules_tmp/out" || fail 'the driver names the failing rule suite'
 grep -Fxq '  not ok - stand-in' "$rules_tmp/out" || fail "the driver shows a failing rule suite's output"
 printf 'echo "skip - real gitleaks is not installed"\n' >"$rules_tmp/tree/tests/prefixed-uuid-key.sh"
+printf 'echo "skip - could not run"\nexit 3\n' >"$rules_tmp/tree/tests/secret-probes.sh"
 rules_run CI= AGENT_GUARD_TEST_REAL_GITLEAKS= || fail 'outside Linux CI a suite may skip without a real gitleaks'
-[ "$(grep -c '^ok - ' "$rules_tmp/out")" -eq 12 ] || fail 'without a real gitleaks the other suites still run'
+[ "$(grep -c '^ok - ' "$rules_tmp/out")" -eq 13 ] || fail 'without a real gitleaks the other suites still run'
 grep -q '^skip - .*(prefixed-uuid-key[.]sh)$' "$rules_tmp/out" || fail 'the driver reports the skipped rule suite'
 if rules_run CI=true PATH="$rules_tmp/linux:$PATH" AGENT_GUARD_TEST_REAL_GITLEAKS="$rules_tmp/bin/gitleaks"; then
   fail 'on Linux CI a skipped rule suite fails the driver'
 fi
 printf 'echo "ok - stand-in"\n' >"$rules_tmp/tree/tests/prefixed-uuid-key.sh"
+printf 'echo "ok - stand-in"\n' >"$rules_tmp/tree/tests/secret-probes.sh"
 rules_run CI=true PATH="$rules_tmp/linux:$PATH" AGENT_GUARD_TEST_REAL_GITLEAKS="$rules_tmp/bin/gitleaks" \
   || fail 'on Linux CI the driver passes when every suite ran'
 if rules_run CI=true PATH="$rules_tmp/linux:$PATH" AGENT_GUARD_TEST_REAL_GITLEAKS=; then fail 'Linux CI without gitleaks fails the driver'; fi

@@ -149,6 +149,8 @@ script-location.sh	integration	5
 search-key-path-operand.sh	integration	120
 search-operand-ground-truth.sh	integration	176
 secret-env-file-write.sh	integration	120
+secret-probes-contract.sh	integration	30
+secret-probes.sh	integration	221
 set-repo-owner.sh	meta	2
 setup-shell.sh	e2e	6
 shell-cache-authority.sh	e2e	5
