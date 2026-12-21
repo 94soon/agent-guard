@@ -14,12 +14,16 @@ CASE=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-parity.XXXXXX")
 trap 'rm -rf "$CASE"' 0 HUP INT TERM
 FUNCTIONS='bash_file_write_env_names bash_personal_config_write block_on_scan_status check_bash_command
   container_session_boundary scan_shell_command_text cat_mask_target deny_read_masked_block deny_read_mode
-  deny_read_mode_notice env_names_include_secretish producer_signal_mark'
+  deny_read_mode_notice env_names_include_secretish frame_plaintext_leaf producer_signal_mark'
 # shellcheck disable=SC2086
 sh "$ROOT/tests/helpers/extract-functions.sh" "$PLUGIN/bin/agent-guard" "$CASE" $FUNCTIONS
 (cd "$PLUGIN" && shasum -a 256 bin/lib/bash-paths.sh bin/lib/git-gate.sh bin/lib/shell-words.sh \
   config/deny-bash-patterns.txt config/deny-read-paths.txt)
 (cd "$CASE" && shasum -a 256 -- *.sh)
+# The key-name rules of secretish_env_values, which decide whether a variable
+# name is secret-bearing; the rest of its awk program is about values.
+grep -E '^      (core|qualifier|key_stem|key|equals_assignment) = ' "$PLUGIN/bin/lib/masking.sh" >"$CASE/key-names"
+(cd "$CASE" && shasum -a 256 key-names)
 # The seeds of the golden inputs (native/hook-core/bash_parity.py) and of the
 # differential: the commands of tests/fixtures/*.json and of the Bash payloads
 # of tests/run.sh, not the files, so an edit that leaves them alone leaves the
