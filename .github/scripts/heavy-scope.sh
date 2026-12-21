@@ -27,9 +27,8 @@
 # unlisted: native-redaction plugins/agent-guard/bin/(agent-guard|lib/.+) most pull requests change it
 # unlisted: native-redaction tests/run\.sh most pull requests change it
 # unlisted: gitleaks-helper tests/run\.sh most pull requests change it
-# unlisted: gitleaks-helper tests/fixtures/.+ most pull requests change the directory
 # unlisted: native-redaction (plugins/agent-guard/\.(claude|codex)-plugin/plugin|(\.claude-plugin|\.agents/plugins)/marketplace|deployment/claude-managed-settings\.example)\.json every release pull request rewrites them
-# unlisted: native-redaction README\.md|\.gitignore names of files in temporary repositories
+# unlisted: native-redaction README\.md|\.gitignore names of files in temporary repositories, and bump-release-version.sh:58 rewrites the root README
 # unlisted: native-redaction LICENSE a word in a gitleaks.toml regex
 # unlisted: legacy-tools README\.md the name of a temporary file
 # unlisted: legacy-tools LICENSE a word in a gitleaks.toml regex
@@ -47,7 +46,7 @@ case "${1:?workflow name required}" in
   native-redaction)
     # native/gitleaks-helper/ belongs to gitleaks-helper.
     skip='^native/gitleaks-helper/'
-    paths="native/.+|bench/native/.+|scripts/(devtools|build-hook-core|bump-release-version)\.sh|plugins/agent-guard/hooks/launch\.sh|plugins/agent-guard/hooks\.json|plugins/agent-guard/hooks/hooks\.json|plugins/agent-guard/config/(deny-read-paths|deny-bash-patterns)\.txt|plugins/agent-guard/config/gitleaks\.toml|tests/(native-[^/]+\.sh|devtools\.sh|redaction-plan\.sh|audit-log\.sh|selected-bash-locations\.json)|tests/helpers/.+|tests/fixtures/(native-[^/]+|cli-differential\.json|masking-fixture-hashes\.json|mock-gitleaks)|\.github/workflows/(native-redaction|ci)\.yml|$self" ;;
+    paths="native/.+|bench/native/.+|scripts/(devtools|build-hook-core|bump-release-version)\.sh|plugins/agent-guard/hooks/launch\.sh|plugins/agent-guard/hooks\.json|plugins/agent-guard/hooks/hooks\.json|plugins/agent-guard/config/(deny-read-paths|deny-bash-patterns)\.txt|plugins/agent-guard/config/gitleaks\.toml|plugins/agent-guard/bin/lib/data-[^/]+\.sh|tests/(native-[^/]+\.sh|devtools\.sh|redaction-plan\.sh|audit-log\.sh|selected-bash-locations\.json)|tests/helpers/.+|tests/fixtures/(native-[^/]+|cli-differential\.json|masking-fixture-hashes\.json|mock-gitleaks)|\.github/workflows/(native-redaction|ci)\.yml|$self" ;;
   legacy-tools)
     paths="plugins/agent-guard/(bin|config|hooks)/.+|tests/helpers/.+|tests/(unit-nul-redaction|printenv-argument-contract|policy-pack[^/]*|unit-audit-retention|post-tool-serialization-recovery|redaction-wrapped-values|key-name-masking|assignment-leftmost)\.sh|tests/fixtures/(mock-gitleaks|redaction-wrapped-values\.json|key-name-masking\.json|key-name-masking-diff\.txt|assignment-leftmost\.json)|\.github/workflows/legacy-tools\.yml|$self" ;;
   gitleaks-helper)

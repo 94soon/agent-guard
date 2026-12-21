@@ -134,11 +134,73 @@ FUNCTIONS = {
                           "modes": ["claude", "codex"], "inputs": writes},
 }
 
+# The git gate's functions call each other, so they take the whole libraries.
+# RECORDS splits the gate records of $text into "$@", one field a record.
+# The CLI runs them under dash on macOS, which reads a `case` pattern as
+# bytes; bash /bin/sh reads it by the locale.
+GATE = {"shell": "/bin/dash", "libs":["git-gate.sh", "shell-words.sh", "bash-paths.sh", "data-shell-names.sh"],
+        "bodies": ["producer_signal_mark", "producer_signal_seen", "text_pipe"],
+        "assignments": ["AWK_RECORD_SEPARATOR", "DEFAULT_WORD_MARK"]}
+RECORDS = """set -f; r=$(git_gate_records "$text"); IFS='
+'; set -- $r; unset IFS; """
+WRAPPERS = "env sudo doas nice time xargs timeout stdbuf ionice flock chroot nsenter caffeinate exec command"
+PREDICATES = """for w; do v=${w#?}; b=
+for p in git_option_takes_value git_stops_at_option git_runs_past_option is_assignment_token is_git_config_env_name \
+  mentions_git_config_env mentions_git_target_env is_git_gate_wrapper git_gate_wrapper_operands git_gate_inert_head \
+  git_gate_doc_head git_gate_text_head git_gate_code_runner git_word_file_name git_config_skips_hooks git_env_skips_hooks; do
+  if "$p" "$v"; then b=${b}1; else b=${b}0; fi
+done
+if git_redirect_word "$w"; then b=$b$git_redir_bare; else b=$b-; fi
+printf '%s %s\\n' "$b" "$(git_reason_word "$v")"
+done"""
+WRAPPER_OPTIONS = """for w; do v=${w#?}; case $v in -*) ;; *) continue ;; esac
+for name in %s; do
+  if wrapper_option_takes_value "$name" "$v"; then t=1; else t=0; fi
+  printf '%%s %%s %%s\\n' "$t" "$wrapper_value_option" "$wrapper_value_glued"
+done; done""" % WRAPPERS
+# The functions that read the records of a command, one call for all of them,
+# so the records are made once. git_arg_record is is_git_commit_or_push's; with
+# no variable to read, it leaves the record.
+RECORD_READERS = """git_arg_record() { git_arg=$1; }; git_child_code=0 git_args_set=' '
+printf 'stage\\n'; git_commit_stage_records "$@"
+if git_add_is_forced "$@"; then printf 'add 1\\n'; else printf 'add 0\\n'; fi
+for sub in commit push; do for s in 0 1; do git_hooks_off=0 git_split_hooks=0 git_spec=$s git_split_c=$s
+git_words_skip_hooks "$sub" "$@"; printf 'skip %s%s\\n' "$git_hooks_off" "$git_split_hooks"; done; done
+[ $# -eq 0 ] || shift
+for p in git_unknown_head_args_safe git_config_sets_hooks; do if "$p" "$@"; then printf 1; else printf 0; fi; done
+git_redirects_ahead "$@"; printf ' %s\\n' "$git_redir_n"
+shell_cd_home=/h shell_cd_home_known=1 shell_cd_cdpath=0
+o=$(shell_cd_target "$@"); printf 'cd %s %s\\n' "$?" "$o"
+for name in sh eval; do o=$(shell_command_code "$name" "$@"); printf '%s %s %s\\n' "$name" "$?" "$o"; done
+for name in su script watch; do if git_gate_sh_runner_code "$name" "$@"; then printf '%s 0 %s\\n' "$name" "$gsc_code"; else printf '%s 1\\n' "$name"; fi; done"""
+GATE_FUNCTIONS = {
+    "git_gate_records": {"call": 'gate_child_code=; git_gate_records "$text"; printf \'child\\n\'; '
+                                 'gate_child_code=1; git_gate_records "$text"'},
+    # The walk reads them only for a command that holds a `$`.
+    "git_gate_command_vars": {"call": 'case $text in *\'$\'*) git_gate_command_vars "$text" '
+                                      '"$(git_gate_records "$text")" | LC_ALL=C sort ;; esac'},
+    "is_git_commit_or_push": {"call": 'is_git_commit_or_push "$text" /'},
+    "git_gate_fallback_scan": {"call": RECORDS + 'cmd=$text git_fb_found=0 git_fb_flag=0 git_skip_state=; '
+                               'git_gate_fallback_scan 0 "$@"; printf \'%s %s\' "$git_fb_found" "$git_fb_flag"'},
+    "default_word_mark": {"call": 'default_word_mark "$text"'},
+    "git_option_takes_value": {"call": RECORDS + WRAPPER_OPTIONS + "\n" + PREDICATES},
+    "git_commit_stage_records": {"call": RECORDS + RECORD_READERS},
+    "git_alias_lookup": {"call": 'git_alias_lookup ZZ / "" "-c\nalias.zz=${text%%\n*}" ""'},
+}
+FUNCTIONS.update({name: {**GATE, **spec} for name, spec in GATE_FUNCTIONS.items()})
+
 
 def extract(source, fn_dir, name, spec):
-    names = ["check_bash_command" if "cut" in spec else name, *spec["bodies"]]
-    subprocess.run(["sh", os.path.join(root, "tests", "helpers", "extract-functions.sh"), source, fn_dir, *names],
-                   check=True)
+    libs = spec.get("libs", [])
+    for lib in libs:
+        shutil.copy(os.path.join(os.path.dirname(source), "lib", lib), fn_dir)
+    # A function of a library comes with it.
+    own = [] if libs else ["check_bash_command" if "cut" in spec else name]
+    subprocess.run(["sh", os.path.join(root, "tests", "helpers", "extract-functions.sh"), source, fn_dir,
+                    *own, *spec["bodies"]], check=True)
+    if "assignments" in spec:
+        subprocess.run(["sh", os.path.join(root, "tests", "helpers", "extract-assignments.sh"), source,
+                        fn_dir, *spec["assignments"]], check=True)
     if "cut" not in spec:
         return
     whole = os.path.join(fn_dir, "check_bash_command.sh")
@@ -160,7 +222,7 @@ while [ "$i" -lt "$COUNT" ]; do
   text=$(cat "$CASES/$i"; printf x)
   text=${text%%x}
   %(reset)s
-  %(call)s >"$OUT/$i.o" 2>"$OUT/$i.e"
+  { %(call)s; } >"$OUT/$i.o" 2>"$OUT/$i.e"
   printf '%%s' "$?" >"$OUT/$i.s"
   %(capture)s
   i=$((i + 1))
@@ -194,11 +256,12 @@ def run(spec, mode, locale, inputs, work, fn_dir):
         "call": spec["call"],
         "capture": "; ".join(f'printf \'%s\' "${{{n}-}}" >"$OUT/$i.{n}"' for n in names) or ":",
     }
+    # HOME is a fixed name that holds nothing: git reads no user configuration.
     env = {"PATH": "/usr/bin:/bin", "TMPDIR": base, "FN": fn_dir, "CASES": cases, "OUT": out,
-           "COUNT": str(len(inputs)), "MODE": mode}
+           "COUNT": str(len(inputs)), "MODE": mode, "HOME": "/h", "PROGRAM": "agent-guard"}
     if locale != "unset":
         env["LC_ALL"] = locale
-    subprocess.run(["/bin/sh", "-c", driver], env=env, check=True)
+    subprocess.run([spec.get("shell", "/bin/sh"), "-c", driver], env=env, check=True)
     results = []
     for i in range(len(inputs)):
         one = {"status": int(read(os.path.join(out, "%d.s" % i)))}

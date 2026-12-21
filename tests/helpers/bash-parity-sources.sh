@@ -17,7 +17,7 @@ FUNCTIONS='bash_file_write_env_names bash_personal_config_write block_on_scan_st
   deny_read_mode_notice env_names_include_secretish frame_plaintext_leaf producer_signal_mark'
 # shellcheck disable=SC2086
 sh "$ROOT/tests/helpers/extract-functions.sh" "$PLUGIN/bin/agent-guard" "$CASE" $FUNCTIONS
-(cd "$PLUGIN" && shasum -a 256 bin/lib/bash-paths.sh bin/lib/git-gate.sh bin/lib/shell-words.sh \
+(cd "$PLUGIN" && shasum -a 256 bin/lib/bash-paths.sh bin/lib/data-shell-names.sh bin/lib/git-gate.sh bin/lib/shell-words.sh \
   config/deny-bash-patterns.txt config/deny-read-paths.txt)
 (cd "$CASE" && shasum -a 256 -- *.sh)
 # The key-name rules of secretish_env_values, which decide whether a variable
