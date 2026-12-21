@@ -205,6 +205,7 @@ if in_shard 1; then
 run_expect 0 "CI scope keeps reduced checks separate from release evidence" sh "$ROOT/tests/ci-scope.sh"
 run_expect 0 "workflow_dispatch runs never share a cancellable concurrency group" sh "$ROOT/tests/workflow-concurrency.sh"
 run_expect 0 "path-filtered heavy workflows run for the paths they cover, skip otherwise and end in a gate" sh "$ROOT/tests/heavy-scope.sh"
+run_expect 0 "path filters cover every file their jobs read" sh "$ROOT/tests/path-scope-closure.sh"
 run_expect 0 "PR ticket check accepts a 94S ticket or a release/dependabot PR and resolves a manual run to one PR head" sh "$ROOT/tests/pr-ticket.sh"
 run_expect 0 "CI records completed suite timings and warns on job time budget" sh "$ROOT/tests/ci-timing.sh"
 run_expect 0 "every suite runs in exactly one partition and the suites moved to balance the macOS jobs stay where they were measured" sh "$ROOT/tests/partition-membership.sh"
@@ -4319,6 +4320,7 @@ bash_cmd_case 0 "a URL and an email in one compact jq object are allowed" \
 # values are placeholders. The tool name is joined at run time so the
 # repository's own scan (the gitleaks basic-auth rule) finds no literal here.
 qj_curl=$(printf '%s%s' cu rl)
+qj_auth=$(printf '%s:%s' USER_PH PASS_PH)
 for qj_host in claude codex; do
   for qj_cmd in \
     "$qj_curl -u USER_PH:PASS_PH https://example.com/api" \
@@ -4330,6 +4332,10 @@ for qj_host in claude codex; do
     "$qj_curl -u \"USER_PH:PASS_PH\" https://example.com/api" \
     "$qj_curl -u \"\$API_USER:\$API_PASS\" https://example.com/api" \
     "/usr/bin/$qj_curl -fsS -u USER_PH:PASS_PH https://example.com/api" \
+    "$qj_curl https://example.com/api -u $qj_auth" \
+    "$qj_curl 'https://example.com/api?a=1&b=2' -u $qj_auth" \
+    "$qj_curl https://example.com/api 2>&1 -u $qj_auth" \
+    "$qj_curl -d a=1\\& -u \"\$API_USER:\$API_PASS\" https://example.com/api" \
     "git clone 'http's'://USER_PH:PASS_PH@example.com/r.git" \
     "git clone 'http''s'://USER_PH:PASS_PH@example.com/r.git" \
     'git clone "https"://USER_PH:PASS_PH@example.com/r.git' \
@@ -4352,6 +4358,13 @@ for qj_host in claude codex; do
     'curl --negotiate -u : https://example.com/api' \
     'curl -u "$CREDS" https://example.com/api' \
     'sort -u a:b file' \
+    "$qj_curl https://example.com/api && date -u +%H:%M" \
+    "$qj_curl https://example.com/api || date -u +%H:%M" \
+    "$qj_curl https://example.com/api; date -u +%H:%M" \
+    "$qj_curl https://example.com/api | sort -u a:b" \
+    "$qj_curl https://example.com/api
+date -u +%H:%M" \
+    "$qj_curl -H 'X: a && b' -u \"\$API_USER:\$API_PASS\" https://example.com/api" \
     "curl -H 'Accept: application/json' https://example.com/api" \
     "curl -d '{\"callback\":\"http://localhost:3000\",\"email\":\"alice@example.com\"}' https://example.com/hooks" \
     'curl -d "{\"callback\":\"http://localhost:3000\",\"email\":\"alice@example.com\"}" https://example.com/hooks' \
