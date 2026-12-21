@@ -6354,7 +6354,9 @@ unset gcr_memo_set gcr_memo_text gcr_memo_gate gcr_memo_out gcr_status GCR_OUT \
 # /dev/null. A single-quoted or escaped name is text and @{#NAME} is a length.
 # Redirects apply in order (2> f >&2 reaches f; > f >/dev/null does not), and
 # a descriptor, /dev/null, /dev/stdout, /dev/stderr or /dev/tty is no file. A
-# file operand of tee, judged the same way, takes what flows into tee. A
+# file operand of tee, judged the same way, takes what flowed into tee before
+# its name (all names if tee reads a redirect); the command name is read
+# after its quoting, past wrappers such as env and nice. A
 # pipeline is one unit: in 'echo "$X" | cat > f' the value reaches the file.
 # A group, ( ), { }, $( ), if/fi, a loop or case, passes every name inside it
 # to the command around it, so a redirect after the group covers them; the
