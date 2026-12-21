@@ -9415,10 +9415,10 @@ unmasked_record() {
   [ "${AGENT_GUARD_LOG_MODE:-on}" = on ] || return 0
   ur_dir=$(audit_directory create) || return 0
   case "$GITLEAKS_PROBE_STATE:$GITLEAKS_PROBE_DETAIL" in
-    runtime-failure:timeout) ur_reason=gitleaks-timeout ;;
-    missing:*) ur_reason=gitleaks-missing ;;
-    runtime-failure:*|unparseable:*|unsupported:*) ur_reason=gitleaks-failed ;;
-    *) ur_reason=check-failed ;;
+    runtime-failure:timeout) ur_reason='gitleaks-timeout' ;;
+    missing:*) ur_reason='gitleaks-missing' ;;
+    runtime-failure:*|unparseable:*|unsupported:*) ur_reason='gitleaks-failed' ;;
+    *) ur_reason='check-failed' ;;
   esac
   state_log_append "$ur_dir/unmasked.jsonl" \
     "{\"schema\":1,\"time\":$(date +%s),\"reason\":\"$ur_reason\"}" || :
