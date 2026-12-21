@@ -26,6 +26,30 @@ fn executable(path: &Path) -> bool {
         .is_ok_and(|m| m.permissions().mode() & 0o111 != 0 && !m.is_dir())
 }
 
+// The directory the shell is in after `cd -- start` from `from` and then each
+// line of `dirs`. None when a cd fails, or where a logical cd and the physical
+// one of git -C and env -C resolve `..` apart. `cd -- -` goes to OLDPWD, which
+// is not followed here.
+pub(super) fn enter(from: &Path, start: &[u8], dirs: &[u8]) -> Option<PathBuf> {
+    let path = |bytes: &[u8]| PathBuf::from(std::ffi::OsString::from_vec(bytes.to_vec()));
+    let cd = |from: &Path, dir: &[u8]| {
+        let dir = path(dir);
+        if dir.as_os_str() == "-" {
+            return None;
+        }
+        physical(&logical(from, &dir)).map(|real| (logical(from, &dir), real))
+    };
+    let (mut at, _) = cd(from, start)?;
+    for dir in super::words::lines(dirs) {
+        let expected = physical(&physical(&at)?.join(path(&dir)))?;
+        match cd(&at, &dir) {
+            Some((next, real)) if real == expected => at = next,
+            _ => return None,
+        }
+    }
+    Some(at)
+}
+
 // The directory a shell's logical `cd -- dir` names from `from`.
 fn logical(from: &Path, dir: &Path) -> PathBuf {
     let mut path = from.to_path_buf();
@@ -63,11 +87,10 @@ impl Gate<'_> {
             .find(|path| executable(path))
     }
 
-    // The stdout of a git command that succeeded. A git a signal ended
-    // marks the call, as producer_signal_mark does.
+    // The stdout of a git command that succeeded. The shell reads a git a
+    // signal ended here as a failed one, with no producer_signal_mark.
     fn run(&mut self, mut command: Command) -> Option<Vec<u8>> {
         let output = command.output().ok()?;
-        self.signalled |= output.status.signal().is_some();
         let mut out = output.stdout;
         while out.last() == Some(&b'\n') {
             out.pop();
@@ -152,11 +175,14 @@ impl Gate<'_> {
     }
 
     pub(crate) fn git_has_external(&mut self, name: &[u8]) -> bool {
+        // As dash's `command -v` finds it: a name with a slash that exists, else
+        // a regular file on PATH, executable or not.
         let file = OsStr::from_bytes(&[b"git-", name].concat()).to_owned();
         let found = if name.contains(&b'/') {
-            executable(Path::new(&file))
+            self.host.cwd.join(&file).exists()
         } else {
-            self.program(&file).is_some()
+            std::env::split_paths(&self.host.path)
+                .any(|dir| self.host.cwd.join(dir).join(&file).is_file())
         };
         if found {
             return true;
@@ -165,7 +191,8 @@ impl Gate<'_> {
         command.arg("--exec-path");
         self.run(command).is_some_and(|dir| {
             let dir = PathBuf::from(std::ffi::OsString::from_vec(dir));
-            executable(&dir.join(&file))
+            // [ -x ] is access(2), from the hook's directory; 1 is X_OK.
+            crate::accessible(&self.host.cwd.join(dir).join(&file), 1)
         })
     }
 
@@ -183,28 +210,9 @@ impl Gate<'_> {
         // awk reads escapes in `-v name=`.
         self.unsure |= name.contains(&b'\\');
         let split = |text: &[u8]| super::words::lines(text);
-        let path = |bytes: &[u8]| PathBuf::from(std::ffi::OsString::from_vec(bytes.to_vec()));
-        // `cd -- -` goes to OLDPWD, which is not followed here.
-        let enter = |from: &Path, dir: &[u8]| {
-            let dir = path(dir);
-            if dir.as_os_str() == "-" {
-                return None;
-            }
-            physical(&logical(from, &dir)).map(|p| (logical(from, &dir), p))
-        };
-        let Some((mut at, _)) = enter(&self.host.cwd, start) else {
+        let Some(at) = enter(&self.host.cwd, start, dirs) else {
             return Alias::Unreadable;
         };
-        for dir in split(dirs) {
-            // git -C and env -C resolve `..` physically.
-            let Some(expected) = physical(&at).and_then(|p| physical(&p.join(path(&dir)))) else {
-                return Alias::Unreadable;
-            };
-            match enter(&at, &dir) {
-                Some((next, real)) if real == expected => at = next,
-                _ => return Alias::Unreadable,
-            }
-        }
         let mut command = self.git();
         command
             .current_dir(&at)
