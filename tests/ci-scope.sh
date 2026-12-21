@@ -12,7 +12,7 @@ check() {
   esac
   # Linux runs all three scanner parts, while full runs add the macOS legs.
   include=$(printf '%s\n' "$actual" | sed -n 's/^include=//p')
-  printf '%s\n' "$include" | jq -e 'type == "array" and length == 9 and all(.[]; (.os // "ubuntu-latest") == "ubuntu-latest") and ([.[] | select(.shards == "4") | .part] | sort) == ["1","2","3"]' > /dev/null \
+  printf '%s\n' "$include" | jq -e 'type == "array" and length == 8 and all(.[]; (.os // "ubuntu-latest") == "ubuntu-latest") and ([.[] | select(.shards == "4") | .part] | sort) == ["1","2","3"]' > /dev/null \
     || { printf 'not ok - include is the Linux suites for %s\n' "$event"; exit 1; }
   macos=$(printf '%s\n' "$actual" | sed -n 's/^macos=//p')
   macos_legs=$(printf '%s\n' "$macos" | jq '[.[] | select(.os == "macos-latest" and (.suite | type) == "string" and (.shards | type) == "string" and .timeout_minutes == 25)] | length') \
@@ -30,7 +30,10 @@ check() {
       || { printf 'not ok - a pull request runs the core and scanner macOS legs: %s\n' "$macos"; exit 1; }
   fi
   actual=$(printf '%s\n' "$actual" | grep -v '^include=\|^macos=')
-  expected=$(printf '%s\ntests=%s' "$expected" "$tests")
+  # A pull request kills a sample of a hook call's forks, anything else all.
+  sweep=all
+  [ "$scope" != subset ] || sweep=sample
+  expected=$(printf '%s\ntests=%s\nfork_sweep=%s' "$expected" "$tests" "$sweep")
   if [ "$actual" != "$expected" ]; then
     printf 'not ok - CI scope for %s/%s [%s]\n' "$event" "$branch" "$changed"
     exit 1
@@ -121,6 +124,9 @@ printf '%s\n' "$macos_job" | grep -Fxq '    name: ${{ matrix.suite }} (${{ matri
   || { printf 'not ok - the macOS legs are one capped job named by suite and OS\n'; exit 1; }
 linux_job=$(awk '/^  test-shard:$/ { on = 1; next } on && /^  [a-z-]+:$/ { exit } on' "$ROOT/.github/workflows/ci.yml")
 printf '%s\n' "$linux_job" | grep -Fxq '        os: [ubuntu-latest]' || { printf 'not ok - the shard job runs Linux only\n'; exit 1; }
+grep -Fxq '      fork_sweep: ${{ steps.scope.outputs.fork_sweep }}' "$ROOT/.github/workflows/ci.yml" \
+  && printf '%s\n' "$linux_job" | grep -Fxq '          AGENT_GUARD_TEST_FORK_SWEEP: ${{ needs.secret-guard.outputs.fork_sweep }}' \
+  || { printf 'not ok - the shard job passes the fork sweep the scope chose\n'; exit 1; }
 # Every macOS check name release.yml requires is a leg of a full run.
 full_macos=$(sh "$ROOT/.github/scripts/ci-scope.sh" workflow_dispatch main </dev/null | sed -n 's/^macos=//p' \
   | jq -r '.[] | "\(.suite) (\(.os))"')

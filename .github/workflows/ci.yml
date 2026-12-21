@@ -79,6 +79,7 @@ jobs:
       include: ${{ steps.scope.outputs.include }}
       macos: ${{ steps.scope.outputs.macos }}
       tests: ${{ steps.scope.outputs.tests }}
+      fork_sweep: ${{ steps.scope.outputs.fork_sweep }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -139,7 +140,7 @@ jobs:
       matrix:
         # Linux only; the macOS legs are test-shard-macos.
         os: [ubuntu-latest]
-        bundle: [core, commands, commands-partition-9, navigation-claude, navigation-codex, scanner]
+        bundle: [core, commands, navigation-claude, navigation-codex, scanner]
         timeout_minutes: [25]
         # Suites: see ci-scope.sh.
         include: ${{ fromJSON(needs.secret-guard.outputs.include) }}
@@ -197,6 +198,9 @@ jobs:
           # On Linux the gitleaks rule suites are a step of the Codex navigation
           # job (below), so partition 4 leaves them to it.
           AGENT_GUARD_TEST_RULE_SUITES_STEP: ${{ runner.os == 'Linux' && '1' || '' }}
+          # The fork crash suites (Linux only) try a sample of forks on a pull
+          # request; an empty value runs them all.
+          AGENT_GUARD_TEST_FORK_SWEEP: ${{ needs.secret-guard.outputs.fork_sweep }}
         run: |
           jq --version
           # IDs come only from the checked-in matrix; the driver validates
