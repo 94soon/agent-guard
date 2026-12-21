@@ -13,7 +13,7 @@
   "input": "warning: =AWS_ACCESS_KEY_ID=Zx81qPl0mN # c; \"app.token\" :kv-test-abc123XYZ ${`DB_PASSWORD_HASH`:config.apiKey;",
   "values": [
    "kv-test-abc123XYZ",
-   "config.apiKey"
+   {"literal": "config.apiKey", "replacement": "[REDACTED]", "agent_guard_bounded": true}
   ],
   "masked": "warning: =AWS_ACCESS_KEY_ID=Zx81qPl0mN # c; \"app.token\" :[REDACTED] ${`DB_PASSWORD_HASH`:[REDACTED];"
  },
@@ -68,7 +68,7 @@
   "input": "error: [ app.token=/path/to/key\"; `apikey`:true.n,API_KEY_VALUE = \"quoted Val9 x\" ( `auth-token`:Zx81qPl0mN ",
   "values": [
    "/path/to/key",
-   "true.n",
+   {"literal": "true.n", "replacement": "[REDACTED]", "agent_guard_bounded": true},
    "quoted Val9 x",
    "Zx81qPl0mN"
   ],
@@ -96,7 +96,7 @@
   "id": "generated-10",
   "input": "response:   'API_KEY_VALUE' : authentication is disabled]x\"AWS_ACCESS_KEY_ID\":\t/path/to/key done${db-password:\tabc, ",
   "values": [
-   "authentication"
+   {"literal": "authentication", "replacement": "[REDACTED]", "agent_guard_bounded": true}
   ],
   "masked": "response:   'API_KEY_VALUE' : [REDACTED] is disabled]x\"AWS_ACCESS_KEY_ID\":\t/path/to/key done${db-password:\tabc, "
  },

@@ -1117,6 +1117,16 @@ secretish_env_values() {
       if (length(value) > 253 || value !~ /^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$/) return 0
       return !credential_shaped(value)
     }
+    # An environment variable name (a Secret data key named after the
+    # variable it fills) names a value; it is not one. Capitals, at least one
+    # underscore, at most two digits closing a word, and a last word that
+    # says what the variable holds: capitals alone can spell a passphrase or a
+    # random value. AGENT_GUARD_KEY_NAME_REDACT turns this exemption off.
+    function env_name_value(value) {
+      return length(value) <= 64 \
+          && value ~ /^[A-Z]+[0-9]?[0-9]?(_[A-Z]+[0-9]?[0-9]?)+$/ \
+          && value ~ /_(KEY|TOKEN|SECRET|PASSWORD|PASS|PWD|NAME|ID|USER|USERNAME|URL|URI|HOST|PORT|DSN|ENDPOINT|REGION|ARN)$/
+    }
     # A value another tool already masked (`gh auth status` prints
     # `ghu_****`) carries no credential. Only the exact shapes below: a known
     # vendor prefix followed by nothing but mask characters, `<redacted>`, or a
@@ -1192,6 +1202,18 @@ secretish_env_values() {
       escaped = escape_each(value, "\"")
       return index(copy_source, escaped) ? escaped : value
     }
+    # A value made only of letters and joiners (a kebab-case name, a
+    # passphrase) is masked where it stands alone, but not inside a longer
+    # identifier, path or branch name: the bundle settles it, and each
+    # redactor replaces it only where no identifier character touches it.
+    # A run of more than 16 letters is a random string rather than a word.
+    function bounded_literal(value,   i, n, run) {
+      if (key_name_redact || length(value) > 80 \
+          || value !~ /^[A-Za-z]+([._-][A-Za-z]+)*$/) return 0
+      n = split(value, run, /[._-]/)
+      for (i = 1; i <= n; i++) if (length(run[i]) > 16) return 0
+      return 1
+    }
     function emit_record(value) {
       if (main_reading) {
         dry_found = 1
@@ -1205,6 +1227,9 @@ secretish_env_values() {
         return
       }
       if (record_mode == "framed") emit_framed(value, "S")
+      else if (bounded_literal(value))
+        print "{\"literal\":\"" json_escape(value) \
+          "\",\"replacement\":\"[REDACTED]\",\"agent_guard_bounded\":true}"
       else print "\"" json_escape(value) "\""
     }
     # A wider extent of an occurrence whose own value was already recorded
@@ -1874,6 +1899,7 @@ secretish_env_values() {
           refused_span = substr(raw, end + 1) "\n" leaf_tail
         }
         if (secret_object_name(assignment, value)) return 0
+        if (!key_name_redact && env_name_value(value)) return 0
         # The placeholder does not hide a value later on the line, which the
         # old reading blocked the prompt for.
         # A spaced angle that is refused still has its value words after it
@@ -2002,6 +2028,7 @@ secretish_env_values() {
         if (member_reference(assignment, value, substr(raw, length(token) + 1, 1), substr(raw, length(token) + 1))) return 0
         if (keyword_expression(assignment, value, substr(raw, length(token) + 1))) return 0
         if (secret_object_name(assignment, value)) return 0
+        if (!key_name_redact && env_name_value(value)) return 0
         if (looks_like_reference(value, assignment, leading)) return 0
         if (bare_variable_reference(value)) return 0
         if (version_reference(assignment, value)) return 0
@@ -2816,12 +2843,17 @@ detect_output_secret_records() (
       # output exception that takes this tool and work tree leaves out the
       # findings it names (set by PostToolUse and PostToolUseFailure only).
       if [ -n "${AG_OUTPUT_EXCEPTIONS:-}" ]; then
-        personal_output_records "$detector_report" >>"$detector_records" || detector_fail
+        jq -c --rawfile s "$detector_strings" \
+          "$JQ_REF_NAMED_COMMIT"'map(select(ref_named_commit($s) | not))' \
+          "$detector_report" >"$detector_work_a" 2>/dev/null \
+          && personal_output_records "$detector_work_a" >>"$detector_records" \
+          || detector_fail
       else
-        jq -sc 'if length == 0 or any(.[]; type != "array")
-                then error("invalid scanner report") else .[] end
-               | .[]? | (.Secret // empty)
-               | select(type == "string" and length > 0)' \
+        jq -sc --rawfile s "$detector_strings" "$JQ_REF_NAMED_COMMIT"'
+          if length == 0 or any(.[]; type != "array")
+          then error("invalid scanner report") else .[] end
+          | .[]? | select(ref_named_commit($s) | not) | (.Secret // empty)
+          | select(type == "string" and length > 0)' \
           "$detector_report" >>"$detector_records" 2>/dev/null || detector_fail
       fi
       rm -f "$detector_report"
@@ -2950,7 +2982,9 @@ classify_secret_bundle() {
                  or (type == "object"
                      and (.literal | type) == "string"
                      and (.replacement | type) == "string"
-                     and ((.contextual // false) | type) == "boolean"))
+                     and ((.contextual // false) | type) == "boolean"
+                     and ((.bounded // false) | type) == "boolean"
+                     and ((.bounded == true and .contextual == true) | not)))
                 | not)
       then error("invalid secret bundle")
       elif .whole_leaf
@@ -3054,7 +3088,7 @@ detect_printenv_argument_secret_records() {
       <"$printenv_work_a" >"$printenv_work_b" 2>/dev/null \
     || ! secretish_env_values \
       <"$printenv_work_b" >"$printenv_work_a" 2>/dev/null \
-    || ! jq -sc 'reduce .[] as $probe ({}; .[$probe] = true)' \
+    || ! jq -sc 'reduce .[] as $probe ({}; .[$probe.literal? // $probe] = true)' \
       "$printenv_work_a" >"$printenv_work_b" 2>/dev/null; then
     printenv_detect_cleanup
     return 1
@@ -3312,6 +3346,45 @@ redact_tool_response_json() {
             then (. + {contextual: (.contextual == true)})
             else empty
             end);
+    # Whether a name character touches an occurrence: $t is up to three
+    # characters before it, or up to two after it. A dot joins only when a
+    # word character is on its other side, so a sentence-ending period does
+    # not. `\n` (a backslash and a letter), a percent escape and the `:-` of
+    # a shell default end a name. So does the hyphen of `${NAME-`, which
+    # bounded_replace reads from the text before the occurrence. A value
+    # attached to a short option (` -pVALUE`) stands alone too.
+    def glue_before($t):
+      ($t[-1:]) as $c
+      | if $c == "" or $t[-2:] == ":-" then false
+        elif ($t | test("(^|[ \t\n])-[A-Za-z]$")) then false
+        elif ($c | test("^[A-Za-z0-9_-]$"))
+        then ((($c | test("^[A-Za-z]$")) and $t[-2:-1] == "\\")
+              or (($t | length) == 3 and ($t | test("^%[0-9A-Fa-f]{2}$")))
+              | not)
+        elif $c == "." then ($t[-2:-1] | test("^[A-Za-z0-9_]$"))
+        else false end;
+    def glue_after($t):
+      ($t[:1]) as $c
+      | if $c == "" then false
+        elif ($c | test("^[A-Za-z0-9_-]$")) then true
+        elif $c == "." then ($t[1:2] | test("^[A-Za-z0-9_]$"))
+        else false end;
+    def bounded_replace($l; $r):
+      (. / $l) as $p
+      | ($p | length) as $n
+      # Whether each occurrence follows `${NAME-`. NAME may hold earlier
+      # occurrences, so a still open `${NAME` is carried past them.
+      | [foreach range(1; $n) as $k ({open: ""};
+          (.open + $p[$k - 1]) as $head
+          | {open: ((($head + $l) | match("\\$\\{[A-Za-z0-9_]*$") | .string) // ""),
+             default: ($head | test("\\$\\{[A-Za-z_][A-Za-z0-9_]*-$"))};
+          .default)] as $default
+      | reduce range(1; $n) as $k ($p[0];
+          (if $k == 1 then $p[0][-3:] else ($l + $p[$k - 1])[-3:] end) as $before
+          | (if $k == $n - 1 then $p[$k][:2] else ($p[$k] + $l)[:2] end) as $after
+          | . + (if (glue_before($before) and ($default[$k - 1] | not))
+                    or glue_after($after) then $l else $r end)
+            + $p[$k]);
     def context_replace($literal; $replacement):
       if contains($literal)
       then (. / $literal) as $parts
@@ -3336,7 +3409,8 @@ redact_tool_response_json() {
           end)
       | reduce $plan.ordinary[] as $x (.;
         if ($x.literal | length) > 0 and contains($x.literal)
-        then ((. / $x.literal) | join($x.replacement))
+        then (if $x.bounded == true then bounded_replace($x.literal; $x.replacement)
+              else ((. / $x.literal) | join($x.replacement)) end)
         else .
         end);
     (specs($secrets)) as $specs

@@ -69,7 +69,8 @@ done
 # Normal JSON mode must emit every finding, not adopt probe's early exit.
 printf 'PASSWORD=framing-first\036\nTOKEN=framing-second\036\n' \
   | sh "$CASE/fast.sh" json >"$CASE/actual"
-printf '"framing-first"\n"framing-second"\n' >"$CASE/expected"
+# Letters-and-joiners values come out as bounded records.
+printf '{"literal":"framing-%s","replacement":"[REDACTED]","agent_guard_bounded":true}\n' first second >"$CASE/expected"
 cmp "$CASE/actual" "$CASE/expected"
 # Empty leaves and a preceding unclosed quote cannot swallow a later finding.
 # Assemble the quoted synthetic assignment at runtime, as in other fixtures.

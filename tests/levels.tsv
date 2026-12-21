@@ -165,6 +165,7 @@ source-module-prose.sh	integration	8
 source-text-redaction.sh	integration	74
 tempdir-failure.sh	meta	60
 test-only-sources.sh	integration	2
+token-name-values.sh	integration	120
 tokenizer-failure.sh	integration	14
 tool-coverage.sh	integration	95
 tool-input-extract.sh	integration	9

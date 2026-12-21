@@ -69,4 +69,41 @@ printf 'visible' >"$CASE/input"
 printf '\n' >"$CASE/secrets"
 printf 'visible' >"$CASE/expected"
 check 'empty line creates no mapping'
+# B records are replaced only where no name character touches them; an S
+# record of the same literal replaces everywhere. The words are joined here so
+# this file holds no credential-shaped line.
+L="runtime-$(printf '%s%s' tok en)"
+W=$(printf '%s%s' sec ret)
+printf '%s' "$(printf '%s\n' "a $L b" "$L-$W" "feat/$L-9a" "x.$L.y" "$L." \
+  "\"$L\"" "%3A$L%40" "\\n$L" "$L$L" "$L $L" "\${X:-$L}")" >"$CASE/input"
+printf 'B%s\036\n' "$L" >"$CASE/secrets"
+printf '%s' "$(printf '%s\n' 'a [REDACTED] b' "$L-$W" "feat/$L-9a" "x.$L.y" '[REDACTED].' \
+  '"[REDACTED]"' '%3A[REDACTED]%40' '\n[REDACTED]' "$L$L" '[REDACTED] [REDACTED]' \
+  '${X:-[REDACTED]}')" >"$CASE/expected"
+check 'bounded record skips glued occurrences'
+
+printf '%s' "$(printf '%s\n' "\${X-$L}" "$L \${_a1-$L}" \
+  "FOO-$L" "{FOO-$L}" "\$FOO-$L" "\${1-$L}" "my-$L")" >"$CASE/input"
+printf '%s' "$(printf '%s\n' '${X-[REDACTED]}' '[REDACTED] ${_a1-[REDACTED]}' \
+  "FOO-$L" "{FOO-$L}" "\$FOO-$L" "\${1-$L}" "my-$L")" >"$CASE/expected"
+check 'bounded record after a shell default without a colon'
+
+TAB=$(printf '\t')
+printf '%s' "$(printf '%s\n' "-p$L" "x -p$L -p$L" "-p$L" "x$TAB-p$L" \
+  "x-p$L" "--p$L" "x -pp$L" "x -1$L")" >"$CASE/input"
+printf '%s' "$(printf '%s\n' '-p[REDACTED]' 'x -p[REDACTED] -p[REDACTED]' '-p[REDACTED]' "x$TAB-p[REDACTED]" \
+  "x-p$L" "--p$L" "x -pp$L" "x -1$L")" >"$CASE/expected"
+check 'bounded record attached to a short option'
+
+printf '%s' "$(printf '%s\n' "\${${W}_pw-$W}" "\${$W-$W}" "\${a_${W}_$W-$W}" \
+  "\${$W} FOO-$W")" >"$CASE/input"
+printf 'B%s\036\n' "$W" >"$CASE/secrets"
+printf '%s' "$(printf '%s\n' "\${${W}_pw-[REDACTED]}" "\${$W-[REDACTED]}" "\${a_${W}_$W-[REDACTED]}" \
+  "\${[REDACTED]} FOO-$W")" >"$CASE/expected"
+check 'a variable name that holds the value does not hide its default'
+
+printf '%s' "$L-$W" >"$CASE/input"
+printf 'B%s\036S%s\036\n' "$L" "$L" >"$CASE/secrets"
+printf '[REDACTED]-%s' "$W" >"$CASE/expected"
+check 'plain record of the same literal replaces everywhere'
 printf 'passed: %s plaintext byte contracts\n' "$count"
