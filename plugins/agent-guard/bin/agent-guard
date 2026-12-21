@@ -6361,6 +6361,19 @@ unset gcr_memo_set gcr_memo_text gcr_memo_gate gcr_memo_out gcr_status GCR_OUT \
 # program word of sh -c or bash -c is read as such a group.
 bash_file_write_env_names() {
   printf '%s\n' "$1" | LC_ALL=C awk '
+    # The options of a wrapper that take a value: a copy of
+    # wrapper_option_takes_value in lib/git-gate.sh.
+    BEGIN {
+      split("env uCSa sudo ugChDprtURTca doas aCu nice n time fo xargs nLPsIdEa timeout sk stdbuf ioe ionice cnpPu flock wE nsenter tSGWN caffeinate tw exec a", wt, " ")
+      for (k = 1; k < 30; k += 2) wshort[wt[k]] = wt[k + 1]
+      wlong["env"] = " --unset --chdir --split-string --argv0 "
+      wlong["sudo"] = " --user --group --close-from --host --chdir --prompt --role --type --other-user --chroot --command-timeout --login-class --auth-type "
+      wlong["nice"] = " --adjustment "; wlong["time"] = " --format --output "
+      wlong["xargs"] = " --max-args --max-procs --max-chars --delimiter --arg-file --process-slot-var "
+      wlong["timeout"] = " --signal --kill-after "; wlong["stdbuf"] = " --input --output --error "
+      wlong["ionice"] = " --class --classdata --pid --pgid --uid "; wlong["flock"] = " --timeout --wait --conflict-exit-code "
+      wlong["chroot"] = " --userspec --groups "; wlong["nsenter"] = " --target --setuid --setgid --wdns --net-socket "
+    }
     { text = text (NR > 1 ? "\n" : "") $0 }
     # A word ends at an unquoted blank or operator; quotes and escapes keep
     # their text in the word (> "a b").
@@ -6391,38 +6404,78 @@ bash_file_write_env_names() {
       if (t ~ /^\/dev\/(stdout|stderr|tty|fd\/[0-9]+)$/) return "dev"
       return "file"
     }
-    # Judge the word of a tee command that starts at p.
-    function tee_word(s, p,   e, w) {
+    # The word that starts at p: read as a command name while one may stand
+    # there, as a tee operand once the command is tee.
+    function read_word(s, p,   e, w) {
       e = word_end(s, p)
       w = substr(s, p, e - p)
-      # A descriptor number or the source of an input redirect is no operand.
+      # A descriptor number or the source of an input redirect is no word.
       if (p == in_word || (w ~ /^[0-9]+$/ && substr(s, e, 1) ~ /[<>]/)) return
+      if (slot[d]) name_word(w)
+      else if (tee[d]) tee_word(w)
+    }
+    # Judge a word of a tee command.
+    function tee_word(w) {
       w = plain_word(w)
       # A word that is not known after quoting could be a file.
       if (w_unk) tee_file[d] = 1
       else if (!tee_ddash[d] && w == "--") tee_ddash[d] = 1
       else if ((tee_ddash[d] || w !~ /^-./) && target_kind(w) == "file") tee_file[d] = 1
     }
-    # A word without its quoting: no backslash or quote, no $ before a quote.
-    # w_unk is set when what it stands for is not known: an escape inside a
-    # dollar-single-quote part, or an expansion that is left.
-    function plain_word(w) {
-      w_unk = (w ~ /\$\047[^\047]*\\/)
+    # A word without its quoting: no line continuation, backslash or quote,
+    # no $ before a quote. w_dyn is set when the word may stand for another
+    # text altogether: an escape in a dollar-single-quote part, ${ or $(, a
+    # backquote, or a brace expansion; w_unk when an expansion or glob is left.
+    function plain_word(w,   r) {
+      gsub(/\\\n/, "", w)
+      # Outside quotes an expansion or a brace may split the word in several.
+      r = w
+      gsub(/\$?\047[^\047]*\047|\$?"([^"\\]|\\.)*"/, "", r)
+      w_split = (r ~ /[$`]|\{[^{}]*(,|\.\.)[^{}]*\}/)
+      w_dyn = (w ~ /\$\047[^\047]*\\/)
       gsub(/\$[\047"]/, "\"", w)
       gsub(/[\\\047"]/, "", w)
-      if (w ~ /[$`]/) w_unk = 1
+      if (w ~ /\$[{(]|`|\{[^{}]*(,|\.\.)[^{}]*\}/) w_dyn = 1
+      w_unk = w_dyn || w ~ /[$*?[]/
       return w
     }
-    # tee is read as the command or behind a command that runs another. A
-    # command name that is not known could be either.
-    function tee_command(w,   b) {
-      # Behind a wrapper, an option or an assignment is not the command.
-      if (!cmdpos && w ~ /^(-|[A-Za-z_][A-Za-z0-9_]*=)/) return
+    # Whether option o of wrapper wr takes the next word as its value
+    # (wrapper_option_takes_value in lib/git-gate.sh).
+    function wrapper_value(wr, o,   k) {
+      if (o ~ /^--/) return index(wlong[wr], " " o " ") > 0
+      for (k = 2; k <= length(o); k++)
+        if (index(wshort[wr], substr(o, k, 1))) return k == length(o)
+      return 0
+    }
+    # A word where the command name may stand. tee, or a name whose last
+    # part is not known, makes the command a tee; a wrapper keeps the place
+    # open past its options, their values and its operands.
+    function name_word(w,   b, bare) {
+      # An assignment before the name goes to its environment.
+      if (w ~ /^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?\+?=/) return
+      bare = (w ~ /^(`|\$([^\047"]|$))/)
       w = plain_word(w)
+      if (wval[d]) { wval[d] = 0; return }
+      if (wrap[d] != "" && w ~ /^-/) { wval[d] = wrapper_value(wrap[d], w); return }
+      if (wopnd[d]) { wopnd[d]--; return }
       b = w
       sub(/.*\//, "", b)
-      if ((b == "tee" || w_unk) && (cmdpos || wrapped[d])) tee[d] = 1
-      if (cmdpos && (w_unk || b ~ /^(sudo|doas|command|builtin|exec|time|nohup|nice|env|stdbuf|timeout|xargs)$/)) wrapped[d] = 1
+      slot[d] = 0
+      wrap[d] = ""
+      # A name that starts with an unquoted expansion is not read here.
+      if (bare) return
+      if (b == "tee" || w_dyn || (b ~ /[$*?[]/ && w !~ /^\[\[?$/)) {
+        tee[d] = 1
+        # tee writes what reached its standard input before its name.
+        tee_names[d] = names[d]
+        # Its file operands may be inside a word that splits.
+        if (w_split) tee_file[d] = 1
+      }
+      else if (b ~ /^(env|command|sudo|nice|nohup|time|xargs|timeout|doas|stdbuf|ionice|setsid|chronic|flock|taskset|chroot|nsenter|caffeinate|unbuffer|exec|busybox|builtin|eval)$/) {
+        slot[d] = 1
+        wrap[d] = b
+        wopnd[d] = (b ~ /^(timeout|flock|taskset|chroot)$/)
+      }
     }
     function add(name, into_out) {
       if (into_out) out[name] = 1
@@ -6460,7 +6513,9 @@ bash_file_write_env_names() {
     # standard output ends in one, stop at /dev/null or a device, and else
     # flow on to the next command of the pipeline.
     function end_cmd(   h, f) {
-      if (fdk[d, 1] == "file" || tee_file[d]) emit(names[d])
+      # An input redirect may hand tee any name of the command.
+      if (fdk[d, 1] == "file" || (tee_file[d] && tee_in[d])) emit(names[d])
+      else if (tee_file[d]) emit(tee_names[d])
       if (fdk[d, 1] == "inherit2") err_names[d] = err_names[d] names[d]
       if (fdk[d, 1] != "") names[d] = ""
       # Names sent to the standard error a group inherits (>&2) reach a file
@@ -6471,7 +6526,9 @@ bash_file_write_env_names() {
       hd_mark = hd_n
       for (f = 0; f <= 9; f++) fdk[d, f] = ""
       shell_word[d] = want_prog[d] = eval_word[d] = no_out[d] = 0
-      wrapped[d] = tee[d] = tee_file[d] = tee_ddash[d] = 0
+      wopnd[d] = wval[d] = tee[d] = tee_file[d] = tee_ddash[d] = tee_in[d] = 0
+      wrap[d] = tee_names[d] = ""
+      slot[d] = 1
     }
     # End a pipeline. Inside a group its names wait for the group to close.
     function flush() {
@@ -6485,9 +6542,11 @@ bash_file_write_env_names() {
       names[d] = held[d] = err_names[d] = held_err[d] = ""
       for (f = 0; f <= 9; f++) fdk[d, f] = ""
       shell_word[d] = want_prog[d] = eval_word[d] = no_out[d] = 0
-      wrapped[d] = tee[d] = tee_file[d] = tee_ddash[d] = 0
+      wopnd[d] = wval[d] = tee[d] = tee_file[d] = tee_ddash[d] = tee_in[d] = 0
+      wrap[d] = tee_names[d] = ""
       dq_group[d] = in_dq
       case_group[d] = (kind == "case")
+      slot[d] = 1
       cmdpos = 1
     }
     function close_group(   all, err, was_dq) {
@@ -6534,17 +6593,20 @@ bash_file_write_env_names() {
       d = 0
       for (f = 0; f <= 9; f++) fdk[0, f] = ""
       cmdpos = 1
+      slot[0] = 1
+      wstart = cont = 0
       i = 1
       while (i <= n) {
         c = substr(s, i, 1)
         if (sq) { if (c == "\047") sq = 0; i++; continue }
-        # A word starts after a blank; a backslash-newline is not one.
-        if (tee[d] && !dq && c !~ /[ \t\n;|&<>()#]/ && substr(s, i, 2) != "\\\n" &&
-            (substr(s, i - 1, 1) ~ /[ \t]/ || substr(s, i - 2, 2) == "\\\n")) tee_word(s, i)
-        # A command word that starts with a quote, a backslash or a $ and a quote.
-        if (!dq && (c ~ /[\\\047"]/ || (c == "$" && substr(s, i + 1, 1) ~ /[\047"]/)) &&!want_prog[d] && !eval_word[d] && (i == 1 || substr(s, i - 1, 1) ~ /[ \t\n;|&()]/))
-          { e = word_end(s, i); tee_command(substr(s, i, e - i)) }
-        if (c == "\\") { i += 2; cmdpos = 0; continue }
+        # A word starts after a blank or an operator; a line continuation
+        # (backslash-newline) is neither, and a word may start after one.
+        ws = (i == wstart || (i != cont && (i == 1 || substr(s, i - 1, 1) ~ /[ \t\n;|&()]/)))
+        if (!dq && ws && c !~ /[ \t\n;|&<>()#]/ && substr(s, i, 2) != "\\\n") read_word(s, i)
+        if (c == "\\") {
+          if (substr(s, i + 1, 1) == "\n") { cont = i + 2; if (ws) wstart = i + 2 }
+          i += 2; cmdpos = 0; continue
+        }
         if (dq) {
           if (c == "\"") dq = 0
           else if (c == "$" && substr(s, i + 1, 1) == "(") { dq = 0; open_group(1); i += 2; continue }
@@ -6615,7 +6677,6 @@ bash_file_write_env_names() {
           sub(/.*\//, "", bw)
           # A condition check prints nothing of its operands.
           if (cmdpos && bw ~ /^(test|\[|\[\[)$/) no_out[d] = 1
-          tee_command(w)
           if (bw ~ /^(sh|bash|zsh|dash|ksh)$/) shell_word[d] = 1
           else if (bw == "eval" && cmdpos) eval_word[d] = 1
           else if (shell_word[d] && w ~ /^-[A-Za-z]*c$/) want_prog[d] = 1
@@ -6632,6 +6693,7 @@ bash_file_write_env_names() {
           j = i
           while (substr(s, j, 1) ~ /[ \t]/) j++
           in_word = j
+          tee_in[d] = 1
           continue
         }
         if (c == "<") {
