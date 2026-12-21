@@ -6,6 +6,8 @@ use super::protected::{masked_block, View};
 use crate::*;
 use std::process::Command;
 
+mod rules;
+
 const FILE_LIMIT: u64 = 65536;
 const VIEW_LIMIT: usize = 6144;
 
@@ -87,13 +89,56 @@ pub(super) fn program(names: &[&str]) -> Step<OsString> {
     Ok(OsString::from_vec(bytes))
 }
 
-fn render(dir: &Path, path: &[u8], kind: &str, input: &[u8]) -> Step<Option<Vec<u8>>> {
+struct Render<'a> {
+    mode: &'a str,
+    marker: &'a str,
+    open: &'a str,
+    close: &'a str,
+    want: &'a [u8],
+}
+
+const MASK: Render<'static> = Render {
+    mode: "text",
+    marker: "[MASKED]",
+    open: "",
+    close: "",
+    want: b"",
+};
+
+fn render(
+    dir: &Path,
+    path: &[u8],
+    kind: &str,
+    input: &[u8],
+    options: Render<'_>,
+) -> Step<Option<Vec<u8>>> {
+    let Render {
+        mode,
+        marker,
+        open,
+        close,
+        want,
+    } = options;
+    let _want = if want.is_empty() || kind == "json" {
+        None
+    } else {
+        Some(rules::Scratch::create(dir, SCAN_FILES[2], want)?)
+    };
     let mut cmd = if kind == "json" {
         let mut jq = Command::new(path_lookup(path, "jq")?);
         jq.args([
-            "-s", "--arg", "mode", "text", "--arg", "marker", "[MASKED]", "--arg", "reveal", "",
-            "--arg", "open", "", "--arg", "close", "",
+            if mode == "paths" { "-rs" } else { "-s" },
+            "--arg",
+            "mode",
+            mode,
+            "--arg",
+            "marker",
+            marker,
+            "--arg",
+            "reveal",
         ])
+        .arg(OsStr::from_bytes(trim_newlines(want)))
+        .args(["--arg", "open", open, "--arg", "close", close])
         .arg(program(&["JQ_WALK", "MASK_FILE_JQ"])?);
         jq
     } else {
@@ -111,17 +156,20 @@ fn render(dir: &Path, path: &[u8], kind: &str, input: &[u8]) -> Step<Option<Vec<
         awk.env("LC_ALL", "C")
             .args([
                 "-v",
-                "mode=text",
+                &format!("mode={mode}"),
                 "-v",
-                "marker=[MASKED]",
+                &format!("marker={marker}"),
                 "-v",
                 colon,
                 "-v",
-                "want_file=",
+                &format!(
+                    "want_file={}",
+                    if want.is_empty() { "" } else { SCAN_FILES[2] }
+                ),
                 "-v",
-                "show_open=",
+                &format!("show_open={open}"),
                 "-v",
-                "show_close=",
+                &format!("show_close={close}"),
             ])
             .arg(program(&["MASK_FILE_AWK_LIB", parser])?);
         awk
@@ -154,26 +202,54 @@ fn read_file(file: &Path) -> Option<Vec<u8>> {
     (bytes.len() as u64 <= FILE_LIMIT).then_some(bytes)
 }
 
-fn view(file: &Path, env: &Env, dir: &Path, scan: impl FnOnce(&[u8]) -> Step<()>) -> Step<View> {
+fn view(
+    file: &Path,
+    env: &Env,
+    dir: &Path,
+    cwd: &Path,
+    extra: Option<&Path>,
+    warning: &mut String,
+    mut scan: impl FnMut(&[u8]) -> Step<()>,
+) -> Step<View> {
     let Some(kind) = format(file) else {
         return Ok(View::Unsupported);
     };
     let Some(input) = read_file(file) else {
         return Ok(View::Unsupported);
     };
-    let Some(mut output) = render(dir, &env.path, kind, &input)? else {
+    let Some(mut output) = render(dir, &env.path, kind, &input, MASK)? else {
         return Ok(View::Unsupported);
     };
     if output.len() > VIEW_LIMIT {
         return Ok(View::TooLarge);
     }
-    // As with personal settings, a custom policy needs the complete rule
-    // engine. Never display a partial view without those rules.
-    for name in ["mask-deny-values.txt", "mask-allow-keys.txt"] {
-        let rule = Path::new(&env.home).join(".config/agent-guard").join(name);
-        if !matches!(fs::symlink_metadata(rule), Err(e) if e.kind() == ErrorKind::NotFound) {
-            return Err("mask-policy");
-        }
+    let policy = rules::Rules {
+        dir,
+        env,
+        file,
+        kind,
+    };
+    let mut deny = Vec::new();
+    if let Some(why) = policy.deny(extra, &mut output, &mut deny)? {
+        return Ok(View::RuleError(why));
+    }
+    if output.len() > VIEW_LIMIT {
+        return Ok(View::TooLarge);
+    }
+    if let Some(mut shown) = policy.allow(cwd, &deny, &output, warning)? {
+        let why = if shown.len() > VIEW_LIMIT {
+            "is too large"
+        } else {
+            shown.push(b'\n');
+            if scan(&shown).is_ok() {
+                shown.pop();
+                return Ok(View::Masked(
+                    String::from_utf8(shown).map_err(|_| "mask-bytes")?,
+                ));
+            }
+            "contains secret-like text or could not be scanned"
+        };
+        *warning=format!("agent-guard: the view showing the mask-allow-keys.txt values {why}; every value stays masked\n");
     }
     if !output.is_empty() {
         output.push(b'\n');
@@ -205,11 +281,23 @@ pub(super) fn block(
     if name.contains('\n') {
         return Err("mask-path");
     }
-    let result = view(&file, env, &rundir()?, |bytes| {
-        let here = shell_pwd()?;
-        scan_clean(env, root, gitleaks, version, bytes, ScanFrom::Hook(&here))
-    })?;
-    Ok(Some(masked_block(name, result)))
+    let extra = std::env::var_os("AGENT_GUARD_MASK_DENY_VALUES")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    let mut warning = String::new();
+    let result = view(
+        &file,
+        env,
+        &rundir()?,
+        cwd,
+        extra.as_deref(),
+        &mut warning,
+        |bytes| {
+            let here = shell_pwd()?;
+            scan_clean(env, root, gitleaks, version, bytes, ScanFrom::Hook(&here))
+        },
+    )?;
+    Ok(Some(masked_block(name, result, &warning)))
 }
 
 #[cfg(test)]
@@ -254,7 +342,7 @@ mod tests {
         ] {
             let path = dir.join(name);
             fs::write(&path, input).unwrap();
-            let result = view(&path, &env, &dir, |bytes| {
+            let result = view(&path, &env, &dir, &dir, None, &mut String::new(), |bytes| {
                 assert!(!holds(bytes, b"1234"));
                 assert!(holds(bytes, b"[MASKED]"));
                 Ok(())
@@ -267,7 +355,10 @@ mod tests {
         }
         let path = dir.join("a.env");
         for reason in ["scan-finding", "scan-status"] {
-            let result = view(&path, &env, &dir, |_| Err(reason)).unwrap();
+            let result = view(&path, &env, &dir, &dir, None, &mut String::new(), |_| {
+                Err(reason)
+            })
+            .unwrap();
             assert!(matches!(
                 (reason, result),
                 ("scan-finding", View::Sensitive) | ("scan-status", View::Unavailable)
@@ -275,11 +366,71 @@ mod tests {
         }
         for (size, supported) in [(7000, true), (65537, false)] {
             fs::write(&path, format!("{}=x\n", "A".repeat(size))).unwrap();
-            let result = view(&path, &env, &dir, |_| panic!("unexpected scan")).unwrap();
+            let result = view(&path, &env, &dir, &dir, None, &mut String::new(), |_| {
+                panic!("unexpected scan")
+            })
+            .unwrap();
             assert!(matches!(
                 (supported, result),
                 (true, View::TooLarge) | (false, View::Unsupported)
             ));
+        }
+        let work = dir.join("project");
+        let config = dir.join(".config/agent-guard");
+        fs::create_dir(&work).unwrap();
+        fs::create_dir_all(&config).unwrap();
+        let deny = config.join("mask-deny-values.txt");
+        fs::write(&path, "# example 1234\nPORT=1234\n").unwrap();
+        fs::write(&deny, "^PORT\n").unwrap();
+        let denied = view(&path, &env, &dir, &work, None, &mut String::new(), |_| {
+            panic!("refused rule must block before scan")
+        })
+        .unwrap();
+        assert!(
+            matches!(denied,View::RuleError(ref s) if s=="mask-deny-values.txt line 1: the rule matches a key or other text outside values and comments")
+        );
+        fs::write(&deny, "1234\n").unwrap();
+        let clean = view(&path, &env, &dir, &work, None, &mut String::new(), |b| {
+            assert!(!holds(b, b"1234"));
+            Ok(())
+        })
+        .unwrap();
+        assert!(matches!(clean,View::Masked(ref s) if s=="# example [MASKED]\nPORT=[MASKED]\n"));
+        #[cfg(target_os = "macos")]
+        {
+            // Allow rules depend on the host ACL and the work tree.
+            let allow = config.join("mask-allow-keys.txt");
+            fs::write(&allow, "^PORT$\n").unwrap();
+            fs::write(&path, "PORT=1234\nOTHER=4567\n").unwrap();
+            let clean = view(&path, &env, &dir, &work, None, &mut String::new(), |b| {
+                assert!(!holds(b, b"1234"));
+                Ok(())
+            })
+            .unwrap();
+            assert!(matches!(clean,View::Masked(ref s) if !s.contains("1234")));
+            fs::write(&deny, b"").unwrap();
+            let shown = view(&path, &env, &dir, &work, None, &mut String::new(), |_| {
+                Ok(())
+            })
+            .unwrap();
+            assert!(matches!(shown,View::Masked(ref s) if s=="PORT=1234\nOTHER=[MASKED]\n"));
+            let mut warning = String::new();
+            let mut scans = 0;
+            let fallback = view(&path, &env, &dir, &work, None, &mut warning, |bytes| {
+                scans += 1;
+                if holds(bytes, b"1234") {
+                    Err("scan-finding")
+                } else {
+                    Ok(())
+                }
+            })
+            .unwrap();
+            assert_eq!(scans, 2);
+            assert!(warning.contains("every value stays masked"));
+            assert!(matches!(fallback,View::Masked(ref s) if !s.contains("1234")));
+        }
+        for name in SCAN_FILES {
+            assert!(!dir.join(name).exists());
         }
         fs::remove_dir_all(dir).unwrap();
     }

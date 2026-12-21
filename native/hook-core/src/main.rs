@@ -2349,16 +2349,17 @@ fn pack_work_tree(env: &Env, input: &[u8]) -> Step<Option<PathBuf>> {
     if !fs::metadata(&work).is_ok_and(|meta| meta.is_dir()) || !accessible(&work, 1) {
         return Err("policy-pack-workdir");
     }
+    work_tree_at(env, &work)
+}
+
+fn work_tree_at(env: &Env, work: &Path) -> Step<Option<PathBuf>> {
     let git = path_lookup(&env.path, "git")?;
     let mut command = std::process::Command::new(git);
     command
         .args(["rev-parse", "--show-toplevel"])
-        .current_dir(&work)
-        .env("PWD", &work)
-        .env_remove("_")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null());
+        .current_dir(work)
+        .env("PWD", work)
+        .env_remove("_");
     for name in [
         "GIT_DIR",
         "GIT_WORK_TREE",
@@ -2368,32 +2369,16 @@ fn pack_work_tree(env: &Env, input: &[u8]) -> Step<Option<PathBuf>> {
     ] {
         command.env_remove(name);
     }
-    let mut reader = None;
-    let status = run_limited(&mut command, ["git-start", "git-timeout"], |child| {
-        if let Some(stdout) = child.stdout.take() {
-            reader = Some(std::thread::spawn(move || {
-                let mut out = Vec::new();
-                stdout.take(4097).read_to_end(&mut out).map(|_| out)
-            }));
-        }
-    })?;
-    let out = reader
-        .ok_or("git-output")?
-        .join()
-        .map_err(|_| "git-output")?
-        .map_err(|_| "git-output")?;
-    if out.len() > 4096 {
-        return Err("git-size");
-    }
+    let (status, out) = git_command_output(command, 4096)?;
     let top = trim_newlines(&out);
-    if status.success() && !top.is_empty() {
+    if status == Some(0) && !top.is_empty() {
         let top = fs::canonicalize(OsStr::from_bytes(top)).map_err(|_| "policy-pack")?;
         if !fs::metadata(&top).is_ok_and(|meta| meta.is_dir()) {
             return Err("policy-pack");
         }
         return Ok(Some(top));
     }
-    if git_above(&work)? {
+    if git_above(work)? {
         return Err("policy-pack");
     }
     Ok(None)

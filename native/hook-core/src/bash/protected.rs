@@ -7,6 +7,7 @@ pub(super) enum Finding {
     Text(String),
     Clear,
     Failed,
+    ScanFailed(&'static str),
     Unknown(String),
     Resolved(String),
 }
@@ -20,8 +21,8 @@ pub(super) enum View {
     RuleError(String),
 }
 
-pub(super) fn masked_block(target: &str, view: View) -> String {
-    let mut out = format!("agent-guard: blocked sensitive file access: {target}\n");
+pub(super) fn masked_block(target: &str, view: View, warning: &str) -> String {
+    let mut out = format!("agent-guard: blocked sensitive file access: {target}\n{warning}");
     let reason = match view {
         View::Masked(text) => {
             out.push_str("agent-guard: masked view follows (values replaced with [MASKED]; the file itself was not read by the tool)\n");
@@ -68,6 +69,9 @@ pub(super) fn outcome(
     match finding {
         Finding::Clear => Ok(Verdict::Allow),
         Finding::Failed => block(String::new()),
+        Finding::ScanFailed(stage) => block(format!(
+            "agent-guard: deny-read-paths {stage} failed; refusing to allow command\n"
+        )),
         Finding::Unknown(_) if infra != "closed" => {
             let default = if infra == "open" {
                 ""
@@ -149,7 +153,7 @@ mod tests {
                     "14" => View::RuleError("rule error".into()),
                     _ => View::Unsupported,
                 };
-                Ok(Some(masked_block("/fixture/test.ini", view)))
+                Ok(Some(masked_block("/fixture/test.ini", view, "")))
             })
             .unwrap();
             let status = verdict.exit();
