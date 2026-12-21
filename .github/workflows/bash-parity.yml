@@ -53,14 +53,44 @@ concurrency:
 
 jobs:
   golden:
-    name: Golden tables (aarch64-apple-darwin)
+    name: Golden tables (aarch64-apple-darwin, ${{ matrix.shard }})
     runs-on: macos-15
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [gate, gate-readers, other]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: sh tests/bash-fn-golden.sh
+      - env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -eu
+          export LC_ALL=C
+          functions=$(python3 -I tests/helpers/bash-fn-golden.py --list)
+          set --
+          for table in tests/fixtures/bash-fn/*.jsonl; do
+            fn=${table##*/}
+            set -- "$@" "${fn%.jsonl}"
+          done
+          if [ "$functions" != "$(printf '%s\n' "$@")" ]; then
+            echo 'Golden fixture names differ from the generator functions' >&2
+            exit 1
+          fi
+          set --
+          for fn in $functions; do
+            case $fn in
+              git_gate_*|is_git_commit_or_push) shard=gate ;;
+              default_word_mark|git_alias_lookup|git_commit_stage_records|git_option_takes_value) shard=gate-readers ;;
+              *) shard=other ;;
+            esac
+            [ "$shard" != "$SHARD" ] || set -- "$@" "$fn"
+          done
+          [ "$#" -gt 0 ]
+          [ "$SHARD" != other ] || set -- --controls "$@"
+          sh tests/bash-fn-golden.sh "$@"
   differential:
     name: Bash differential (aarch64-apple-darwin)
     runs-on: macos-15
