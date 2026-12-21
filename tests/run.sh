@@ -6085,6 +6085,16 @@ run_expect 0 "the protected-path regex cache refuses a line, a directory, a stal
 # About 40 hook runs with the stub scanner, in the lightest macOS partition.
 run_expect 0 "AGENT_GUARD_WRITE_SECRET_MODE=suggest blocks a Claude file write and shows it with found values replaced, or shows nothing it cannot replace exactly" \
   sh "$ROOT/tests/write-secret-suggest.sh"
+# These three ran inside bash-path-text-data.sh, about 60 percent of its time
+# (unresolved-read-operand.sh alone 185 of 355 seconds locally), in the
+# partition-2 macOS job. Each now starts here, the lightest macOS partition.
+# tests/partition-membership.sh keeps them here.
+run_expect 0 "a file operand built from a substitution or variable the scan cannot resolve follows the infrastructure-failure policy" \
+  sh "$ROOT/tests/unresolved-read-operand.sh"
+run_expect 0 "tracked env example files pass, and text that only names one is not a path" \
+  sh "$ROOT/tests/env-example-files.sh"
+run_expect 0 "word splitting for the env-template and rg exclusion exceptions" \
+  sh "$ROOT/tests/shell-command-words.sh"
 fi # end of shard 8
 
 # Linux only (it skips elsewhere): about 9 minutes, so it has a runner of its
