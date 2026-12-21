@@ -462,3 +462,38 @@ jobs:
 
       - name: Path filters cover the files their jobs read
         run: sh tests/path-scope-closure.sh
+
+  pr-ci-time:
+    # Measures, does not gate: branch protection does not require this name.
+    # The required checks come from several workflows and GITHUB_TOKEN cannot
+    # read the protection rule, so it times every job of the runs the push
+    # started (.github/scripts/pr-ci-time.sh), once all of them have ended.
+    name: PR CI time
+    needs: [test, scanner, long-input, lint]
+    if: ${{ always() && github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Time the checks of the head commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -u
+          jobs="$RUNNER_TEMP/pr-jobs.jsonl"
+          for _ in $(seq 100); do
+            sh .github/scripts/pr-ci-time.sh fetch "$REPO" "$SHA" "$jobs"
+            status=0
+            sh .github/scripts/pr-ci-time.sh report "$jobs" 'PR CI time' 600 || status=$?
+            [ "$status" = 3 ] || exit "$status"
+            sleep 30
+          done
+          echo '::warning::jobs of this commit still running after 50 minutes; PR CI time not measured'

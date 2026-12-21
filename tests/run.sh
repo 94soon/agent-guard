@@ -208,6 +208,8 @@ run_expect 0 "path-filtered heavy workflows run for the paths they cover, skip o
 run_expect 0 "path filters cover every file their jobs read" sh "$ROOT/tests/path-scope-closure.sh"
 run_expect 0 "PR ticket check accepts a 94S ticket or a release/dependabot PR and resolves a manual run to one PR head" sh "$ROOT/tests/pr-ticket.sh"
 run_expect 0 "CI records completed suite timings and warns on job time budget" sh "$ROOT/tests/ci-timing.sh"
+run_expect 0 "the timing summary warns on suites and levels over their time budget" sh "$ROOT/tests/test-timing-summary.sh"
+run_expect 0 "PR CI time measures the jobs one push started, from recorded API responses" sh "$ROOT/tests/pr-ci-time.sh"
 run_expect 0 "the case ledger reports a case a moved test lost, and fails a suite that records nothing" sh "$ROOT/tests/case-ledger-test.sh"
 run_expect 0 "every suite runs in exactly one partition and the suites moved to balance the macOS jobs stay where they were measured" sh "$ROOT/tests/partition-membership.sh"
 run_expect 0 "core function contracts" sh "$ROOT/tests/unit-core.sh"

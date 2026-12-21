@@ -776,6 +776,22 @@ runner's `test-output.txt` for the Linux real-scanner presence gate. Every
 child exit status is collected, including after another child fails; printing
 a summary cannot make a failing suite pass.
 
+### Time budgets
+
+A pull request's CI aims at a median of 10 minutes and a 90th percentile of 12
+from the first job start to the last job end. The `PR CI time` job of
+`ci.yml` waits for every job of the runs the push started (a later PR body
+edit or dispatch on the same commit is not counted) and writes that time and
+the ten slowest jobs to its summary, with a warning past 600 seconds
+(`.github/scripts/pr-ci-time.sh`, `tests/pr-ci-time.sh`). It is not a required
+check. Under each test job's suite table, the summary also lists a suite over
+its `tests/levels.tsv` budget or without a line there, and the suites of one
+level in that job over the level's job budget: `unit` 180 seconds, `integration`
+480, `e2e` 300 (`tests/test-timing-summary.sh`). A path-filtered heavy job
+keeps its 15-minute limit. Both are warnings until 2027-01-05; from then a
+budget overrun fails the job, and the suite moves to a heavy workflow or is
+split.
+
 When comparing CI timing, separate wall time (creation to last job
 completion), queue/start delay, test-step duration and summed runner time.
 Hosted-runner variability can overwhelm a single comparison, and a lower wall
