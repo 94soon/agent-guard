@@ -214,7 +214,7 @@ pub(crate) fn command_regex(entry: &[u8], mode: Mode) -> Step<Vec<u8>> {
 }
 
 // The lines of a deny list the scan loop reads.
-fn entries(list: &[u8]) -> impl Iterator<Item = &[u8]> {
+pub(super) fn entries(list: &[u8]) -> impl Iterator<Item = &[u8]> {
     list.split(|b| *b == b'\n')
         .filter(|line| !line.is_empty() && line[0] != b'#')
 }

@@ -169,7 +169,7 @@ def cwd_texts():
         "builtin source s", "eval . s", "time . s", "! . s", "ls . s", "ls; . s", "ls | source s",
         "1A=1 . s", "(. s)", "echo $HOME", "echo \"$a b\"", "printf %s $x", "echo $(cd /a)",
         "echo ${x@P}", "echo $[1]", "echo `cd`", "echo a$", "ls $x", "'echo' $x", "ls; echo $x",
-        "ls & echo $x", "cat \"$f\"", "cd \"$d\"", "cd $d", "cd /a && cd /b", "cd /a; git -C /b log",
+        "ls & echo $x", "echo \\& $x", "echo a/'&' $x", "cat \"$f\"", "cd \"$d\"", "cd $d", "cd /a && cd /b", "cd /a; git -C /b log",
     ]
     return seeds_and_variations() + changes + ["ls && " + c for c in changes] + [c + " && cat x" for c in changes]
 

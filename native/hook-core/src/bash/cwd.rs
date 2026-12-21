@@ -15,7 +15,7 @@ fn split(records: &[u8]) -> impl Iterator<Item = &[u8]> {
     records.split(|b| *b == b'\n').filter(|r| !r.is_empty())
 }
 
-fn base(word: &[u8]) -> &[u8] {
+pub(super) fn base(word: &[u8]) -> &[u8] {
     word.rsplit(|b| *b == b'/').next().unwrap_or_default()
 }
 
@@ -134,7 +134,7 @@ impl Inert {
             return false;
         }
         let token = &record[1..];
-        if record[0] == b'3' || matches!(record[0], b'0' | b'4') && separator_or_amp(base(token)) {
+        if record[0] == b'3' || matches!(record[0], b'0' | b'4') && separator(base(token)) {
             self.command_next = true;
             return false;
         }
@@ -149,10 +149,6 @@ impl Inert {
                 .any(|open| holds(token, open))
             && self.command
     }
-}
-
-fn separator_or_amp(word: &[u8]) -> bool {
-    separator(word) || word == b"&"
 }
 
 // bash_command_may_rebase_relative_paths.

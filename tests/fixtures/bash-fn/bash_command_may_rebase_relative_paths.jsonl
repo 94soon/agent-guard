@@ -2105,6 +2105,8 @@
 {"input":"'echo' $x","mode":"","out":{"status":0,"stdout":""}}
 {"input":"ls; echo $x","mode":"","out":{"status":0,"stdout":""}}
 {"input":"ls & echo $x","mode":"","out":{"status":0,"stdout":""}}
+{"input":"echo \\& $x","mode":"","out":{"status":0,"stdout":""}}
+{"input":"echo a/'&' $x","mode":"","out":{"status":0,"stdout":""}}
 {"input":"cat \"$f\"","mode":"","out":{"status":0,"stdout":""}}
 {"input":"cd \"$d\"","mode":"","out":{"status":0,"stdout":""}}
 {"input":"cd $d","mode":"","out":{"status":0,"stdout":""}}
@@ -2184,6 +2186,8 @@
 {"input":"ls && 'echo' $x","mode":"","out":{"status":0,"stdout":""}}
 {"input":"ls && ls; echo $x","mode":"","out":{"status":0,"stdout":""}}
 {"input":"ls && ls & echo $x","mode":"","out":{"status":0,"stdout":""}}
+{"input":"ls && echo \\& $x","mode":"","out":{"status":0,"stdout":""}}
+{"input":"ls && echo a/'&' $x","mode":"","out":{"status":0,"stdout":""}}
 {"input":"ls && cat \"$f\"","mode":"","out":{"status":0,"stdout":""}}
 {"input":"ls && cd \"$d\"","mode":"","out":{"status":0,"stdout":""}}
 {"input":"ls && cd $d","mode":"","out":{"status":0,"stdout":""}}
@@ -2263,6 +2267,8 @@
 {"input":"'echo' $x && cat x","mode":"","out":{"status":0,"stdout":""}}
 {"input":"ls; echo $x && cat x","mode":"","out":{"status":0,"stdout":""}}
 {"input":"ls & echo $x && cat x","mode":"","out":{"status":0,"stdout":""}}
+{"input":"echo \\& $x && cat x","mode":"","out":{"status":0,"stdout":""}}
+{"input":"echo a/'&' $x && cat x","mode":"","out":{"status":0,"stdout":""}}
 {"input":"cat \"$f\" && cat x","mode":"","out":{"status":0,"stdout":""}}
 {"input":"cd \"$d\" && cat x","mode":"","out":{"status":0,"stdout":""}}
 {"input":"cd $d && cat x","mode":"","out":{"status":0,"stdout":""}}
@@ -4375,6 +4381,8 @@
 {"input":"'echo' $x","mode":"echo","out":{"status":1,"stdout":""}}
 {"input":"ls; echo $x","mode":"echo","out":{"status":1,"stdout":""}}
 {"input":"ls & echo $x","mode":"echo","out":{"status":1,"stdout":""}}
+{"input":"echo \\& $x","mode":"echo","out":{"status":1,"stdout":""}}
+{"input":"echo a/'&' $x","mode":"echo","out":{"status":1,"stdout":""}}
 {"input":"cat \"$f\"","mode":"echo","out":{"status":0,"stdout":""}}
 {"input":"cd \"$d\"","mode":"echo","out":{"status":0,"stdout":""}}
 {"input":"cd $d","mode":"echo","out":{"status":0,"stdout":""}}
@@ -4454,6 +4462,8 @@
 {"input":"ls && 'echo' $x","mode":"echo","out":{"status":1,"stdout":""}}
 {"input":"ls && ls; echo $x","mode":"echo","out":{"status":1,"stdout":""}}
 {"input":"ls && ls & echo $x","mode":"echo","out":{"status":1,"stdout":""}}
+{"input":"ls && echo \\& $x","mode":"echo","out":{"status":1,"stdout":""}}
+{"input":"ls && echo a/'&' $x","mode":"echo","out":{"status":1,"stdout":""}}
 {"input":"ls && cat \"$f\"","mode":"echo","out":{"status":0,"stdout":""}}
 {"input":"ls && cd \"$d\"","mode":"echo","out":{"status":0,"stdout":""}}
 {"input":"ls && cd $d","mode":"echo","out":{"status":0,"stdout":""}}
@@ -4533,6 +4543,8 @@
 {"input":"'echo' $x && cat x","mode":"echo","out":{"status":1,"stdout":""}}
 {"input":"ls; echo $x && cat x","mode":"echo","out":{"status":1,"stdout":""}}
 {"input":"ls & echo $x && cat x","mode":"echo","out":{"status":1,"stdout":""}}
+{"input":"echo \\& $x && cat x","mode":"echo","out":{"status":1,"stdout":""}}
+{"input":"echo a/'&' $x && cat x","mode":"echo","out":{"status":1,"stdout":""}}
 {"input":"cat \"$f\" && cat x","mode":"echo","out":{"status":0,"stdout":""}}
 {"input":"cd \"$d\" && cat x","mode":"echo","out":{"status":0,"stdout":""}}
 {"input":"cd $d && cat x","mode":"echo","out":{"status":0,"stdout":""}}

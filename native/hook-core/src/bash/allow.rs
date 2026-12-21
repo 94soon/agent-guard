@@ -10,7 +10,8 @@ use std::fs;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
 
-use super::cwd::{may_rebase, rebase_target};
+use super::cwd::{base, may_rebase, rebase_target};
+use super::deny_path::entries;
 use super::words::{shell_command_words, shell_words_marker};
 use crate::DENY_READ_PATHS;
 
@@ -36,17 +37,11 @@ fn glob(pattern: &[u8], text: &[u8]) -> bool {
 }
 
 fn rules() -> impl Iterator<Item = &'static [u8]> {
-    DENY_READ_PATHS
-        .split(|b| *b == b'\n')
-        .filter(|line| !line.is_empty() && line[0] != b'#')
+    entries(DENY_READ_PATHS)
 }
 
 fn matches_rule(rule: &[u8], path: &[u8]) -> bool {
     glob(rule, path) || glob(&[b"*/", rule].concat(), path)
-}
-
-fn base(path: &[u8]) -> &[u8] {
-    path.rsplit(|b| *b == b'/').next().unwrap_or_default()
 }
 
 // candidate_is_allowed: an environment placeholder template name.
