@@ -40,6 +40,19 @@ sandbox_log() {
   /usr/bin/log show --start "$1" --style compact \
     --predicate "sender == \"Sandbox\" AND eventMessage CONTAINS \"$2\""
 }
+# The target denial can reach the log after the marker denial.
+target_denials() {
+  for attempt in 1 2 3 4 5; do
+    sandbox_log "$1" "$2" >"$WORK/log" || return 2
+    if grep -F 'deny(' "$WORK/log"; then
+      return 0
+    elif [ "$?" -ne 1 ]; then
+      return 2
+    fi
+    [ "$attempt" -lt 5 ] || return 1
+    sleep 1
+  done
+}
 # Prints the deny lines logged since $1 for a path containing $2: status 0 with
 # lines, 1 without, 2 when the log cannot be read. A line reaches the log a
 # moment after its kill, so this first makes a kill of its own and waits until
@@ -54,8 +67,7 @@ denials() {
     [ "$tries" -lt 30 ] || return 2
     sleep 1
   done
-  sandbox_log "$1" "$2" >"$WORK/log" || return 2
-  grep -F 'deny(' "$WORK/log"
+  target_denials "$1" "$2"
 }
 # A control: the log since $1 must hold a deny line for a path containing $2.
 logged() {
@@ -64,6 +76,22 @@ logged() {
     exit 1
   }
 }
+
+# Control: the marker can be visible before the target's deny line.
+if ! late=$(
+  reads=0
+  sandbox_log() {
+    reads=$((reads + 1))
+    if [ "$reads" -gt 1 ]; then
+      printf 'deny(1) file-write-data %s\n' "$2"
+    fi
+  }
+  sleep() { :; }
+  target_denials unused "$WORK/late/"
+) || [ "$late" != "deny(1) file-write-data $WORK/late/" ]; then
+  echo 'bash-replay: control failed: a late denial was missed' >&2
+  exit 1
+fi
 
 # Control 1: the profile kills a process that touches the directory it guards.
 mkdir "$WORK/guarded"
