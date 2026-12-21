@@ -20,6 +20,13 @@
 # A `data` line (same fields) names a selected file a job reads but never runs,
 # so the files it names in turn are not the job's reads.
 # data: bash-parity tests/run\.sh bash_parity.py takes only its Bash hook inputs as seeds
+# unlisted: native-platforms plugins/agent-guard/bin/(agent-guard|lib/.+) most pull requests change it; Linux CI covers every pull request
+# unlisted: native-platforms plugins/agent-guard/config/.+ rule changes are covered by the Linux CI jobs
+# unlisted: native-platforms (README(\.[a-z]+)?|CHANGELOG|PRIVACY|SECURITY|SUPPORT|THIRD_PARTY_NOTICES)\.md|LICENSE|\.gitignore|docs/.+ documents the packaging scripts copy or name
+# unlisted: native-platforms tests/run\.sh most pull requests change it, and these jobs never run it
+# unlisted: native-platforms tests/fixtures/.+ shared test data; Linux CI covers every pull request
+# unlisted: native-platforms tests/(helpers/.+|redaction-plan\.sh|selected-bash-locations\.json) shared test code; Linux CI covers every pull request
+# unlisted: native-platforms githooks/pre-commit|scripts/devtools\.sh covered by the Linux CI jobs
 # unlisted: bash-parity README\.md|\.gitignore names of files in temporary repositories and tool inputs
 # unlisted: bash-parity LICENSE a word in a gitleaks.toml regex
 # unlisted: bash-parity docs/operations\.md a document name in a setup.sh message
@@ -51,6 +58,8 @@ case "${1:?workflow name required}" in
     paths="plugins/agent-guard/(bin|config|hooks)/.+|tests/helpers/.+|tests/(unit-nul-redaction|printenv-argument-contract|policy-pack[^/]*|unit-audit-retention|post-tool-serialization-recovery|redaction-wrapped-values|key-name-masking|assignment-leftmost)\.sh|tests/fixtures/(mock-gitleaks|redaction-wrapped-values\.json|key-name-masking\.json|key-name-masking-diff\.txt|assignment-leftmost\.json)|\.github/workflows/legacy-tools\.yml|$self" ;;
   gitleaks-helper)
     paths="native/gitleaks-helper/.+|scripts/(build-gitleaks-helper|gitleaks-helper-notices)\.sh|bench/gitleaks-helper/.+|plugins/agent-guard/bin/(agent-guard|lib/.+)|plugins/agent-guard/config/(gitleaks\.toml|gitleaks-helper\.sha256)|tests/gitleaks-helper[^/]*\.sh|tests/helpers/.+|LICENSE|THIRD_PARTY_NOTICES\.md|tests/fixtures/fake-gitleaks-helper\.py|\.github/scripts/(gitleaks-helper-scope|helper-call-sites)\.sh|\.github/workflows/gitleaks-helper\.yml|$self" ;;
+  native-platforms)
+    paths="native/.+|bench/native/.+|bench/process-count/fake-gitleaks\.c|install\.sh|bootstrap\.sh|plugins/agent-guard/hooks/launch\.sh|scripts/(build-native-artifact|build-gitleaks-helper|build-hook-core|build-release-tarball|gitleaks-helper-notices|install-native-test-tools|prepare-native-release)\.sh|tests/(native-[^/]+|gitleaks-helper[^/]*|packaged-performance-gate|tempdir-failure|bootstrap-update|audit-log|deny-read-mask-allow)\.sh|\.github/workflows/native-platforms\.yml|$self" ;;
   *) echo "unknown workflow: $1" >&2; exit 2 ;;
 esac
 

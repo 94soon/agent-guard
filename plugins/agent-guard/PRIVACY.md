@@ -87,6 +87,13 @@ also how many spans it matched and whether the whole output was masked.
 It never holds tool input, tool output or a value. `agent-guard logs export` does not include
 it, and nothing is written to it with `AGENT_GUARD_LOG_MODE=off`.
 
+When the shell integration runs a command unmasked because `agent-guard check`
+failed, the same directory gets one line in `unmasked.jsonl` (rotated the same
+way): the time and one of the reason codes `gitleaks-timeout`,
+`gitleaks-missing`, `gitleaks-failed` or `check-failed`. It never holds the
+command, its output, a path or a value. `agent-guard logs export` does not
+include it, and nothing is written to it with `AGENT_GUARD_LOG_MODE=off`.
+
 The same directory holds three local caches. They make repeated hooks faster
 and never stand in for a scan:
 

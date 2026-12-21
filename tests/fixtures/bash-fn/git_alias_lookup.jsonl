@@ -2031,3 +2031,29 @@
 {"input":"LS -d\"\" ~/.AWS*","out":{"status":0,"stdout":"LS -d\"\" ~/.AWS*\n"}}
 {"input":"for jq in a b; do make; d'one;' jq '.key''' a.json","out":{"status":2,"stdout":""}}
 {"input":"\"'CAT'\" key.[a-z][0-\"9]\"","out":{"status":2,"stdout":""}}
+{"input":"","out":{"status":2,"stdout":""}}
+{"input":"echo a\u001cb","out":{"status":2,"stdout":""}}
+{"input":"echo 'a\u001cb'\nls","out":{"status":2,"stdout":""}}
+{"input":"\u001c","out":{"status":2,"stdout":""}}
+{"input":"cat <<-EOF\n\tbody\n\tEOF\nls","out":{"status":2,"stdout":""}}
+{"input":"cat <<-'EOF'\n\t$(env)\n\tEOF","out":{"status":2,"stdout":""}}
+{"input":"cat <<-EOF\n body\nEOF","out":{"status":2,"stdout":""}}
+{"input":"echo $(cat <<EOF\nbody )\nEOF\n)","out":{"status":2,"stdout":""}}
+{"input":"git commit -m \"$(cat <<'EOF'\nit's) done\nEOF\n)\"","out":{"status":2,"stdout":""}}
+{"input":"echo $(case $x in a) env;; *) ls;; esac)","out":{"status":2,"stdout":""}}
+{"input":"x=$(case \"$1\" in (a|b) echo )\";; esac); ls","out":{"status":2,"stdout":""}}
+{"input":"exec {fd}>out.txt","out":{"status":2,"stdout":""}}
+{"input":"echo a {fd}>>log 2>&1","out":{"status":2,"stdout":""}}
+{"input":"echo b {x}<in","out":{"status":2,"stdout":""}}
+{"input":"echo $$'a\\'b'","out":{"status":2,"stdout":""}}
+{"input":"echo \"$$'\"; env","out":{"status":2,"stdout":""}}
+{"input":"echo $$$'x'","out":{"status":2,"stdout":""}}
+{"input":"ls\r\nenv\r","out":{"status":2,"stdout":""}}
+{"input":"echo a\u000bb\u000benv","out":{"status":2,"stdout":""}}
+{"input":"echo a\fprintenv","out":{"status":2,"stdout":""}}
+{"input":"echo a\u0001b\u0002'\u0003'\u001b[0m\u001d\u001e\u001f; ls","out":{"status":2,"stdout":""}}
+{"input":"printenv\b","out":{"status":2,"stdout":""}}
+{"input":"cat .env","out":{"status":2,"stdout":""}}
+{"input":"echo env","out":{"status":2,"stdout":""}}
+{"input":"printenv　HOME","out":{"status":2,"stdout":""}}
+{"input":"echo 'a　b' | env","out":{"status":2,"stdout":""}}

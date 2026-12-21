@@ -242,6 +242,10 @@ static CHILD: Mutex<Option<c_int>> = Mutex::new(None);
 // for writing, so no other test's child is recorded at that moment.
 #[cfg(test)]
 static CHILD_IN_USE: std::sync::RwLock<()> = std::sync::RwLock::new(());
+// RUNDIR and CHILD are the process's: one test at a time sets them, and every
+// test that starts a child through run_limited holds this.
+#[cfg(test)]
+static RUNDIR_TEST: Mutex<()> = Mutex::new(());
 
 fn main() {
     START.get_or_init(std::time::Instant::now);
@@ -389,9 +393,24 @@ fn run(args: &[OsString]) -> Step<Verdict> {
     if input.is_empty() || input.len() > INPUT_LIMIT {
         return Err("input-size");
     }
-    let call = match hook.command {
-        "hook-pre-tool" => parse_call(&input)?,
-        "hook-post-tool" => {
+    // A command the engine's steps refuse needs no proof that the rest of the
+    // check would pass it.
+    #[cfg(feature = "bash-engine")]
+    let refused = match hook.command {
+        "hook-pre-tool" => bash::refusal(
+            &plugin_root(&args[1])?,
+            (env.home.as_bytes(), &env.path),
+            hook.host,
+            &input,
+        )?,
+        _ => None,
+    };
+    #[cfg(not(feature = "bash-engine"))]
+    let refused: Option<Call> = None;
+    let call = match (refused, hook.command) {
+        (Some(call), _) => call,
+        (None, "hook-pre-tool") => parse_call(&input)?,
+        (None, "hook-post-tool") => {
             parse_output(&input, live_probe_in(CLI_BIN, b"\nLIVE_POST_TOOL_PROBE=")?)?
         }
         _ => parse_prompt(&input)?,
@@ -495,10 +514,10 @@ fn run(args: &[OsString]) -> Step<Verdict> {
             }
         }
         #[cfg(feature = "bash-engine")]
-        Call::Block(stderr) => {
+        Call::Block(refusal) => {
             verdict = Verdict::Block {
-                stderr: stderr.clone(),
-                reason: None,
+                stderr: refusal.stderr.clone(),
+                reason: refusal.reason,
             };
         }
     }
@@ -547,6 +566,8 @@ fn read_env(host: &str) -> Step<Env> {
                 // The CLI takes a client path only from the personal settings
                 // file, which this core leaves to it; any other value is off.
                 b"GITLEAKS_HELPER" => !v.starts_with(b"/"),
+                // Read by the engine's container boundary check alone.
+                b"SESSION_ROLE" => cfg!(feature = "bash-engine"),
                 b"LOG_MODE" => v.is_empty() || v == b"on",
                 b"INFRA_FAILURE_MODE" => v.is_empty() || v == b"closed",
                 _ => false,
@@ -630,9 +651,9 @@ enum Call {
         text: String,
         workdir: String,
     },
-    // A Bash command the engine blocks, with the stderr text of the block.
+    // A Bash command the engine blocks.
     #[cfg(feature = "bash-engine")]
-    Block(String),
+    Block(bash::patterns::Refusal),
 }
 
 #[derive(Debug, PartialEq)]
@@ -938,8 +959,8 @@ fn bash_call(obj: &serde_json::Map<String, Value>, tool_input: &Value) -> Step<C
     let text = command.trim_end_matches('\n');
     let probe = live_probe_in(CLI_BIN, b"\nLIVE_PRE_TOOL_PROBE=")?;
     #[cfg(feature = "bash-engine")]
-    if let Some(stderr) = bash::live_probe_block(text, probe) {
-        return Ok(Call::Block(stderr));
+    if let Some(refusal) = bash::live_probe_block(text, probe) {
+        return Ok(Call::Block(refusal));
     }
     if text.is_empty() || !bash_text_proven(text, &features, &words, probe) {
         return Err(reason);
@@ -7579,10 +7600,6 @@ echo x86_64
         fs::remove_dir_all(&root).unwrap();
         fs::remove_dir_all(&bin).unwrap();
     }
-
-    // RUNDIR and CHILD are the process's: one test at a time sets them, and
-    // every test that starts a child through run_limited holds this.
-    static RUNDIR_TEST: Mutex<()> = Mutex::new(());
 
     #[test]
     fn an_output_scan_is_clean_only_with_an_empty_report() {

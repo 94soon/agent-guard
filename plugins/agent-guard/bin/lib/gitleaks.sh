@@ -690,8 +690,17 @@ prepare_gitleaks() {
   return 0
 }
 
+# A stalled machine can miss the version probe's deadline once: at load 40, 4
+# of 2,400 probes took over 2s and no two in a row did (#617). So after a
+# failed prepare_gitleaks, a timeout, and only a timeout, gets one more probe.
+retry_timed_out_probe() {
+  [ "$GITLEAKS_PROBE_STATE:$GITLEAKS_PROBE_DETAIL" = runtime-failure:timeout ] \
+    && prepare_gitleaks
+}
+
+# $2 = retry allows that second probe.
 need_gitleaks() {
-  if ! prepare_gitleaks; then
+  if ! prepare_gitleaks && ! { [ "${2:-}" = retry ] && retry_timed_out_probe; }; then
     if [ -z "${GITLEAKS_BIN:-}" ]; then
       cli_ref_init
       die_with_status "${1:-2}" \

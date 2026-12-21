@@ -2620,17 +2620,13 @@ hook_policy_unusable() {
   return 1
 }
 
-# A stalled machine can miss the version probe's deadline once: at load 40, 4
-# of 2,400 probes took over 2s and no two in a row did (#617). So a timeout,
-# and only a timeout, gets one more probe. $1 = once skips it for SessionStart,
-# whose 5s host timeout cannot hold two deadlines.
+# $1 = once skips the retry of a timed-out probe for SessionStart, whose 5s
+# host timeout cannot hold two deadlines.
 hook_dependencies_ready() {
   command -v jq >/dev/null 2>&1 || return 1
   command -v awk >/dev/null 2>&1 || return 1
   if ! prepare_gitleaks; then
-    [ "${1:-}" != once ] \
-      && [ "$GITLEAKS_PROBE_STATE:$GITLEAKS_PROBE_DETAIL" = runtime-failure:timeout ] \
-      && prepare_gitleaks || return 1
+    [ "${1:-}" != once ] && retry_timed_out_probe || return 1
   fi
   ! hook_policy_unusable >/dev/null
 }
@@ -3287,7 +3283,7 @@ check_deps() {
   need_cmd jq
   need_cmd git
   need_cmd awk
-  need_gitleaks
+  need_gitleaks 2 retry
   [ -f "$DENY_READ_PATHS" ] || die "deny read policy not found: $DENY_READ_PATHS"
   [ -f "$DENY_BASH_PATTERNS" ] || die "deny bash policy not found: $DENY_BASH_PATTERNS"
   # Never report ok for a state in which hooks would run degraded.
@@ -9197,7 +9193,7 @@ AG_POLICY_ORG_DIR=/etc/agent-guard/policies
 AG_POLICY_ORG_OWNER=0
 AG_POLICY_MAX_FILES=32
 AG_POLICY_TIMEOUT_SECONDS=5
-AG_POLICY_AUDIT_MAX_BYTES=1048576
+AG_STATE_LOG_MAX_BYTES=1048576
 # A warning the packs gave, JSON-escaped and as text, until the hook publishes
 # it; a check that blocks first answers alone.
 POLICY_PACK_NOTICE=
@@ -9390,49 +9386,68 @@ policy_pack_audit() {
   ag_pa_fail=0
   [ "${2:-}" != required ] || ag_pa_fail=1
   [ -n "$1" ] && [ -n "$AG_AUDIT_FILE" ] && [ -n "$AG_STATE_DIR" ] || return "$ag_pa_fail"
-  ag_pa_file="$AG_STATE_DIR/policy-audit.jsonl"
-  if [ -L "$ag_pa_file" ] || { [ -e "$ag_pa_file" ] && [ ! -f "$ag_pa_file" ]; }; then
-    return "$ag_pa_fail"
+  state_log_append "$AG_STATE_DIR/policy-audit.jsonl" "$1" || return "$ag_pa_fail"
+  return 0
+}
+
+# Appends the lines in $2 to $1, a .jsonl file in the private state directory.
+state_log_append() {
+  if [ -L "$1" ] || { [ -e "$1" ] && [ ! -f "$1" ]; }; then
+    return 1
   fi
-  if [ -e "$ag_pa_file" ]; then
-    [ "$(file_stat access -P "$ag_pa_file")" = "${AG_UID:-$(id -u)}:600" ] || return "$ag_pa_fail"
-    ag_pa_size=$(wc -c <"$ag_pa_file" 2>/dev/null | tr -d ' ')
-    case $ag_pa_size in
-      ''|*[!0-9]*) return "$ag_pa_fail" ;;
+  if [ -e "$1" ]; then
+    [ "$(file_stat access -P "$1")" = "${AG_UID:-$(id -u)}:600" ] || return 1
+    ag_sl_size=$(wc -c <"$1" 2>/dev/null | tr -d ' ')
+    case $ag_sl_size in
+      ''|*[!0-9]*) return 1 ;;
     esac
-    # Past the limit the file moves to .1, one hook at a time: a hook that
+    # Past the limit the file moves to .1, one process at a time: one that
     # finds the lock taken leaves the move to its holder and still appends.
-    # A lock older than a minute was left by a killed hook; breaking it takes
-    # a second lock, so two hooks that saw it stale cannot both remove a new
+    # A lock older than a minute was left by a killed process; breaking it
+    # takes a second lock, so two that saw it stale cannot both remove a new
     # one. A file that cannot move stops taking records at twice the limit.
-    if [ "$ag_pa_size" -gt "$AG_POLICY_AUDIT_MAX_BYTES" ] \
-        && { [ ! -e "$ag_pa_file.1" ] || [ -f "$ag_pa_file.1" ]; }; then
-      ag_pa_lock="$AG_STATE_DIR/policy-audit.lock"
-      if [ -n "$(find "$ag_pa_lock" -prune -mmin +1 2>/dev/null)" ]; then
+    if [ "$ag_sl_size" -gt "$AG_STATE_LOG_MAX_BYTES" ] \
+        && { [ ! -e "$1.1" ] || [ -f "$1.1" ]; }; then
+      ag_sl_lock="${1%.jsonl}.lock"
+      if [ -n "$(find "$ag_sl_lock" -prune -mmin +1 2>/dev/null)" ]; then
         # A breaker killed while it held the second lock left it behind.
-        [ -z "$(find "$ag_pa_lock.break" -prune -mmin +1 2>/dev/null)" ] || rmdir "$ag_pa_lock.break" 2>/dev/null
+        [ -z "$(find "$ag_sl_lock.break" -prune -mmin +1 2>/dev/null)" ] || rmdir "$ag_sl_lock.break" 2>/dev/null
       fi
-      if [ -n "$(find "$ag_pa_lock" -prune -mmin +1 2>/dev/null)" ] \
-          && mkdir "$ag_pa_lock.break" 2>/dev/null; then
-        [ -z "$(find "$ag_pa_lock" -prune -mmin +1 2>/dev/null)" ] || rmdir "$ag_pa_lock" 2>/dev/null
-        rmdir "$ag_pa_lock.break" 2>/dev/null
+      if [ -n "$(find "$ag_sl_lock" -prune -mmin +1 2>/dev/null)" ] \
+          && mkdir "$ag_sl_lock.break" 2>/dev/null; then
+        [ -z "$(find "$ag_sl_lock" -prune -mmin +1 2>/dev/null)" ] || rmdir "$ag_sl_lock" 2>/dev/null
+        rmdir "$ag_sl_lock.break" 2>/dev/null
       fi
-      if mkdir "$ag_pa_lock" 2>/dev/null; then
-        # Another hook may have moved it since the size above was read.
-        ag_pa_size=$(wc -c <"$ag_pa_file" 2>/dev/null | tr -d ' ')
-        case $ag_pa_size in ''|*[!0-9]*) ag_pa_size=0 ;; esac
-        if [ "$ag_pa_size" -gt "$AG_POLICY_AUDIT_MAX_BYTES" ] \
-            && mv -f "$ag_pa_file" "$ag_pa_file.1" 2>/dev/null; then
-          ag_pa_size=0
+      if mkdir "$ag_sl_lock" 2>/dev/null; then
+        # Another process may have moved it since the size above was read.
+        ag_sl_size=$(wc -c <"$1" 2>/dev/null | tr -d ' ')
+        case $ag_sl_size in ''|*[!0-9]*) ag_sl_size=0 ;; esac
+        if [ "$ag_sl_size" -gt "$AG_STATE_LOG_MAX_BYTES" ] \
+            && mv -f "$1" "$1.1" 2>/dev/null; then
+          ag_sl_size=0
         fi
-        rmdir "$ag_pa_lock" 2>/dev/null
+        rmdir "$ag_sl_lock" 2>/dev/null
       fi
     fi
     # The whole batch must fit; the records are ASCII.
-    [ $((ag_pa_size + ${#1} + 1)) -le $((AG_POLICY_AUDIT_MAX_BYTES * 2)) ] || return "$ag_pa_fail"
+    [ $((ag_sl_size + ${#2} + 1)) -le $((AG_STATE_LOG_MAX_BYTES * 2)) ] || return 1
   fi
-  (umask 077; printf '%s\n' "$1" >>"$ag_pa_file") 2>/dev/null || return "$ag_pa_fail"
-  return 0
+  (umask 077; printf '%s\n' "$2" >>"$1") 2>/dev/null
+}
+
+# A shell wrapper runs its command unmasked when `check` fails, and asks for
+# that to be counted: a time and a fixed reason code, never a command or value.
+unmasked_record() {
+  [ "${AGENT_GUARD_LOG_MODE:-on}" = on ] || return 0
+  ur_dir=$(audit_directory create) || return 0
+  case "$GITLEAKS_PROBE_STATE:$GITLEAKS_PROBE_DETAIL" in
+    runtime-failure:timeout) ur_reason='gitleaks-timeout' ;;
+    missing:*) ur_reason='gitleaks-missing' ;;
+    runtime-failure:*|unparseable:*|unsupported:*) ur_reason='gitleaks-failed' ;;
+    *) ur_reason='check-failed' ;;
+  esac
+  state_log_append "$ur_dir/unmasked.jsonl" \
+    "{\"schema\":1,\"time\":$(date +%s),\"reason\":\"$ur_reason\"}" || :
 }
 
 # Evaluates the installed packs for hook input $1 of event $2. A deny exits 2
@@ -11634,7 +11649,7 @@ __agentguard_wrap_command() {  # $1 = real command name, remaining args forwarde
     # process, where these overrides do not exist, so the real binary runs with
     # no re-entry (no inner `command` needed).
     if __ag_exe=$(__agentguard_exe); then
-      if command "$__ag_exe" check >/dev/null 2>&1; then
+      if __agentguard_check "$__ag_exe"; then
         command "$__ag_exe" exec -- "$__ag_cmd" "$@"
         return
       fi
@@ -11904,6 +11919,15 @@ EOF
 __agentguard_infra_closed() {
   [ "${AGENT_GUARD_INFRA_FAILURE_MODE:-open}" = closed ]
 }
+# $1 = the CLI. When a failed check will run the command unmasked, the CLI
+# records that.
+__agentguard_check() {
+  if __agentguard_infra_closed; then
+    command "$1" check >/dev/null 2>&1
+  else
+    command "$1" check --record-unmasked >/dev/null 2>&1
+  fi
+}
 __agentguard_warn_infra_once() {
   [ "${__agentguard_infra_warned:-0}" = 1 ] && return 0
   __agentguard_infra_warned=1
@@ -11914,7 +11938,7 @@ __agentguard_warn_infra_once() {
 # open by default with one warning per shell, or closed when configured.
 agx() {
   if __ag_exe=$(__agentguard_exe); then
-    if command "$__ag_exe" check >/dev/null 2>&1; then
+    if __agentguard_check "$__ag_exe"; then
       command "$__ag_exe" exec -- "$@"
       return
     fi
@@ -12441,9 +12465,10 @@ case "$AGENT_GUARD_RUNDIR" in ''|/*) ;; *) AG_RUNDIR_RELATIVE=1; AGENT_GUARD_RUN
 AG_EXIT_TMP_DIR=
 # Saved once so rundir_temp_file can restore it without a process per file.
 AG_UMASK=$(umask 2>/dev/null) || AG_UMASK=
+case "${1:-}:${2:-}" in check:--record-unmasked) AG_RECORD_UNMASKED=1 ;; *) AG_RECORD_UNMASKED= ;; esac
 # Logging is independent of stdout and never changes the guard's exit status.
 # SIGKILL cannot be trapped; a started-only record remains useful evidence.
-trap 'ag_final_status=$?; clear_gitleaks_probe_processes; clear_codex_trust_probe_processes; claude_block_capture_finish "$ag_final_status"; audit_finish "$ag_final_status"; [ -z "$AGENT_GUARD_RUNDIR" ] || rm -rf "$AGENT_GUARD_RUNDIR"; [ -z "$AG_EXIT_TMP_DIR" ] || rm -rf "$AG_EXIT_TMP_DIR"; exit "$ag_final_status"' 0
+trap 'ag_final_status=$?; clear_gitleaks_probe_processes; clear_codex_trust_probe_processes; claude_block_capture_finish "$ag_final_status"; audit_finish "$ag_final_status"; [ -z "$AG_RECORD_UNMASKED" ] || [ "$ag_final_status" -eq 0 ] || unmasked_record;[ -z "$AGENT_GUARD_RUNDIR" ] || rm -rf "$AGENT_GUARD_RUNDIR"; [ -z "$AG_EXIT_TMP_DIR" ] || rm -rf "$AG_EXIT_TMP_DIR"; exit "$ag_final_status"' 0
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM

@@ -6999,7 +6999,7 @@
   {
     "id": "policy-pack-audit-rotation-unlocked",
     "rule": "policy packs: the audit log moves to .1 only under the rotation lock",
-    "old": "      if mkdir \"$ag_pa_lock\" 2>/dev/null; then\n",
+    "old": "      if mkdir \"$ag_sl_lock\" 2>/dev/null; then\n",
     "new": "      if :; then\n",
     "tests": [
       "tests/policy-packs.sh"
@@ -7053,7 +7053,7 @@
   {
     "id": "policy-pack-audit-break-lock-stuck",
     "rule": "policy packs: a breaking lock left by a killed hook is reclaimed",
-    "old": "        [ -z \"$(find \"$ag_pa_lock.break\" -prune -mmin +1 2>/dev/null)\" ] || rmdir \"$ag_pa_lock.break\" 2>/dev/null\n",
+    "old": "        [ -z \"$(find \"$ag_sl_lock.break\" -prune -mmin +1 2>/dev/null)\" ] || rmdir \"$ag_sl_lock.break\" 2>/dev/null\n",
     "new": "        :\n",
     "tests": [
       "tests/policy-packs.sh"
@@ -7261,8 +7261,8 @@
   {
     "id": "policy-pack-audit-batch-cap",
     "rule": "policy packs: a log that cannot move takes no batch that would pass twice the limit",
-    "old": "    [ $((ag_pa_size + ${#1} + 1)) -le $((AG_POLICY_AUDIT_MAX_BYTES * 2)) ] || return \"$ag_pa_fail\"\n",
-    "new": "    [ \"$ag_pa_size\" -le $((AG_POLICY_AUDIT_MAX_BYTES * 2)) ] || return \"$ag_pa_fail\"\n",
+    "old": "    [ $((ag_sl_size + ${#2} + 1)) -le $((AG_STATE_LOG_MAX_BYTES * 2)) ] || return 1\n",
+    "new": "    [ \"$ag_sl_size\" -le $((AG_STATE_LOG_MAX_BYTES * 2)) ] || return 1\n",
     "tests": [
       "tests/policy-packs.sh"
     ]
