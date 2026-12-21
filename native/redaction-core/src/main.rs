@@ -144,6 +144,14 @@ fn glue_before(before: &[char]) -> bool {
     }
 }
 
+// The hyphen of `${NAME-` ends a name, as the `:-` form does.
+fn hyphen_default(before: &str) -> bool {
+    before.strip_suffix('-').is_some_and(|head| {
+        let stem = head.trim_end_matches(name_char);
+        stem.ends_with("${") && head[stem.len()..].starts_with(|c: char| !c.is_ascii_digit())
+    })
+}
+
 fn glue_after(after: &[char]) -> bool {
     match after.first() {
         Some(&c) if name_char(c) || c == '-' => true,
@@ -168,7 +176,8 @@ fn replace_bounded(text: &str, spec: &Spec) -> String {
         if k < last {
             after.extend(spec.literal.chars().take(2 - after.len()));
         }
-        out.push_str(if glue_before(&before) || glue_after(&after) {
+        let glued = glue_before(&before) && !hyphen_default(parts[k - 1]);
+        out.push_str(if glued || glue_after(&after) {
             &spec.literal
         } else {
             &spec.replacement

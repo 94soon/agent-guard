@@ -9072,5 +9072,25 @@
     "tests": [
       "tests/redaction-plan.sh"
     ]
+  },
+  {
+    "id": "bounded-colon-default",
+    "rule": "glue_before: the :- of a shell default ends a name",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "if $c == \"\" or $t[-2:] == \":-\" then false",
+    "new": "if $c == \"\" then false",
+    "tests": [
+      "tests/redaction-plan.sh"
+    ]
+  },
+  {
+    "id": "bounded-hyphen-default",
+    "rule": "bounded_replace: the hyphen of a ${NAME- shell default ends a name",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "\n                     and ($p[$k - 1] | test(\"\\\\$\\\\{[A-Za-z_][A-Za-z0-9_]*-$\") | not))",
+    "new": ")",
+    "tests": [
+      "tests/redaction-plan.sh"
+    ]
   }
 ]

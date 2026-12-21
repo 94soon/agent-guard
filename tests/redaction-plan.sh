@@ -92,6 +92,12 @@ check 'a bounded literal is replaced only where no name character touches it' \
     "a [REDACTED] b", "\($l)-\($w)", "feat/\($l)-9a", "x.\($l).y", "[REDACTED].",
     "\"[REDACTED]\"", "%3A[REDACTED]%40", "\\n[REDACTED]", "\($l)\($l)",
     "[REDACTED] [REDACTED]", "${X:-[REDACTED]}"]')"
+check 'a shell default without a colon ends a name' \
+  "$(jq -nc --arg l "$L" '["${X-\($l)}", "\($l) ${_a1-\($l)}",
+    "FOO-\($l)", "{FOO-\($l)}", "$FOO-\($l)", "${1-\($l)}", "my-\($l)"]')" \
+  "$bounded" \
+  "$(jq -nc --arg l "$L" '["${X-[REDACTED]}", "[REDACTED] ${_a1-[REDACTED]}",
+    "FOO-\($l)", "{FOO-\($l)}", "$FOO-\($l)", "${1-\($l)}", "my-\($l)"]')"
 check 'a plain literal beside a bounded one replaces everywhere' \
   "$(jq -nc --arg l "$L" --arg w "$W" '["\($l)-\($w)"]')" \
   "$(jq -nc --arg l "$L" '[$l, {literal: $l, replacement: "[REDACTED]", bounded: true}]')" \

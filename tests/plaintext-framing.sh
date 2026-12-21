@@ -82,6 +82,12 @@ printf '%s' "$(printf '%s\n' 'a [REDACTED] b' "$L-$W" "feat/$L-9a" "x.$L.y" '[RE
   '${X:-[REDACTED]}')" >"$CASE/expected"
 check 'bounded record skips glued occurrences'
 
+printf '%s' "$(printf '%s\n' "\${X-$L}" "$L \${_a1-$L}" \
+  "FOO-$L" "{FOO-$L}" "\$FOO-$L" "\${1-$L}" "my-$L")" >"$CASE/input"
+printf '%s' "$(printf '%s\n' '${X-[REDACTED]}' '[REDACTED] ${_a1-[REDACTED]}' \
+  "FOO-$L" "{FOO-$L}" "\$FOO-$L" "\${1-$L}" "my-$L")" >"$CASE/expected"
+check 'bounded record after a shell default without a colon'
+
 printf '%s' "$L-$W" >"$CASE/input"
 printf 'B%s\036S%s\036\n' "$L" "$L" >"$CASE/secrets"
 printf '[REDACTED]-%s' "$W" >"$CASE/expected"

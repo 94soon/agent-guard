@@ -11141,6 +11141,8 @@ redact_plaintext_framed() {
       return c == "." && substr(after, 2, 1) ~ /^[A-Za-z0-9_]$/
     }
     function glued(text_before, text_after,   n) {
+      # The hyphen of `${NAME-` ends a name, as the `:-` form does.
+      if (text_before ~ /[$][{][A-Za-z_][A-Za-z0-9_]*-$/) return glue_after(text_after)
       n = length(text_before)
       if (n > 3) text_before = substr(text_before, n - 2)
       return glue_before(text_before) || glue_after(text_after)

@@ -3340,7 +3340,8 @@ redact_tool_response_json() {
     # characters before it, or up to two after it. A dot joins only when a
     # word character is on its other side, so a sentence-ending period does
     # not. `\n` (a backslash and a letter), a percent escape and the `:-` of
-    # a shell default end a name.
+    # a shell default end a name. So does the hyphen of `${NAME-`, which
+    # bounded_replace reads from the whole segment before the occurrence.
     def glue_before($t):
       ($t[-1:]) as $c
       | if $c == "" or $t[-2:] == ":-" then false
@@ -3362,7 +3363,9 @@ redact_tool_response_json() {
       | reduce range(1; $n) as $k ($p[0];
           (if $k == 1 then $p[0][-3:] else ($l + $p[$k - 1])[-3:] end) as $before
           | (if $k == $n - 1 then $p[$k][:2] else ($p[$k] + $l)[:2] end) as $after
-          | . + (if glue_before($before) or glue_after($after) then $l else $r end)
+          | . + (if (glue_before($before)
+                     and ($p[$k - 1] | test("\\$\\{[A-Za-z_][A-Za-z0-9_]*-$") | not))
+                    or glue_after($after) then $l else $r end)
             + $p[$k]);
     def context_replace($literal; $replacement):
       if contains($literal)

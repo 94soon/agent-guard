@@ -165,6 +165,9 @@ row "a passphrase is masked alone and kept inside a longer name" \
   "  ${PW}: ${M}${nl}\"${M}\"${nl}https://user:${M}@host/x${nl}(${M})${nl}see ${M}.${nl}%3A${M}%40${nl}\\n${M}${nl}${PP}-backup${nl}${PP}.bak${nl}my-${PP}"
 row "a passphrase is masked in a shell default" \
   "  ${PW}: ${PP}${nl}\${X:-${PP}}" "  ${PW}: ${M}${nl}\${X:-${M}}"
+row "a passphrase is masked in a shell default without a colon" \
+  "  ${PW}: ${PP}${nl}\${X-${PP}}${nl}FOO-${PP}" \
+  "  ${PW}: ${M}${nl}\${X-${M}}${nl}FOO-${PP}"
 SHA_PLAIN=$(rand_hex 20)
 row "a commit id in an assignment is masked where it is repeated" \
   "api_${tw}=${SHA_PLAIN}${nl}see ${SHA_PLAIN}" "api_${tw}=${M}${nl}see ${M}"
