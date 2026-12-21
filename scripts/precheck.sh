@@ -21,6 +21,8 @@ git merge-base --is-ancestor origin/main HEAD || die 'HEAD lacks origin/main; ru
 merge_base=$(git merge-base "$base" HEAD) || die "no merge base with $base"
 changed=$(git -c core.quotePath=false diff --no-renames --name-only "$merge_base") || die 'cannot list the changes'
 head=$(git rev-parse --short HEAD)
+# Whether a budget still fits in the five minutes the whole run has.
+fits() { [ $(($(date +%s) - began + $1)) -le 300 ]; }
 [ -z "$(git status --porcelain)" ] || head="$head with uncommitted changes"
 
 # Short, so that a socket path under it stays within the system limit.
@@ -69,7 +71,7 @@ awk '
 
 total=0 ran=0 left=''
 while read -r _ budget suite; do
-  if [ "$budget" -le 120 ] && [ $((total + budget)) -le 300 ]; then
+  if [ "$budget" -le 120 ] && [ $((total + budget)) -le 300 ] && fits "$budget"; then
     total=$((total + budget)) ran=$((ran + 1))
     step "$suite" sh "tests/$suite"
   else
@@ -85,11 +87,11 @@ if sh .github/scripts/mutation-select.sh "$merge_base" HEAD >"$work/ids" 2>"$wor
     mutation='all selected, deferred to the main push'
   else
     # The sum of the budgets of each selected mutant's tests.
-    if [ "$count" -le 5 ] && jq -e --rawfile ids "$work/ids" --rawfile levels tests/levels.tsv '
+    if [ "$count" -le 5 ] && cost=$(jq --rawfile ids "$work/ids" --rawfile levels tests/levels.tsv '
         ($levels | split("\n") | map(split("\t") | {key: "tests/\(.[0])", value: (.[2] | tonumber?)}) | from_entries) as $budget
         | ($ids | split("\n")) as $selected
-        | [.[] | select(.id as $id | $selected | index($id)) | .tests[] | $budget[.] // 999] | add <= 180
-      ' tests/mutations.json >/dev/null; then
+        | [.[] | select(.id as $id | $selected | index($id)) | .tests[] | $budget[.] // 999] | add
+      ' tests/mutations.json) && [ "$cost" -le 180 ] && fits "$cost"; then
       # shellcheck disable=SC2046 # one id per word
       step mutation sh tests/mutation-check.sh $(cat "$work/ids")
       mutation="$count run here"

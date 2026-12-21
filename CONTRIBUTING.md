@@ -411,8 +411,9 @@ It fails when the branch lacks `origin/main`, then runs `tests/repo-rules.sh`,
 `make test-unit`, the mutation list lint, the partition and path-filter checks,
 and the changed suites and suites that name a changed file. A suite runs only
 when its `tests/levels.tsv` budget is at most 120 seconds and the total stays
-within 300; the others are named as left to CI. It also runs up to five
-selected rule mutants and prints `scripts/pr-dispatch.sh --plan`.
+within 300, and starts only if that budget still fits in five minutes of
+running; the others are named as left to CI. It also runs up to five selected
+rule mutants under the same limit (180 seconds of budgets) and prints `scripts/pr-dispatch.sh --plan`.
 
 ## Pull requests
 
