@@ -19,7 +19,12 @@
 //! | `bash_quoting_may_hide_name`          | `words::bash_quoting_may_hide_name` |
 //! | `bash_join_quoted_words`              | `words::bash_join_quoted_words` |
 //! | `bash_pattern_copies`                 | `words::bash_pattern_copies` |
+//! | `check_bash_command`, the secret variable write check | `env_write::secret_write_block` |
+//! | `bash_shell_program_texts`            | `env_write::bash_shell_program_texts` |
+//! | `bash_file_write_env_names`           | `env_write::bash_file_write_env_names` |
+//! | `env_names_include_secretish`         | `env_write::env_name_is_secretish` |
 
+pub(crate) mod env_write;
 pub(crate) mod scan;
 pub(crate) mod words;
 
