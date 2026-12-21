@@ -3,12 +3,31 @@
 # Shows that moving, splitting or deduplicating tests lost no case: records
 # what the OLD suites at BASE and the NEW suites in this work tree send to the
 # CLI, and reports each BASE input that no NEW suite sends and whose command
-# text is nowhere in tests/. --accept takes a file of reported "lost: " lines.
-# Suites that call functions directly record nothing: leave them out of NEW,
-# their rows count through the tests/ search. A suite that draws random values
-# reports them as lost.
+# text is nowhere in tests/. Each suite's exit status and record count go to
+# stderr.
+#
+# Reading the report:
+#   lost: {"argv":...,"stdin":...}  one BASE call no NEW suite makes. TMP and
+#       ROOT stand for temporary names and the tree.
+#   partial: SUITE ...  an OLD suite exited non-zero. The recorder passes every
+#       call, so failed assertions do this too, but a suite that stopped early
+#       (set -e, || exit) recorded only part of its inputs. Check the log tail
+#       above and the count before accepting.
+# --accept FILE: after reading each line, put it in FILE as printed:
+#   grep -E '^(lost|partial): ' report >FILE
+#
+# Limits:
+# - A command or prompt text counts as kept when it is a substring of anything
+#   under tests/, so a loss that differs only in argv or host is not caught.
+# - Rows built in loops (in a unit suite, say) stay reported as lost.
+# - Suites that call functions directly record nothing: leave them out of NEW.
+# - Random values differ on every run: reported as lost, and --accept cannot
+#   clear them.
+# - On inputs of several hundred KB git grep prints "fatal"; they stay lost.
+# - Lost lines print the input as is. Run only suites whose inputs are test
+#   fixtures, never ones that put an environment value in an input.
 set -u
-usage() { sed -n '2s/^# //p' "$0" >&2; exit 2; }
+usage() { sed -n '2,/^set /s/^#//p' "$0" >&2; exit 2; }
 [ $# -ge 3 ] || usage
 base=$1; shift
 old='' new='' accept=/dev/null side=old
@@ -44,8 +63,11 @@ record() { # $1 ledger, $2 tree, $3 suite
   mkdir "$run" "$run/tmp" && cp "$helper" "$run/record-hook" || exit 2
   (cd "$2" && TMPDIR=$run/tmp AGENT_GUARD_TEST_BINARY=$run/record-hook \
     perl -e 'alarm 120; exec @ARGV' sh "$3") </dev/null >"$run/log" 2>&1
+  status=$? count=0
+  [ ! -f "$run/record-hook.ledger" ] || count=$(wc -l <"$run/record-hook.ledger" | tr -d ' ')
+  echo "case-ledger: $3: exit $status, $count recorded" >&2
   # 142 is the alarm: a partial record would hide the cases it never reached.
-  if [ $? -eq 142 ]; then
+  if [ "$status" -eq 142 ]; then
     echo "case-ledger: $3: timed out" >&2
     failed=1
   elif [ ! -s "$run/record-hook.ledger" ]; then
@@ -55,9 +77,13 @@ record() { # $1 ledger, $2 tree, $3 suite
   else
     # Temporary names and the two trees differ between the runs.
     sed -e "s|$run/tmp/[^/\" ]*|TMP|g" -e "s|$2|ROOT|g" "$run/record-hook.ledger" >>"$1"
+    if [ "$status" -ne 0 ] && [ "$1" = "$work/old" ]; then
+      tail -5 "$run/log" >&2
+      echo "partial: $3 exit $status, $count recorded" >>"$work/lost"
+    fi
   fi
 }
-: >"$work/old"; : >"$work/new"
+: >"$work/old"; : >"$work/new"; : >"$work/lost"
 for suite in $old; do record "$work/old" "$work/base" "$suite"; done
 for suite in $new; do record "$work/new" "$root" "$suite"; done
 [ "$failed" -eq 0 ] || exit 1
@@ -81,7 +107,10 @@ while IFS= read -r entry; do
     git -C "$root" grep -qF -f "$work/pattern" -- tests && continue
   fi
   printf 'lost: %s\n' "$entry"
-done <"$work/gone" >"$work/lost"
-grep -vxF -f "$accept" "$work/lost" && exit 1
+done <"$work/gone" >>"$work/lost"
+if grep -vxF -f "$accept" "$work/lost"; then
+  echo "case-ledger: how to read and accept these lines: sh $0" >&2
+  exit 1
+fi
 printf 'case-ledger: no case lost (%s recorded at %s, %s here)\n' \
   "$(wc -l <"$work/old" | tr -d ' ')" "$base" "$(wc -l <"$work/new" | tr -d ' ')"

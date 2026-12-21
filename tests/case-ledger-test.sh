@@ -1,7 +1,7 @@
 #!/bin/sh
 # tests/case-ledger.sh over a throwaway repository: a moved loop that drops one
-# form is reported; the same forms, or an accepted loss, pass; a suite that
-# records nothing fails.
+# form is reported; the same forms, or an accepted loss, pass; an old suite that
+# stops early, or a suite that records nothing, fails.
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 CASE=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-case-ledger.XXXXXX") || exit 1
@@ -15,8 +15,10 @@ suite() { # $1 file, $2 forms
 }
 mkdir -p "$CASE/repo/tests" && cd "$CASE/repo" && git init -q || exit 1
 suite tests/old.sh 'a b c d'
+# Stops at its first failure after c, so d is never recorded.
+{ echo 'set -e'; sed 's/^done$/  [ "$form" != c ] || false\ndone/' tests/old.sh; } >tests/stop.sh
 git add tests && git -c user.name=t -c user.email=t@example.invalid commit -qm base || exit 1
-git rm -q tests/old.sh && mkdir -p tests
+git rm -q tests/old.sh tests/stop.sh && mkdir -p tests
 suite tests/three.sh 'a b c'
 suite tests/four.sh 'a b c d'
 echo ':' >tests/silent.sh
@@ -29,7 +31,11 @@ ledger tests/old.sh -- tests/three.sh && fail 'a dropped form passes'
 grep '^lost: ' "$CASE/out" >"$CASE/accept"
 ledger tests/old.sh -- tests/three.sh --accept "$CASE/accept" || fail '--accept does not pass'
 ledger tests/old.sh -- tests/four.sh || fail 'the same forms do not pass'
+ledger tests/stop.sh -- tests/three.sh && fail 'an old suite that stopped early passes'
+grep -qx 'partial: tests/stop.sh exit 1, 3 recorded' "$CASE/out" || fail 'the partial record is not named'
+grep '^partial: ' "$CASE/out" >"$CASE/accept"
+ledger tests/stop.sh -- tests/three.sh --accept "$CASE/accept" || fail '--accept does not pass a partial record'
 ledger tests/old.sh -- tests/silent.sh && fail 'a suite without a record passes'
 grep -q 'tests/silent.sh: no record' "$CASE/out" || fail 'no record is not named'
 [ "$(git worktree list | wc -l)" -eq 1 ] || fail 'the BASE work tree stays'
-echo 'ok - case-ledger reports a lost case, passes equal and accepted ones, fails a silent suite'
+echo 'ok - case-ledger reports a lost case, passes equal and accepted ones, fails partial and silent suites'
