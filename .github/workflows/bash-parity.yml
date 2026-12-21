@@ -9,7 +9,9 @@ name: Bash parity
 #     (tests/bash-differential.sh).
 # A pull request runs both when it touches the shell code, the core, the
 # fixtures or these tools, with a sample of the calls; every day and on
-# request they run with all of them.
+# request they run with all of them. The differential's core is built with the
+# bash-engine feature (on request: the features named), which no release has;
+# native-platforms.yml holds the release core to the CLI.
 on:
   pull_request:
     paths:
@@ -69,7 +71,7 @@ jobs:
       STRIDE: ${{ github.event_name == 'pull_request' && '12' || inputs.stride || '1' }}
       GENERATED: ${{ github.event_name == 'pull_request' && '40' || inputs.generated || '1000' }}
       ORACLE: ${{ github.event_name == 'pull_request' && '2000' || inputs.oracle || '100000' }}
-      CORE_FEATURES: ${{ inputs.core_features }}
+      CORE_FEATURES: ${{ github.event_name == 'workflow_dispatch' && inputs.core_features || github.event_name != 'workflow_dispatch' && 'bash-engine' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -108,6 +110,30 @@ jobs:
             "$RUNNER_TEMP/native-bin/gitleaks" "$RUNNER_TEMP/native-bin/jq" "$RUNNER_TEMP/evidence" \
             "$STRIDE" "$GENERATED" "$ORACLE"
           date -u
+      - name: The replay of recorded calls, and a kill it must find
+        if: steps.build.outputs.built == 'true'
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d /tmp/agr.XXXX)
+          bin=$RUNNER_TEMP/native-bin
+          mkdir -p "$work/state/agent-guard" "$work/wrap"
+          export XDG_STATE_HOME="$work/state"
+          printf '%s\n' '{"tool_input":{"command":"ls"}}' '{"tool_input":{"command":"git status"}}' >"$work/inputs"
+          sh tests/helpers/bash-replay.sh "$bin/gitleaks" "$bin/jq" "$work/inputs" "$work/out"
+          # Without the scanner or a core that answers, both sides end alike.
+          "$bin/jq" -e '.core_answered > 0' "$work/out/summary.json" >/dev/null
+          # The control: a jq that writes into the guarded state directory, in a
+          # command substitution that hides the kill. The scanner sits beside it
+          # because the scanner's directory is first on the replay's PATH.
+          printf '#!/bin/sh\nx=$(: >"%s")\nexec "%s" "$@"\n' "$work/state/agent-guard/touched" "$bin/jq" >"$work/wrap/jq"
+          chmod 755 "$work/wrap/jq"
+          cp "$bin/gitleaks" "$work/wrap/gitleaks"
+          status=0
+          sh tests/helpers/bash-replay.sh "$work/wrap/gitleaks" "$work/wrap/jq" "$work/inputs" "$work/control" \
+            2>"$work/control.err" || status=$?
+          cat "$work/control.err"
+          [ "$status" -eq 1 ]
+          grep -q 'the Sandbox log shows a denial of' "$work/control.err"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always() && steps.build.outputs.built == 'true'
         with:
