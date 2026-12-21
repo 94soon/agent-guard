@@ -238,6 +238,10 @@ static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new
 static BASH_FEATURES: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 // The scanner while it runs, so the deadline stops it before deferring.
 static CHILD: Mutex<Option<c_int>> = Mutex::new(None);
+// Tests run on many threads that share CHILD: one that reads it holds this
+// for writing, so no other test's child is recorded at that moment.
+#[cfg(test)]
+static CHILD_IN_USE: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
 fn main() {
     START.get_or_init(std::time::Instant::now);
@@ -3356,6 +3360,8 @@ fn run_limited(
     reasons: [&'static str; 2],
     started: impl FnOnce(&mut std::process::Child),
 ) -> Step<std::process::ExitStatus> {
+    #[cfg(test)]
+    let _in_use = CHILD_IN_USE.read().unwrap_or_else(|e| e.into_inner());
     let mut child = {
         let mut guard = CHILD.lock().map_err(|_| "scan")?;
         let mut child = command.process_group(0).spawn().map_err(|_| reasons[0])?;
@@ -7805,7 +7811,10 @@ BEGIN {{ exit (ENVIRON[\"PWD\"] == \"{}\" && ENVIRON[\"OLDPWD\"] == \"{}\" && !(
         fs::remove_file(run.join(".gitleaksignore")).unwrap();
         // Nothing is left in the run directory, and no child is recorded.
         assert_eq!(fs::read_dir(&run).unwrap().count(), 0);
-        assert!(CHILD.lock().unwrap().is_none());
+        {
+            let _alone = CHILD_IN_USE.write().unwrap_or_else(|e| e.into_inner());
+            assert!(CHILD.lock().unwrap().is_none());
+        }
         *RUNDIR.lock().unwrap() = None;
         for dir in [&root, &bin, &run] {
             fs::remove_dir_all(dir).unwrap();

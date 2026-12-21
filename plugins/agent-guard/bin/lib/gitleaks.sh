@@ -50,23 +50,26 @@ mktemp_gitleaks_probe_file() {
       GITLEAKS_PROBE_DETAIL=temp-helper-unavailable
       return 1
     }
+    # Each path is recorded before it is created: a signal that lands while
+    # the creating command runs is handled when it returns, before its status
+    # is read, and the exit trap must already know what to remove.
     ag_gl_temp_attempt=0
     while [ "$ag_gl_temp_attempt" -lt 10 ]; do
-      ag_gl_temp_dir="$GITLEAKS_PROBE_FALLBACK_BASE/agent-guard-version-$$-$ag_gl_temp_attempt.d"
-      if (umask 077; "$GITLEAKS_PROBE_MKDIR_BIN" "$ag_gl_temp_dir") 2>/dev/null; then
-        GITLEAKS_PROBE_FALLBACK_DIR=$ag_gl_temp_dir
+      GITLEAKS_PROBE_FALLBACK_DIR="$GITLEAKS_PROBE_FALLBACK_BASE/agent-guard-version-$$-$ag_gl_temp_attempt.d"
+      if (umask 077; "$GITLEAKS_PROBE_MKDIR_BIN" "$GITLEAKS_PROBE_FALLBACK_DIR") 2>/dev/null; then
         break
       fi
+      GITLEAKS_PROBE_FALLBACK_DIR=
       ag_gl_temp_attempt=$((ag_gl_temp_attempt + 1))
     done
     [ -n "$GITLEAKS_PROBE_FALLBACK_DIR" ] || return 1
   fi
   GITLEAKS_PROBE_FILE="$GITLEAKS_PROBE_FALLBACK_DIR/$ag_gl_temp_kind"
-  (umask 077; : >"$GITLEAKS_PROBE_FILE") 2>/dev/null || return 1
   case "$ag_gl_temp_kind" in
     output) GITLEAKS_PROBE_FALLBACK_OUTPUT=$GITLEAKS_PROBE_FILE ;;
     timeout) GITLEAKS_PROBE_FALLBACK_TIMEOUT=$GITLEAKS_PROBE_FILE ;;
   esac
+  (umask 077; : >"$GITLEAKS_PROBE_FILE") 2>/dev/null || return 1
   return 0
 }
 
