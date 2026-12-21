@@ -2620,17 +2620,13 @@ hook_policy_unusable() {
   return 1
 }
 
-# A stalled machine can miss the version probe's deadline once: at load 40, 4
-# of 2,400 probes took over 2s and no two in a row did (#617). So a timeout,
-# and only a timeout, gets one more probe. $1 = once skips it for SessionStart,
-# whose 5s host timeout cannot hold two deadlines.
+# $1 = once skips the retry of a timed-out probe for SessionStart, whose 5s
+# host timeout cannot hold two deadlines.
 hook_dependencies_ready() {
   command -v jq >/dev/null 2>&1 || return 1
   command -v awk >/dev/null 2>&1 || return 1
   if ! prepare_gitleaks; then
-    [ "${1:-}" != once ] \
-      && [ "$GITLEAKS_PROBE_STATE:$GITLEAKS_PROBE_DETAIL" = runtime-failure:timeout ] \
-      && prepare_gitleaks || return 1
+    [ "${1:-}" != once ] && retry_timed_out_probe || return 1
   fi
   ! hook_policy_unusable >/dev/null
 }
@@ -3287,7 +3283,7 @@ check_deps() {
   need_cmd jq
   need_cmd git
   need_cmd awk
-  need_gitleaks
+  need_gitleaks 2 retry
   [ -f "$DENY_READ_PATHS" ] || die "deny read policy not found: $DENY_READ_PATHS"
   [ -f "$DENY_BASH_PATTERNS" ] || die "deny bash policy not found: $DENY_BASH_PATTERNS"
   # Never report ok for a state in which hooks would run degraded.

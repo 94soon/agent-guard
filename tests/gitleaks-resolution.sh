@@ -523,6 +523,39 @@ for mode in open closed; do
   fi
 done
 
+# `check` also gives a timed-out version probe one more try, and only then.
+ONCE_BIN="$CASE_ROOT/once-slow-bin"
+mkdir -p "$ONCE_BIN"
+sed -e "s|@SLEEP@|$REAL_SLEEP|g" >"$ONCE_BIN/gitleaks" <<'STUB'
+#!/bin/sh
+printf 'probe\n' >>"$0.log"
+if [ ! -e "$0.slowed" ]; then
+  : >"$0.slowed"
+  exec '@SLEEP@' 6
+fi
+printf '8.31.0\n'
+STUB
+chmod +x "$ONCE_BIN/gitleaks"
+run_check "$EMPTY_PRIVATE" "$ORIGINAL_PATH" "$ONCE_BIN/gitleaks"
+status=$?
+if [ "$status" -eq 0 ] && [ "$(wc -l <"$ONCE_BIN/gitleaks.log" | tr -d ' ')" = 2 ]; then
+  ok "check retries a version probe that timed out once"
+else
+  not_ok "check retries a version probe that timed out once (status $status)"
+fi
+FAIL_ONCE_BIN="$CASE_ROOT/fail-fast-bin"
+make_scanner "$FAIL_ONCE_BIN/gitleaks" '8.31.0' 1
+MOCK_GITLEAKS_LOG="$CASE_ROOT/fail-fast.log"
+export MOCK_GITLEAKS_LOG
+run_check "$EMPTY_PRIVATE" "$ORIGINAL_PATH" "$FAIL_ONCE_BIN/gitleaks"
+status=$?
+unset MOCK_GITLEAKS_LOG
+if [ "$status" -eq 2 ] && [ "$(wc -l <"$CASE_ROOT/fail-fast.log" | tr -d ' ')" = 1 ]; then
+  ok "check does not retry a version probe that fails"
+else
+  not_ok "check does not retry a version probe that fails (status $status)"
+fi
+
 for diagnostic_host in claude codex; do
   rm -f "$SLOW_SCAN_MARKER"
   printf '%s' '{"session_id":"slow-clean-post","tool_name":"Read","tool_response":"ordinary build status"}' \
