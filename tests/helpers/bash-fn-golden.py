@@ -37,7 +37,34 @@ FUNCTIONS = {
     "bash_pattern_copies": {"bodies": ["bash_quoting_may_hide_name", "bash_join_quoted_words"],
                             "call": 'bash_pattern_copies "$text"', "globals": ["pc_text"]},
     "shell_quoting_unmodelled": {"bodies": ["producer_signal_mark"], "call": 'shell_quoting_unmodelled "$text"'},
+    # Its input is a deny list, its output the cache file the store leaves.
+    "deny_path_cache_store": {
+        "bodies": ["deny_path_cache_complete", "producer_signal_seen", "deny_path_command_regex_set",
+                   "deny_path_regex_fragment", "deny_path_shell_expanded_fragment", "deny_entry_chars",
+                   "deny_entry_next_char", "deny_entry_char_is_alnum", "text_is_printable_ascii",
+                   "deny_rules_by_character", "deny_path_spanning_component_alternatives",
+                   "deny_path_pin_char_pattern", "deny_path_sx_concat", "deny_path_sx_prefixes",
+                   "deny_path_sx_suffixes", "deny_path_char_hex_pattern", "deny_path_shell_expansion_char_pattern"],
+        "call": ('{ printf %s "$text" >"$TMPDIR/list"; DENY_READ_PATHS=$TMPDIR/list dpc_file=$TMPDIR/cache AG_STATE_DIR=; '
+                 'rm -f "$dpc_file"; deny_path_cache_store "$mode" && cat "$dpc_file"; }'),
+        "modes": ["literal", "shell-expanded"],
+        "inputs": lambda: deny_lists(),
+    },
 }
+
+
+# The bundled deny list, and lists with the shapes it does not hold.
+def deny_lists():
+    with open(os.path.join(root, "plugins", "agent-guard", "config", "deny-read-paths.txt"), encoding="utf-8") as f:
+        bundled = f.read()
+    entries = [
+        "*", "**", "a", ".a", "a/b", "/a", "a/", "a//b", ".", "..", "-", "_", "0", "9z", "A.B", "~/x",
+        ".?env", "id_[a-z]", "a{1,2}b", "x+y", "a^b$c", "p(q)r", "s|t", "back\\slash", "has space", "j]k[",
+        ".*", "*.", "a*b*c", ".x*/y*.z", "*/*", "/*/", "d/.e/f*", "--/..", "@%,=:", "#kept/out", "...a...",
+        "ab/*.cd", "*ab", "ab*", ".ab/cd.ef/gh", "é.pem", "키*", "tab\tentry",
+    ]
+    return [bundled, "", "# only a comment\n\n", "no-newline", "# c\n\nfirst\n#x\nlast\n",
+            "\n".join(entries) + "\n"] + [e + "\n" for e in entries]
 
 # Reads each input from a file, so its bytes (a trailing newline too) stay
 # as they are, and writes what the call did next to it.
@@ -88,7 +115,8 @@ def run(spec, mode, locale, inputs, work, fn_dir):
            "COUNT": str(len(inputs)), "MODE": mode}
     if locale != "unset":
         env["LC_ALL"] = locale
-    subprocess.run(["/bin/sh", "-c", driver], env=env, check=True)
+    # An empty directory: a function that looks a relative name up finds none.
+    subprocess.run(["/bin/sh", "-c", driver], env=env, check=True, cwd=base)
     results = []
     for i in range(len(inputs)):
         one = {"status": int(read(os.path.join(out, "%d.s" % i)))}
@@ -125,14 +153,15 @@ def main():
                 os.mkdir(fn_dir)
                 subprocess.run(["sh", os.path.join(root, "tests", "helpers", "extract-functions.sh"), source, fn_dir,
                                 name, *spec["bodies"]], check=True)
+                spec["run_inputs"] = spec["inputs"]() if "inputs" in spec else inputs
                 for mode in spec.get("modes", [""]):
                     for locale in LOCALES:
-                        jobs[(name, mode, locale)] = pool.submit(run, spec, mode, locale, inputs, work, fn_dir)
+                        jobs[(name, mode, locale)] = pool.submit(run, spec, mode, locale, spec["run_inputs"], work, fn_dir)
         for name, spec in functions.items():
             with open(os.path.join(out_dir, name + ".jsonl"), "w", encoding="utf-8") as table:
                 for mode in spec.get("modes", [""]):
                     by_locale = [jobs[(name, mode, locale)].result() for locale in LOCALES]
-                    for i, text in enumerate(inputs):
+                    for i, text in enumerate(spec["run_inputs"]):
                         line = {"input": text}
                         if "modes" in spec:
                             line["mode"] = mode

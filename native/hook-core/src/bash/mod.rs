@@ -19,7 +19,11 @@
 //! | `bash_quoting_may_hide_name`          | `words::bash_quoting_may_hide_name` |
 //! | `bash_join_quoted_words`              | `words::bash_join_quoted_words` |
 //! | `bash_pattern_copies`                 | `words::bash_pattern_copies` |
+//! | `deny_path_regex_fragment`, `deny_path_command_regex` | `deny_path::command_regex` |
+//! | `deny_path_cache_store`, `_rules_out` (build) | `deny_path::store_cache`, `deny_path::build_caches` |
+//! | `deny_path_sx_reads_as_literal`       | `deny_path::sx_reads_as_literal` |
 
+pub(crate) mod deny_path;
 pub(crate) mod scan;
 pub(crate) mod words;
 

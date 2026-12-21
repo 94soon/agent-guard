@@ -99,7 +99,7 @@ mod tests {
             let path = entry.expect("entry").path();
             if path.extension().is_some_and(|e| e == "jsonl") {
                 let cases = cases(path.file_stem().unwrap().to_str().unwrap());
-                assert!(cases.len() > 1000, "{} has too few cases", path.display());
+                assert!(cases.len() > 50, "{} has too few cases", path.display());
                 assert!(cases.iter().all(|c| c.outcomes.len() == LOCALES.len()));
                 tables += 1;
             }
