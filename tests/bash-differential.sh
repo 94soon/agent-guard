@@ -71,5 +71,20 @@ one_byte_control() {
 }
 one_byte_control message-char bin/agent-guard 'or sends a secret value' 'or sends a secret valuf'
 one_byte_control audit-field bin/agent-guard 'started pending null 0 null' 'started pendinh null 0 null'
+# The oracle's own controls, each with a stand-in core in a copy of the plugin:
+# one that ends with 2 and output the CLI does not give, whatever it traces,
+# must be a violation on every command; one that defers in silence on none.
+# The oracle's exit status says nothing here: a stand-in answers nothing.
+oracle_control() {
+  name=$1 reason=$2 output=$3 status=$4 expected=$5
+  cp -R "$out/plugin" "$out/$name"
+  printf '#!/bin/sh\n[ -z "${AGENT_GUARD_NATIVE_TRACE:-}" ] || echo "defer %s" >"$AGENT_GUARD_NATIVE_TRACE"\nprintf %%s "%s"\nexit %s\n' \
+    "$reason" "$output" "$status" >"$out/$name/libexec/agent-guard-hook"
+  python3 -I native/hook-core/bash_oracle.py "$out/$name" "$scanner" "$jq" 8 >"$out/bash-$name.json" || :
+  "$jq" -e ".commands == 8 and (.violations | length) == $expected" "$out/bash-$name.json" >/dev/null \
+    || { echo "::error::the $name control did not report $expected violations"; exit 1; }
+}
+oracle_control oracle-must-fail bash-x '{}' 2 8
+oracle_control oracle-must-pass foo '' 3 0
 python3 -I native/hook-core/bash_oracle.py "$out/plugin" "$scanner" "$jq" "$oracle" >"$out/bash-oracle.json"
 "$jq" -c 'del(.violations)' "$out/bash-oracle.json"

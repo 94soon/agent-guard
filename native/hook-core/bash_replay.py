@@ -25,9 +25,10 @@ absolute path. Classes: same; shell-unstable (the two shell runs differ, so
 nothing is said of the core); core-allows-shell-blocks (stop: a bypass);
 core-blocks-shell-allows; text-differs (same decision, other bytes); other.
 The run fails when a command has a class other than same and shell-unstable,
-and when any run ends killed (status -9 or 137): that is how
-tests/helpers/bash-replay.sh's sandbox stops a process that touches the real
-state directory.
+and when a launcher run ends with status -9 or 137 or reports "Killed: 9" on
+standard error. A process killed inside a command substitution or a background
+job can show neither, so this program alone does not prove that nothing was
+killed: tests/helpers/bash-replay.sh asks the kernel's Sandbox log for that.
 """
 import hashlib
 import json
@@ -77,11 +78,10 @@ def text(run):
 
 def killed(run):
     """tests/helpers/bash-replay.sh has the sandbox kill a process that touches the real state
-    directory. A kill of the launcher's own process shows as status -9 or 128+9; one of its child
-    processes (the CLI) is reported by the shell on standard error ("Killed: 9") and the launcher
-    then ends with a status of its own, as it ends for any failed CLI, such as 2: the same on
-    every side. Either way the run stops, since the death would otherwise be a decision like any
-    other."""
+    directory. A kill of the launcher's own process shows as status -9 or 128+9; one of the CLI
+    under it is reported by the shell on standard error ("Killed: 9") while the launcher ends with
+    a status of its own, such as 2, the same on every side. The run stops on either, since the
+    death would otherwise be a decision like any other. Not every kill shows here (see above)."""
     if run.returncode < 0 or run.returncode == 128 + 9 or KILLED in run.stderr:
         raise RuntimeError("bash_replay: a process was killed (status %d): it touched what the sandbox "
                            "profile guards, or something else killed it" % run.returncode)
