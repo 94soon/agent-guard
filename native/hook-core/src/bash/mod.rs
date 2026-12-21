@@ -24,7 +24,12 @@
 //! | `deny_path_sx_reads_as_literal`       | `deny_path::sx_reads_as_literal` |
 //! | `bash_matches_deny_path_mode`         | `deny_path::matching_entry` |
 //! | `bash_shell_expanded_match_is_pinned` | `deny_path::pinned`   |
+//! | `bash_command_sources_script`         | `cwd::sources_script` |
+//! | `bash_cwd_change`, `cwd_inert_argument` | `cwd::change`, `cwd::Inert` |
+//! | `bash_command_may_rebase_relative_paths` | `cwd::may_rebase`  |
+//! | `bash_command_rebase_target`          | `cwd::rebase_target`  |
 
+pub(crate) mod cwd;
 pub(crate) mod deny_path;
 pub(crate) mod scan;
 pub(crate) mod words;

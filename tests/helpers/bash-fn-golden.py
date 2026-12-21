@@ -68,7 +68,52 @@ FUNCTIONS = {
         "globals": ["deny_path_report", "deny_path_regex"],
         "inputs": lambda: match_texts(),
     },
+    "bash_command_sources_script": {
+        "bodies": ["git_command_records", "git_command_records_to", "producer_signal_mark"],
+        "call": 'bash_command_sources_script "$text"',
+        "inputs": lambda: cwd_texts(),
+    },
+    "bash_command_may_rebase_relative_paths": {
+        "bodies": ["git_command_records", "git_command_records_to", "producer_signal_mark",
+                   "bash_command_sources_script", "cwd_inert_argument", "bash_cwd_change"],
+        "call": 'bash_command_may_rebase_relative_paths "$text" "$mode"',
+        "modes": ["", "echo"],
+        "inputs": lambda: cwd_texts(),
+    },
+    "bash_command_rebase_target": {
+        "bodies": ["git_command_records", "git_command_records_to", "producer_signal_mark",
+                   "bash_command_sources_script", "cwd_inert_argument", "bash_cwd_change",
+                   "bash_command_may_rebase_relative_paths"],
+        "call": 'bash_command_rebase_target "$text" "$mode"',
+        "modes": ["", "echo"],
+        "inputs": lambda: cwd_texts(),
+    },
 }
+
+
+def seeds_and_variations():
+    seeds = bash_parity.seeds(root)
+    known = set(seeds)
+    return seeds + [c for c in bash_parity.generate(seeds, GENERATED) if c not in known]
+
+
+# One text for each way a command names, or hides, a change of directory.
+def cwd_texts():
+    changes = [
+        "cd /a", "cd ./a", "cd a", "cd ..", "cd /a/../b", "cd ./a/..", "cd -P /a", "cd ~", "cd ~/a", "cd =a",
+        "cd +1", "cd a*", "cd {a,b}", "cd >log /a", "cd", "cd ;", "pushd /a", "popd", "chroot /a sh",
+        "/usr/bin/cd /a", "env -C /a ls", "env -C/a ls", "env --chdir=/a ls", "env --chdir /a ls",
+        "tar -C /a -x", "git -C /a log", "git -C/a log", "git commit -C HEAD", "make -C /a",
+        "ninja -C /a", "cmake -C /a", "sudo -D /a ls", "sudo -D/a ls", "sudo -C 3 ls", "ls -C", "grep -C 3 x",
+        "find . -execdir ls ;", "x -execdir=y", "x --directory=/a", "x --directory /a", "git a/-C b",
+        "sudo a/-D b", "env a/--chdir=/a", "a/-execdir", "eval 'cd /a'", "sh -c \"cd /a && ls\"",
+        "echo 'cd /a'", "'a b'", "'cd\r/a'", ". ./s.sh", "source s", "A=1 . s", "command . s",
+        "builtin source s", "eval . s", "time . s", "! . s", "ls . s", "ls; . s", "ls | source s",
+        "1A=1 . s", "(. s)", "echo $HOME", "echo \"$a b\"", "printf %s $x", "echo $(cd /a)",
+        "echo ${x@P}", "echo $[1]", "echo `cd`", "echo a$", "ls $x", "'echo' $x", "ls; echo $x",
+        "ls & echo $x", "cat \"$f\"", "cd \"$d\"", "cd $d", "cd /a && cd /b", "cd /a; git -C /b log",
+    ]
+    return seeds_and_variations() + changes + ["ls && " + c for c in changes] + [c + " && cat x" for c in changes]
 
 
 # Every sixteenth seed (each loop over the entries costs a process per entry) and
