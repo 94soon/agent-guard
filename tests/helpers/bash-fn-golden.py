@@ -102,6 +102,20 @@ def writes(seeds):
     return list(dict.fromkeys(seeds + out))
 
 
+def cat_inputs(_):
+    paths = [".env", "./.env", "x/../.env", "~/.env", "~other/.env", "-x.env", "-", "a.env b.env",
+             "a.env\n", "'x.env'", "$f.env", "x+.env", "x@y.env", "x~.env", "일.env", "ordinary", ""]
+    return [prefix + path for prefix in ("cat ", "  cat\t", "cat -- ", "cat -n ", "/bin/cat ", "cat")
+            for path in paths]
+
+
+def path_outcomes(_):
+    rows = ["%s %s %s %s" % (status, mode, report, view)
+            for status in (0, 1, 2, 3, 4) for mode in ("block", "mask", "bad")
+            for report in ("none", "matched") for view in ("none", "0")]
+    return rows + ["0 mask matched %s" % n for n in range(10, 16)]
+
+
 def read_inputs(seeds):
     prefixes = ["", "f=a; ", "f=a; f+=b; ", "f=a; cd x; ", "f=a; export f=b | true; ", "f=a b=$f; ",
                 "f=a; f=x ", "f=a; unset f; ", "IFS=x; f=a; ", "f='a b'; ", "f=a; read f; "]
@@ -163,6 +177,44 @@ FUNCTIONS = {
     "bash_pattern_copies": {"bodies": ["bash_quoting_may_hide_name", "bash_join_quoted_words"],
                             "call": 'bash_pattern_copies "$text"', "globals": ["pc_text"]},
     "shell_quoting_unmodelled": {"bodies": ["producer_signal_mark"], "call": 'shell_quoting_unmodelled "$text"'},
+    "cat_mask_target": {
+        "shell": "/bin/dash",
+        "bodies": ["normalize_path", "deny_path_match_is_confirmed", "matches_deny_path", "candidate_matches_deny",
+                   "candidate_deny_verdict", "deny_match_counts_characters", "text_is_printable_ascii",
+                   "deny_wildcard_rules_match", "deny_rules_by_character", "candidate_parent_matches_deny",
+                   "candidate_matches_raw_deny", "candidate_has_default_env_exception", "candidate_is_allowed",
+                   "candidate_is_env_source_module", "deny_pattern_allows_env_exception"],
+        "assignments": ["CAT_MASK_PATH_CHARS"],
+        "setup": """DENY_READ_PATHS=$BUNDLED DENY_READ_PATHS_CUSTOM=0
+pwd() { printf /fixture; }
+resolve_path() { printf %s "$1"; }""",
+        "call": 'cat_mask_target "$text" ""', "inputs": cat_inputs,
+    },
+    "bash_path_outcome": {
+        "cut": ('  if [ "$bash_path_status" -eq 3 ]', '  scan_shell_command_text "$raw_cmd"'),
+        "bodies": ["info", "deny_read_mode", "deny_read_mode_notice", "deny_read_masked_block",
+                   "capture_keep_newlines", "begin_infrastructure_failure", "infrastructure_failure_mode"],
+        "shell": "/bin/dash",
+        "setup": r"""audit_note() { :; }
+hook_warning_due() { return 0; }
+cat_mask_target() { [ "$view" != none ] && printf /fixture/test.ini; }
+masked_view() {
+  case $view in 0) printf 'PORT=[MASKED]\n\n' ;; 14) printf 'rule error' ;; esac
+  return "$view"
+}""",
+        "call": r"""(
+          set -- $text
+          bash_path_status=$1 AGENT_GUARD_DENY_READ_MODE=$2 deny_report=$3 view=$4
+          [ "$deny_report" != none ] || deny_report=
+          AGENT_GUARD_HOOK_HOST=${mode%/*} AGENT_GUARD_INFRA_FAILURE_MODE=${mode#*/}
+          bash_path_outcome
+          if [ -n "$PRE_TOOL_UNRESOLVED_READ" ]; then
+            begin_infrastructure_failure '' "$PRE_TOOL_UNRESOLVED_READ" '' unresolved-operand
+          fi
+        )""",
+        "modes": [h + "/" + m for h in ("claude", "codex") for m in ("", "open", "closed")],
+        "inputs": path_outcomes,
+    },
     # Record every path check in order, including the ones after an unknown.
     # Markers exercise both early returns without reading any candidate file.
     "bash_unresolved_read_operand": {

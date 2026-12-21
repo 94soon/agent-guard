@@ -154,7 +154,7 @@ pub(crate) fn matches_deny(path: &[u8]) -> bool {
 }
 
 // normalize_path.
-fn normalize(path: &[u8], home: &[u8]) -> Vec<u8> {
+pub(super) fn normalize(path: &[u8], home: &[u8]) -> Vec<u8> {
     let path = path.strip_prefix(b"file://").unwrap_or(path);
     let home = if home.is_empty() { &b"/"[..] } else { home };
     let mut out = match path.strip_prefix(b"~") {

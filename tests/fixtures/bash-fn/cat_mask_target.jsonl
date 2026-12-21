@@ -1,0 +1,102 @@
+{"input":"cat .env","out":{"status":0,"stdout":"/fixture/.env"}}
+{"input":"cat ./.env","out":{"status":0,"stdout":"/fixture/.env"}}
+{"input":"cat x/../.env","out":{"status":0,"stdout":"/fixture/x/../.env"}}
+{"input":"cat ~/.env","out":{"status":0,"stdout":"/h/.env"}}
+{"input":"cat ~other/.env","out":{"status":1,"stdout":""}}
+{"input":"cat -x.env","out":{"status":1,"stdout":""}}
+{"input":"cat -","out":{"status":1,"stdout":""}}
+{"input":"cat a.env b.env","out":{"status":1,"stdout":""}}
+{"input":"cat a.env\n","out":{"status":1,"stdout":""}}
+{"input":"cat 'x.env'","out":{"status":1,"stdout":""}}
+{"input":"cat $f.env","out":{"status":1,"stdout":""}}
+{"input":"cat x+.env","out":{"status":0,"stdout":"/fixture/x+.env"}}
+{"input":"cat x@y.env","out":{"status":0,"stdout":"/fixture/x@y.env"}}
+{"input":"cat x~.env","out":{"status":0,"stdout":"/fixture/x~.env"}}
+{"input":"cat 일.env","out":{"status":1,"stdout":""}}
+{"input":"cat ordinary","out":{"status":1,"stdout":""}}
+{"input":"cat ","out":{"status":1,"stdout":""}}
+{"input":"  cat\t.env","out":{"status":0,"stdout":"/fixture/.env"}}
+{"input":"  cat\t./.env","out":{"status":0,"stdout":"/fixture/.env"}}
+{"input":"  cat\tx/../.env","out":{"status":0,"stdout":"/fixture/x/../.env"}}
+{"input":"  cat\t~/.env","out":{"status":0,"stdout":"/h/.env"}}
+{"input":"  cat\t~other/.env","out":{"status":1,"stdout":""}}
+{"input":"  cat\t-x.env","out":{"status":1,"stdout":""}}
+{"input":"  cat\t-","out":{"status":1,"stdout":""}}
+{"input":"  cat\ta.env b.env","out":{"status":1,"stdout":""}}
+{"input":"  cat\ta.env\n","out":{"status":1,"stdout":""}}
+{"input":"  cat\t'x.env'","out":{"status":1,"stdout":""}}
+{"input":"  cat\t$f.env","out":{"status":1,"stdout":""}}
+{"input":"  cat\tx+.env","out":{"status":0,"stdout":"/fixture/x+.env"}}
+{"input":"  cat\tx@y.env","out":{"status":0,"stdout":"/fixture/x@y.env"}}
+{"input":"  cat\tx~.env","out":{"status":0,"stdout":"/fixture/x~.env"}}
+{"input":"  cat\t일.env","out":{"status":1,"stdout":""}}
+{"input":"  cat\tordinary","out":{"status":1,"stdout":""}}
+{"input":"  cat\t","out":{"status":1,"stdout":""}}
+{"input":"cat -- .env","out":{"status":0,"stdout":"/fixture/.env"}}
+{"input":"cat -- ./.env","out":{"status":0,"stdout":"/fixture/.env"}}
+{"input":"cat -- x/../.env","out":{"status":0,"stdout":"/fixture/x/../.env"}}
+{"input":"cat -- ~/.env","out":{"status":0,"stdout":"/h/.env"}}
+{"input":"cat -- ~other/.env","out":{"status":1,"stdout":""}}
+{"input":"cat -- -x.env","out":{"status":0,"stdout":"/fixture/-x.env"}}
+{"input":"cat -- -","out":{"status":1,"stdout":""}}
+{"input":"cat -- a.env b.env","out":{"status":1,"stdout":""}}
+{"input":"cat -- a.env\n","out":{"status":1,"stdout":""}}
+{"input":"cat -- 'x.env'","out":{"status":1,"stdout":""}}
+{"input":"cat -- $f.env","out":{"status":1,"stdout":""}}
+{"input":"cat -- x+.env","out":{"status":0,"stdout":"/fixture/x+.env"}}
+{"input":"cat -- x@y.env","out":{"status":0,"stdout":"/fixture/x@y.env"}}
+{"input":"cat -- x~.env","out":{"status":0,"stdout":"/fixture/x~.env"}}
+{"input":"cat -- 일.env","out":{"status":1,"stdout":""}}
+{"input":"cat -- ordinary","out":{"status":1,"stdout":""}}
+{"input":"cat -- ","out":{"status":1,"stdout":""}}
+{"input":"cat -n .env","out":{"status":1,"stdout":""}}
+{"input":"cat -n ./.env","out":{"status":1,"stdout":""}}
+{"input":"cat -n x/../.env","out":{"status":1,"stdout":""}}
+{"input":"cat -n ~/.env","out":{"status":1,"stdout":""}}
+{"input":"cat -n ~other/.env","out":{"status":1,"stdout":""}}
+{"input":"cat -n -x.env","out":{"status":1,"stdout":""}}
+{"input":"cat -n -","out":{"status":1,"stdout":""}}
+{"input":"cat -n a.env b.env","out":{"status":1,"stdout":""}}
+{"input":"cat -n a.env\n","out":{"status":1,"stdout":""}}
+{"input":"cat -n 'x.env'","out":{"status":1,"stdout":""}}
+{"input":"cat -n $f.env","out":{"status":1,"stdout":""}}
+{"input":"cat -n x+.env","out":{"status":1,"stdout":""}}
+{"input":"cat -n x@y.env","out":{"status":1,"stdout":""}}
+{"input":"cat -n x~.env","out":{"status":1,"stdout":""}}
+{"input":"cat -n 일.env","out":{"status":1,"stdout":""}}
+{"input":"cat -n ordinary","out":{"status":1,"stdout":""}}
+{"input":"cat -n ","out":{"status":1,"stdout":""}}
+{"input":"/bin/cat .env","out":{"status":1,"stdout":""}}
+{"input":"/bin/cat ./.env","out":{"status":1,"stdout":""}}
+{"input":"/bin/cat x/../.env","out":{"status":1,"stdout":""}}
+{"input":"/bin/cat ~/.env","out":{"status":1,"stdout":""}}
+{"input":"/bin/cat ~other/.env","out":{"status":1,"stdout":""}}
+{"input":"/bin/cat -x.env","out":{"status":1,"stdout":""}}
+{"input":"/bin/cat -","out":{"status":1,"stdout":""}}
+{"input":"/bin/cat a.env b.env","out":{"status":1,"stdout":""}}
+{"input":"/bin/cat a.env\n","out":{"status":1,"stdout":""}}
+{"input":"/bin/cat 'x.env'","out":{"status":1,"stdout":""}}
+{"input":"/bin/cat $f.env","out":{"status":1,"stdout":""}}
+{"input":"/bin/cat x+.env","out":{"status":1,"stdout":""}}
+{"input":"/bin/cat x@y.env","out":{"status":1,"stdout":""}}
+{"input":"/bin/cat x~.env","out":{"status":1,"stdout":""}}
+{"input":"/bin/cat 일.env","out":{"status":1,"stdout":""}}
+{"input":"/bin/cat ordinary","out":{"status":1,"stdout":""}}
+{"input":"/bin/cat ","out":{"status":1,"stdout":""}}
+{"input":"cat.env","out":{"status":1,"stdout":""}}
+{"input":"cat./.env","out":{"status":1,"stdout":""}}
+{"input":"catx/../.env","out":{"status":1,"stdout":""}}
+{"input":"cat~/.env","out":{"status":1,"stdout":""}}
+{"input":"cat~other/.env","out":{"status":1,"stdout":""}}
+{"input":"cat-x.env","out":{"status":1,"stdout":""}}
+{"input":"cat-","out":{"status":1,"stdout":""}}
+{"input":"cata.env b.env","out":{"status":1,"stdout":""}}
+{"input":"cata.env\n","out":{"status":1,"stdout":""}}
+{"input":"cat'x.env'","out":{"status":1,"stdout":""}}
+{"input":"cat$f.env","out":{"status":1,"stdout":""}}
+{"input":"catx+.env","out":{"status":1,"stdout":""}}
+{"input":"catx@y.env","out":{"status":1,"stdout":""}}
+{"input":"catx~.env","out":{"status":1,"stdout":""}}
+{"input":"cat일.env","out":{"status":1,"stdout":""}}
+{"input":"catordinary","out":{"status":1,"stdout":""}}
+{"input":"cat","out":{"status":1,"stdout":""}}

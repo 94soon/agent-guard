@@ -1,0 +1,172 @@
+//! Step 5 of check_bash_command. Only a text match may show a masked
+//! view. A pending warning is emitted only if the later checks pass.
+
+use crate::{Step, Verdict};
+
+pub(super) enum Finding {
+    Text(String),
+    Clear,
+    Failed,
+    Unknown(String),
+    Resolved(String),
+}
+
+pub(super) enum View {
+    Masked(String),
+    Unsupported,
+    TooLarge,
+    Sensitive,
+    Unavailable,
+    RuleError(String),
+}
+
+pub(super) fn masked_block(target: &str, view: View) -> String {
+    let mut out = format!("agent-guard: blocked sensitive file access: {target}\n");
+    let reason = match view {
+        View::Masked(text) => {
+            out.push_str("agent-guard: masked view follows (values replaced with [MASKED]; the file itself was not read by the tool)\n");
+            out.push_str(&text);
+            return out;
+        }
+        View::TooLarge => "the file is too large for a masked view",
+        View::Sensitive => "the masked view still contains secret-like text",
+        View::Unavailable => "the secret scanner could not check the masked view",
+        View::RuleError(ref message) => message,
+        View::Unsupported => "the file is not a readable json, yaml, ini or dotenv file within the supported subset and 64 KiB",
+    };
+    out.push_str(&format!("agent-guard: no masked view: {reason}\n"));
+    out
+}
+
+const UNRESOLVED: &str = "agent-guard: reason=bash_protected_path_unresolved_operand; a file operand or input redirect of a reading program is built from a command substitution or variable the guard cannot resolve, so it";
+const LITERAL: &str = "name the file literally in the command (an assignment earlier in the same command is followed)";
+const LIMITS: &str =
+    "ask the user. Do not weaken the deny list or reshape the command to pass this check.\n";
+
+pub(super) fn outcome(
+    finding: Finding,
+    host: &str,
+    mode: &str,
+    infra: &str,
+    masked: impl FnOnce() -> Step<Option<String>>,
+) -> Step<Verdict> {
+    let block = |stderr| {
+        Ok(Verdict::Block {
+            stderr,
+            reason: None,
+        })
+    };
+    let codex = host == "codex";
+    let mask = mode == "mask";
+    let line = |report: &str| {
+        if report.is_empty() {
+            String::new()
+        } else {
+            format!("agent-guard: {report}\n")
+        }
+    };
+    match finding {
+        Finding::Clear => Ok(Verdict::Allow),
+        Finding::Failed => block(String::new()),
+        Finding::Unknown(_) if infra != "closed" => {
+            let default = if infra == "open" {
+                ""
+            } else {
+                " (the default for this check)"
+            };
+            Ok(Verdict::AllowWithNotice { notice: format!("{UNRESOLVED} was not checked against the deny list; {LITERAL} to have it checked; continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open{default}.") })
+        }
+        Finding::Unknown(report) | Finding::Resolved(report) => {
+            let advice = if codex {
+                "and read an ordinary file with a shell command on that file alone."
+            } else {
+                "or read an ordinary file with the Read tool. The Read tool cannot open a protected file either."
+            };
+            block(format!("agent-guard: blocked shell command whose file operand is only known at run time\n{UNRESOLVED} may name a protected file; command was not executed\n{}agent-guard: {LITERAL}, {advice}\nagent-guard: if the content of a protected file is needed, {LIMITS}",line(&report)))
+        }
+        Finding::Text(report) => {
+            if mask {
+                if let Some(stderr) = masked()? {
+                    return block(stderr);
+                }
+            }
+            let read = if mask {
+                "The Read tool shows a protected file only as a masked view."
+            } else {
+                "The Read tool cannot open a protected file either."
+            };
+            let advice = if codex {
+                "edit it with apply_patch and read it with a shell command on that file alone; Codex searches run as shell commands, so keep file name and content searches to paths that hold no protected file.".to_owned()
+            } else {
+                format!("use the Read, Edit or Write tool (write a document body with the Write tool, not a here-document); search outside protected paths: if your session has the Glob and Grep tools, find file names with the Glob tool and search contents with the Grep tool, otherwise write the search pattern to a file with the Write tool and pass it with grep -f, git grep -f or rg -f. {read}")
+            };
+            let limits = if mask {
+                "apart from a masked view, checking a protected file or reading its metadata is not supported"
+            } else {
+                "checking whether a protected file exists or reading its metadata is not supported"
+            };
+            let notice = match mode {
+                "" | "block" => "",
+                "mask" if codex => "agent-guard: for a masked view, read the protected file alone with `cat <path>`\n",
+                "mask" => "agent-guard: for a masked view, read the protected file alone with the read tool or `cat <path>`\n",
+                _ => "agent-guard: AGENT_GUARD_DENY_READ_MODE must be block or mask; no masked view\n",
+            };
+            block(format!("agent-guard: blocked shell command referencing a deny-listed path\n\
+agent-guard: reason=bash_protected_path_text_match; raw Bash command text matched a protected-path pattern and may be a file operand or source/search text; command was not executed\n\
+{}agent-guard: for an ordinary file, {advice} A program an interpreter runs (python3 - <<EOF, node -e) stays blocked while its text names a protected file, because the guard cannot tell a string from a path it opens.\n\
+agent-guard: {limits}; if that or the content of a protected file is needed, {LIMITS}{notice}", line(&report)))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::golden::{cases, Outcome};
+
+    #[test]
+    fn path_blocks_and_pending_warnings_match_the_shell() {
+        for case in cases("bash_path_outcome") {
+            let (host, infra) = case.mode.split_once('/').unwrap();
+            let fields: Vec<_> = case.input.split(' ').collect();
+            let report = if fields[2] == "none" { "" } else { fields[2] }.to_owned();
+            let finding = match fields[0] {
+                "0" => Finding::Text(report),
+                "1" => Finding::Clear,
+                "2" => Finding::Failed,
+                "3" => Finding::Unknown(report),
+                "4" => Finding::Resolved(report),
+                _ => unreachable!(),
+            };
+            let verdict = outcome(finding, host, fields[1], infra, || {
+                assert_eq!((fields[0], fields[1]), ("0", "mask"));
+                let view = match fields[3] {
+                    "none" => return Ok(None),
+                    "0" => View::Masked("PORT=[MASKED]\n\n".into()),
+                    "11" => View::TooLarge,
+                    "12" => View::Sensitive,
+                    "13" => View::Unavailable,
+                    "14" => View::RuleError("rule error".into()),
+                    _ => View::Unsupported,
+                };
+                Ok(Some(masked_block("/fixture/test.ini", view)))
+            })
+            .unwrap();
+            let status = verdict.exit();
+            let stderr = match verdict {
+                Verdict::Allow => String::new(),
+                Verdict::AllowWithNotice { notice } => format!("{notice}\n"),
+                Verdict::Block { stderr, .. } => stderr,
+            };
+            let got = Outcome {
+                status,
+                stdout: vec![],
+                stderr: stderr.into_bytes(),
+                globals: vec![],
+            };
+            for (locale, expected) in case.outcomes {
+                assert_eq!(got, expected, "{locale} {} {}", case.input, case.mode);
+            }
+        }
+    }
+}

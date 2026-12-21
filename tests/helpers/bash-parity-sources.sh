@@ -14,10 +14,14 @@ CASE=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-parity.XXXXXX")
 trap 'rm -rf "$CASE"' 0 HUP INT TERM
 FUNCTIONS='bash_file_write_env_names bash_personal_config_write block_on_scan_status check_bash_command
   container_session_boundary scan_shell_command_text cat_mask_target deny_read_masked_block deny_read_mode
-  deny_read_mode_notice env_names_include_secretish frame_plaintext_leaf producer_signal_mark sh_squote'
+  deny_read_mode_notice env_names_include_secretish frame_plaintext_leaf producer_signal_mark sh_squote
+  begin_infrastructure_failure infrastructure_failure_mode capture_keep_newlines hook_warning_due warning_state_path
+  warning_root mask_file_format mask_file_render mask_file masked_view masked_view_fits masked_view_scan'
 # shellcheck disable=SC2086
 sh "$ROOT/tests/helpers/extract-functions.sh" "$PLUGIN/bin/agent-guard" "$CASE" $FUNCTIONS
-sh "$ROOT/tests/helpers/extract-assignments.sh" "$PLUGIN/bin/agent-guard" "$CASE" AWK_READ_OPERAND_RECORDS
+sh "$ROOT/tests/helpers/extract-assignments.sh" "$PLUGIN/bin/agent-guard" "$CASE" AWK_READ_OPERAND_RECORDS \
+  CAT_MASK_PATH_CHARS JQ_WALK MASK_FILE_AWK_LIB MASK_FILE_AWK_DOTENV MASK_FILE_AWK_INI MASK_FILE_AWK_YAML \
+  MASK_FILE_JQ MASK_FILE_MAX_BYTES MASKED_VIEW_MAX_BYTES HOOK_WARNING_INTERVAL_SECONDS
 (cd "$PLUGIN" && shasum -a 256 bin/lib/bash-paths.sh bin/lib/data-shell-names.sh bin/lib/git-gate.sh bin/lib/shell-words.sh \
   config/deny-bash-patterns.txt config/deny-read-paths.txt)
 (cd "$CASE" && shasum -a 256 -- *.sh)

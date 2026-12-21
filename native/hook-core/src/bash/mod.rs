@@ -40,6 +40,10 @@
 //! | `bash_read_operand_heredoc_view` | `operand::heredoc_view` |
 //! | `bash_unresolved_read_operand`, `bash_unresolved_read_operand_scan` | `operand::scan` |
 //! | `AWK_READ_OPERAND_RECORDS` | `operand::records::Reader` |
+//! | `check_bash_command`, protected path result, `deny_read_mode`, `deny_read_mode_notice` | `protected::outcome` |
+//! | `deny_read_masked_block` | `protected::masked_block` |
+//! | `cat_mask_target`, `mask_file_format`, `mask_file_render`, `masked_view` | `mask::target`, `mask::format`, `mask::render`, `mask::view` |
+//! | `hook_warning_due`, `warning_state_path` | `warning::due`, `warning::unresolved_due` |
 //! | `is_git_commit_or_push` and the functions of bin/lib/git-gate.sh it calls | `git_gate` (the same names) |
 //! | `default_word_mark`                   | `git_gate::records::default_word_mark` |
 //! | `check_git_command`, a command with no commit or push | `git_gate::clear` |
@@ -58,10 +62,16 @@ pub(crate) mod env_write;
 #[allow(dead_code)]
 pub(crate) mod git_gate;
 #[allow(dead_code)]
+pub(crate) mod mask;
+#[allow(dead_code)]
 pub(crate) mod operand;
+#[allow(dead_code)]
+pub(crate) mod protected;
 #[allow(dead_code)]
 pub(crate) mod quote;
 pub(crate) mod scan;
+#[allow(dead_code)]
+pub(crate) mod warning;
 pub(crate) mod words;
 
 // The CLI's `info "$PROGRAM: blocked the live PreToolUse probe"; exit 2` for a
