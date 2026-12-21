@@ -1,0 +1,9 @@
+#!/bin/sh
+# Stands in for the CLI in tests/case-ledger.sh: appends the call to
+# <this file>.ledger and passes. Only subcommands that read stdin read it, so
+# a suite's `while read` loop keeps its rows.
+PATH=$PATH:/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin
+case ${1:-} in
+  hook-*|pii-filter|filter-lockfile-hashes) cat ;;
+esac | jq -RscS '{argv: $ARGS.positional, stdin: (fromjson? // .)}' --args -- "$@" >>"$0.ledger"
+exit 0

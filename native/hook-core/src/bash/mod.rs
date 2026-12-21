@@ -37,12 +37,17 @@
 //! | `bash_shell_code_texts`               | `code::shell_code_texts` |
 //! | `deny_patterns_match`, `bash_match_words` | `patterns::Step3` |
 //! | `bash_network_command_scope`          | `patterns::network_command_holds` |
+//! | `check_bash_command`, the secret variable write check | `env_write::secret_write_block` |
+//! | `bash_shell_program_texts`            | `env_write::bash_shell_program_texts` |
+//! | `bash_file_write_env_names`           | `env_write::bash_file_write_env_names` |
+//! | `env_names_include_secretish`         | `env_write::env_name_is_secretish` |
 
 use std::path::Path;
 
 use serde_json::Value;
 
 pub(crate) mod code;
+pub(crate) mod env_write;
 pub(crate) mod guard;
 pub(crate) mod heredoc;
 pub(crate) mod message;

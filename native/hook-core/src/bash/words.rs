@@ -32,7 +32,7 @@ fn name_len(text: &[u8]) -> usize {
     }
 }
 
-fn is_assignment(word: &[u8]) -> bool {
+pub(super) fn is_assignment(word: &[u8]) -> bool {
     let name = name_len(word);
     name > 0 && word.get(name) == Some(&b'=')
 }
@@ -1032,11 +1032,11 @@ pub(crate) fn bash_pattern_copies(text: &[u8]) -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::golden::{cases, Outcome};
 
-    fn gave(status: i32, stdout: Vec<u8>) -> Outcome {
+    pub(in super::super) fn gave(status: i32, stdout: Vec<u8>) -> Outcome {
         Outcome {
             status,
             stdout,
@@ -1060,7 +1060,7 @@ mod tests {
         )
     }
 
-    fn same(function: &str, port: impl Fn(&[u8], &str) -> Outcome) {
+    pub(in super::super) fn same(function: &str, port: impl Fn(&[u8], &str) -> Outcome) {
         for case in cases(function) {
             let got = port(case.input.as_bytes(), &case.mode);
             for (locale, expected) in &case.outcomes {

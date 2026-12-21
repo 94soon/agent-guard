@@ -42,6 +42,30 @@ a whole number of seconds and a repeated line. The budget starts at 1.5 times
 the suite's time in a CI run, rounded up, or at the level default (`unit` 30,
 `integration` 120, `e2e` 300, `meta` 60) for a suite that run did not time.
 
+A change that moves, splits or deduplicates tests shows that no case was lost:
+`sh tests/case-ledger.sh BASE OLD_SUITE... -- NEW_SUITE... [--accept FILE]`.
+
+It records the CLI calls of both sides and reports:
+
+- `lost: {"argv":...,"stdin":...}`: a BASE call no NEW suite makes. `TMP` and
+  `ROOT` stand for temporary names and the tree.
+- `partial: SUITE ...`: an OLD suite exited non-zero. Failed assertions do this
+  too (the recorder passes every call), but a suite that stopped early recorded
+  only part of its inputs. Check the log tail and the count on stderr.
+
+To accept lines you have read, put them in FILE as printed
+(`grep -E '^(lost|partial): ' report >FILE`). Its limits:
+
+- A command or prompt text counts as kept when it is a substring of anything
+  under `tests/`, so a loss that differs only in argv or host is not caught.
+- Rows built in loops stay reported as lost. Leave suites that call functions
+  directly out of NEW: they record nothing.
+- Random values differ on every run: they are reported as lost, and `--accept`
+  cannot clear them.
+- On inputs of several hundred KB `git grep` prints `fatal`; they stay lost.
+- Lost lines print the input as is. Run it only on suites whose inputs are test
+  fixtures, never on ones that put an environment value in an input.
+
 ## Test-only environment variables
 
 The hook launcher and the CLI read these so that tests can isolate warning
