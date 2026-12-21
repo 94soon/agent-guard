@@ -10,13 +10,32 @@
 # C-quotes (a quote, backslash, tab or newline in the name cannot be matched
 # safely) run the workflow.
 #
-# Not listed on purpose: plugins/agent-guard/bin/agent-guard and bin/lib for
-# native-redaction, and tests/run.sh for native-redaction and gitleaks-helper
-# and tests/fixtures/ as a whole for gitleaks-helper. Most merged pull
-# requests touch them, so listing them would run these long jobs on almost
-# every pull request; the workflows run on main after the merge instead
-# (push and workflow_dispatch run every job), and a behaviour change usually
-# changes native/ as well.
+# A file a job reads that is not listed below needs an `unlisted` line, read by
+# tests/path-scope-closure.sh: workflow, path regex, reason. The first ones are
+# files most merged pull requests touch, so listing them would run these long
+# jobs on almost every pull request; the workflows run on main after the merge
+# instead (push and workflow_dispatch run every job), and a behaviour change
+# usually changes native/ as well.
+#
+# A `data` line (same fields) names a selected file a job reads but never runs,
+# so the files it names in turn are not the job's reads.
+# data: bash-parity tests/run\.sh bash_parity.py takes only its Bash hook inputs as seeds
+# unlisted: bash-parity README\.md|\.gitignore names of files in temporary repositories and tool inputs
+# unlisted: bash-parity LICENSE a word in a gitleaks.toml regex
+# unlisted: bash-parity docs/operations\.md a document name in a setup.sh message
+# unlisted: bash-parity tests/(redaction-plan\.sh|native-suite\.sh|selected-bash-locations\.json)|scripts/devtools\.sh devtools subcommands the jobs never run
+# unlisted: native-redaction plugins/agent-guard/bin/(agent-guard|lib/.+) most pull requests change it
+# unlisted: native-redaction tests/run\.sh most pull requests change it
+# unlisted: gitleaks-helper tests/run\.sh most pull requests change it
+# unlisted: gitleaks-helper tests/fixtures/.+ most pull requests change the directory
+# unlisted: native-redaction (plugins/agent-guard/\.(claude|codex)-plugin/plugin|(\.claude-plugin|\.agents/plugins)/marketplace|deployment/claude-managed-settings\.example)\.json every release pull request rewrites them
+# unlisted: native-redaction README\.md|\.gitignore names of files in temporary repositories
+# unlisted: native-redaction LICENSE a word in a gitleaks.toml regex
+# unlisted: legacy-tools README\.md the name of a temporary file
+# unlisted: legacy-tools LICENSE a word in a gitleaks.toml regex
+# unlisted: gitleaks-helper README\.md the name of a file in a temporary repository
+# unlisted: hook-instruction-count README\.md the name of a file in a temporary repository
+# unlisted: hook-instruction-count tests/fixtures/mock-gitleaks fallback without cc, which the runner has
 set -eu
 # Match bytes, not characters: git prints a name that is not valid UTF-8 as
 # raw bytes, which a UTF-8 locale's '.' would not match.

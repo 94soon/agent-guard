@@ -56,7 +56,7 @@ gitleaks-probe-completion.sh	integration	17
 gitleaks-probe-zombie.sh	integration	17
 gitleaks-resolution.sh	integration	113
 gitleaksignore-scope.sh	integration	197
-handback-values.sh	integration	407
+handback-values.sh	integration	30
 heavy-scope.sh	meta	3
 heredoc-body-text.sh	integration	95
 homebrew-tap.sh	meta	2
@@ -71,7 +71,7 @@ hook-spawn-reduction.sh	integration	30
 jq-env-dump.sh	integration	24
 jq-program-segments.sh	integration	81
 json-string-colon-key.sh	integration	12
-key-name-masking.sh	integration	252
+key-name-masking.sh	integration	60
 known-env-value.sh	integration	9
 lib-files.sh	integration	9
 literal-substitution-text.sh	integration	38
@@ -100,6 +100,7 @@ output-text-shapes.sh	integration	120
 packaged-performance-gate.sh	unit	30
 partition-membership.sh	meta	2
 path-operands-only.sh	integration	125
+path-scope-closure.sh	meta	10
 performance-errors.sh	meta	2
 performance-issue-body.sh	meta	60
 personal-exceptions-gitleaks.sh	integration	120
@@ -168,6 +169,7 @@ unit-deny-path.sh	unit	2
 unit-deny-rule-characters.sh	unit	30
 unit-framing.sh	unit	2
 unit-gate-git-words.sh	unit	17
+unit-masking-decisions.sh	unit	30
 unit-nul-redaction.sh	unit	2
 unit-probe.sh	unit	2
 unit-quoted-words.sh	unit	6

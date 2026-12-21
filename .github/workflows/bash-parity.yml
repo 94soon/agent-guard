@@ -22,6 +22,7 @@ on:
       - plugins/agent-guard/config/**
       - plugins/agent-guard/hooks/**
       - scripts/build-hook-core.sh
+      - scripts/install-native-test-tools.sh
       - tests/bash-differential.sh
       - tests/bash-fn-golden.sh
       - tests/fixtures/**
