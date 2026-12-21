@@ -2031,6 +2031,32 @@
 {"input":"LS -d\"\" ~/.AWS*","mode":"","out":{"status":0,"stdout":"0LS\n0-d\n0~/.AWS*\n"}}
 {"input":"for jq in a b; do make; d'one;' jq '.key''' a.json","mode":"","out":{"status":0,"stdout":"0for\n0jq\n0in\n0a\n0b\n0;\n0do\n0make\n0;\n0done;\n0jq\n0.key\n0a.json\n"}}
 {"input":"\"'CAT'\" key.[a-z][0-\"9]\"","mode":"","out":{"status":0,"stdout":"0'CAT'\n0key.[a-z][0-9]\n"}}
+{"input":"","mode":"","out":{"status":0,"stdout":""}}
+{"input":"echo a\u001cb","mode":"","out":{"status":0,"stdout":"0echo\n0a\u001cb\n"}}
+{"input":"echo 'a\u001cb'\nls","mode":"","out":{"status":0,"stdout":"0echo\n0a\u001cb\n0;\n0ls\n"}}
+{"input":"\u001c","mode":"","out":{"status":0,"stdout":"0\u001c\n"}}
+{"input":"cat <<-EOF\n\tbody\n\tEOF\nls","mode":"","out":{"status":0,"stdout":"0cat\n0<<-EOF\n0;\n3(\n0body\n0;\n3)\n0;\n0ls\n"}}
+{"input":"cat <<-'EOF'\n\t$(env)\n\tEOF","mode":"","out":{"status":0,"stdout":"0cat\n0<<-EOF\n0;\n3(\n1$\n3(\n0env\n3)\n0;\n3)\n"}}
+{"input":"cat <<-EOF\n body\nEOF","mode":"","out":{"status":0,"stdout":"0cat\n0<<-EOF\n0;\n3(\n0body\n0;\n3)\n"}}
+{"input":"echo $(cat <<EOF\nbody )\nEOF\n)","mode":"","out":{"status":0,"stdout":"0echo\n1$\n3(\n0cat\n0<<EOF\n0;\n3(\n0body\n3)\n0;\n3)\n0;\n3)\n"}}
+{"input":"git commit -m \"$(cat <<'EOF'\nit's) done\nEOF\n)\"","mode":"","out":{"status":0,"stdout":"0git\n0commit\n0-m\n4$(cat <<'EOF' it's) done EOF )\n"}}
+{"input":"echo $(case $x in a) env;; *) ls;; esac)","mode":"","out":{"status":0,"stdout":"0echo\n1$\n3(\n0case\n1$x\n0in\n0a\n3)\n0env\n0;\n0;\n0*\n3)\n0ls\n0;\n0;\n0esac\n3)\n"}}
+{"input":"x=$(case \"$1\" in (a|b) echo )\";; esac); ls","mode":"","out":{"status":0,"stdout":"1x=$\n3(\n0case\n4$1\n0in\n3(\n0a\n0|\n0b\n3)\n0echo\n3)\n2\n"}}
+{"input":"exec {fd}>out.txt","mode":"","out":{"status":0,"stdout":"0exec\n3{\n0fd\n3}\n0>out.txt\n"}}
+{"input":"echo a {fd}>>log 2>&1","mode":"","out":{"status":0,"stdout":"0echo\n0a\n3{\n0fd\n3}\n0>>log\n02>\n3&\n01\n"}}
+{"input":"echo b {x}<in","mode":"","out":{"status":0,"stdout":"0echo\n0b\n3{\n0x\n3}\n0<in\n"}}
+{"input":"echo $$'a\\'b'","mode":"","out":{"status":0,"stdout":"0echo\n2\n"}}
+{"input":"echo \"$$'\"; env","mode":"","out":{"status":0,"stdout":"0echo\n1$$'\n0;\n0env\n"}}
+{"input":"echo $$$'x'","mode":"","out":{"status":0,"stdout":"0echo\n1$$$x\n"}}
+{"input":"ls\r\nenv\r","mode":"","out":{"status":0,"stdout":"0ls\r\n0;\n0env\r\n"}}
+{"input":"echo a\u000bb\u000benv","mode":"","out":{"status":0,"stdout":"0echo\n0a\u000bb\u000benv\n"}}
+{"input":"echo a\fprintenv","mode":"","out":{"status":0,"stdout":"0echo\n0a\fprintenv\n"}}
+{"input":"echo a\u0001b\u0002'\u0003'\u001b[0m\u001d\u001e\u001f; ls","mode":"","out":{"status":0,"stdout":"0echo\n0a\u0001b\u0002\u0003\u001b[0m\u001d\u001e\u001f\n0;\n0ls\n"}}
+{"input":"printenv\b","mode":"","out":{"status":0,"stdout":"0printenv\b\n"}}
+{"input":"cat .env","mode":"","out":{"status":0,"stdout":"0cat\n0.env\n"}}
+{"input":"echo env","mode":"","out":{"status":0,"stdout":"0echo env\n"}}
+{"input":"printenv　HOME","mode":"","out":{"status":0,"stdout":"0printenv　HOME\n"}}
+{"input":"echo 'a　b' | env","mode":"","out":{"status":0,"stdout":"0echo\n0a　b \n0|\n0 env\n"}}
 {"input":"! \"env\" -x","mode":"gate","out":{"status":0,"stdout":"0!\n0env\n0-x\n"}}
 {"input":"! al?as 'x=. /dev/stdin'\nx\njq .key","mode":"gate","out":{"status":0,"stdout":"0!\n0al?as\n0x=. /dev/stdin\n0;\n0x\n0;\n0jq\n0.key\n"}}
 {"input":"\"${ORCA_CLI_COMMAND:-orca}\" bot item comment 21 --text \"the .env rule and secrets.json\" | tail -1","mode":"gate","out":{"status":0,"stdout":"4${ORCA_CLI_COMMAND:-orca}\n0bot\n0item\n0comment\n021\n0--text\n0the .env rule and secrets.json\n0|\n0tail\n0-1\n"}}
@@ -4064,3 +4090,29 @@
 {"input":"LS -d\"\" ~/.AWS*","mode":"gate","out":{"status":0,"stdout":"0LS\n0-d\n0~/.AWS*\n"}}
 {"input":"for jq in a b; do make; d'one;' jq '.key''' a.json","mode":"gate","out":{"status":0,"stdout":"0for\n0jq\n0in\n0a\n0b\n0;\n0do\n0make\n0;\n0done;\n0jq\n0.key\n0a.json\n"}}
 {"input":"\"'CAT'\" key.[a-z][0-\"9]\"","mode":"gate","out":{"status":0,"stdout":"0'CAT'\n0key.[a-z][0-9]\n"}}
+{"input":"","mode":"gate","out":{"status":0,"stdout":""}}
+{"input":"echo a\u001cb","mode":"gate","out":{"status":0,"stdout":"0echo\n0a\u001cb\n"}}
+{"input":"echo 'a\u001cb'\nls","mode":"gate","out":{"status":0,"stdout":"0echo\n0a\u001cb\n0;\n0ls\n"}}
+{"input":"\u001c","mode":"gate","out":{"status":0,"stdout":"0\u001c\n"}}
+{"input":"cat <<-EOF\n\tbody\n\tEOF\nls","mode":"gate","out":{"status":0,"stdout":"0cat\n0<<-EOF\n0;\n3[\n0body\n0;\n3]\n0;\n0ls\n"}}
+{"input":"cat <<-'EOF'\n\t$(env)\n\tEOF","mode":"gate","out":{"status":0,"stdout":"0cat\n0<<-EOF\n0;\n3[\n1$(env)\n7( env\u001c)\u001c\n0;\n3]\n"}}
+{"input":"cat <<-EOF\n body\nEOF","mode":"gate","out":{"status":0,"stdout":"0cat\n0<<-EOF\n0;\n3[\n0body\n0;\n3]\n"}}
+{"input":"echo $(cat <<EOF\nbody )\nEOF\n)","mode":"gate","out":{"status":0,"stdout":"0echo\n1$(cat <<EOF\u001cbody )\u001cEOF\u001c)\n7( cat <<EOF\u001cbody )\u001cEOF\u001c\u001c)\u001c\n"}}
+{"input":"git commit -m \"$(cat <<'EOF'\nit's) done\nEOF\n)\"","mode":"gate","out":{"status":0,"stdout":"0git\n0commit\n0-m\n4$(cat <<'EOF'\u001cit's) done\u001cEOF\u001c)\n7( cat <<'EOF'\u001cit's) done\u001cEOF\u001c\u001c)\u001c\n"}}
+{"input":"echo $(case $x in a) env;; *) ls;; esac)","mode":"gate","out":{"status":0,"stdout":"0echo\n1$(case $x in a) env;; *) ls;; esac)\n7( case $x in a) env;; *) ls;; esac\u001c)\u001c\n"}}
+{"input":"x=$(case \"$1\" in (a|b) echo )\";; esac); ls","mode":"gate","out":{"status":0,"stdout":"2\n"}}
+{"input":"exec {fd}>out.txt","mode":"gate","out":{"status":0,"stdout":"0exec\n0{fd}>out.txt\n"}}
+{"input":"echo a {fd}>>log 2>&1","mode":"gate","out":{"status":0,"stdout":"0echo\n0a\n0{fd}>>log\n02>\n3&\n01\n"}}
+{"input":"echo b {x}<in","mode":"gate","out":{"status":0,"stdout":"0echo\n0b\n0{x}<in\n"}}
+{"input":"echo $$'a\\'b'","mode":"gate","out":{"status":0,"stdout":"0echo\n2\n"}}
+{"input":"echo \"$$'\"; env","mode":"gate","out":{"status":0,"stdout":"0echo\n1$$'\n0;\n0env\n"}}
+{"input":"echo $$$'x'","mode":"gate","out":{"status":0,"stdout":"0echo\n1$$$x\n"}}
+{"input":"ls\r\nenv\r","mode":"gate","out":{"status":0,"stdout":"0ls\r\n0;\n0env\r\n"}}
+{"input":"echo a\u000bb\u000benv","mode":"gate","out":{"status":0,"stdout":"0echo\n0a\u000bb\u000benv\n"}}
+{"input":"echo a\fprintenv","mode":"gate","out":{"status":0,"stdout":"0echo\n0a\fprintenv\n"}}
+{"input":"echo a\u0001b\u0002'\u0003'\u001b[0m\u001d\u001e\u001f; ls","mode":"gate","out":{"status":0,"stdout":"0echo\n0a\u0001b\u0002\u0003\u001b[0m\u001d\u001e\u001f\n0;\n0ls\n"}}
+{"input":"printenv\b","mode":"gate","out":{"status":0,"stdout":"0printenv\b\n"}}
+{"input":"cat .env","mode":"gate","out":{"status":0,"stdout":"0cat\n0.env\n"}}
+{"input":"echo env","mode":"gate","out":{"status":0,"stdout":"0echo env\n"}}
+{"input":"printenv　HOME","mode":"gate","out":{"status":0,"stdout":"0printenv　HOME\n"}}
+{"input":"echo 'a　b' | env","mode":"gate","out":{"status":0,"stdout":"0echo\n0a　b \n0|\n0 env\n"}}

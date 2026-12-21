@@ -2031,3 +2031,29 @@
 {"input":"LS -d\"\" ~/.AWS*","out":{"status":0,"stdout":"stage\nPLS\nP~/.AWS*\nadd 0\nskip 00\nskip 00\nskip 00\nskip 00\n00 0\ncd 1 \nsh 2 \neval 0 2:-d ~/.AWS*\nsu 1\nscript 1\nwatch 0 ~/.AWS*\n"}}
 {"input":"for jq in a b; do make; d'one;' jq '.key''' a.json","out":{"status":0,"stdout":"stage\nPfor\nPjq\nPin\nPa\nPb\nadd 0\nskip 00\nskip 00\nskip 00\nskip 00\n10 0\ncd 1 \nsh 2 \neval 0 4:jq in a b\nsu 1\nscript 1\nwatch 0 jq in a b\n"}}
 {"input":"\"'CAT'\" key.[a-z][0-\"9]\"","out":{"status":0,"stdout":"stage\nP'CAT'\nPkey.[a-z][0-9]\nadd 0\nskip 00\nskip 00\nskip 00\nskip 00\n00 0\ncd 1 \nsh 2 \neval 0 1:key.[a-z][0-9]\nsu 1\nscript 1\nwatch 0 key.[a-z][0-9]\n"}}
+{"input":"","out":{"status":0,"stdout":"stage\nadd 0\nskip 00\nskip 00\nskip 00\nskip 00\n10 0\ncd 1 \nsh 2 \neval 0 0:\nsu 1\nscript 1\nwatch 1\n"}}
+{"input":"echo a\u001cb","out":{"status":0,"stdout":"stage\nPecho\nPa\u001cb\nadd 0\nskip 00\nskip 00\nskip 00\nskip 00\n00 0\ncd 0 a\u001cb\nsh 2 \neval 0 1:a\u001cb\nsu 1\nscript 1\nwatch 0 a\u001cb\n"}}
+{"input":"echo 'a\u001cb'\nls","out":{"status":0,"stdout":"stage\nPecho\nPa\u001cb\nadd 0\nskip 00\nskip 00\nskip 00\nskip 00\n00 0\ncd 0 a\u001cb\nsh 2 \neval 0 1:a\u001cb\nsu 1\nscript 1\nwatch 0 a\u001cb\n"}}
+{"input":"\u001c","out":{"status":0,"stdout":"stage\nP\u001c\nadd 0\nskip 00\nskip 00\nskip 00\nskip 00\n10 0\ncd 1 \nsh 2 \neval 0 0:\nsu 1\nscript 1\nwatch 1\n"}}
+{"input":"cat <<-EOF\n\tbody\n\tEOF\nls","out":{"status":0,"stdout":"stage\nPcat\nP<<-EOF\nadd 0\nskip 00\nskip 00\nskip 00\nskip 00\n00 1\ncd 1 \nsh 2 \neval 0 1:<<-EOF\nsu 1\nscript 1\nwatch 0 <<-EOF\n"}}
+{"input":"cat <<-'EOF'\n\t$(env)\n\tEOF","out":{"status":0,"stdout":"stage\nPcat\nP<<-EOF\nadd 0\nskip 00\nskip 00\nskip 00\nskip 00\n00 1\ncd 1 \nsh 2 \neval 0 1:<<-EOF\nsu 1\nscript 1\nwatch 0 <<-EOF\n"}}
+{"input":"cat <<-EOF\n body\nEOF","out":{"status":0,"stdout":"stage\nPcat\nP<<-EOF\nadd 0\nskip 00\nskip 00\nskip 00\nskip 00\n00 1\ncd 1 \nsh 2 \neval 0 1:<<-EOF\nsu 1\nscript 1\nwatch 0 <<-EOF\n"}}
+{"input":"echo $(cat <<EOF\nbody )\nEOF\n)","out":{"status":0,"stdout":"stage\nW\nadd 0\nskip 00\nskip 00\nskip 00\nskip 00\n00 0\ncd 1 \nsh 1 \neval 1 \nsu 1\nscript 1\nwatch 1\n"}}
+{"input":"git commit -m \"$(cat <<'EOF'\nit's) done\nEOF\n)\"","out":{"status":0,"stdout":"stage\nW\nadd 0\nskip 00\nskip 00\nskip 00\nskip 00\n00 0\ncd 1 \nsh 1 \neval 1 \nsu 1\nscript 1\nwatch 1\n"}}
+{"input":"echo $(case $x in a) env;; *) ls;; esac)","out":{"status":0,"stdout":"stage\nW\nadd 0\nskip 00\nskip 00\nskip 00\nskip 00\n00 0\ncd 1 \nsh 1 \neval 1 \nsu 1\nscript 1\nwatch 1\n"}}
+{"input":"x=$(case \"$1\" in (a|b) echo )\";; esac); ls","out":{"status":0,"stdout":"stage\nI\nadd 1\nskip 00\nskip 00\nskip 00\nskip 00\n10 0\ncd 1 \nsh 2 \neval 0 0:\nsu 1\nscript 1\nwatch 1\n"}}
+{"input":"exec {fd}>out.txt","out":{"status":0,"stdout":"stage\nPexec\nP{fd}>out.txt\nP{fd}\nadd 0\nskip 00\nskip 00\nskip 00\nskip 00\n00 1\ncd 1 \nsh 2 \neval 0 1:{fd}>out.txt\nsu 1\nscript 1\nwatch 0 {fd}>out.txt\n"}}
+{"input":"echo a {fd}>>log 2>&1","out":{"status":0,"stdout":"stage\nPecho\nPa\nP{fd}>>log\nP{fd}\nP2>\nadd 0\nskip 00\nskip 00\nskip 00\nskip 00\n00 0\ncd 1 \nsh 2 \neval 0 5:a {fd}>>log 2> & 1\nsu 1\nscript 1\nwatch 0 a {fd}>>log 2>\n"}}
+{"input":"echo b {x}<in","out":{"status":0,"stdout":"stage\nPecho\nPb\nP{x}<in\nP{x}\nadd 0\nskip 00\nskip 00\nskip 00\nskip 00\n00 0\ncd 1 \nsh 2 \neval 0 2:b {x}<in\nsu 1\nscript 1\nwatch 0 b {x}<in\n"}}
+{"input":"echo $$'a\\'b'","out":{"status":0,"stdout":"stage\nPecho\nI\nadd 1\nskip 00\nskip 00\nskip 00\nskip 00\n00 0\ncd 1 \nsh 1 \neval 1 \nsu 1\nscript 1\nwatch 1\n"}}
+{"input":"echo \"$$'\"; env","out":{"status":0,"stdout":"stage\nPecho\nI\nadd 1\nskip 00\nskip 00\nskip 00\nskip 00\n00 0\ncd 1 \nsh 1 \neval 1 \nsu 1\nscript 1\nwatch 1\n"}}
+{"input":"echo $$$'x'","out":{"status":0,"stdout":"stage\nPecho\nI\nadd 1\nskip 00\nskip 00\nskip 00\nskip 00\n00 0\ncd 1 \nsh 1 \neval 1 \nsu 1\nscript 1\nwatch 1\n"}}
+{"input":"ls\r\nenv\r","out":{"status":0,"stdout":"stage\nPls\r\nadd 0\nskip 00\nskip 00\nskip 00\nskip 00\n10 0\ncd 1 \nsh 2 \neval 0 0:\nsu 1\nscript 1\nwatch 1\n"}}
+{"input":"echo a\u000bb\u000benv","out":{"status":0,"stdout":"stage\nPecho\nPa\u000bb\u000benv\nadd 0\nskip 00\nskip 00\nskip 00\nskip 00\n00 0\ncd 0 a\u000bb\u000benv\nsh 2 \neval 0 1:a\u000bb\u000benv\nsu 1\nscript 1\nwatch 0 a\u000bb\u000benv\n"}}
+{"input":"echo a\fprintenv","out":{"status":0,"stdout":"stage\nPecho\nPa\fprintenv\nadd 0\nskip 00\nskip 00\nskip 00\nskip 00\n00 0\ncd 0 a\fprintenv\nsh 2 \neval 0 1:a\fprintenv\nsu 1\nscript 1\nwatch 0 a\fprintenv\n"}}
+{"input":"echo a\u0001b\u0002'\u0003'\u001b[0m\u001d\u001e\u001f; ls","out":{"status":0,"stdout":"stage\nPecho\nPa\u0001b\u0002\u0003\u001b[0m\u001d\u001e\u001f\nadd 0\nskip 00\nskip 00\nskip 00\nskip 00\n00 0\ncd 1 \nsh 2 \neval 0 1:a\u0001b\u0002\u0003\u001b[0m\u001d\u001e\u001f\nsu 1\nscript 1\nwatch 0 a\u0001b\u0002\u0003\u001b[0m\u001d\u001e\u001f\n"}}
+{"input":"printenv\b","out":{"status":0,"stdout":"stage\nPprintenv\b\nadd 0\nskip 00\nskip 00\nskip 00\nskip 00\n10 0\ncd 1 \nsh 2 \neval 0 0:\nsu 1\nscript 1\nwatch 1\n"}}
+{"input":"cat .env","out":{"status":0,"stdout":"stage\nPcat\nP.env\nadd 0\nskip 00\nskip 00\nskip 00\nskip 00\n00 0\ncd 0 .env\nsh 2 \neval 0 1:.env\nsu 1\nscript 1\nwatch 0 .env\n"}}
+{"input":"echo env","out":{"status":0,"stdout":"stage\nPecho env\nadd 0\nskip 00\nskip 00\nskip 00\nskip 00\n10 0\ncd 1 \nsh 2 \neval 0 0:\nsu 1\nscript 1\nwatch 1\n"}}
+{"input":"printenv　HOME","out":{"status":0,"stdout":"stage\nPprintenv　HOME\nadd 0\nskip 00\nskip 00\nskip 00\nskip 00\n10 0\ncd 1 \nsh 2 \neval 0 0:\nsu 1\nscript 1\nwatch 1\n"}}
+{"input":"echo 'a　b' | env","out":{"status":0,"stdout":"stage\nPecho\nPa　b \nadd 0\nskip 00\nskip 00\nskip 00\nskip 00\n00 0\ncd 0 a　b \nsh 2 \neval 0 1:a　b \nsu 1\nscript 1\nwatch 0 a　b \n"}}
