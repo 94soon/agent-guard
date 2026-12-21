@@ -19,7 +19,13 @@
 //! | `bash_quoting_may_hide_name`          | `words::bash_quoting_may_hide_name` |
 //! | `bash_join_quoted_words`              | `words::bash_join_quoted_words` |
 //! | `bash_pattern_copies`                 | `words::bash_pattern_copies` |
+//! | `is_git_commit_or_push` and the functions of bin/lib/git-gate.sh it calls | `git_gate` (the same names) |
+//! | `default_word_mark`                   | `git_gate::records::default_word_mark` |
+//! | `check_git_command`, a command with no commit or push | `git_gate::clear` |
 
+// Step 7 is not wired into the call yet: the steps before it are not ported.
+#[allow(dead_code)]
+pub(crate) mod git_gate;
 pub(crate) mod scan;
 pub(crate) mod words;
 
