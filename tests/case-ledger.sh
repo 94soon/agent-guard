@@ -12,9 +12,11 @@
 #   partial: SUITE ...  an OLD suite exited non-zero. The recorder passes every
 #       call, so failed assertions do this too, but a suite that stopped early
 #       (set -e, || exit) recorded only part of its inputs. Check the log tail
-#       above and the count before accepting.
+#       above and the count before accepting. A log that ends in the suite
+#       summary line (N passed, M failed) means the suite ran to the end.
 # --accept FILE: after reading each line, put it in FILE as printed:
-#   grep -E '^(lost|partial): ' report >FILE
+#   grep -E "^lost: " report >FILE
+#   and add any partial line by hand.
 #
 # Limits:
 # - A command or prompt text counts as kept when it is a substring of anything

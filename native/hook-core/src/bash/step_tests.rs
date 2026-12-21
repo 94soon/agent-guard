@@ -139,7 +139,6 @@ fn the_here_document_readers_give_what_the_shell_gives() {
             mode == "heredoc",
         ))
     });
-    same("git_gate_records", |t, _, _| Some(gate_records(t)));
     same("bash_strip_heredoc_bodies", |t, _, _| {
         Some(heredocs().strip_bodies(t))
     });

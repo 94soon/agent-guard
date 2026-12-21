@@ -8,6 +8,7 @@ use std::os::unix::fs::MetadataExt;
 
 use serde_json::Value;
 
+use super::git_gate::git_gate_records;
 use super::message::WRITER_MARK;
 use super::message::{command_has_glob, command_sources_script, reads_as_written, value_records};
 use super::text::*;
@@ -575,205 +576,6 @@ pub(crate) fn consumers_inert(shell: Shell, records: &[u8], heredoc: bool) -> bo
     finish(&mut words, first_kind)
 }
 
-// git_gate_code_records, as `$(...)` holds it.
-fn gate_code_records(text: &[u8]) -> Vec<u8> {
-    let records = records_of(text, true);
-    if !records
-        .split(|b| *b == b'\n')
-        .any(|r| r.first() == Some(&b'7'))
-    {
-        return records;
-    }
-    let all: Vec<&[u8]> = records
-        .split(|b| *b == b'\n')
-        .filter(|r| !r.is_empty())
-        .collect();
-    let (mut out, mut segment, mut code) = (Vec::new(), Vec::new(), Vec::new());
-    let flush = |out: &mut Vec<u8>, segment: &mut Vec<u8>, code: &mut Vec<u8>| {
-        if !code.is_empty() {
-            let sub = gate_code_records(code);
-            let mut depth = 0i32;
-            let balanced = lines(&sub).into_iter().all(|r| {
-                match r {
-                    b"2" => return false,
-                    b"3(" => depth += 1,
-                    b"3)" => depth -= 1,
-                    _ => {}
-                }
-                depth >= 0
-            }) && depth == 0;
-            if balanced {
-                out.extend_from_slice(&sub);
-                out.push(b'\n');
-            } else {
-                out.extend_from_slice(b"3(\n1$\n3)\n");
-            }
-        }
-        out.append(segment);
-        code.clear();
-    };
-    let mut previous: &[u8] = b"";
-    for (at, record) in all.iter().enumerate() {
-        if record[0] == b'7' {
-            let inner = record[1..]
-                .iter()
-                .map(|b| if *b == 0x1c { b'\n' } else { *b })
-                .collect();
-            code.extend(captured(inner));
-            code.push(b'\n');
-            continue;
-        }
-        let end = match *record {
-            b"0;" | b"0&&" | b"0||" | b"0|" | b"3(" | b"3)" | b"3[" | b"3]" => true,
-            // Not the `&` of `2>&1` or `&>log`.
-            b"3&" => {
-                let around =
-                    [previous, b":", all.get(at + 1).copied().unwrap_or_default()].concat();
-                ![">:", "<:", ":0>", ":0<"].iter().any(|p| has(&around, p))
-            }
-            _ => false,
-        };
-        if end {
-            flush(&mut out, &mut segment, &mut code);
-            out.extend_from_slice(record);
-            out.push(b'\n');
-        } else {
-            segment.extend_from_slice(record);
-            segment.push(b'\n');
-        }
-        previous = record;
-    }
-    flush(&mut out, &mut segment, &mut code);
-    captured(out)
-}
-
-const SHELLS: &str = "sh bash dash zsh ksh mksh ash yash posh csh tcsh fish";
-
-// git_gate_records as bash_strip_heredoc_bodies calls it (no code of a shell
-// or alias), as `$(...)` holds it.
-pub(crate) fn gate_records(text: &[u8]) -> Vec<u8> {
-    let records = gate_code_records(text);
-    if find(&records, b"\n3[").is_none() {
-        return records;
-    }
-    let rec = lines(&records);
-    let separates = |r: &[u8]| matches!(r, b"0;" | b"0&&" | b"0||" | b"0|");
-    let reserved = |r: &[u8]| {
-        r.strip_prefix(b"0")
-            .is_some_and(|w| is_one_of(w, "do then else elif if while until !"))
-    };
-    // File names the line gives as words other than a command name.
-    let (mut named, mut written): (HashMap<Vec<u8>, usize>, HashMap<Vec<u8>, usize>) =
-        (HashMap::new(), HashMap::new());
-    let (mut head, mut inbody) = (true, 0i32);
-    for r in &rec {
-        let mut t = r.get(1..).unwrap_or_default();
-        match *r {
-            b"3[" => inbody += 1,
-            b"3]" => inbody -= 1,
-            _ => {}
-        }
-        if separates(r) || r.first() == Some(&b'3') {
-            head = true;
-            continue;
-        }
-        if head && reserved(r) {
-            continue;
-        }
-        if head && !is_assignment(t) {
-            head = false;
-            continue;
-        }
-        let digits = t.iter().take_while(|b| b.is_ascii_digit()).count();
-        let operator = t[digits..]
-            .iter()
-            .take_while(|b| b"<>&|".contains(b))
-            .count();
-        if operator > 0 {
-            t = &t[digits + operator..];
-        }
-        let t = basename(t).to_ascii_lowercase();
-        if inbody == 0 {
-            *written.entry(t.clone()).or_default() += 1;
-        }
-        *named.entry(t).or_default() += 1;
-    }
-    let mut runner = false;
-    let (mut head, mut body) = (true, 0i32);
-    for (k, r) in rec.iter().enumerate() {
-        if runner {
-            break;
-        }
-        let kind = &r[..r.len().min(1)];
-        let t = &r[kind.len()..];
-        match *r {
-            b"3[" => {
-                body += 1;
-                continue;
-            }
-            b"3]" => {
-                body -= 1;
-                continue;
-            }
-            _ => {}
-        }
-        if body != 0 {
-            continue;
-        }
-        if separates(r) || kind == b"3" {
-            head = true;
-            continue;
-        }
-        if !head || is_one_of(kind, "0 1 4") && is_assignment(t) || reserved(r) {
-            continue;
-        }
-        head = false;
-        let b = basename(t);
-        let next = rec.get(k + 1).copied().unwrap_or_default();
-        let nb = basename(next.get(1..).unwrap_or_default());
-        let count_of = |map: &HashMap<Vec<u8>, usize>, w: &[u8]| {
-            map.get(&w.to_ascii_lowercase()).copied().unwrap_or(0)
-        };
-        if is_one_of(b, SHELLS)
-            && next.first() == Some(&b'0')
-            && next.get(1).is_some_and(|c| !b"-;&|<>".contains(c))
-            && !has_any(nb, b"*?[{")
-            && count_of(&named, nb) == 1
-        {
-            continue;
-        }
-        let pathed = t.contains(&b'/');
-        runner = kind != b"0"
-            || pathed && (count_of(&named, b) > 0 || has_any(b, b"*?[{"))
-            || !pathed && count_of(&written, b) > 0
-            || is_one_of(b, SHELLS)
-            || is_one_of(b, "eval source . exec coproc trap alias env command builtin sudo doas su nice nohup time timeout xargs watch script parallel");
-    }
-    let mut out = Vec::new();
-    let mut body = 0i32;
-    for r in &rec {
-        let mut r = *r;
-        match r {
-            b"3[" if runner => r = b"3(",
-            b"3]" if runner => r = b"3)",
-            b"3[" => {
-                body += 1;
-                continue;
-            }
-            b"3]" => {
-                body -= 1;
-                continue;
-            }
-            _ => {}
-        }
-        if body == 0 {
-            out.extend_from_slice(r);
-            out.push(b'\n');
-        }
-    }
-    captured(out)
-}
-
 impl Heredocs<'_> {
     // exception_workdir of the hook input.
     fn workdir(&self) -> Option<String> {
@@ -927,7 +729,7 @@ impl Heredocs<'_> {
             return unchanged();
         }
         // The command gate reads a body on a line with a pipe as code.
-        if piped || gate_records(cmd) == gate_records(&new) {
+        if piped || git_gate_records(cmd, false) == git_gate_records(&new, false) {
             new
         } else {
             unchanged()

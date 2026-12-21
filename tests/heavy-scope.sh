@@ -40,6 +40,7 @@ native-redaction	false	native/gitleaks-helper/main.go
 native-redaction	false	plugins/agent-guard/bin/agent-guard
 native-redaction	false	tests/run.sh
 native-redaction	false	plugins/agent-guard/bin/lib/gate.sh
+native-redaction	true	plugins/agent-guard/bin/lib/data-lockfiles.sh
 native-redaction	false	README.md
 legacy-tools	true	plugins/agent-guard/bin/agent-guard
 legacy-tools	true	plugins/agent-guard/config/deny-read-paths.txt

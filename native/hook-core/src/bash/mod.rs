@@ -30,13 +30,15 @@
 //! | `bash_strip_literal_message_values`, `bash_strip_message_values` | `message::strip_literal_values`, `message::strip_message_values` |
 //! | `heredoc_body_rewrite`                | `heredoc::rewrite`    |
 //! | `literal_consumers_inert`             | `heredoc::consumers_inert` |
-//! | `git_gate_records`, `git_gate_code_records` | `heredoc::gate_records` |
 //! | `bash_strip_heredoc_bodies`, `bash_neutralize_literal_substitutions` | `heredoc::Heredocs` |
 //! | `bash_strip_safe_env_lookups`         | `code::strip_safe_env_lookups` |
 //! | `bash_neutralize_search_words`        | `code::neutralize_search_words` |
 //! | `bash_shell_code_texts`               | `code::shell_code_texts` |
 //! | `deny_patterns_match`, `bash_match_words` | `patterns::Step3` |
 //! | `bash_network_command_scope`          | `patterns::network_command_holds` |
+//! | `is_git_commit_or_push` and the functions of bin/lib/git-gate.sh it calls | `git_gate` (the same names) |
+//! | `default_word_mark`                   | `git_gate::records::default_word_mark` |
+//! | `check_git_command`, a command with no commit or push | `git_gate::clear` |
 //! | `check_bash_command`, the secret variable write check | `env_write::secret_write_block` |
 //! | `bash_shell_program_texts`            | `env_write::bash_shell_program_texts` |
 //! | `bash_file_write_env_names`           | `env_write::bash_file_write_env_names` |
@@ -48,6 +50,9 @@ use serde_json::Value;
 
 pub(crate) mod code;
 pub(crate) mod env_write;
+// Step 7 is not wired into the call yet: the steps between are not all ported.
+#[allow(dead_code)]
+pub(crate) mod git_gate;
 pub(crate) mod guard;
 pub(crate) mod heredoc;
 pub(crate) mod message;
