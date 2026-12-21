@@ -18,7 +18,8 @@
  * FAKE_GITLEAKS_STDIN_NOISE prints an error line and exits 0;
  * FAKE_GITLEAKS_STDIN_SLEEP sleeps that many seconds before it answers;
  * FAKE_GITLEAKS_STDIN_APPEND names a file that each stdin scan appends a line
- * to (a config edited while the scan runs); FAKE_GITLEAKS_STDIN_RELINK_TARGET
+ * to (a config edited while the scan runs); FAKE_GITLEAKS_STDIN_NO_NEWLINE
+ * leaves the newline off a stdin finding; FAKE_GITLEAKS_STDIN_RELINK_TARGET
  * and FAKE_GITLEAKS_STDIN_RELINK_LINK point that link at that target during
  * each stdin scan (a symlinked config retargeted while the scan runs);
  * FAKE_GITLEAKS_STDIN_IGNORE makes a stdin scan report nothing when a
@@ -161,7 +162,7 @@ int main(int argc, char **argv) {
         fclose(r);
       }
     }
-    if (found) puts("Finding: REDACTED");
+    if (found) printf("Finding: REDACTED%s", getenv("FAKE_GITLEAKS_STDIN_NO_NEWLINE") ? "" : "\n");
     return found;
   }
   if (strcmp(mode, "dir") == 0) {
