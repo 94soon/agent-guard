@@ -1157,9 +1157,16 @@ while ! find "$FALLBACK_SIGNAL_TMP" -maxdepth 1 -name 'agent-guard-version-*' 2>
   signal_i=$((signal_i + 1))
   sleep 0.1
 done
+# A signal sent before the fallback mkdir leaves nothing to clean, so the row
+# counts only when the directory was there when the signal went.
+fallback_signal_seen=
+if find "$FALLBACK_SIGNAL_TMP" -maxdepth 1 -name 'agent-guard-version-*' 2>/dev/null | grep -q .; then
+  fallback_signal_seen=1
+fi
 kill -TERM "$fallback_signal_pid" 2>/dev/null || :
 wait "$fallback_signal_pid" 2>/dev/null || :
-if ! find "$FALLBACK_SIGNAL_TMP" -maxdepth 1 -name 'agent-guard-version-*' 2>/dev/null | grep -q . \
+if [ -n "$fallback_signal_seen" ] \
+   && ! find "$FALLBACK_SIGNAL_TMP" -maxdepth 1 -name 'agent-guard-version-*' 2>/dev/null | grep -q . \
    && [ ! -e "$SLOW_SCAN_MARKER" ]; then
   ok "interrupting a fallback version probe removes its bounded output files"
 else
