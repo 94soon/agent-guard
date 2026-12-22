@@ -1305,8 +1305,8 @@
   {
     "id": "bash-secret-write-redirect-ignored",
     "rule": "bash_file_write_env_names: a > or >> redirect to a file marks the pipeline",
-    "old": "          else kind = \"file\"\n",
-    "new": "          else kind = \"dev\"\n",
+    "old": "      return \"file\"\n    }\n    # The word that starts",
+    "new": "      return \"dev\"\n    }\n    # The word that starts",
     "tests": [
       "tests/secret-env-file-write.sh"
     ]
@@ -1388,8 +1388,8 @@
   {
     "id": "bash-secret-write-devnull-is-file",
     "rule": "bash_file_write_env_names: a redirect to /dev/null writes no file",
-    "old": "          if (t == \"/dev/null\") kind = \"null\"\n",
-    "new": "          if (t == \"/dev/null\") kind = \"file\"\n",
+    "old": "      if (t == \"/dev/null\") return \"null\"\n",
+    "new": "      if (t == \"/dev/null\") return \"file\"\n",
     "tests": [
       "tests/secret-env-file-write.sh"
     ]
@@ -1406,7 +1406,7 @@
   {
     "id": "bash-secret-write-heredoc-null-ignored",
     "rule": "bash_file_write_env_names: a here-document read by a /dev/null command writes no file",
-    "old": "      for (h = hd_mark + 1; h <= hd_n; h++) hd_null[h] = (fdk[d, 1] == \"null\")\n",
+    "old": "      for (h = hd_mark + 1; h <= hd_n; h++) hd_null[h] = (fdk[d, 1] == \"null\" && !tee_file[d])\n",
     "new": "      for (h = hd_mark + 1; h <= hd_n; h++) hd_null[h] = 1\n",
     "tests": [
       "tests/secret-env-file-write.sh"
@@ -1480,6 +1480,312 @@
     "rule": "bash_file_write_env_names: a here-document read by a /dev/null command adds no name",
     "old": "          if (!hd_expand[h] || hd_null[h]) continue\n",
     "new": "          if (!hd_expand[h]) continue\n",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-tee-ignored",
+    "rule": "bash_file_write_env_names: a file operand of tee takes what flows into tee",
+    "old": "      else if (tee_file[d]) emit(tee_names[d])\n",
+    "new": "\n",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-tee-heredoc",
+    "rule": "bash_file_write_env_names: a here-document read by tee with a file operand is read",
+    "old": "(fdk[d, 1] == \"null\" && !tee_file[d])",
+    "new": "(fdk[d, 1] == \"null\")",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-tee-options",
+    "rule": "bash_file_write_env_names: an option of tee is no file operand",
+    "old": "else if ((tee_ddash[d] || w !~ /^-./) && ",
+    "new": "else if (1 && ",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-tee-device",
+    "rule": "bash_file_write_env_names: a tee operand that is a device writes no file",
+    "old": "&& target_kind(w) == \"file\") tee_file[d] = 1\n",
+    "new": "&& w != \"\") tee_file[d] = 1\n",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-tee-input",
+    "rule": "bash_file_write_env_names: a descriptor number or an input source is no tee operand",
+    "old": "      if (p == in_word || (w ~ /^[0-9]+$/ && substr(s, e, 1) ~ /[<>]/)) return\n",
+    "new": "\n",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-tee-double-dash",
+    "rule": "bash_file_write_env_names: a word after -- is a tee operand even when it starts with -",
+    "old": "else if ((tee_ddash[d] || w !~ /^-./) && ",
+    "new": "else if ((w !~ /^-./) && ",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-tee-quoted-name",
+    "rule": "bash_file_write_env_names: a quoted or escaped command word is read as written",
+    "old": "      gsub(/[\\\\\\047\"]/, \"\", w)\n      if (w ~",
+    "new": "      gsub(/[\\\\]/, \"\", w)\n      if (w ~",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-tee-operand-backslash",
+    "rule": "bash_file_write_env_names: a backslash in a command name or tee operand is dropped before it is read",
+    "old": "      gsub(/[\\\\\\047\"]/, \"\", w)\n      if (w ~",
+    "new": "      gsub(/[\\047\"]/, \"\", w)\n      if (w ~",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-tee-escape-unknown",
+    "rule": "bash_file_write_env_names: an escape inside a dollar-single-quote part is not known",
+    "old": "      w_dyn = (w ~ /\\$\\047[^\\047]*\\\\/)\n",
+    "new": "      w_dyn = 0\n",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-tee-expansion-unknown",
+    "rule": "bash_file_write_env_names: a word that keeps an expansion is not known",
+    "old": "      w_unk = w_dyn || w ~ /[$*?[]/\n",
+    "new": "      w_unk = w_dyn\n",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-tee-operand-unknown",
+    "rule": "bash_file_write_env_names: an operand of tee that is not known could be a file",
+    "old": "      if (w_unk) tee_file[d] = 1\n      else if (!tee_ddash",
+    "new": "      if (0) tee_file[d] = 1\n      else if (!tee_ddash",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-tee-ansi-quote",
+    "rule": "bash_file_write_env_names: $' and $\" before a command name are quoting",
+    "old": "      gsub(/\\$[\\047\"]/, \"\\\"\", w)\n",
+    "new": "\n",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-tee-continuation",
+    "rule": "bash_file_write_env_names: a backslash-newline is no tee operand",
+    "old": " && substr(s, i, 2) != \"\\\\\\n\") read_word(s, i)\n",
+    "new": ") read_word(s, i)\n",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-name-continuation",
+    "rule": "bash_file_write_env_names: a line continuation inside a word is dropped before it is read",
+    "old": "      gsub(/\\\\\\n/, \"\", w)\n",
+    "new": "\n",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-word-after-continuation",
+    "rule": "bash_file_write_env_names: a word may start right after a line continuation",
+    "old": "ws = (i == wstart || (",
+    "new": "ws = (0 || (",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-continuation-no-word",
+    "rule": "bash_file_write_env_names: a line continuation inside a word does not start a new word",
+    "old": "(i != cont && (i == 1",
+    "new": "(1 && (i == 1",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-name-any-start",
+    "rule": "bash_file_write_env_names: a word that starts with any character may be the command name",
+    "old": " && substr(s, i, 2) != \"\\\\\\n\") read_word(s, i)\n",
+    "new": " && substr(s, i, 2) != \"\\\\\\n\" && c ~ /[A-Za-z_.\\/{}!\\[\\\\\\047\"$-]/) read_word(s, i)\n",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-wrapper-runs-one-command",
+    "rule": "bash_file_write_env_names: the name place closes once a wrapper's command is found",
+    "old": "      slot[d] = 0\n",
+    "new": "      slot[d] = (wrap[d] != \"\")\n",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-wrapper-option",
+    "rule": "bash_file_write_env_names: an option of a wrapper is not the command name",
+    "old": "      if (wrap[d] != \"\" && w ~ /^-/) { wval[d] = wrapper_value(wrap[d], w); return }\n",
+    "new": "\n",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-wrapper-value",
+    "rule": "bash_file_write_env_names: the value of a wrapper option is not the command name",
+    "old": "{ wval[d] = wrapper_value(wrap[d], w); return }",
+    "new": "{ wval[d] = 0; return }",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-wrapper-operand",
+    "rule": "bash_file_write_env_names: the operand of timeout, flock, taskset or chroot is not the command name",
+    "old": "        wopnd[d] = (b ~ /^(timeout|flock|taskset|chroot)$/)\n",
+    "new": "        wopnd[d] = 0\n",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-name-assignment",
+    "rule": "bash_file_write_env_names: an assignment before the command name is skipped",
+    "old": "      if (w ~ /^[A-Za-z_][A-Za-z0-9_]*(\\[[^]]*\\])?\\+?=/) return\n",
+    "new": "\n",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-name-bare-expansion",
+    "rule": "bash_file_write_env_names: a name that starts with an unquoted expansion is not read",
+    "old": "      if (bare) return\n",
+    "new": "\n",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-name-base",
+    "rule": "bash_file_write_env_names: only the last part of the command name decides",
+    "old": "      if (b == \"tee\" || w_dyn || (b ~ /[$*?[]/ && w !~ /^\\[\\[?$/)) {\n",
+    "new": "      if (w == \"tee\" || w_dyn || (w ~ /[$*?[]/ && w !~ /^\\[\\[?$/)) {\n",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-name-dynamic",
+    "rule": "bash_file_write_env_names: a name that may stand for other text could be tee",
+    "old": "      if (b == \"tee\" || w_dyn || (b ~",
+    "new": "      if (b == \"tee\" || (b ~",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-name-glob",
+    "rule": "bash_file_write_env_names: a glob in the command name could be tee",
+    "old": "(b ~ /[$*?[]/ && w !~",
+    "new": "(b ~ /[$]/ && w !~",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-test-bracket",
+    "rule": "bash_file_write_env_names: [ and [[ are the test command, not an unknown name",
+    "old": " && w !~ /^\\[\\[?$/)) {\n",
+    "new": ")) {\n",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-brace",
+    "rule": "bash_file_write_env_names: a brace expansion may stand for other text",
+    "old": "      if (w ~ /\\$[{(]|`|\\{[^{}]*(,|\\.\\.)[^{}]*\\}/) w_dyn = 1\n",
+    "new": "      if (w ~ /\\$[{(]|`/) w_dyn = 1\n",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-name-split",
+    "rule": "bash_file_write_env_names: a name that splits may hold the file operands of tee",
+    "old": "        if (w_split) tee_file[d] = 1\n",
+    "new": "\n",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-tee-stdin-only",
+    "rule": "bash_file_write_env_names: tee writes only the names that reached it before its name",
+    "old": "      else if (tee_file[d]) emit(tee_names[d])\n",
+    "new": "      else if (tee_file[d]) emit(names[d])\n",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-tee-input-redirect",
+    "rule": "bash_file_write_env_names: an input redirect may hand tee any name of the command",
+    "old": "          tee_in[d] = 1\n",
+    "new": "\n",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-wrapper-eval",
+    "rule": "bash_file_write_env_names: eval keeps the name place open like a wrapper",
+    "old": "|busybox|builtin|eval)$/) {",
+    "new": "|busybox|builtin)$/) {",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-fd-leading-zero",
+    "rule": "bash_file_write_env_names: a descriptor with a leading zero is the same descriptor",
+    "old": "fd = num + 0\n",
+    "new": "fd = num\n",
+    "tests": [
+      "tests/secret-env-file-write.sh"
+    ]
+  },
+  {
+    "id": "bash-secret-write-dup-leading-zero",
+    "rule": "bash_file_write_env_names: a duplication source with a leading zero is the same descriptor",
+    "old": "            if (m != \"\") m = m + 0\n",
+    "new": "\n",
     "tests": [
       "tests/secret-env-file-write.sh"
     ]
