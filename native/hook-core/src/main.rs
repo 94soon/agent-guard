@@ -1149,14 +1149,12 @@ fn bash_quoted_subset(command: &[u8], probe: &[u8]) -> Result<&'static str, &'st
 // check_bash_command's case glob for a quoted word a shell reruns as code:
 // *sh|*sh[!A-Za-z0-9_.-]*|*eval*|*trap[[:space:]]*|... , on lowercase text.
 fn code_word_in(readings: &[&[u8]]) -> bool {
-    let name_byte = |b: u8| b.is_ascii_alphanumeric() || b"_.-".contains(&b);
     let followed_by = |text: &[u8], word: &[u8], next: &dyn Fn(u8) -> bool| {
         text.windows(word.len() + 1)
             .any(|w| w.starts_with(word) && next(w[word.len()]))
     };
     readings.iter().any(|text| {
-        text.ends_with(b"sh")
-            || followed_by(text, b"sh", &|b| !name_byte(b))
+        shell_word(text)
             || [&b"trap"[..], b"watch", b"su"]
                 .iter()
                 .any(|word| followed_by(text, word, &|b| b.is_ascii_whitespace()))
@@ -1174,6 +1172,48 @@ fn code_word_in(readings: &[&[u8]]) -> bool {
             .iter()
             .any(|word| holds(text, word))
     })
+}
+
+// A word that may name a shell (*sh, as the case glob above) or eval.
+fn shell_word(text: &[u8]) -> bool {
+    let name_byte = |b: u8| b.is_ascii_alphanumeric() || b"_.-".contains(&b);
+    text.ends_with(b"sh")
+        || text
+            .windows(3)
+            .any(|w| w.starts_with(b"sh") && !name_byte(w[2]))
+        || holds(text, b"eval")
+}
+
+// What the CLI's git gate cannot read in a text, with or without git in it
+// (shell_command_code, the xargs and env -S cases of is_git_commit_or_push):
+// a { among the words of a shell or eval, a shell or eval after xargs, and the
+// string of env -S. bash_text_proven leaves such a text to the CLI.
+fn gate_unreadable(readings: &[&[u8]; 3], segments: &[Option<String>]) -> bool {
+    let shell = readings.iter().any(|text| shell_word(text));
+    if shell
+        && readings
+            .iter()
+            .any(|text| holds(text, b"{") || holds(text, b"xargs"))
+    {
+        return true;
+    }
+    let mut env = false;
+    for word in segments {
+        let Some(word) = word else {
+            env = false;
+            continue;
+        };
+        let name = word.rsplit('/').next().unwrap_or_default();
+        let name = name.trim_start_matches(|c: char| !c.is_ascii_alphanumeric());
+        if env
+            && (word.starts_with("--s")
+                || word.starts_with('-') && !word.starts_with("--") && word.contains('S'))
+        {
+            return true;
+        }
+        env |= name.eq_ignore_ascii_case("env");
+    }
+    false
 }
 
 // Non-ASCII characters that no case folding or canonical decomposition turns
@@ -1531,9 +1571,7 @@ fn bash_text_proven(text: &str, features: &str, segments: &[Option<String>], pro
         return false;
     }
     let code = code_word_in(&readings);
-    // The gate cannot follow a { among the words of eval or a shell
-    // (shell_command_code), and the CLI says so even where no git is named.
-    if code && holds(raw, b"{") {
+    if gate_unreadable(&readings, segments) {
         return false;
     }
     if (raw.iter().any(|b| matches!(b, b'\'' | b'"' | b'\\')) || holds(raw, b"<(")) && code {
@@ -5434,6 +5472,13 @@ mod tests {
             "diff <(ls) b",
             "bash build.sh; python3 -V",
             "eval echo hi; ls",
+            "ls | xargs ls",
+            "ls | xargs python3 x.py",
+            "xargs -0 rm",
+            "env FOO=1 make",
+            "env -i FOO=1 make",
+            "env -u FOO make",
+            "/usr/bin/env FOO=1 make test",
             "{ ls; }",
             "ls\nls",
             "echo \\\nok",
@@ -5488,6 +5533,27 @@ mod tests {
             "sh -c x { y; }",
             "sudo eval { x; }",
             "xargs sh -c { x; }",
+            // A shell or eval after xargs, behind any wrapper.
+            "ls | xargs sh x.sh",
+            "ls | xargs eval x",
+            "xargs -n1 /bin/bash",
+            "ls | xargs sudo sh x.sh",
+            "ls | xargs nice sh x.sh",
+            "ls | xargs timeout 5 sh x.sh",
+            "ls | xargs busybox sh x.sh",
+            "sudo xargs sh x.sh",
+            "busybox xargs sh x.sh",
+            "(xargs sh x.sh)",
+            // The string of env -S, in any spelling of the option.
+            "env -S x!y ls",
+            "env -iS x!y ls",
+            "/usr/bin/env -S x!y ls",
+            "sudo env -S x!y ls",
+            "env --split-string x!y ls",
+            "env --split-string=x!y ls",
+            "env -Sx!y ls",
+            "env -S 'x y' ls",
+            "nice env -iS x y ls",
             // The deny-read rules: a literal in a reading, or split across words.
             "cat .env",
             "cat a.txt # .env",
