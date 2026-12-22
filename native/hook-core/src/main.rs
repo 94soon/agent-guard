@@ -1531,6 +1531,11 @@ fn bash_text_proven(text: &str, features: &str, segments: &[Option<String>], pro
         return false;
     }
     let code = code_word_in(&readings);
+    // The gate cannot follow a { among the words of eval or a shell
+    // (shell_command_code), and the CLI says so even where no git is named.
+    if code && holds(raw, b"{") {
+        return false;
+    }
     if (raw.iter().any(|b| matches!(b, b'\'' | b'"' | b'\\')) || holds(raw, b"<(")) && code {
         return false;
     }
@@ -5428,6 +5433,8 @@ mod tests {
             "(cd /r && ls) | sort",
             "diff <(ls) b",
             "bash build.sh; python3 -V",
+            "eval echo hi; ls",
+            "{ ls; }",
             "ls\nls",
             "echo \\\nok",
             "echo {a} b, c",
@@ -5471,6 +5478,16 @@ mod tests {
             "sh -c 'ls'",
             "ls 'a' | xargs echo",
             "diff <(ls) b.sh",
+            // A { among the words of eval or a shell, whatever follows it.
+            "eval { go BUILD; }",
+            "eval x{y",
+            "eval x { y }",
+            "ls; eval { x; } &",
+            "if eval { x; }; then y; fi",
+            "bash { x; }",
+            "sh -c x { y; }",
+            "sudo eval { x; }",
+            "xargs sh -c { x; }",
             // The deny-read rules: a literal in a reading, or split across words.
             "cat .env",
             "cat a.txt # .env",
