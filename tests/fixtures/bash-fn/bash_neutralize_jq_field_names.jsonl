@@ -751,3 +751,5 @@
 {"input":"for f in a b; do jq '.key' \"$f\"; done","out":{"status":0,"stdout":"for f in a b; do jq '.' \"$f\"; done"}}
 {"input":"jq '.key' | jq '.env'","out":{"status":0,"stdout":"jq '.' | jq '.'"}}
 {"input":"jq() { cat; }; jq '.key'","out":{"status":0,"stdout":"jq() { cat; }; jq '.key'"}}
+{"input":"sed -e 's/a.key/b/' -e 's/c/d/'","out":{"status":0,"stdout":"sed -e 's/a.key/b/' -e 's/c/d/'"}}
+{"input":"sed --expression 's/a.key/b/' -f file","out":{"status":0,"stdout":"sed --expression 's/a.key/b/' -f file"}}

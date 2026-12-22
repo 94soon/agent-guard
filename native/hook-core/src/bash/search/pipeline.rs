@@ -277,6 +277,8 @@ impl Segment<'_> {
             self.stage = Other;
             return;
         }
+        // A later sed -e or -f can make this script word a file operand.
+        self.expression = false;
         self.stage = After;
         self.at = i;
     }

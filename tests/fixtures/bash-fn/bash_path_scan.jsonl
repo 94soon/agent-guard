@@ -72,6 +72,7 @@
 {"input":"node -e 'console.log(process.env.NAME)'","mode":"","out":{"status":1,"stdout":""}}
 {"input":"cat .e\\\nnv","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*'; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word\n"}}
 {"input":"cat .e''nv","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*'; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word\n"}}
+{"input":"\\sed -e 's/a.key/b/' -e 's/c.e$'\\x41'nv/d/' src/a.ts","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '*.key' at word 3 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
 {"input":"cat .env","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
 {"input":"cat .env.local","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
 {"input":"cat .env.example","mode":"here","out":{"status":1,"stdout":""}}
@@ -146,3 +147,4 @@
 {"input":"node -e 'console.log(process.env.NAME)'","mode":"here","out":{"status":1,"stdout":""}}
 {"input":"cat .e\\\nnv","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*'; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word\n"}}
 {"input":"cat .e''nv","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*'; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word\n"}}
+{"input":"\\sed -e 's/a.key/b/' -e 's/c.e$'\\x41'nv/d/' src/a.ts","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '*.key' at word 3 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}

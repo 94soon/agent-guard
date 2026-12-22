@@ -291,7 +291,8 @@ def path_inputs(seeds):
         'f=.e; f+=nv; cat "$f"', 'f=.e; cat "${f}nv"', 'f=.e; f+=nv; cat "$unknown" "$f"',
         'python -c \'print(row.key)\'', 'node -e \'x.key()\'', 'node -e \'console.log("env.ts")\'',
         "jq '.env' file", "sed 's/\\.key/x/' file", "cat .env .env .env .env", "sh -c 'cat .e{n,x}v'",
-        "cat .e{1..9999}v", "node -e 'console.log(process.env.NAME)'", "cat .e\\\nnv", "cat .e''nv"]
+        "cat .e{1..9999}v", "node -e 'console.log(process.env.NAME)'", "cat .e\\\nnv", "cat .e''nv",
+        r"\sed -e 's/a.key/b/' -e 's/c.e$'\x41'nv/d/' src/a.ts"]
 
 
 def mover_inputs(seeds):
@@ -311,7 +312,8 @@ def pipeline_inputs(seeds):
              "gh cache list -q '.key'", "gh issue list -q '.env' | while read x; do echo \"$x\"; done"]
     return list(dict.fromkeys([s for s in seeds if "jq" in s or "gh " in s and " -q " in s] +
                               [p + w for p in ["", "echo x | ", "echo hi; ", "source file; ", "cd sub && "] for w in parts] +
-                              ["for f in a b; do jq '.key' \"$f\"; done", "jq '.key' | jq '.env'", "jq() { cat; }; jq '.key'"]))
+                              ["for f in a b; do jq '.key' \"$f\"; done", "jq '.key' | jq '.env'", "jq() { cat; }; jq '.key'",
+                               "sed -e 's/a.key/b/' -e 's/c/d/'", "sed --expression 's/a.key/b/' -f file"]))
 
 
 def member_inputs(seeds):
