@@ -5833,8 +5833,9 @@ run_expect 0 "word splitting for the env-template and rg exclusion exceptions" \
   sh "$ROOT/tests/shell-command-words.sh"
 fi # end of shard 8
 
-# Linux only (it skips elsewhere): about 9 minutes, so it has a runner of its
-# own and partition 8 stays short. tests/partition-membership.sh keeps it here.
+# Linux only (it skips elsewhere): it took about 9 minutes before its sweeps
+# ran in parallel, so it is a partition of its own, run beside 2, 7 and 8.
+# tests/partition-membership.sh keeps it here.
 if in_shard 9; then
 run_expect 0 "a Bash check process that dies by a signal is run again, never read as nothing to block" \
   sh "$ROOT/tests/gate-producer-signal.sh"
