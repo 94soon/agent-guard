@@ -41,10 +41,15 @@ mac_paths='install\.sh|bootstrap\.sh|plugins/agent-guard/hooks/launch\.sh|native
 
 tests=true
 pr_macos=
+# The real-gitleaks rule suites (a step of the Linux Codex navigation job) run
+# on a pull request only when it changes a file heavy-scope.sh lists for them.
+gitleaks_rules=true
 if [ "$release_pr" = true ]; then
   tests=false
 elif [ "$docs_skip" = true ]; then
   changed=$(cat)
+  gitleaks_rules=$(printf '%s\n' "$changed" | sh "$(dirname -- "$0")/heavy-scope.sh" gitleaks-rules pull_request)
+  gitleaks_rules=${gitleaks_rules#run=}
   # A path git still quotes starts with a quote and never matches.
   if [ -n "$changed" ] && ! printf '%s\n' "$changed" \
       | grep -Ev '^(docs/[^"]+|README([.][a-z]+)?[.]md|CONTRIBUTING[.]md|AGENTS[.]md)$' > /dev/null; then
@@ -77,3 +82,4 @@ case "$scope" in
     ;;
 esac
 printf 'tests=%s\n' "$tests"
+printf 'gitleaks_rules=%s\n' "$gitleaks_rules"

@@ -55,6 +55,16 @@ legacy-tools	true	.github/scripts/heavy-scope.sh
 legacy-tools	false	plugins/agent-guard/skills/verify/SKILL.md
 legacy-tools	false	tests/fixtures/native-contracts.json
 legacy-tools	false	docs/installation.md
+gitleaks-rules	true	plugins/agent-guard/config/gitleaks.toml
+gitleaks-rules	true	plugins/agent-guard/bin/lib/masking.sh
+gitleaks-rules	true	tests/secret-probes.sh
+gitleaks-rules	true	tests/fixtures/secret-probe-shapes.tsv
+gitleaks-rules	true	tests/helpers/agent-guard-personal
+gitleaks-rules	true	.github/scripts/ci-scope.sh
+gitleaks-rules	false	plugins/agent-guard/bin/agent-guard
+gitleaks-rules	false	plugins/agent-guard/bin/lib/setup.sh
+gitleaks-rules	false	tests/run.sh
+gitleaks-rules	false	tests/secret-probes-other.sh
 gitleaks-helper	true	native/gitleaks-helper/main.go
 gitleaks-helper	true	scripts/build-gitleaks-helper.sh
 gitleaks-helper	true	bench/gitleaks-helper/compare-off.sh

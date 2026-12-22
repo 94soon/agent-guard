@@ -137,7 +137,68 @@ A
 $EXAMPLE_SECRET_TOKEN
 B'
 
+# tee writes its file operands, and a leading zero does not change a descriptor.
+for c in '| tee notes/note.md' '| tee -a notes/note.md' '| tee notes/a.md notes/b.md' \
+  '| tee /dev/null notes/note.md' '| tee "notes/note.md" >/dev/null' \
+  '| tee -- -x' '| tee -a -- --out' '| tee -\- -x' '| \tee notes/note.md' '| "tee" notes/note.md' "| t'e'e notes/note.md" \
+  "| \$'tee' notes/note.md" '| $"tee" notes/note.md' "| env \$'tee' notes/note.md" "| \$'env' tee notes/note.md" \
+  "| \$'t\\x65e' notes/note.md" "| \$'\\x74ee' notes/note.md" "| \$'t\\145e' notes/note.md" "| \$'t\\x65\\x65' notes/note.md" \
+  "| \$'/usr/bin/t\\x65e' notes/note.md" "| \$'env' \$'t\\x65e' notes/note.md" "| tee \$'\\x2d\\x2d' -x" \
+  "| tee -\$'-' -x" '| tee -$"-" -x' "| tee -\$'\\x2d' -x" \
+  '| /usr/bin/"tee" notes/note.md' '| env "tee" notes/note.md' \
+  '| tee >/dev/null notes/note.md' '| command tee notes/note.md' '| env tee notes/note.md' \
+  '| /usr/bin/tee notes/note.md' '| tee -a \
+  notes/note.md' '01> notes/note.md' '01>> notes/note.md' '02> notes/note.md >&02'; do
+  check 2 "echo \"\$EXAMPLE_SECRET_TOKEN\" $c"
+done
+for c in '| te\
+e notes/note.md' '| "te"\
+e notes/note.md' '| env te\
+e notes/note.md' '| \
+tee notes/note.md' '| tee -\
+- -x' '| {tee,notes/note.md}' '| t{e,}e notes/note.md' '| /usr/bin/te[e] notes/note.md' \
+  '| /usr/bin/t?e notes/note.md' '| tee -{-,} -x' '| ~/../../../../../../../../../../../../../../usr/bin/tee notes/note.md' \
+  '| X=$(echo x) tee notes/note.md' '| X=1 tee notes/note.md' '| 2>/dev/null tee notes/note.md' '| eval tee notes/note.md' \
+  '| nice -n 5 tee notes/note.md' '| env -u EXAMPLE_NOTE EXAMPLE_X=1 tee notes/note.md' '| command -p tee notes/note.md' \
+  '| exec -a x tee notes/note.md' '| time -p tee notes/note.md' '| "${EXAMPLE_NOTE:+/usr/bin/tee}" notes/note.md'; do
+  check 2 "echo \"\$EXAMPLE_SECRET_TOKEN\" $c"
+done
+if command -v timeout >/dev/null 2>&1; then
+  check 2 'echo "$EXAMPLE_SECRET_TOKEN" | timeout -s KILL 5 tee notes/note.md'
+fi
+check 2 'X="ee notes/note.md"; echo "$EXAMPLE_SECRET_TOKEN" | t$X'
+check 2 'D=/usr/bin; echo "$EXAMPLE_SECRET_TOKEN" | "$D/tee" notes/note.md'
+check 2 'C=tee; "$C" notes/note.md <<< "$EXAMPLE_SECRET_TOKEN"'
+check 2 'X=-; echo "$EXAMPLE_SECRET_TOKEN" | tee -$X -x'
+check 2 'C=tee; echo "$EXAMPLE_SECRET_TOKEN" | "$C" notes/note.md'
+check 2 'tee notes/note.md <<< "$EXAMPLE_SECRET_TOKEN"'
+check 2 'tee notes/note.md >/dev/null <<EOF
+$EXAMPLE_SECRET_TOKEN
+EOF'
+check 2 'bash -c '"'"'echo "$EXAMPLE_SECRET_TOKEN" | tee notes/note.md'"'"
+
 # Must pass: neighbours that write no secret value to a file.
+for c in '| env X=$Y grep notes/note.md' '| env -i grep notes/note.md' "| tee \$'/dev/null'" '| tee $"/dev/null"' "| tee \$'/dev/stderr'" "| grep \$'a\\n'" "| cat \$'x\\ty'" \
+  "| tee" '| tee -a' '| tee -- /dev/null' '| "tee" -a' '| tee /dev/null' '| tee /dev/stderr' '| tee /dev/stdout >/dev/null' \
+  '| xargs grep "$EXAMPLE_NOTE" notes/note.md' '| env LC_ALL=C grep "$EXAMPLE_NOTE" notes/note.md' \
+  '| timeout 5 grep "$EXAMPLE_NOTE" notes/note.md' '| command grep "$EXAMPLE_NOTE" notes/note.md' \
+  '| xargs -I{} printf "%s\n" "$EXAMPLE_NOTE" {}' '| nice -n 5 grep "$EXAMPLE_NOTE" notes/note.md' \
+  '| tee /dev/nu\
+ll' '| [ -n x ]' '| "$EXAMPLE_NOTE"' '| "${PAGER:-cat}"' \
+  '| tee 2>notes/err.log' '| tee 2>/dev/null' '| tee </dev/null' '| tee \
+  -a /dev/null' '>/dev/null | tee notes/note.md' '| grep -c tee' '02> notes/err.log'; do
+  check 0 "echo \"\$EXAMPLE_SECRET_TOKEN\" $c"
+done
+check 0 'D=/usr; "$D/bin/env" true notes/note.md "$EXAMPLE_SECRET_TOKEN"'
+check 0 'D=/usr; echo "$EXAMPLE_SECRET_TOKEN" | "$D/bin/env" true notes/note.md'
+check 0 'case "$EXAMPLE_SECRET_TOKEN" in "") echo missing > notes/note.md;; esac'
+check 0 'C=true; if "$C" "$EXAMPLE_SECRET_TOKEN" notes/note.md; then :; fi'
+check 0 'printf x | tee notes/note.md "$EXAMPLE_SECRET_TOKEN"'
+check 0 'P=/usr/bin/true; echo "$EXAMPLE_SECRET_TOKEN" | $P login --password-stdin'
+check 0 'P=/usr/bin/true; $P notes/note.md "$EXAMPLE_SECRET_TOKEN"'
+check 0 'tee /dev/null <<< "$EXAMPLE_SECRET_TOKEN"'
+check 0 'tee -a <<< "$EXAMPLE_SECRET_TOKEN"'
+check 0 'echo "$EXAMPLE_NOTE" | tee notes/note.md'
 check 0 'echo "$EXAMPLE_NOTE" > notes/note.md'
 check 0 'echo "hello world" > notes/note.md'
 check 0 'cat > notes/note.md <<EOF
