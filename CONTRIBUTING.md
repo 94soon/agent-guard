@@ -521,6 +521,7 @@ changes `install.sh`, `bootstrap.sh`, `plugins/agent-guard/hooks/launch.sh`,
 | `legacy-tools.yml` | `plugins/agent-guard/bin/`, `config/` and `hooks/`, `tests/helpers/`, the jq 1.6 and awk tests it runs (`tests/unit-nul-redaction.sh`, `tests/printenv-argument-contract.sh`, `tests/policy-pack*.sh`, `tests/unit-audit-retention.sh`, `tests/post-tool-serialization-recovery.sh`, `tests/redaction-wrapped-values.sh`, `tests/key-name-masking.sh`, `tests/assignment-leftmost.sh`) and the fixtures they read, the workflow and `heavy-scope.sh` | Daily and in release verification |
 | `gitleaks-helper.yml` | `native/gitleaks-helper/`, `scripts/build-gitleaks-helper.sh`, `scripts/gitleaks-helper-notices.sh`, `bench/gitleaks-helper/`, `plugins/agent-guard/bin/agent-guard`, `plugins/agent-guard/bin/lib/`, `plugins/agent-guard/config/gitleaks.toml`, `plugins/agent-guard/config/gitleaks-helper.sha256`, `tests/gitleaks-helper*.sh`, `tests/helpers/`, `tests/fixtures/fake-gitleaks-helper.py`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `.github/scripts/gitleaks-helper-scope.sh`, `.github/scripts/helper-call-sites.sh`, the workflow and `heavy-scope.sh`. A pull request runs the Linux leg, and the macOS leg only when the helper itself changes. `tests/run.sh` and `tests/fixtures/` as a whole are left out on purpose: most merged pull requests change them. | On a push to `main`, daily and in release verification, both platforms (release verification takes the macOS check from the push) |
 | `native-platforms.yml` | `native/`, `bench/native/`, `bench/process-count/fake-gitleaks.c`, `install.sh`, `bootstrap.sh`, `plugins/agent-guard/hooks/launch.sh`, the build, packaging and install scripts it runs (`scripts/build-native-artifact.sh`, `build-gitleaks-helper.sh`, `build-hook-core.sh`, `build-release-tarball.sh`, `gitleaks-helper-notices.sh`, `install-native-test-tools.sh`, `prepare-native-release.sh`), `tests/native-*.sh`, `tests/gitleaks-helper*.sh`, `tests/packaged-performance-gate.sh`, `tests/tempdir-failure.sh`, `tests/bootstrap-update.sh`, `tests/audit-log.sh`, `tests/deny-read-mask-allow.sh`, the workflow and `heavy-scope.sh`. `plugins/agent-guard/bin/`, `config/`, `tests/run.sh`, shared test code and fixtures and root documents are left out on purpose (the `unlisted` lines in `heavy-scope.sh`): Linux CI covers every pull request. | Daily and in release verification |
+| `ci.yml` step `Real gitleaks rule suites (Linux)` (`heavy-scope.sh gitleaks-rules`, asked by `ci-scope.sh`) | `plugins/agent-guard/config/gitleaks.toml`, `plugins/agent-guard/bin/lib/gitleaks.sh`, `prompt.sh` and `masking.sh`, `tests/real-gitleaks-rules.sh` and the suites it runs, their fixtures (`tests/fixtures/prompt-*-reference.txt`, `secret-probe-shapes.tsv`, `mock-gitleaks`), `tests/helpers/`, `ci.yml` (the scanner version and checksum), `ci-scope.sh` and `heavy-scope.sh`. The rest of `plugins/agent-guard/bin/` is left out on purpose: most merged pull requests change it. The Codex navigation check still reports and passes when the step is skipped. | On `main` after the merge, manual runs and release verification |
 
 The workflows below never run on a pull request, so a pull request that touches
 the files below does not get them automatically. Before merging such a pull
@@ -717,11 +718,14 @@ and unset runs all three. Each part is a set of self-contained groups, and
 `tests/ci-scope.sh` checks that the workflow runs every part.
 
 On Linux CI the Codex navigation job then runs `tests/real-gitleaks-rules.sh`:
-the eight suites that check the rules and allowlists of `gitleaks.toml`, there
+the suites that check the rules and allowlists of `gitleaks.toml`, there
 against the real scanner. They are a step of that job, not a job of their own,
 because branch protection requires the job by name and the scanner job is the
 longest of a pull request. The step fails the job when a suite fails or skips,
-or when the scanner is missing. The workflow sets
+or when the scanner is missing. A pull request runs the step only when it
+changes a file the suites read ([path-filtered checks](#path-filtered-checks));
+otherwise the job summary says it was skipped, and `main` runs it after the
+merge. The workflow sets
 `AGENT_GUARD_TEST_RULE_SUITES_STEP` for its Linux test jobs; without it, on
 macOS and in a local run, `tests/gitleaks-probe-cache.sh` (partition 4) starts
 the same file as one assertion, and without a real scanner five of the suites
