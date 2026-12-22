@@ -198,10 +198,11 @@ validate_codex_shell_setup_skill() {
   if [ -f "$metadata" ] \
      && grep -Eq '^[[:space:]]*display_name:[[:space:]]+"?.+"?$' "$metadata" \
      && grep -Eq '^[[:space:]]*short_description:[[:space:]]+"?.+"?$' "$metadata" \
-     && grep -Fq '$setup-shell' "$metadata"; then
-    ok "Codex setup-shell UI metadata is complete"
+     && grep -Fq '$setup-shell' "$metadata" \
+     && grep -Fxq '  allow_implicit_invocation: false' "$metadata"; then
+    ok "Codex setup-shell UI metadata is explicit-only"
   else
-    fail "Codex setup-shell UI metadata is complete"
+    fail "Codex setup-shell UI metadata is explicit-only"
   fi
   if [ ! -e "$legacy_command" ]; then
     ok "setup-shell has a single skill implementation"
@@ -234,10 +235,11 @@ validate_claude_shell_setup_skill() {
      && [ "$(sed -n '1p' "$skill")" = "---" ] \
      && [ "$(sed -n '2p' "$skill")" = "name: setup-shell" ] \
      && sed -n '3p' "$skill" | grep -Eq '^description: .+' \
-     && [ "$(sed -n '4p' "$skill")" = "---" ]; then
-    ok "Claude setup-shell skill has valid required frontmatter"
+     && [ "$(sed -n '4p' "$skill")" = "disable-model-invocation: true" ] \
+     && [ "$(sed -n '5p' "$skill")" = "---" ]; then
+    ok "Claude setup-shell skill is explicit-only"
   else
-    fail "Claude setup-shell skill has valid required frontmatter"
+    fail "Claude setup-shell skill is explicit-only"
   fi
 }
 
@@ -311,6 +313,19 @@ validate_claude() {
       ok "$command_file uses CLAUDE_PLUGIN_ROOT"
     else
       fail "$command_file uses CLAUDE_PLUGIN_ROOT"
+    fi
+    if [ "$(grep -c '^allowed-tools:' "$command_file")" = 1 ] \
+       && grep -Eq '^allowed-tools: Bash\((sh )?"\$\{CLAUDE_PLUGIN_ROOT\}/[^"]+"[^),]*\)$' "$command_file"; then
+      ok "$command_file allows only its plugin script"
+    else
+      fail "$command_file allows only its plugin script"
+    fi
+    # Version input check: arguments appear only in the tagged line.
+    if ! grep -E '\$(ARGUMENTS|[0-9])' "$command_file" | grep -qvFx '<version-input>$ARGUMENTS</version-input>' \
+       && { ! grep -Fq '$ARGUMENTS' "$command_file" || grep -Fq 'run nothing' "$command_file"; }; then
+      ok "$command_file keeps the version input check"
+    else
+      fail "$command_file keeps the version input check"
     fi
   done
 
