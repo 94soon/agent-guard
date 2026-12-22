@@ -15,7 +15,7 @@ locate the versioned plugin-cache binary.
 2. Resolve `../../bin/agent-guard` relative to this skill directory and confirm
    that it is executable. Use that plugin-local binary even if another
    `agent-guard` is on `PATH`; do not install or update a standalone copy.
-3. Tell the user that `setup-shell` will update the one-line managed block in
+3. Tell the user that `setup-shell` will update the three-line managed block in
    their shell rc and write the resolver it sources to
    `~/.agent-guard/shell-init.sh`, with command wrapping enabled by default.
    It replaces an older managed block, removes the two gitleaks `PATH` lines
