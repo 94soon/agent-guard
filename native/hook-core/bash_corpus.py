@@ -44,12 +44,16 @@ def codex_commands():
     return sorted(out)
 
 
-def cases(prefix, commands, host):
+def warmup():
     # A clean Read leaves the state a warm session has; a glob command builds
     # the deny-path regex caches the core waits for.
     read = {"hook_event_name": "PreToolUse", "session_id": "parity", "cwd": "{{REPO}}", "tool_name": "Read",
             "tool_input": {"file_path": "{{REPO}}/README.md"}}
-    warm = [{"args": ["hook-pre-tool"], "input": read}, step("ls *.md")]
+    return [{"args": ["hook-pre-tool"], "input": read}, step("ls *.md")]
+
+
+def cases(prefix, commands, host):
+    warm = warmup()
     for start in range(0, len(commands), CASE_SIZE):
         case = {"name": "%s-%04d" % (prefix, start // CASE_SIZE),
                 "steps": warm + [step(c) for c in commands[start:start + CASE_SIZE]]}
@@ -60,8 +64,18 @@ def cases(prefix, commands, host):
 
 out, stride, generated = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 seeds = bash_parity.seeds(root)
-# Twice each: the second call is one the core answers, with the CLI's scan cached.
+# Exercise the first scan and a cached answer, and the first warning and its suppression.
 corpus = list(cases("bash-plain", bash_parity.PLAIN * 2, "claude"))
+checks = [
+    ('cat "$TARGET"', "notice"),
+    ('cat "$TARGET"', "notice"),
+    ('git -C "$REPO" commit -m x', "notice"),
+    ('echo "$API_TOKEN" | env tee out', "block"),
+    ("eval 'x' \x1c", "block"),
+    ("x　'y'　z", "allow"),
+    ("eval\u00a0'x' \x1c", "allow"),
+]
+corpus.append({"name": "bash-verdict", "steps": warmup() + [dict(step(c), native=v) for c, v in checks]})
 corpus += cases("bash-seed", seeds[::stride], "claude")
 corpus += cases("bash-codex", codex_commands()[::stride], "codex")
 corpus += cases("bash-generated", bash_parity.generate(seeds, generated), "claude")

@@ -196,9 +196,9 @@ jobs:
     needs: scope
     if: needs.scope.outputs.run == 'true'
     runs-on: ${{ matrix.os }}
-    # The macOS native hook differential alone took 14 minutes for 371 cases
-    # (2026-12-06); runner speed varies up to 2x.
-    timeout-minutes: 35
+    # The differential now also checks 4,000 cold and warm Bash answers
+    # against the CLI (~12 minutes locally, up to 2x on runners).
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:

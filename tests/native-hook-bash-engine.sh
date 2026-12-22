@@ -168,7 +168,7 @@ fixture=$(cargo +1.85.1 test --locked --manifest-path "$root/native/hook-core/Ca
   | jq -r 'select(.executable != null) | .executable')
 [ -x "$fixture" ] || exit 2
 if python3 -I "$root/tests/helpers/bash-hosts.py" "$work/engine" "$fixture" --control 2>"$work/control" \
-    || ! grep -q 'core did not block' "$work/control"; then
+    || ! grep -q 'wrong core status' "$work/control"; then
   echo "not ok - the host comparison missed a substituted command" >&2
   fail=1
 fi

@@ -1,9 +1,8 @@
 #!/bin/sh
 # native-hook-differential.sh DEVTOOLS SCANNER JQ OUT: with a built native hook
 # core in plugins/agent-guard/libexec, a hook call through the launcher with
-# AGENT_GUARD_NATIVE_HOOKS=on ends as the CLI alone ends it, over the generated
-# corpora, and the core answers only a Read, Write, Edit, Bash command, prompt
-# or tool output the CLI allows.
+# AGENT_GUARD_NATIVE_HOOKS=ab (on for corpora without Bash) ends as the CLI
+# alone ends it, including Bash refusals and notices.
 # DEVTOOLS is agent-guard-devtools, SCANNER the pinned gitleaks and JQ the
 # reference jq, all absolute; results go to the existing directory OUT.
 # native-redaction.yml, native-platforms.yml and release-candidate.yml run it.
@@ -25,8 +24,7 @@ cmp "$out/native-hook-control-corpus.json" tests/fixtures/native-hook-helper-con
 cmp "$out/native-hook-policy-pack-corpus.json" tests/fixtures/native-hook-policy-pack.json
 cmp "$out/native-hook-policy-pack-org-corpus.json" tests/fixtures/native-hook-policy-pack-org.json
 cmp "$out/native-hook-org-pack.json" tests/fixtures/native-hook-org-pack.json
-# Both sides run this copy: it pins the checksums of a helper stand-in install
-# and offers the core PreToolUse Bash, so the corpus's Bash steps reach it.
+# Both sides run a copy that pins the checksums of a helper stand-in install.
 sh tests/helpers/native-plugin-copy.sh "$out/plugin"
 "$devtools" cli-differential \
   --baseline "$out/plugin/bin/agent-guard" --candidate "$out/plugin/bin/agent-guard" \
@@ -39,7 +37,7 @@ sh tests/helpers/native-plugin-copy.sh "$out/plugin"
   --native-allow PostToolUse:mcp__notes__read --native-allow PostToolUse:mcp__notes__write \
   --corpus tests/fixtures/native-hook-differential.json --out "$out/native-hook-differential.json"
 # Generated Bash commands, the shell CLI the oracle: a command the core answers
-# must be one the CLI passes with status 0 and no output.
+# must match the CLI's status, standard output and standard error.
 python3 -I native/hook-core/bash_oracle.py "$out/plugin" "$scanner" "$jq" 4000 >"$out/native-bash-oracle.json"
 # The other half of the control below, in that corpus: the control's stand-in
 # on a clean call compares the same. The core leaves that call to the CLI
@@ -100,8 +98,7 @@ grep -qF 'the native core traced another line than a step marks native' "$out/na
 # core every call, the core must answer beside a pack only where the CLI
 # would apply no rule and refuse no pack, leave every other call to the
 # CLI, and leave a call beside a settings file to it (the launcher's own
-# check is the other defense). Its launcher starts from the copy above,
-# which offers PreToolUse Bash too, so the corpus's Bash steps reach the core.
+# check is the other defense).
 cp -R plugins/agent-guard "$out/pack-plugin"
 sed -e 's/^  on:claude:hook-pre-tool|ab:claude:hook-pre-tool) settings_file_present || native_run ;;$/  on:claude:hook-pre-tool|ab:claude:hook-pre-tool) native_run ;;/' \
   -e 's/^  on:claude:hook-user-prompt|on:codex:hook-user-prompt|on:claude:hook-post-tool) settings_file_present || native_run ;;$/  on:claude:hook-user-prompt|on:codex:hook-user-prompt|on:claude:hook-post-tool) native_run ;;/' \

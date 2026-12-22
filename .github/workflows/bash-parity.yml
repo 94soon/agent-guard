@@ -98,10 +98,18 @@ jobs:
   differential:
     name: Bash differential (aarch64-apple-darwin)
     runs-on: macos-15
-    # A sample takes minutes; the 3,000 calls of a full run took about
-    # 35 minutes on a fast Mac, and runner speed varies up to 2x.
+    # The oracle now checks both cold and warm answers against the CLI for
+    # every command (~3 minutes per 1,000 locally). Split the 100,000 calls,
+    # running the end-to-end differential and controls only once.
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        shard: ${{ fromJSON((github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.oracle >= 8000)) && '[0,1,2,3,4,5,6,7]' || '[0]') }}
     timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 45 || 240 }}
     env:
+      ORACLE_INDEX: ${{ matrix.shard }}
+      ORACLE_PARTS: ${{ strategy.job-total }}
       STRIDE: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && '12' || inputs.stride || '1' }}
       GENERATED: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && '40' || inputs.generated || '1000' }}
       ORACLE: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && '2000' || inputs.oracle || '100000' }}
@@ -117,6 +125,7 @@ jobs:
           sh scripts/install-native-test-tools.sh "$RUNNER_TEMP/native-bin"
           echo "$RUNNER_TEMP/native-bin" >> "$GITHUB_PATH"
       - name: The golden table reader
+        if: matrix.shard == 0
         run: cargo +1.85.1 test --manifest-path native/hook-core/Cargo.toml --locked golden
       - name: Build the hook core
         id: build
@@ -125,11 +134,20 @@ jobs:
           status=0
           sh scripts/build-hook-core.sh aarch64-apple-darwin plugins/agent-guard/libexec || status=$?
           sh .github/scripts/bash-parity-build-status.sh "$GITHUB_EVENT_NAME" "$status" >> "$GITHUB_OUTPUT"
+      - name: Additional oracle commands
+        if: matrix.shard != 0 && steps.build.outputs.built == 'true'
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/evidence"
+          bin=$RUNNER_TEMP/native-bin
+          python3 -I native/hook-core/bash_oracle.py "$PWD/plugins/agent-guard" "$bin/gitleaks" "$bin/jq" \
+            "$ORACLE" "$ORACLE_INDEX" "$ORACLE_PARTS" >"$RUNNER_TEMP/evidence/bash-oracle.json"
+          "$bin/jq" -c 'del(.violations)' "$RUNNER_TEMP/evidence/bash-oracle.json"
       - name: Build the differential runner
-        if: steps.build.outputs.built == 'true'
+        if: matrix.shard == 0 && steps.build.outputs.built == 'true'
         run: cargo +1.85.1 build --manifest-path native/devtools/Cargo.toml --release --locked
       - name: Bash calls end as the CLI alone ends them
-        if: steps.build.outputs.built == 'true'
+        if: matrix.shard == 0 && steps.build.outputs.built == 'true'
         run: |
           set -euo pipefail
           mkdir "$RUNNER_TEMP/evidence"
@@ -139,7 +157,7 @@ jobs:
             "$STRIDE" "$GENERATED" "$ORACLE"
           date -u
       - name: The replay of recorded calls, and a kill it must find
-        if: steps.build.outputs.built == 'true'
+        if: matrix.shard == 0 && steps.build.outputs.built == 'true'
         run: |
           set -euo pipefail
           work=$(mktemp -d /tmp/agr.XXXX)
@@ -165,7 +183,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always() && steps.build.outputs.built == 'true'
         with:
-          name: bash-parity-evidence
+          name: bash-parity-evidence-${{ matrix.shard }}
           path: |
             ${{ runner.temp }}/evidence/bash-*.json
             ${{ runner.temp }}/evidence/weakened-*.json

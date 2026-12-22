@@ -3,9 +3,8 @@
 //! only on a silent allow. On exit 3 the launcher replays the input through
 //! the CLI. The core never runs the shell itself.
 //!
-//! Soundness rule for the deny-read match: every approximation errs towards
-//! "matches", which defers. Exceptions (tracked files, env templates) are not
-//! applied, so a path the shell would allow by exception also defers.
+//! For the Read tool, a possible deny-read match defers to the CLI, including
+//! paths it might allow by exception. Bash checks its own exceptions.
 
 use serde_json::Value;
 use std::ffi::{CString, OsStr, OsString};
@@ -927,6 +926,15 @@ fn bash_call(obj: &serde_json::Map<String, Value>, tool_input: &Value) -> Step<C
     };
     if text.contains('\0') || dir.contains('\0') {
         return Err("bash-bytes");
+    }
+    // With fd 9 occupied the CLI cannot hand off to dash. Bash in a UTF-8
+    // locale may treat a non-ASCII blank next to a quote as a word boundary.
+    if text.contains(['\'', '"'])
+        && text.chars().any(|c| !c.is_ascii() && c.is_whitespace())
+        && (Path::new("/dev/fd/9").exists()
+            || !executable(Path::new("/bin/dash")) && !executable(Path::new("/usr/bin/dash")))
+    {
+        return Err("env-shell");
     }
     let workdir_here =
         dir.starts_with('/') && !dir.contains('\n') && event.is_none_or(|v| v == "" || v == dir);

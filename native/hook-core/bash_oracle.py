@@ -1,6 +1,6 @@
 """Asks the shell CLI about every Bash command the native core answers:
 
-    python3 -I native/hook-core/bash_oracle.py PLUGIN SCANNER JQ COUNT
+    python3 -I native/hook-core/bash_oracle.py PLUGIN SCANNER JQ COUNT [INDEX PARTS]
 
 PLUGIN is a plugin root whose libexec holds the core, SCANNER the gitleaks and
 JQ the jq both sides find first on PATH. COUNT commands are generated from
@@ -8,7 +8,8 @@ bash_parity.seeds (the Bash commands of tests/fixtures/*.json and tests/run.sh,
 a path for each deny-read-paths rule and a command for each deny-bash-patterns
 rule) with quotes split and nested, backslashes, neighbouring UTF-8 letters,
 `$`, separators, wrappers and here-documents applied (a fixed seed, so a run is
-reproducible). Compare the core's first answer and its answer with the
+reproducible). Shard INDEX of PARTS takes commands INDEX, INDEX + PARTS, ...
+Compare the core's first answer and its answer with the
 CLI's clean entry cached. The CLI never sees a clean entry from the core.
 A core that defers must write nothing. Report defer reasons separately.
 
@@ -33,7 +34,8 @@ core = os.path.join(plugin, "libexec", "agent-guard-hook")
 launcher = os.path.join(plugin, "hooks", "launch.sh")
 
 seeds = bash_parity.seeds(repo_root)
-generated = bash_parity.generate(seeds, count)
+index, parts = map(int, sys.argv[5:]) if len(sys.argv) > 5 else (0, 1)
+generated = bash_parity.generate(seeds, count)[index::parts]
 payload = bash_parity.payload
 
 # The launcher takes the core's answer only when it exits 0 (allow) or 2
@@ -55,7 +57,7 @@ deferred = {}
 violations = []
 
 
-def worker(index, batch):
+def worker(batch):
     base = bash_parity.make_base()
     try:
         env, work = bash_parity.sandbox(base, scanner, jq)
@@ -65,6 +67,7 @@ def worker(index, batch):
 
         def ask_core(data):
             """The line the core traced, and what it exited with and wrote."""
+            shutil.rmtree(env["AGENT_GUARD_WARNING_DIR"], ignore_errors=True)
             if os.path.exists(trace):
                 os.remove(trace)
             r = subprocess.run([core, plugin, "claude", "hook-pre-tool"], input=data, cwd=work,
@@ -85,13 +88,11 @@ def worker(index, batch):
         ask_cli(payload("ls *.md", work))
         for command in batch:
             data = payload(command, work)
-            shutil.rmtree(env["AGENT_GUARD_WARNING_DIR"], ignore_errors=True)
             first = ask_core(data)
             for entry in glob.glob(os.path.join(env["XDG_STATE_HOME"], "agent-guard", "gitleaks-clean", "?" * 64)):
                 os.remove(entry)
             shutil.rmtree(env["AGENT_GUARD_WARNING_DIR"], ignore_errors=True)
             cli = ask_cli(data)
-            shutil.rmtree(env["AGENT_GUARD_WARNING_DIR"], ignore_errors=True)
             second = ask_core(data)
             with lock:
                 totals["commands"] += 1
@@ -111,12 +112,13 @@ def worker(index, batch):
 
 
 workers = max(1, min(4, os.cpu_count() or 1))
-threads = [threading.Thread(target=worker, args=(i, generated[i::workers])) for i in range(workers)]
+threads = [threading.Thread(target=worker, args=(generated[i::workers],)) for i in range(workers)]
 for t in threads:
     t.start()
 for t in threads:
     t.join()
-print(json.dumps({"seeds": len(seeds), "workers": workers, **totals, "deferred": deferred, "violations": violations},
+print(json.dumps({"seeds": len(seeds), "workers": workers, "index": index, "parts": parts,
+                  **totals, "deferred": deferred, "violations": violations},
                  ensure_ascii=True, indent=1))
-if totals["commands"] != count or violations or not totals["answered"]:
+if totals["commands"] != len(range(index, count, parts)) or violations or not totals["answered"]:
     sys.exit(1)

@@ -122,7 +122,24 @@ pub(crate) struct Check<'a> {
 }
 
 fn variable(name: &[u8]) -> Vec<u8> {
-    std::env::var_os(OsStr::from_bytes(name)).map_or(Vec::new(), OsStringExt::into_vec)
+    let value = std::env::var_os(OsStr::from_bytes(name)).map_or(Vec::new(), OsStringExt::into_vec);
+    // The host fixture also exercises both modes after trusted settings apply.
+    #[cfg(test)]
+    if let Ok(setting) = std::env::var("FIXTURE_TRUSTED_SETTING") {
+        if let Some((key, trusted)) = setting.split_once('=') {
+            if key.as_bytes() == name {
+                return trusted.as_bytes().to_vec();
+            }
+        }
+    }
+    // personal_settings_apply: without a settings file the environment
+    // cannot relax either default. Calls with such a file stay with the CLI.
+    match (name, value.as_slice()) {
+        (b"AGENT_GUARD_DENY_READ_MODE", b"mask") | (b"AGENT_GUARD_INFRA_FAILURE_MODE", b"open") => {
+            Vec::new()
+        }
+        _ => value,
+    }
 }
 
 impl Check<'_> {
@@ -177,11 +194,13 @@ impl Check<'_> {
             tracked: std::env::var_os("AGENT_GUARD_TRACKED_FILE_EXCEPTION")
                 .is_none_or(|v| v == "on"),
         };
+        let mode = variable(b"AGENT_GUARD_DENY_READ_MODE");
+        let infra = variable(b"AGENT_GUARD_INFRA_FAILURE_MODE");
         let pending = protected::outcome(
             paths.finding(cmd)?,
             host,
-            &std::env::var("AGENT_GUARD_DENY_READ_MODE").unwrap_or_default(),
-            &std::env::var("AGENT_GUARD_INFRA_FAILURE_MODE").unwrap_or_default(),
+            std::str::from_utf8(&mode).unwrap_or("invalid"),
+            std::str::from_utf8(&infra).unwrap_or_default(),
             || mask::block(text, &cwd, env, root, self.gitleaks, self.version),
         )?;
         if matches!(pending, Verdict::Block { .. }) {
@@ -214,7 +233,7 @@ impl Check<'_> {
             if matches!(pending, Verdict::AllowWithNotice { .. }) {
                 return Err("bash-git-unresolved");
             }
-            let default = if variable(b"AGENT_GUARD_INFRA_FAILURE_MODE") == b"open" {
+            let default = if infra == b"open" {
                 ""
             } else {
                 " (the default for this check)"

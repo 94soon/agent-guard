@@ -182,9 +182,9 @@ jobs:
     needs: [scope, platform, installation]
     if: ${{ !cancelled() && needs.scope.outputs.run == 'true' }}
     runs-on: macos-15
-    # The differential alone took 14 minutes for 371 cases (2026-12-06);
-    # runner speed varies up to 2x.
-    timeout-minutes: 35
+    # In addition to the differential, 4,000 cold and warm Bash answers
+    # now need the CLI (~12 minutes locally, up to 2x on runners).
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

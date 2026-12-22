@@ -140,6 +140,7 @@ for bash_case in "0 allow ls -la && wc -l notes.txt" "0 allow git status --short
   bash_status=$1 bash_trace=$2
   shift 2
   payload=$(bash_payload "$*")
+  [ "$bash_status" != 2 ] || payload=$(printf '%s' "$payload" | jq .)
   run unchanged off
   run unchanged on
   if [ -e "$work/trace" ] || ! cmp -s "$work/status.off" "$work/status.on" || ! cmp -s "$work/out.off" "$work/out.on" || ! cmp -s "$work/err.off" "$work/err.on"; then
@@ -155,6 +156,16 @@ for bash_case in "0 allow ls -la && wc -l notes.txt" "0 allow git status --short
     fail=1
   fi
 done
+# An inherited fd 9 keeps the CLI in bash, whose locale can change the
+# interpretation of a quoted word beside a non-ASCII blank.
+payload=$(bash_payload "x　'y'　z")
+run unchanged off 9</dev/null
+run unchanged ab 9</dev/null
+if [ "$(cat "$work/trace" 2>/dev/null)" != 'defer env-shell' ] || ! cmp -s "$work/status.off" "$work/status.ab" \
+    || ! cmp -s "$work/out.off" "$work/out.ab" || ! cmp -s "$work/err.off" "$work/err.ab"; then
+  echo 'not ok - with fd 9 occupied the CLI must judge non-ASCII spacing' >&2
+  fail=1
+fi
 # Timed ab picks an arm per call: the core answers an allowed command on arm
 # n, and on arm s it does not run, so either arm leaves one audit event. The
 # arm follows the start millisecond, so the call repeats until both occur

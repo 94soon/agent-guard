@@ -37,7 +37,8 @@ pub(in crate::bash) fn enter(from: &Path, start: &[u8], dirs: &[u8]) -> Option<P
         if dir.as_os_str() == "-" {
             return None;
         }
-        physical(&logical(from, &dir)).map(|real| (logical(from, &dir), real))
+        let next = logical(from, &dir);
+        physical(&next).map(|real| (next, real))
     };
     let (mut at, _) = cd(from, start)?;
     for dir in super::words::lines(dirs) {
