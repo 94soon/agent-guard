@@ -12,6 +12,9 @@ reproducible). Shard INDEX of PARTS takes commands INDEX, INDEX + PARTS, ...
 Compare the core's first answer and its answer with the
 CLI's clean entry cached. The CLI never sees a clean entry from the core.
 A core that defers must write nothing. Report defer reasons separately.
+AGENT_GUARD_INFRA_FAILURE_MODE applies to both sides. Under closed, what a check
+cannot resolve is a block, not a notice, and the run starts with
+bash_parity.UNRESOLVED.
 
 Each worker has its own HOME, state directory and TMPDIR under /tmp (the
 gitleaks helper's socket path must stay short) and a git repository to run
@@ -35,7 +38,8 @@ launcher = os.path.join(plugin, "hooks", "launch.sh")
 
 seeds = bash_parity.seeds(repo_root)
 index, parts = map(int, sys.argv[5:]) if len(sys.argv) > 5 else (0, 1)
-generated = bash_parity.generate(seeds, count)[index::parts]
+mode = os.environ.get("AGENT_GUARD_INFRA_FAILURE_MODE", "")
+commands = ((bash_parity.UNRESOLVED if mode == "closed" else []) + bash_parity.generate(seeds, count))[index::parts]
 payload = bash_parity.payload
 
 # The launcher takes the core's answer only when it exits 0 (allow) or 2
@@ -64,6 +68,8 @@ def worker(batch):
         trace = os.path.join(base, "trace")
         # A warning on one arm must not suppress the other arm's output.
         env["AGENT_GUARD_WARNING_DIR"] = os.path.join(base, "warning")
+        if mode:
+            env["AGENT_GUARD_INFRA_FAILURE_MODE"] = mode
 
         def ask_core(data):
             """The line the core traced, and what it exited with and wrote."""
@@ -112,13 +118,13 @@ def worker(batch):
 
 
 workers = max(1, min(4, os.cpu_count() or 1))
-threads = [threading.Thread(target=worker, args=(generated[i::workers],)) for i in range(workers)]
+threads = [threading.Thread(target=worker, args=(commands[i::workers],)) for i in range(workers)]
 for t in threads:
     t.start()
 for t in threads:
     t.join()
-print(json.dumps({"seeds": len(seeds), "workers": workers, "index": index, "parts": parts,
+print(json.dumps({"seeds": len(seeds), "mode": mode, "workers": workers, "index": index, "parts": parts,
                   **totals, "deferred": deferred, "violations": violations},
                  ensure_ascii=True, indent=1))
-if totals["commands"] != len(range(index, count, parts)) or violations or not totals["answered"]:
+if totals["commands"] != len(commands) or violations or not totals["answered"]:
     sys.exit(1)

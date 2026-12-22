@@ -161,6 +161,19 @@ jobs:
             "$RUNNER_TEMP/native-bin/gitleaks" "$RUNNER_TEMP/native-bin/jq" "$RUNNER_TEMP/evidence" \
             "$STRIDE" "$GENERATED" "$ORACLE"
           date -u
+      # By default an unresolved word is only a notice; closed blocks it. This run
+      # always starts with such words (bash_parity.UNRESOLVED), which the
+      # generated commands above can lack.
+      - name: The oracle where what a check cannot resolve is a block
+        if: steps.build.outputs.built == 'true'
+        env:
+          AGENT_GUARD_INFRA_FAILURE_MODE: closed
+        run: |
+          set -euo pipefail
+          bin=$RUNNER_TEMP/native-bin
+          python3 -I native/hook-core/bash_oracle.py "$PWD/plugins/agent-guard" "$bin/gitleaks" "$bin/jq" \
+            "$((ORACLE / 4))" "$ORACLE_INDEX" "$ORACLE_PARTS" >"$RUNNER_TEMP/evidence/bash-oracle-closed.json"
+          "$bin/jq" -c 'del(.violations)' "$RUNNER_TEMP/evidence/bash-oracle-closed.json"
       - name: The replay of recorded calls, and a kill it must find
         if: matrix.shard == 0 && steps.build.outputs.built == 'true'
         run: |

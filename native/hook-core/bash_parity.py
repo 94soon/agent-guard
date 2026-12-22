@@ -115,6 +115,23 @@ PLAIN = ["ls -la", "git status --short", "git log --oneline -3", "wc -l README.m
          "cat README.md", "head -5 src/lib.js"]
 
 
+# Words the git gate reads as unresolved whether or not git is named, and their
+# near misses: a shell or eval after xargs, a { after a shell or eval, and the
+# string of env -S, also with a brace, a redirection or a quoted blank beside it.
+UNRESOLVED = [
+    "ls | xargs sh x.sh", "xargs -n1 /bin/bash", "ls | xargs eval x", "ls | xargs sudo sh x.sh", "sudo xargs bash -c x",
+    "ls | xargs ls", "ls | xargs python3 x.py",
+    "eval { go BUILD; }", "eval x{y", "sh -c x { y; }", "bash { x; }",
+    "env -S x!y ls", "env -iS x!y ls", "/usr/bin/env -S x!y ls", "sudo env -S x!y ls", "env --split-string x!y ls",
+    "env -S 'x y' ls", "env FOO=1 make", "env -i FOO=1 make", "env -u FOO SOME=1 make",
+    "env{} -S x!y ls", "env} -S x!y ls", "x{env -S x!y ls", "env {-S x!y ls", "env {}-S x!y ls", "env -S{a,b} ls",
+    "env {-S,x!y} ls", "env -S {git,push}", "xargs -I{}env -S x!y ls", "ls | xargs -I{} env -S 'x!y {}'",
+    "env -<S x!y ls", "env ->S x!y ls", "env >out -S x!y ls", "env -S x!y ls 2>&1", "env -S 'git push' >out",
+    "env '-i S' x!y ls", "env -i\\ S x!y ls", "env '- S' x!y ls", "env '-S x!y' ls", "env \"-S git push\"",
+    "env -S'git commit -m x'", "env --split-string='git push'", "env -S 'git\\_push'", "env -S \"git $X\"",
+]
+
+
 def seeds(root):
     config = os.path.join(root, "plugins", "agent-guard", "config")
     found = fixture_commands(root) | run_sh_commands(root)
@@ -124,13 +141,7 @@ def seeds(root):
               # Quoting that the word readers do not follow.
               "echo $'a\\'b' c", "echo \"${X:-'}\"", "echo \"${X:-\\\"}\"", "echo \"${X:-`:`}\"", "echo \"${X:-${Y}}\"",
               "echo $'x' \"${A}\" ${B}", "cat <<EOF\n$(date)\nEOF", "echo $((1 + 2)) $$ ${#X}"}
-    # Words the git gate reads as unresolved whether or not git is named: a
-    # shell or eval after xargs, the string of env -S, a { after a shell or eval.
-    found |= {"ls | xargs sh x.sh", "xargs -n1 /bin/bash", "ls | xargs eval x", "ls | xargs sudo sh x.sh", "sudo xargs bash -c x",
-              "ls | xargs ls", "ls | xargs python3 x.py",
-              "env -S x!y ls", "env -iS x!y ls", "/usr/bin/env -S x!y ls", "sudo env -S x!y ls", "env --split-string x!y ls",
-              "env -S 'x y' ls", "env FOO=1 make", "env -i FOO=1 make",
-              "eval { go BUILD; }", "eval x{y", "sh -c x { y; }", "bash { x; }"}
+    found |= set(UNRESOLVED)
     # A quoted word after each word that leaves the next one in command position.
     found |= {w + " \"env\" -x" for w in ("sudo", "command", "builtin", "exec", "nohup", "nice", "time", "!", "{", "then", "do", "else", "elif", "FOO=1")}
     return sorted(s for s in found if s and "\0" not in s and "{{" not in s and len(s) < 2000)
