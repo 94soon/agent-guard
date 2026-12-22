@@ -10,7 +10,17 @@ trap 'rm -rf "$CASE"' 0
 pass=0
 fail() { printf 'not ok - %s\n' "$1"; exit 1; }
 ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$1"; }
-SCRIPT="$ROOT/.github/scripts/pr-ci-time.sh"
+WORKFLOW="$ROOT/.github/workflows/pr-ci-time.yml"
+# The tool is the workflow's run block: run it as a script whose last line
+# calls pr_ci_time with this suite's arguments instead of the workflow's.
+SCRIPT="$CASE/pr-ci-time.sh"
+awk '/^        run: \|$/ { on = 1; next } on && /^          / { print substr($0, 11); next } on { exit }' "$WORKFLOW" > "$CASE/block"
+# shellcheck disable=SC2016 # the workflow's own words
+[ "$(tail -n 1 "$CASE/block")" = 'pr_ci_time measure "$REPO" "$SHA" "$RUNNER_TEMP/pr-jobs.jsonl" 600 "$DONE_RUN"' ] \
+  || fail 'the run block ends by measuring the head commit with the run that started it'
+sed '$d' "$CASE/block" > "$SCRIPT"
+# shellcheck disable=SC2016
+printf 'pr_ci_time "$@"\n' >> "$SCRIPT"
 SHA=8e9b9e49fb4914b412ac7f31c7f560ac5459f656
 JOBS_RULE='match api --paginate repos/94soon/agent-guard/actions/runs/%s/attempts/1/jobs?per_page=100\nbody %s\n'
 
@@ -173,8 +183,15 @@ done | sort)
   || fail "the PR CI time trigger lists every pull_request workflow: listed [$listed] started [$started]"
 grep -Fxq "    if: github.event.workflow_run.event == 'pull_request'" "$ROOT/.github/workflows/pr-ci-time.yml" \
   || fail 'PR CI time measures only pull_request runs'
-if grep -q 'ref:\|head_branch\|pull_requests\[' "$ROOT/.github/workflows/pr-ci-time.yml"; then
-  fail 'PR CI time checks out no pull request code'
+# The job has the run block and nothing else: no checkout or download puts
+# repository or pull request files on the runner, and the token only reads
+# Actions.
+if grep -q 'uses:\|checkout\|git clone\|git fetch\|contents/\|head_branch\|pull_requests\[' "$WORKFLOW"; then
+  fail 'PR CI time checks out nothing'
 fi
-ok 'the trigger lists every pull_request workflow and checks out no pull request code'
+[ "$(grep -c '^      - name:' "$WORKFLOW")" = 1 ] || fail 'PR CI time has one step, its run block'
+awk '/^permissions:/ { on = 1; next } on && /^  / { print; next } on { exit }' "$WORKFLOW" | grep -qx '  actions: read' \
+  && [ "$(awk '/^permissions:/ { on = 1; next } on && /^  / { n++; next } on { exit } END { print n + 0 }' "$WORKFLOW")" = 1 ] \
+  || fail 'PR CI time only reads Actions'
+ok 'the trigger lists every pull_request workflow, and the job checks out nothing and only reads Actions'
 printf 'pr-ci-time: %s passed\n' "$pass"

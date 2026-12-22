@@ -24,7 +24,8 @@ gh run view -R "$REPO" "$(jq '.[0].databaseId' "$OUT/dispatch-runs.json")" --jso
   | jq '.jobs |= map({name, conclusion, url})' >"$OUT/dispatch-run-view.json"
 
 # The pull_request runs and first-attempt jobs of one merged PR's head, for
-# tests/pr-ci-time.sh (its assertions name this commit's times).
+# tests/pr-ci-time.sh, which runs the run block of pr-ci-time.yml against them
+# (its assertions name this commit's times).
 PR_CI_SHA=8e9b9e49fb4914b412ac7f31c7f560ac5459f656
 mkdir -p "$OUT/pr-ci-time"
 gh api "repos/$REPO/actions/runs?head_sha=$PR_CI_SHA&event=pull_request&per_page=100" \

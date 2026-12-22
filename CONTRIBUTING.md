@@ -788,9 +788,10 @@ from the first job start to the last job end. The `PR CI time` workflow
 request push starts completes, without waiting: while any run of that push is
 queued or running it ends quietly, so the last one to finish writes the time
 and the ten slowest jobs to its summary, with a warning past 600 seconds (a
-later PR body edit or dispatch on the same commit is not counted;
-`.github/scripts/pr-ci-time.sh`, `tests/pr-ci-time.sh`). A workflow with a
-`pull_request` trigger belongs in its list. It times every job, not only the
+later PR body edit or dispatch on the same commit is not counted). The tool is
+the step's `run:` block itself, so the job checks out nothing and only reads
+Actions; `tests/pr-ci-time.sh` extracts that block and runs it against recorded
+API responses. A workflow with a `pull_request` trigger belongs in its list. It times every job, not only the
 required checks, and leaves out a job cancelled or abandoned before its first
 step, whose start is only its time in the runner queue. It is not a required
 check and never fails: when the jobs cannot be read or timed, or a `gh` call
