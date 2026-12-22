@@ -79,6 +79,7 @@ jobs:
       include: ${{ steps.scope.outputs.include }}
       macos: ${{ steps.scope.outputs.macos }}
       tests: ${{ steps.scope.outputs.tests }}
+      gitleaks_rules: ${{ steps.scope.outputs.gitleaks_rules }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -210,9 +211,18 @@ jobs:
         # scanner job, because the scanner job is the longest of a pull request
         # and this one the shortest, and not a job of their own because branch
         # protection requires this job by name. The script fails on Linux CI
-        # when gitleaks is missing, and when a suite skips.
-        if: runner.os == 'Linux' && matrix.bundle == 'navigation-codex' && needs.secret-guard.outputs.tests == 'true'
+        # when gitleaks is missing, and when a suite skips. A pull request runs
+        # it only when it changes a file the suites read (heavy-scope.sh
+        # gitleaks-rules); main and manual runs always do.
+        if: runner.os == 'Linux' && matrix.bundle == 'navigation-codex' && needs.secret-guard.outputs.tests == 'true' && needs.secret-guard.outputs.gitleaks_rules != 'false'
         run: sh tests/real-gitleaks-rules.sh
+
+      - name: Real gitleaks rule suites skipped (Linux)
+        if: runner.os == 'Linux' && matrix.bundle == 'navigation-codex' && needs.secret-guard.outputs.tests == 'true' && needs.secret-guard.outputs.gitleaks_rules == 'false'
+        run: |
+          printf '%s\n' '### Real gitleaks rule suites' '' \
+            'Skipped: this pull request changes no file the rule suites read (heavy-scope.sh gitleaks-rules). They run on main after the merge.' \
+            >> "$GITHUB_STEP_SUMMARY"
 
       - name: Require real gitleaks integration ran (Linux)
         # Fail closed if the real-detection block silently self-skipped: on a

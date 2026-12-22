@@ -8,14 +8,16 @@ name: Bash parity
 #     ends as the CLI alone ends it, output, audit events and state files
 #     (tests/bash-differential.sh).
 # A pull request runs both when it touches the shell code, the core, the
-# fixtures or these tools, with a sample of the calls; every day and on
-# request they run with all of them. The differential's core is built with the
+# fixtures or these tools, with a sample of the calls. Main pushes touching
+# the core or the pinned CLI run the same differential sample. Every day and
+# on request they run with all of the calls. The differential's core is built with the
 # bash-engine feature by default, which no release has;
 # native-platforms.yml holds the release core to the CLI.
 on:
   pull_request:
     paths:
       - .github/workflows/bash-parity.yml
+      - .github/scripts/bash-parity-build-status.sh
       - native/hook-core/**
       - native/devtools/**
       - plugins/agent-guard/bin/**
@@ -29,6 +31,12 @@ on:
       - tests/helpers/**
       # Its Bash hook inputs are seeds of the differential (bash_parity.py).
       - tests/run.sh
+  push:
+    branches: [main]
+    paths:
+      - native/hook-core/**
+      - plugins/agent-guard/bin/agent-guard
+      - plugins/agent-guard/bin/lib/**
   schedule:
     - cron: '17 19 * * *'
   workflow_dispatch:
@@ -54,6 +62,7 @@ concurrency:
 jobs:
   golden:
     name: Golden tables (aarch64-apple-darwin, ${{ matrix.shard }})
+    if: github.event_name != 'push'
     runs-on: macos-15
     timeout-minutes: 20
     strategy:
@@ -96,15 +105,16 @@ jobs:
     runs-on: macos-15
     # A sample takes minutes; the 3,000 calls of a full run took about
     # 35 minutes on a fast Mac, and runner speed varies up to 2x.
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 45 || 240 }}
+    timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 45 || 240 }}
     env:
-      STRIDE: ${{ github.event_name == 'pull_request' && '12' || inputs.stride || '1' }}
-      GENERATED: ${{ github.event_name == 'pull_request' && '40' || inputs.generated || '1000' }}
-      ORACLE: ${{ github.event_name == 'pull_request' && '2000' || inputs.oracle || '100000' }}
+      STRIDE: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && '12' || inputs.stride || '1' }}
+      GENERATED: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && '40' || inputs.generated || '1000' }}
+      ORACLE: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && '2000' || inputs.oracle || '100000' }}
       CORE_FEATURES: ${{ inputs.core_features || 'bash-engine' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          fetch-depth: 2
           persist-credentials: false
       - name: Install the pinned compiler, scanner and jq
         timeout-minutes: 5
@@ -118,18 +128,12 @@ jobs:
         id: build
         run: |
           set -euo pipefail
-          # Exit 3: bin/agent-guard or bin/lib changed since the core was
-          # reviewed against them, so this SHA has no core to compare.
           status=0
           sh scripts/build-hook-core.sh aarch64-apple-darwin plugins/agent-guard/libexec "$CORE_FEATURES" || status=$?
-          if [ "$status" -eq 3 ]; then
-            echo '::warning::bin/agent-guard or bin/lib changed since the native hook core was reviewed; no core built, so no Bash differential for this SHA'
-            echo 'built=false' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          [ "$status" -eq 0 ]
-          cargo +1.85.1 build --manifest-path native/devtools/Cargo.toml --release --locked
-          echo 'built=true' >> "$GITHUB_OUTPUT"
+          sh .github/scripts/bash-parity-build-status.sh "$GITHUB_EVENT_NAME" "$status" >> "$GITHUB_OUTPUT"
+      - name: Build the differential runner
+        if: steps.build.outputs.built == 'true'
+        run: cargo +1.85.1 build --manifest-path native/devtools/Cargo.toml --release --locked
       - name: Bash calls end as the CLI alone ends them
         if: steps.build.outputs.built == 'true'
         run: |
