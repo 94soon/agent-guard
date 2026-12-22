@@ -590,7 +590,9 @@ FUNCTIONS["bash_fixture_paths"] = {
 # bytes; bash /bin/sh reads it by the locale.
 GATE = {"shell": "/bin/dash", "libs":["git-gate.sh", "shell-words.sh", "bash-paths.sh", "data-shell-names.sh"],
         "bodies": ["producer_signal_mark", "producer_signal_seen", "text_pipe"],
-        "assignments": ["AWK_RECORD_SEPARATOR", "DEFAULT_WORD_MARK"]}
+        "assignments": ["AWK_RECORD_SEPARATOR", "DEFAULT_WORD_MARK"],
+        # A git whose command lists do not change with the runner's.
+        "path": os.path.join(here, "golden-git") + ":/usr/bin:/bin"}
 RECORDS = """set -f; r=$(git_gate_records "$text"); IFS='
 '; set -- $r; unset IFS; """
 WRAPPERS = "env sudo doas nice time xargs timeout stdbuf ionice flock chroot nsenter caffeinate exec command"
@@ -623,7 +625,23 @@ shell_cd_home=/h shell_cd_home_known=1 shell_cd_cdpath=0
 o=$(shell_cd_target "$@"); printf 'cd %s %s\\n' "$?" "$o"
 for name in sh eval; do o=$(shell_command_code "$name" "$@"); printf '%s %s %s\\n' "$name" "$?" "$o"; done
 for name in su script watch; do if git_gate_sh_runner_code "$name" "$@"; then printf '%s 0 %s\\n' "$name" "$gsc_code"; else printf '%s 1\\n' "$name"; fi; done"""
+def env_commands(seeds):
+    """Commands the gate reads HOME, CDPATH or GIT_DIR for."""
+    written = ["cd ~ && git commit -m x", "cd ~/repo; git push", "cd repo && git commit -m x", "cd ./repo && git push",
+               "cd /tmp && git commit -m x", "sudo git commit -m x", "doas git push", "env -i git commit -m x",
+               "env -u GIT_DIR git push", "git commit -m x", "D=~/r; git -C $D commit -m x",
+               "D=$HOME/r; git -C $D push", "D=${HOME}/r && $D commit", "HOME=/o; cd ~ && git commit -m x",
+               "(cd sub) && git commit -m x", "cd sub || git push"]
+    return written + [s for s in seeds if re.search(r"\b(cd|pushd|sudo|doas|env)\b|~|HOME", s) and s not in written]
+
+
 GATE_FUNCTIONS = {
+    "is_git_hook_bypass": {"call": 'is_git_hook_bypass "$text"'},
+    # is_git_commit_or_push under the variables of the hook's own environment
+    # that it reads; the table of that name has HOME=/h and no other.
+    "git_gate_env": {"call": 'case $MODE in gitdir) export GIT_DIR=/x ;; cdpath) export CDPATH=/y ;; '
+                             'nohome) unset HOME ;; relhome) HOME=h ;; esac; is_git_commit_or_push "$text" /',
+                     "modes": ["gitdir", "cdpath", "nohome", "relhome"], "inputs": env_commands},
     "git_gate_records": {"call": 'gate_child_code=; git_gate_records "$text"; printf \'child\\n\'; '
                                  'gate_child_code=1; git_gate_records "$text"',
                          "inputs": lambda seeds: list(dict.fromkeys(seeds + STEP_INPUTS))},
@@ -794,7 +812,7 @@ def run(spec, mode, locale, inputs, work, fn_dir):
         "capture": "; ".join(f'printf \'%s\' "${{{n}-}}" >"$OUT/$i.{n}"' for n in names) or ":",
     }
     # HOME is a fixed name that holds nothing: git reads no user configuration.
-    env = {"PATH": "/usr/bin:/bin", "TMPDIR": base, "FN": fn_dir, "CASES": cases, "OUT": out,
+    env = {"PATH": spec.get("path", "/usr/bin:/bin"), "TMPDIR": base, "FN": fn_dir, "CASES": cases, "OUT": out,
            "COUNT": str(len(inputs)), "MODE": mode, "HOME": "/h", "PROGRAM": "agent-guard",
            "BUNDLED": os.path.join(root, "plugins", "agent-guard", "config", "deny-read-paths.txt")}
     if locale != "unset":
