@@ -3,9 +3,11 @@
 # runs anything gives no result, never "nothing to block": the check runs once
 # more, and a second failure follows the infrastructure-failure policy. A
 # preloaded fork wrapper (tests/fixtures/fork-crash.c) kills the Nth forked
-# child of one hook call with SIGSEGV, for every N the call reaches, and each
-# must-block command below stays blocked. Controls show each call blocks with
-# no crash, plain commands pass, and a call after a crashed one checks once.
+# child of one hook call with SIGSEGV, for every N the call reaches (a sample
+# of them on pull requests, tests/helpers/fork-sweep.sh), and each must-block
+# command below stays blocked. Controls show each call blocks with no crash,
+# plain commands pass, a call after a crashed one checks once, and the sample
+# catches a check that ignores a killed process.
 #
 # Together the commands reach every fork site that a sweep of the hook before
 # this check found to let such a crash through.
@@ -43,7 +45,10 @@ export AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks"
 # the crash wrapper counts the forks of the hook alone.
 export AG_TEST_HOME_ROOT="$CASE"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+# Sweeps run calls at once in one fixture repository.
+export GIT_OPTIONAL_LOCKS=0
 unset AGENT_GUARD_TRACKED_FILE_EXCEPTION AGENT_GUARD_DENY_READ_MODE AGENT_GUARD_INFRA_FAILURE_MODE GREP_OPTIONS AI_AGENT
+. "$ROOT/tests/helpers/fork-sweep.sh"
 REPO=$CASE/repo
 mkdir -p "$HOME" "$REPO/tests/fixtures"
 printf 'name: placeholder\n' >"$REPO/tests/fixtures/secrets.yaml"
@@ -55,41 +60,74 @@ printf 'name: placeholder\n' >"$REPO/.env"
   && git config alias.ci commit) >/dev/null 2>&1 \
   || { bad 'could not build the fixture repository'; exit 1; }
 
-# $1 command, $2 crash target (0 = none), $3 policy or empty; prints the status.
+# $1 command, $2 crash target (0 = none), $3 policy or empty; prints the
+# status. The call's files and HOME are in the worker directory W.
+W=$CASE/main
+fork_sweep_worker "$W" || { bad 'could not make the worker directory'; exit 1; }
 hook_status() {
   jq -nc --arg c "$1" --arg d "$REPO" \
-    '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c},cwd:$d}' >"$CASE/in"
-  rm -f "$CASE/forks"
-  (cd "$REPO" && { [ -z "$3" ] || export AGENT_GUARD_INFRA_FAILURE_MODE="$3"; } \
+    '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c},cwd:$d}' >"$W/in"
+  rm -f "$W/forks"
+  (cd "$REPO" && export HOME="$W/home" && { [ -z "$3" ] || export AGENT_GUARD_INFRA_FAILURE_MODE="$3"; } \
     && "$ROOT/tests/helpers/agent-guard-personal" --run true \
-    && AGENT_GUARD_HOOK_HOST=claude FC_COUNTER="$CASE/forks" FC_TARGET="$2" LD_PRELOAD="$CASE/fork-crash.so" \
-    "$GUARD" hook-pre-tool <"$CASE/in" >"$CASE/out" 2>"$CASE/err")
+    && AGENT_GUARD_HOOK_HOST=claude FC_COUNTER="$W/forks" FC_TARGET="$2" LD_PRELOAD="$CASE/fork-crash.so" \
+    "$GUARD" hook-pre-tool <"$W/in" >"$W/out" 2>"$W/err")
   echo $?
 }
-forks() { wc -c <"$CASE/forks" 2>/dev/null | tr -d ' ' || echo 0; }
+forks() { wc -c <"$W/forks" 2>/dev/null | tr -d ' ' || echo 0; }
+
+# $1 a fork index: prints " N:status" when a crash there opened the block.
+sweep_one() {
+  so_status=$(hook_status "$sweep_command" "$1" "$sweep_policy")
+  [ "$so_status" = 2 ] || printf ' %s:%s' "$1" "$so_status"
+}
 
 # $1 label, $2 command, $3 policy or empty: blocked with no crash, and with a
-# crash at every fork the call makes (and one past the last, a control).
+# crash at each fork the sweep tries (and one past the last, a control). Sets
+# opened to the forks that opened the block.
 sweep_blocks() {
+  W=$CASE/main
   base=$(hook_status "$2" 0 "${3-}")
   total=$(forks)
+  opened=
   if [ "$base" != 2 ] || [ "$total" -lt 1 ]; then
     bad "$1: blocks with no crash (status $base, $total forks)"
     return
   fi
   ok "$1: blocks with no crash ($total forks)"
-  opened= n=1
-  while [ "$n" -le $((total + 1)) ]; do
-    s=$(hook_status "$2" "$n" "${3-}")
-    [ "$s" = 2 ] || opened="$opened $n:$s"
-    n=$((n + 1))
-  done
+  sweep_command=$2 sweep_policy=${3-}
+  opened=$(fork_sweep_each $((total + 1)) sweep_one)
+  W=$CASE/main
+  fork_sweep_note "$1" $((total + 1)) "$opened"
   if [ -z "$opened" ]; then
     ok "$1: stays blocked when any one of its forked processes dies by SIGSEGV"
   else
     bad "$1: a forked process that died by SIGSEGV changed the block (fork:status)$(printf '%s' "$opened" | cut -c1-200)"
   fi
 }
+
+# Must-fail control: a copy whose Bash command check takes a killed process
+# for nothing found opens a block at some fork the sample tries.
+real_guard=$GUARD real_step=$fork_sweep_step
+GUARD=$CASE/broken/bin/agent-guard fork_sweep_step=4
+if cp -R "$ROOT/plugins/agent-guard" "$CASE/broken" \
+    && awk '{ print } $0 == "producer_signal_mark() {" { print "  return \"$1\"" }' \
+      "$ROOT/plugins/agent-guard/bin/agent-guard" >"$GUARD" \
+    && [ "$(grep -A1 '^producer_signal_mark() {$' "$GUARD" | sed -n 2p)" = '  return "$1"' ]; then
+  sweep_command='jq . server.key' sweep_policy=
+  base=$(hook_status "$sweep_command" 0 '')
+  total=$(forks)
+  opened=$(fork_sweep_each $((total + 1)) sweep_one)
+  W=$CASE/main
+  if [ "$base" = 2 ] && [ -n "$opened" ]; then
+    ok "must-fail control: the sample meets forks a check that ignores a killed process lets through (fork:status)$(printf '%s' "$opened" | cut -c1-120)"
+  else
+    bad "must-fail control: a check that ignores a killed process kept every sampled block (status $base, $total forks)"
+  fi
+else
+  bad 'could not build the copy whose check ignores a killed process'
+fi
+GUARD=$real_guard fork_sweep_step=$real_step
 
 sweep_blocks 'a read after a gh query' "gh api x --jq '.key' && cat id.key"
 sweep_blocks 'a commit through a git alias, staged secret' 'git ci -m x'
@@ -111,7 +149,7 @@ sweep_blocks 'a jq env member and a file operand' "jq -r 'env.HOME' env.local"
 
 for c in 'ls -la' 'git status'; do
   s=$(hook_status "$c" 0 '')
-  if [ "$s" = 0 ]; then ok "must-pass control: $c passes with no crash"; else bad "must-pass control: $c (status $s)"; sed 's/^/  stderr: /' "$CASE/err"; fi
+  if [ "$s" = 0 ]; then ok "must-pass control: $c passes with no crash"; else bad "must-pass control: $c (status $s)"; sed 's/^/  stderr: /' "$W/err"; fi
 done
 
 # The record of a failed process belongs to its hook call: the call after a
