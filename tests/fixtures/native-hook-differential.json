@@ -10415,9 +10415,9 @@
      "hook_event_name": "UserPromptSubmit",
      "session_id": "parity",
      "cwd": "{{REPO}}",
-     "prompt": "should I add @app.pem?"
+     "prompt": "should I add @app.pem or @../app.pem?"
     },
-    "native": "defer read-deny"
+    "native": "allow"
    }
   ]
  },
@@ -10454,6 +10454,755 @@
   "files": {
    ".env.example": "MODE=\n"
   }
+ },
+ {
+  "name": "prompt-mention-after-mark",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "prompt": "\u3002@app.pem"
+    },
+    "native": "defer read-deny"
+   }
+  ],
+  "files": {
+   "app.pem": "plain\n"
+  }
+ },
+ {
+  "name": "prompt-mention-quoted-after-mark",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "prompt": "\ud55c\uae00 \uba54\ubaa8\uff1f@\"app.pem\""
+    },
+    "native": "defer read-deny"
+   }
+  ],
+  "files": {
+   "app.pem": "plain\n"
+  }
+ },
+ {
+  "name": "prompt-mention-after-comma",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "prompt": "\uff0c@app.pem \uff0c@\"app.pem\""
+    },
+    "native": "allow"
+   }
+  ],
+  "files": {
+   "app.pem": "plain\n"
+  }
+ },
+ {
+  "name": "prompt-mention-trimmed-nbsp",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "prompt": "see @\"app.pem\u00a0\""
+    },
+    "native": "defer read-deny"
+   }
+  ],
+  "files": {
+   "app.pem": "plain\n"
+  }
+ },
+ {
+  "name": "prompt-mention-hash-first",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "prompt": "see @#app.pem"
+    },
+    "native": "defer read-deny"
+   }
+  ],
+  "files": {
+   "#app.pem": "plain\n"
+  }
+ },
+ {
+  "name": "prompt-mention-hash-twice",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "prompt": "see @\"a#b#c.pem\""
+    },
+    "native": "defer read-deny"
+   }
+  ],
+  "files": {
+   "a#b#c.pem": "plain\n"
+  }
+ },
+ {
+  "name": "prompt-mention-line-break",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "prompt": "see @\"my\napp.pem\""
+    },
+    "native": "defer read-bytes"
+   }
+  ],
+  "files": {
+   "my\napp.pem": "plain\n"
+  }
+ },
+ {
+  "name": "prompt-mention-line-break-prose",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "prompt": "say \"hi @\"\nand \"\nbye\" @\"x\ny\""
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "prompt-mention-dotdot",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "prompt": "see @none/../app.pem and @\"app.pem/\""
+    },
+    "native": "defer read-deny"
+   }
+  ],
+  "files": {
+   "app.pem": "plain\n"
+  }
+ },
+ {
+  "name": "prompt-mention-50-files",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "prompt": "@many/f0 @many/g0 @many/f1 @many/g1 @many/f2 @many/g2 @many/f3 @many/g3 @many/f4 @many/g4 @many/f5 @many/g5 @many/f6 @many/g6 @many/f7 @many/g7 @many/f8 @many/g8 @many/f9 @many/g9 @many/f10 @many/g10 @many/f11 @many/g11 @many/f12 @many/g12 @many/f13 @many/g13 @many/f14 @many/g14 @many/f15 @many/g15 @many/f16 @many/g16 @many/f17 @many/g17 @many/f18 @many/g18 @many/f19 @many/g19 @many/f20 @many/g20 @many/f21 @many/g21 @many/f22 @many/g22 @many/f23 @many/g23 @many/f24 @many/g24 @many/f25 @many/g25 @many/f26 @many/g26 @many/f27 @many/g27 @many/f28 @many/g28 @many/f29 @many/g29 @many/f30 @many/g30 @many/f31 @many/g31 @many/f32 @many/g32 @many/f33 @many/g33 @many/f34 @many/g34 @many/f35 @many/g35 @many/f36 @many/g36 @many/f37 @many/g37 @many/f38 @many/g38 @many/f39 @many/g39 @many/f40 @many/g40 @many/f41 @many/g41 @many/f42 @many/g42 @many/f43 @many/g43 @many/f44 @many/g44 @many/f45 @many/g45 @many/f46 @many/g46 @many/f47 @many/g47 @many/f48 @many/g48 @many/f49 @many/g49"
+    },
+    "native": "allow"
+   }
+  ],
+  "files": {
+   "many/f0": "plain\n",
+   "many/f1": "plain\n",
+   "many/f2": "plain\n",
+   "many/f3": "plain\n",
+   "many/f4": "plain\n",
+   "many/f5": "plain\n",
+   "many/f6": "plain\n",
+   "many/f7": "plain\n",
+   "many/f8": "plain\n",
+   "many/f9": "plain\n",
+   "many/f10": "plain\n",
+   "many/f11": "plain\n",
+   "many/f12": "plain\n",
+   "many/f13": "plain\n",
+   "many/f14": "plain\n",
+   "many/f15": "plain\n",
+   "many/f16": "plain\n",
+   "many/f17": "plain\n",
+   "many/f18": "plain\n",
+   "many/f19": "plain\n",
+   "many/f20": "plain\n",
+   "many/f21": "plain\n",
+   "many/f22": "plain\n",
+   "many/f23": "plain\n",
+   "many/f24": "plain\n",
+   "many/f25": "plain\n",
+   "many/f26": "plain\n",
+   "many/f27": "plain\n",
+   "many/f28": "plain\n",
+   "many/f29": "plain\n",
+   "many/f30": "plain\n",
+   "many/f31": "plain\n",
+   "many/f32": "plain\n",
+   "many/f33": "plain\n",
+   "many/f34": "plain\n",
+   "many/f35": "plain\n",
+   "many/f36": "plain\n",
+   "many/f37": "plain\n",
+   "many/f38": "plain\n",
+   "many/f39": "plain\n",
+   "many/f40": "plain\n",
+   "many/f41": "plain\n",
+   "many/f42": "plain\n",
+   "many/f43": "plain\n",
+   "many/f44": "plain\n",
+   "many/f45": "plain\n",
+   "many/f46": "plain\n",
+   "many/f47": "plain\n",
+   "many/f48": "plain\n",
+   "many/f49": "plain\n",
+   "many/f50": "plain\n"
+  }
+ },
+ {
+  "name": "prompt-mention-51-files",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "prompt": "@many/f0 @many/f1 @many/f2 @many/f3 @many/f4 @many/f5 @many/f6 @many/f7 @many/f8 @many/f9 @many/f10 @many/f11 @many/f12 @many/f13 @many/f14 @many/f15 @many/f16 @many/f17 @many/f18 @many/f19 @many/f20 @many/f21 @many/f22 @many/f23 @many/f24 @many/f25 @many/f26 @many/f27 @many/f28 @many/f29 @many/f30 @many/f31 @many/f32 @many/f33 @many/f34 @many/f35 @many/f36 @many/f37 @many/f38 @many/f39 @many/f40 @many/f41 @many/f42 @many/f43 @many/f44 @many/f45 @many/f46 @many/f47 @many/f48 @many/f49 @many/f50"
+    },
+    "native": "defer mention-count"
+   }
+  ],
+  "files": {
+   "many/f0": "plain\n",
+   "many/f1": "plain\n",
+   "many/f2": "plain\n",
+   "many/f3": "plain\n",
+   "many/f4": "plain\n",
+   "many/f5": "plain\n",
+   "many/f6": "plain\n",
+   "many/f7": "plain\n",
+   "many/f8": "plain\n",
+   "many/f9": "plain\n",
+   "many/f10": "plain\n",
+   "many/f11": "plain\n",
+   "many/f12": "plain\n",
+   "many/f13": "plain\n",
+   "many/f14": "plain\n",
+   "many/f15": "plain\n",
+   "many/f16": "plain\n",
+   "many/f17": "plain\n",
+   "many/f18": "plain\n",
+   "many/f19": "plain\n",
+   "many/f20": "plain\n",
+   "many/f21": "plain\n",
+   "many/f22": "plain\n",
+   "many/f23": "plain\n",
+   "many/f24": "plain\n",
+   "many/f25": "plain\n",
+   "many/f26": "plain\n",
+   "many/f27": "plain\n",
+   "many/f28": "plain\n",
+   "many/f29": "plain\n",
+   "many/f30": "plain\n",
+   "many/f31": "plain\n",
+   "many/f32": "plain\n",
+   "many/f33": "plain\n",
+   "many/f34": "plain\n",
+   "many/f35": "plain\n",
+   "many/f36": "plain\n",
+   "many/f37": "plain\n",
+   "many/f38": "plain\n",
+   "many/f39": "plain\n",
+   "many/f40": "plain\n",
+   "many/f41": "plain\n",
+   "many/f42": "plain\n",
+   "many/f43": "plain\n",
+   "many/f44": "plain\n",
+   "many/f45": "plain\n",
+   "many/f46": "plain\n",
+   "many/f47": "plain\n",
+   "many/f48": "plain\n",
+   "many/f49": "plain\n",
+   "many/f50": "plain\n"
+  }
+ },
+ {
+  "name": "prompt-mention-cwd-null",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": null,
+     "prompt": "see @src/lib.js"
+    },
+    "native": "defer prompt-cwd"
+   }
+  ]
+ },
+ {
+  "name": "prompt-no-mention-cwd-null",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": null,
+     "prompt": "mail dev@example.com"
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "prompt-mention-cwd-number",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": 3,
+     "prompt": "see @src/lib.js"
+    },
+    "native": "defer prompt-cwd"
+   }
+  ]
+ },
+ {
+  "name": "prompt-no-mention-cwd-number",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": 3,
+     "prompt": "mail dev@example.com"
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "prompt-mention-cwd-relative",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": "src",
+     "prompt": "see @src/lib.js"
+    },
+    "native": "defer prompt-cwd"
+   }
+  ]
+ },
+ {
+  "name": "prompt-no-mention-cwd-relative",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": "src",
+     "prompt": "mail dev@example.com"
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "prompt-mention-cwd-empty",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": "",
+     "prompt": "see @src/lib.js"
+    },
+    "native": "defer prompt-cwd"
+   }
+  ]
+ },
+ {
+  "name": "prompt-no-mention-cwd-empty",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": "",
+     "prompt": "mail dev@example.com"
+    },
+    "native": "allow"
+   }
+  ]
+ },
+ {
+  "name": "prompt-mention-cwd-missing",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "prompt": "see @src/lib.js"
+    },
+    "native": "defer prompt-cwd"
+   }
+  ]
  },
  {
   "name": "codex-prompt-mention-clean",
@@ -10681,7 +11430,7 @@
      "hook_event_name": "UserPromptSubmit",
      "session_id": "parity",
      "cwd": "{{REPO}}",
-     "prompt": "should I add @app.pem?"
+     "prompt": "should I add @app.pem or @../app.pem?"
     },
     "native": "allow"
    }
@@ -10722,6 +11471,775 @@
   "files": {
    ".env.example": "MODE=\n"
   }
+ },
+ {
+  "name": "codex-prompt-mention-after-mark",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "prompt": "\u3002@app.pem"
+    },
+    "native": "allow"
+   }
+  ],
+  "host": "codex",
+  "files": {
+   "app.pem": "plain\n"
+  }
+ },
+ {
+  "name": "codex-prompt-mention-quoted-after-mark",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "prompt": "\ud55c\uae00 \uba54\ubaa8\uff1f@\"app.pem\""
+    },
+    "native": "allow"
+   }
+  ],
+  "host": "codex",
+  "files": {
+   "app.pem": "plain\n"
+  }
+ },
+ {
+  "name": "codex-prompt-mention-after-comma",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "prompt": "\uff0c@app.pem \uff0c@\"app.pem\""
+    },
+    "native": "allow"
+   }
+  ],
+  "host": "codex",
+  "files": {
+   "app.pem": "plain\n"
+  }
+ },
+ {
+  "name": "codex-prompt-mention-trimmed-nbsp",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "prompt": "see @\"app.pem\u00a0\""
+    },
+    "native": "allow"
+   }
+  ],
+  "host": "codex",
+  "files": {
+   "app.pem": "plain\n"
+  }
+ },
+ {
+  "name": "codex-prompt-mention-hash-first",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "prompt": "see @#app.pem"
+    },
+    "native": "allow"
+   }
+  ],
+  "host": "codex",
+  "files": {
+   "#app.pem": "plain\n"
+  }
+ },
+ {
+  "name": "codex-prompt-mention-hash-twice",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "prompt": "see @\"a#b#c.pem\""
+    },
+    "native": "allow"
+   }
+  ],
+  "host": "codex",
+  "files": {
+   "a#b#c.pem": "plain\n"
+  }
+ },
+ {
+  "name": "codex-prompt-mention-line-break",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "prompt": "see @\"my\napp.pem\""
+    },
+    "native": "allow"
+   }
+  ],
+  "host": "codex",
+  "files": {
+   "my\napp.pem": "plain\n"
+  }
+ },
+ {
+  "name": "codex-prompt-mention-line-break-prose",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "prompt": "say \"hi @\"\nand \"\nbye\" @\"x\ny\""
+    },
+    "native": "allow"
+   }
+  ],
+  "host": "codex"
+ },
+ {
+  "name": "codex-prompt-mention-dotdot",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "prompt": "see @none/../app.pem and @\"app.pem/\""
+    },
+    "native": "allow"
+   }
+  ],
+  "host": "codex",
+  "files": {
+   "app.pem": "plain\n"
+  }
+ },
+ {
+  "name": "codex-prompt-mention-50-files",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "prompt": "@many/f0 @many/g0 @many/f1 @many/g1 @many/f2 @many/g2 @many/f3 @many/g3 @many/f4 @many/g4 @many/f5 @many/g5 @many/f6 @many/g6 @many/f7 @many/g7 @many/f8 @many/g8 @many/f9 @many/g9 @many/f10 @many/g10 @many/f11 @many/g11 @many/f12 @many/g12 @many/f13 @many/g13 @many/f14 @many/g14 @many/f15 @many/g15 @many/f16 @many/g16 @many/f17 @many/g17 @many/f18 @many/g18 @many/f19 @many/g19 @many/f20 @many/g20 @many/f21 @many/g21 @many/f22 @many/g22 @many/f23 @many/g23 @many/f24 @many/g24 @many/f25 @many/g25 @many/f26 @many/g26 @many/f27 @many/g27 @many/f28 @many/g28 @many/f29 @many/g29 @many/f30 @many/g30 @many/f31 @many/g31 @many/f32 @many/g32 @many/f33 @many/g33 @many/f34 @many/g34 @many/f35 @many/g35 @many/f36 @many/g36 @many/f37 @many/g37 @many/f38 @many/g38 @many/f39 @many/g39 @many/f40 @many/g40 @many/f41 @many/g41 @many/f42 @many/g42 @many/f43 @many/g43 @many/f44 @many/g44 @many/f45 @many/g45 @many/f46 @many/g46 @many/f47 @many/g47 @many/f48 @many/g48 @many/f49 @many/g49"
+    },
+    "native": "allow"
+   }
+  ],
+  "host": "codex",
+  "files": {
+   "many/f0": "plain\n",
+   "many/f1": "plain\n",
+   "many/f2": "plain\n",
+   "many/f3": "plain\n",
+   "many/f4": "plain\n",
+   "many/f5": "plain\n",
+   "many/f6": "plain\n",
+   "many/f7": "plain\n",
+   "many/f8": "plain\n",
+   "many/f9": "plain\n",
+   "many/f10": "plain\n",
+   "many/f11": "plain\n",
+   "many/f12": "plain\n",
+   "many/f13": "plain\n",
+   "many/f14": "plain\n",
+   "many/f15": "plain\n",
+   "many/f16": "plain\n",
+   "many/f17": "plain\n",
+   "many/f18": "plain\n",
+   "many/f19": "plain\n",
+   "many/f20": "plain\n",
+   "many/f21": "plain\n",
+   "many/f22": "plain\n",
+   "many/f23": "plain\n",
+   "many/f24": "plain\n",
+   "many/f25": "plain\n",
+   "many/f26": "plain\n",
+   "many/f27": "plain\n",
+   "many/f28": "plain\n",
+   "many/f29": "plain\n",
+   "many/f30": "plain\n",
+   "many/f31": "plain\n",
+   "many/f32": "plain\n",
+   "many/f33": "plain\n",
+   "many/f34": "plain\n",
+   "many/f35": "plain\n",
+   "many/f36": "plain\n",
+   "many/f37": "plain\n",
+   "many/f38": "plain\n",
+   "many/f39": "plain\n",
+   "many/f40": "plain\n",
+   "many/f41": "plain\n",
+   "many/f42": "plain\n",
+   "many/f43": "plain\n",
+   "many/f44": "plain\n",
+   "many/f45": "plain\n",
+   "many/f46": "plain\n",
+   "many/f47": "plain\n",
+   "many/f48": "plain\n",
+   "many/f49": "plain\n",
+   "many/f50": "plain\n"
+  }
+ },
+ {
+  "name": "codex-prompt-mention-51-files",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "prompt": "@many/f0 @many/f1 @many/f2 @many/f3 @many/f4 @many/f5 @many/f6 @many/f7 @many/f8 @many/f9 @many/f10 @many/f11 @many/f12 @many/f13 @many/f14 @many/f15 @many/f16 @many/f17 @many/f18 @many/f19 @many/f20 @many/f21 @many/f22 @many/f23 @many/f24 @many/f25 @many/f26 @many/f27 @many/f28 @many/f29 @many/f30 @many/f31 @many/f32 @many/f33 @many/f34 @many/f35 @many/f36 @many/f37 @many/f38 @many/f39 @many/f40 @many/f41 @many/f42 @many/f43 @many/f44 @many/f45 @many/f46 @many/f47 @many/f48 @many/f49 @many/f50"
+    },
+    "native": "allow"
+   }
+  ],
+  "host": "codex",
+  "files": {
+   "many/f0": "plain\n",
+   "many/f1": "plain\n",
+   "many/f2": "plain\n",
+   "many/f3": "plain\n",
+   "many/f4": "plain\n",
+   "many/f5": "plain\n",
+   "many/f6": "plain\n",
+   "many/f7": "plain\n",
+   "many/f8": "plain\n",
+   "many/f9": "plain\n",
+   "many/f10": "plain\n",
+   "many/f11": "plain\n",
+   "many/f12": "plain\n",
+   "many/f13": "plain\n",
+   "many/f14": "plain\n",
+   "many/f15": "plain\n",
+   "many/f16": "plain\n",
+   "many/f17": "plain\n",
+   "many/f18": "plain\n",
+   "many/f19": "plain\n",
+   "many/f20": "plain\n",
+   "many/f21": "plain\n",
+   "many/f22": "plain\n",
+   "many/f23": "plain\n",
+   "many/f24": "plain\n",
+   "many/f25": "plain\n",
+   "many/f26": "plain\n",
+   "many/f27": "plain\n",
+   "many/f28": "plain\n",
+   "many/f29": "plain\n",
+   "many/f30": "plain\n",
+   "many/f31": "plain\n",
+   "many/f32": "plain\n",
+   "many/f33": "plain\n",
+   "many/f34": "plain\n",
+   "many/f35": "plain\n",
+   "many/f36": "plain\n",
+   "many/f37": "plain\n",
+   "many/f38": "plain\n",
+   "many/f39": "plain\n",
+   "many/f40": "plain\n",
+   "many/f41": "plain\n",
+   "many/f42": "plain\n",
+   "many/f43": "plain\n",
+   "many/f44": "plain\n",
+   "many/f45": "plain\n",
+   "many/f46": "plain\n",
+   "many/f47": "plain\n",
+   "many/f48": "plain\n",
+   "many/f49": "plain\n",
+   "many/f50": "plain\n"
+  }
+ },
+ {
+  "name": "codex-prompt-mention-cwd-null",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": null,
+     "prompt": "see @src/lib.js"
+    },
+    "native": "allow"
+   }
+  ],
+  "host": "codex"
+ },
+ {
+  "name": "codex-prompt-no-mention-cwd-null",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": null,
+     "prompt": "mail dev@example.com"
+    },
+    "native": "allow"
+   }
+  ],
+  "host": "codex"
+ },
+ {
+  "name": "codex-prompt-mention-cwd-number",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": 3,
+     "prompt": "see @src/lib.js"
+    },
+    "native": "allow"
+   }
+  ],
+  "host": "codex"
+ },
+ {
+  "name": "codex-prompt-no-mention-cwd-number",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": 3,
+     "prompt": "mail dev@example.com"
+    },
+    "native": "allow"
+   }
+  ],
+  "host": "codex"
+ },
+ {
+  "name": "codex-prompt-mention-cwd-relative",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": "src",
+     "prompt": "see @src/lib.js"
+    },
+    "native": "allow"
+   }
+  ],
+  "host": "codex"
+ },
+ {
+  "name": "codex-prompt-no-mention-cwd-relative",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": "src",
+     "prompt": "mail dev@example.com"
+    },
+    "native": "allow"
+   }
+  ],
+  "host": "codex"
+ },
+ {
+  "name": "codex-prompt-mention-cwd-empty",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": "",
+     "prompt": "see @src/lib.js"
+    },
+    "native": "allow"
+   }
+  ],
+  "host": "codex"
+ },
+ {
+  "name": "codex-prompt-no-mention-cwd-empty",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": "",
+     "prompt": "mail dev@example.com"
+    },
+    "native": "allow"
+   }
+  ],
+  "host": "codex"
+ },
+ {
+  "name": "codex-prompt-mention-cwd-missing",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "prompt": "see @src/lib.js"
+    },
+    "native": "allow"
+   }
+  ],
+  "host": "codex"
  },
  {
   "name": "prompt-after-blocked-injection",

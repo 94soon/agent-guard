@@ -121,6 +121,109 @@ passes 'a file URL' 'see @file:///nowhere/a.txt'
 passes 'a lone @' 'a @ b @. @/ @" @"" @@ @~'
 passes 'Codex' 'see @k.pem and @"sp ace.pem"' codex
 
+# Marks that Claude Code takes as a blank before the @, and those it does not.
+for mark in 。 、 ？ ！; do
+  blocks "a name after $mark" "봐${mark}@k.pem" k.pem
+  blocks "a quoted name after $mark" "봐${mark}@\"sp ace.pem\"" 'sp ace.pem'
+  passes "an ordinary file after $mark" "봐${mark}@a.txt"
+done
+for mark in ， ． ： ； （ 「 ・ …; do
+  passes "a name after $mark" "봐${mark}@k.pem 봐${mark}@\"sp ace.pem\""
+done
+passes 'a second name in one word' 'see @a.txt。@k.pem'
+
+# A quoted name loses the blanks JavaScript trims, and no others.
+for blank in '\302\240' '\013' '\014' '\343\200\200' '\357\273\277' '\342\200\251'; do
+  space=$(printf "$blank.")
+  space=${space%.}
+  blocks "a quoted name before the blank $blank" "see @\"k.pem$space\"" k.pem
+  blocks "a quoted name after the blank $blank" "see @\"${space}k.pem\"" k.pem
+done
+for blank in '\342\200\213' '\302\205'; do
+  passes "a quoted name before $blank" "see @\"k.pem$(printf "$blank")\""
+done
+
+# A # starts a fragment, or belongs to the name where that is no fragment.
+printf '%s\n' "$marker" | tee "$W/#h.pem" "$W/x#y#z.pem" >"$W/#"
+blocks 'a name that starts with #' 'see @#h.pem' '#h.pem'
+blocks 'a quoted name that starts with #' 'see @"#h.pem"' '#h.pem'
+blocks 'a name with two #' 'see @x#y#z.pem' 'x#y#z.pem'
+blocks 'a quoted name with two #' 'see @"x#y#z.pem"' 'x#y#z.pem'
+blocks 'a line range and another fragment' 'see @k.pem#L1#L2' k.pem
+passes 'an ordinary file named #' 'see @"#" and @a.txt#L1#L2'
+
+# A file whose name holds a line break is not checked line by line.
+printf '%s\n' "$marker" >"$W/two${nl}k.pem"
+submit "see @\"two${nl}k.pem\""
+if [ "$status" -eq 2 ] && grep -Fq 'could not be checked' "$CASE/err"; then
+  ok 'a quoted name with a line break blocks'
+else bad 'a quoted name with a line break blocks'; fi
+passes 'quotes across lines in prose' "he wrote \"ping @\"${nl}and k.pem${nl}\"then\" left. @\"a${nl}b\" too"
+passes 'an Objective-C string' "NSString *s = @\"k${nl}\"; return @\"http://x//y\";"
+passes 'a backslash in a name' 'see @a\k.pem and @"a\nk.pem"'
+
+# .. and a / at the end are read by name, before the disk is.
+blocks 'a path through a missing directory' 'see @nodir/../k.pem' k.pem
+blocks 'a quoted path that ends in /' 'see @"k.pem/"' k.pem
+blocks 'a quoted path that ends in /.' 'see @"k.pem/."' k.pem
+blocks 'a path that doubles its /' 'see @sub//k.pem' sub//k.pem
+passes 'a .. path to no file' 'see @../server.pem and @sub/../server.pem'
+passes 'a .. path whose links lead elsewhere' 'see @linked/../.envrc'
+
+# The event says where the names are read; without that they are not checked.
+cwd_case() {
+  status=0
+  jq -nc --arg p "$2" --argjson d "$1" '{hook_event_name: "UserPromptSubmit", prompt: $p} + $d' >"$CASE/in"
+  (cd "$W" && AGENT_GUARD_HOOK_HOST=claude "$GUARD" hook-user-prompt <"$CASE/in") >"$CASE/out" 2>"$CASE/err" || status=$?
+}
+for cwd in '{"cwd":null}' '{"cwd":3}' '{"cwd":"work"}' '{"cwd":""}' '{"cwd":["/"]}' '{}'; do
+  cwd_case "$cwd" 'see @a.txt'
+  if [ "$status" -eq 2 ] && grep -Fq 'could not be checked' "$CASE/err"; then ok "blocked: a name with $cwd"; else bad "blocked: a name with $cwd"; fi
+  cwd_case "$cwd" 'mail dev@example.com'
+  if [ "$status" -eq 0 ]; then ok "passes: no name with $cwd"; else bad "passes: no name with $cwd"; fi
+done
+
+# Only so many files can be checked in the time a hook has. Names without a
+# file do not count, nor does a file named twice.
+mkdir "$W/many"
+names= twice= missing= i=0
+while [ "$i" -lt 100 ]; do
+  i=$((i + 1))
+  : >"$W/many/f$i"
+  names="$names @many/f$i"
+  twice="$twice @many/f1 @\"many/f1\" @./many/f2"
+  missing="$missing @many/g$i @many/h$i @many/i$i"
+done
+LIMIT=50
+at_limit=${names%% @many/f$((LIMIT + 1)) *}
+passes "$LIMIT files" "$at_limit$missing$twice"
+submit "$at_limit @a.txt"
+if [ "$status" -eq 2 ] && grep -Fq "more than $LIMIT files" "$CASE/err"; then ok "$((LIMIT + 1)) files block"; else bad "$((LIMIT + 1)) files block"; fi
+
+# A deny check that fails says so, and does not call the file protected.
+mkdir "$CASE/no-match"
+cat >"$CASE/no-match/awk" <<'SHIM'
+#!/bin/sh
+for arg do
+  case "$arg" in mode=*) cat >/dev/null; exit 23 ;; esac
+done
+exec "$REAL_AWK" "$@"
+SHIM
+chmod 755 "$CASE/no-match/awk"
+REAL_AWK=$(command -v awk)
+export REAL_AWK
+printf '%s\n' '*.pem' 'secret-?.txt' >"$CASE/deny.txt"
+printf '%s\n' "$marker" >"$W/한글.txt"
+(
+  PATH="$CASE/no-match:$PATH" AGENT_GUARD_DENY_READ_PATHS="$CASE/deny.txt"
+  export PATH AGENT_GUARD_DENY_READ_PATHS
+  submit 'see @한글.txt'
+  exit "$status"
+)
+status=$?
+if [ "$status" -eq 2 ] && grep -Fq 'could not be checked' "$CASE/err" && grep -Fq '한글.txt' "$CASE/err" \
+  && ! grep -Fq 'protected' "$CASE/err"; then ok 'a deny check that fails says so'; else bad 'a deny check that fails says so'; fi
+
 # The check is the read policy, not the prompt secret check.
 for mode in warn off mask; do
   AGENT_GUARD_PROMPT_GUARD_MODE=$mode
@@ -138,8 +241,6 @@ done
 exec "$REAL_AWK" "$@"
 SHIM
 chmod 755 "$CASE/bin/awk"
-REAL_AWK=$(command -v awk)
-export REAL_AWK
 old_path=$PATH
 PATH="$CASE/bin:$PATH"
 submit 'see @a.txt'
