@@ -1,4 +1,4 @@
-c1205b8f923b77a2eca5c87461e81e46039f0743d5caf3ac8aaccf64dd3c2a58  plugins/agent-guard/bin/agent-guard
+a32c589a1cbfb5b18a942033991d13415745ee08f6e21e9baee3c07f90d68cd6  plugins/agent-guard/bin/agent-guard
 9c8481ece1396d3b7cc665e6a3d5f5888d5cfa993964fdaa79a2a877c4b8317d  plugins/agent-guard/bin/lib/bash-paths.sh
 2f0d9f8d3cbf6a7cf4bc6b351a01f5c9578d69d3b1fe7bc3cd5bef695982d41e  plugins/agent-guard/bin/lib/data-doctor-settings.sh
 dbf55dee923441b346d46995ab8551bd5bfcec0a194001270029c8d8205393c7  plugins/agent-guard/bin/lib/data-inert-commands.sh
