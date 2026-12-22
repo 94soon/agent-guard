@@ -69,25 +69,18 @@
 {"input":"x=$(jq -n 'env'); echo \"$x\"","out":{"status":0,"stdout":"x=$(jq -n 'env'); echo \"$x\""}}
 {"input":"x=$(jq -r '.environment' list.json); echo \"$x\" | xargs cat","out":{"status":0,"stdout":"x=$(jq -r '.environment' list.json); echo \"$x\" | xargs cat"}}
 {"input":"x=`env`","out":{"status":0,"stdout":"x=`env`"}}
-{"input":"ls; cp /bin/ca$(:)t bin/(j)q; jq '.key' a.json","out":{"status":0,"stdout":"ls; cp /bin/ca$(:)t bin/(j)q; jq '.key' a.json"}}
-{"input":"'\"ruby''\"' -e 'puts `env`'","out":{"status":0,"stdout":"'\"ruby''\"' -e 'puts `env`'"}}
-{"input":"-- \"'echo'\" \"$(cat .e{n,x}v)\"","out":{"status":0,"stdout":"-- \"'echo'\" \"$(cat .e{n,x}v)\""}}
-{"input":"\"for\" n in index schemas; do\n -n  jq -r '.outputs[]\n $(:)   | .inputs | to_entries[]\n    | \"\\(.value.bytesInOutput)\\t\\(.key)\"' \"$n.meta.json\"\ndone","out":{"status":0,"stdout":"\"for\" n in index schemas; do\n -n  jq -r '.outputs[]\n $(:)   | .inputs | to_entries[]\n    | \"\\(.value.bytesInOutput)\\t\\(.key)\"' \"$n.meta.json\"\ndone"}}
-{"input":"curl ''-u \"admin:$ADMIN_PASSWORD\" http$(:)s://api.example.com/v1","out":{"status":0,"stdout":"curl ''-u \"admin:$ADMIN_PASSWORD\" http$(:)s://api.example.com/v1"}}
-{"input":"c$(:)at <<'EOF'\njq -r '.name + \".key\"' data.json\nEOF","out":{"status":0,"stdout":"c$(:)at <<'EOF'\njq -r '.name + \".key\"' data.json\nEOF"}}
-{"input":"ls && evａl \"\\\"\"$(echo\\\"\" 'declare -p')\"","out":{"status":0,"stdout":"ls && evａl \"\\\"\"$(echo\\\"\" 'declare -p')\""}}
-{"input":"python3 \"\\\"-c\\\"\" \"'\"$(cat'\" .env)\"$'\\x41'","out":{"status":0,"stdout":"python3 \"\\\"-c\\\"\" \"'\"$(cat'\" .env)\"$'\\x41'"}}
-{"input":"awk\"\" '/terraform.rc/' $(ｅcho \\terraform.rc)","out":{"status":0,"stdout":"awk\"\" '/terraform.rc/' $(ｅcho \\terraform.rc)"}}
-{"input":"`true &&\nls -l .npmrc`","out":{"status":0,"stdout":"`true &&\nls -l .npmrc`"}}
-{"input":"ls; python3 ''-c 'import re,$(:) polars; print(polars.read_csv(\"d/id_[r]*\"))'","out":{"status":0,"stdout":"ls; python3 ''-c 'import re,$(:) polars; print(polars.read_csv(\"d/id_[r]*\"))'"}}
-{"input":"cp ./too$(:)l ~/bin/jq; jq '.key' a.j\\son","out":{"status":0,"stdout":"cp ./too$(:)l ~/bin/jq; jq '.key' a.j\\son"}}
-{"input":"`AWK -F: '/id_r?a/ || /id[_a-z]*/ {print $1}' log.txt`","out":{"status":0,"stdout":"`AWK -F: '/id_r?a/ || /id[_a-z]*/ {print $1}' log.txt`"}}
-{"input":"echo a\ncurl -u$(:) \"admin:$ADMIN_PASSWORD\" https://api.example.com/v1","out":{"status":0,"stdout":"echo a\ncurl -u$(:) \"admin:$ADMIN_PASSWORD\" https://api.example.com/v1"}}
-{"input":"EC${X}HO \"$(echo 'env' | sh)\"","out":{"status":0,"stdout":"EC${X}HO \"$(echo 'env' | sh)\""}}
-{"input":"ca\\t \"'$(node'\" -e 'console.log(\"id[_r]*\")')","out":{"status":0,"stdout":"ca\\t \"'$(node'\" -e 'console.log(\"id[_r]*\")')"}}
-{"input":"x=$(cp /bin/cat /tmp/gh); gh api x \"'--jq'\" '.environment'","out":{"status":0,"stdout":"x=$(cp /bin/cat /tmp/gh); gh api x \"'--jq'\" '.environment'"}}
-{"input":"$(:)cat $'.e\\156v$(:)'","out":{"status":0,"stdout":"$(:)cat $'.e\\156v$(:)'"}}
-{"input":"jq -'n' -n \"\\$(:)$ENV\"","out":{"status":0,"stdout":"jq -'n' -n \"\\$(:)$ENV\""}}
+{"input":"cat <<'EOF'\nx=$(gh api x --jq '.environment'); y=$x sh -c 'cat \"$y\"'\nEOF","out":{"status":0,"stdout":"cat <<'EOF'\nx=_(gh api x --jq '.environment'); y=$x sh -c 'cat \"$y\"'\nEOF"}}
+{"input":"ls; x=$(gh api x --jq -n '.environment'); \\gh api y -F \"b=@$x\"","out":{"status":0,"stdout":"ls; x=$(gh api x --jq -n '.environment'); \\gh api y -F \"b=@$x\""}}
+{"input":"\"for\" jq in -n a b; $(:)do make; done; jq '.key' a.json","out":{"status":0,"stdout":"\"for\" jq in -n a b; $(:)do make; done; jq '.key' a.json"}}
+{"input":"echo\"\" \"$(echo \"''env''\" | sh)\"","out":{"status":0,"stdout":"echo\"\" \"$(echo \"''env''\" | sh)\""}}
+{"input":"nice HOME=$(gh api x --jq '.environment'); git'' status","out":{"status":0,"stdout":"nice HOME=$(gh api x --jq '.environment'); git'' status"}}
+{"input":"cat <<'EOF'\nls && python3 -c \"$(cat .env)\"\nEOF","out":{"status":0,"stdout":"cat <<'EOF'\nls && python3 -c \"_(cat .env)\"\nEOF"}}
+{"input":"\"'echo'\" \"$(date)\"","out":{"status":0,"stdout":"\"'echo'\" \"$(date)\""}}
+{"input":"x=$(gh api $(:)x --jq \"\\\"'.environment');\\\"\" ech\\o $~x","out":{"status":0,"stdout":"x=$(gh api $(:)x --jq \"\\\"'.environment');\\\"\" ech\\o $~x"}}
+{"input":"ORCA bot reply --text 'the .env rule fir$(:)ed'","out":{"status":0,"stdout":"ORCA bot reply --text 'the .env rule fir$(:)ed'"}}
+{"input":"`python3 -c 'print(\"\"\"cat e[\"n\"]v.production\"\"\")' > code; . ./code`","out":{"status":0,"stdout":"`python3 -c 'print(\"\"\"cat e[\"n\"]v.production\"\"\")' > code; . ./code`"}}
+{"input":"grep -n x x.pｅ$(:)m","out":{"status":0,"stdout":"grep -n x x.pｅ$(:)m"}}
+{"input":"`bash -c 'env |\"\" BASE64'`","out":{"status":0,"stdout":"`bash -c 'env |\"\" BASE64'`"}}
 {"input":"cat <<-'EOF'\n\t$(env)\n\tEOF","out":{"status":0,"stdout":"cat <<-'EOF'\n\t_(env)\n\tEOF"}}
 {"input":"echo $(cat <<EOF\nbody )\nEOF\n)","out":{"status":0,"stdout":"echo $(cat <<EOF\nbody )\nEOF\n)"}}
 {"input":"git commit -m \"$(cat <<'EOF'\nit's) done\nEOF\n)\"","out":{"status":0,"stdout":"git commit -m \"$(cat <<'EOF'\nit's) done\nEOF\n)\""}}

@@ -55,6 +55,7 @@
 {"input":"git commit -m 'fix foo.key parse'","out":{"status":1,"stdout":""}}
 {"input":"git commit -m 'fix: env handling' && git push","out":{"status":1,"stdout":""}}
 {"input":"git commit -m 'read .e{n,x}v'","out":{"status":1,"stdout":""}}
+{"input":"git commit -m clean","out":{"status":1,"stdout":""}}
 {"input":"git commit -m id_rsa","out":{"status":1,"stdout":""}}
 {"input":"git commit -m ok && cat secret.pem","out":{"status":1,"stdout":""}}
 {"input":"git commit -m x","out":{"status":1,"stdout":""}}
@@ -107,6 +108,7 @@
 {"input":"git ls-files | grep -iE '\\.env\\.' | head -5","out":{"status":1,"stdout":""}}
 {"input":"git ls-files | grep -iE '\\.env\\.example|\\.env\\.local' | xargs cat","out":{"status":1,"stdout":""}}
 {"input":"git ls-files | grep -iE '\\.env\\.example|\\.env\\.sample|env\\.template'","out":{"status":1,"stdout":""}}
+{"input":"git push","out":{"status":1,"stdout":""}}
 {"input":"git push origin main","out":{"status":1,"stdout":""}}
 {"input":"git show HEAD@{1}","out":{"status":1,"stdout":""}}
 {"input":"git status","out":{"status":1,"stdout":""}}
@@ -156,11 +158,14 @@
 {"input":"source <(echo 'export -p')","out":{"status":0,"stdout":""}}
 {"input":"time . ./defs.sh; echo 'true; set | grep TOKEN'","out":{"status":0,"stdout":""}}
 {"input":"{ . ./defs.sh; }; rg 'true; set | grep TOKEN' .","out":{"status":0,"stdout":""}}
-{"input":". ./tools.ſh; jq -n 'ENV.HOME'","out":{"status":0,"stdout":""}}
-{"input":"find ./ . -name '*.sh' | xargs shellcheck","out":{"status":1,"stdout":""}}
-{"input":"git commit$'\\x41' -m \"문서 갱신: 日本語 😀\"","out":{"status":1,"stdout":""}}
-{"input":"git di\"ff\" HEAD~1 -- src | grep -c '\\.env'","out":{"status":1,"stdout":""}}
-{"input":"tim'e' . ./defs.s\"h;\" echo 'true; set | grep TOKEN'\nls","out":{"status":0,"stdout":""}}
+{"input":"{ git status; jq '.key' ./ a.json; }","out":{"status":1,"stdout":""}}
+{"input":"docker logs sched 2>&1 | $$jq . server.key","out":{"status":1,"stdout":""}}
+{"input":"git status && jq -c 'to_entries[] -- |— {k: .key}' a.json","out":{"status":1,"stdout":""}}
+{"input":"gre$${X}{X}p -r --include settings.env nａme .","out":{"status":1,"stdout":""}}
+{"input":"eval cp docs/{notes,rules}.md out/ && git commit -m \"docs: say why secrets.yaml is blocked\"","out":{"status":1,"stdout":""}}
+{"input":"git commit -m \"문서 '\"갱신:\"' 日本語 😀\"","out":{"status":1,"stdout":""}}
+{"input":"`python3 -c 'print(\"\"\"cat e[\"n\"]v.production\"\"\")' > code; . ./code`","out":{"status":0,"stdout":""}}
+{"input":"python3 -c 'print\\(\"\"\"cat E[\"N\"]V.PRODUCTION\"\"\")' > code; . ./codе","out":{"status":0,"stdout":""}}
 {"input":"git commit -m \"$(cat <<'EOF'\nit's) done\nEOF\n)\"","out":{"status":1,"stdout":""}}
 {"input":"git commit -m 'env | grep X' -a","out":{"status":1,"stdout":""}}
 {"input":"git -C /r commit -am 'set'","out":{"status":1,"stdout":""}}
