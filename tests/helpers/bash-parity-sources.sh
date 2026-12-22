@@ -28,8 +28,13 @@ sh "$ROOT/tests/helpers/extract-assignments.sh" "$PLUGIN/bin/agent-guard" "$CASE
   AWK_PLAIN_WORD AWK_RECORD_SEPARATOR DEFAULT_WORD_MARK HEREDOC_WRITER_MARK \
   MASK_RULES_MAX MASK_RULES_MAX_BYTES MASK_RULES_TIMEOUT_SECONDS MASK_RULES_AWK_LIB MASK_RULES_AWK_SHAPE \
   MASK_RULES_AWK_COMPILE MASK_RULES_AWK_APPLY MASK_ALLOW_PROBE_KEY MASK_ALLOW_AWK_SELECT MASK_ALLOW_AWK_MERGE
-(cd "$PLUGIN" && shasum -a 256 bin/lib/bash-paths.sh bin/lib/data-shell-names.sh bin/lib/git-gate.sh bin/lib/shell-words.sh \
-  bin/lib/data-inert-commands.sh config/deny-bash-patterns.txt config/deny-read-paths.txt)
+# Without the release version line, which every release rewrites.
+mkdir -p "$CASE/bin/lib"
+for f in bash-paths data-inert-commands data-shell-names git-gate shell-words; do
+  sed '/^AG_LIB_VERSION=/d' "$PLUGIN/bin/lib/$f.sh" >"$CASE/bin/lib/$f.sh"
+done
+(cd "$CASE" && shasum -a 256 bin/lib/*.sh)
+(cd "$PLUGIN" && shasum -a 256 config/deny-bash-patterns.txt config/deny-read-paths.txt)
 (cd "$CASE" && shasum -a 256 -- *.sh)
 # The key-name rules of secretish_env_values, which decide whether a variable
 # name is secret-bearing; the rest of its awk program is about values.
