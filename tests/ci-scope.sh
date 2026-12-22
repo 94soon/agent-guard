@@ -2,6 +2,7 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 pass=0
+pr_legs=4
 check() {
   event=$1 branch=$2 scope=$3 changed=${4-} tests=${5:-true}
   actual=$(printf '%s' "$changed" | sh "$ROOT/.github/scripts/ci-scope.sh" "$event" "$branch" ${ordinary+"$ordinary"})
@@ -18,17 +19,22 @@ check() {
   macos_legs=$(printf '%s\n' "$macos" | jq '[.[] | select(.os == "macos-latest" and (.suite | type) == "string" and (.shards | type) == "string" and .timeout_minutes == 25)] | length') \
     || { printf 'not ok - macos is JSON for %s\n' "$event"; exit 1; }
   [ "$macos_legs" = "$(printf '%s\n' "$macos" | jq length)" ] || { printf 'not ok - every macOS leg is complete for %s\n' "$event"; exit 1; }
-  # An ordinary pull request with no readable list gets the two macOS legs.
+  # An ordinary pull request with no readable list gets the pull request's
+  # macOS legs: the core and the three scanner parts.
   legs=${6-}
   if [ -z "$legs" ]; then
-    case "$scope" in full) legs=9 ;; *) legs=0 ;; esac
-    case "$scope:$changed:$branch" in subset::release/*) ;; subset::*) legs=2 ;; esac
+    case "$scope" in full) legs=11 ;; *) legs=0 ;; esac
+    case "$scope:$changed:$branch" in subset::release/*) ;; subset::*) legs=$pr_legs ;; esac
   fi
   [ "$macos_legs" = "$legs" ] || { printf 'not ok - macOS legs for %s/%s [%s]: %s\n' "$event" "$branch" "$changed" "$macos_legs"; exit 1; }
-  if [ "$macos_legs" = 2 ]; then
-    [ "$(printf '%s\n' "$macos" | jq -r 'map(.bundle + " " + .shards) | join(",")')" = 'core 1,scanner 4' ] \
+  if [ "$scope" = subset ] && [ "$macos_legs" = "$pr_legs" ]; then
+    [ "$(printf '%s\n' "$macos" | jq -r 'map(.bundle + " " + .shards + "/" + (.part // "")) | join(",")')" \
+      = 'core 1/,scanner 4/1,scanner-cache 4/2,scanner-failure 4/3' ] \
       || { printf 'not ok - a pull request runs the core and scanner macOS legs: %s\n' "$macos"; exit 1; }
   fi
+  # The macOS run step passes a leg's part, as the Linux one does.
+  [ "$scope" != full ] || printf '%s\n' "$macos" | jq -e '[.[] | select(.shards == "4") | .part] == ["1","2","3"]' >/dev/null \
+    || { printf 'not ok - a full run runs the three scanner parts on macOS\n'; exit 1; }
   # gitleaks_rules has rows of its own, by the rule suites below.
   actual=$(printf '%s\n' "$actual" | grep -v '^include=\|^macos=\|^gitleaks_rules=')
   # A pull request kills a sample of a hook call's forks, anything else all.
@@ -73,20 +79,20 @@ check pull_request feature/docs subset 'docs/installation.md
 plugins/agent-guard/bin/agent-guard' true
 check pull_request feature/docs subset 'CHANGELOG.md' true
 check pull_request feature/docs subset 'docs.sh' true
-check pull_request feature/docs subset '"docs/a\tb.md"' true 2
+check pull_request feature/docs subset '"docs/a\tb.md"' true "$pr_legs"
 check pull_request feature/docs subset '' true
 check pull_request release/v1.2.3 subset 'docs/installation.md' false
 check pull_request release/v1.2.3 subset 'plugins/agent-guard/bin/agent-guard' false
 check push main full 'docs/installation.md' true
-# A pull request that changes a macOS-sensitive file runs two macOS legs.
+# A pull request that changes a macOS-sensitive file runs the macOS legs.
 for path in install.sh bootstrap.sh plugins/agent-guard/hooks/launch.sh \
     native/gitleaks-helper/internal/local/peer_darwin.go scripts/build-hook-core.sh \
     scripts/install-native-test-tools.sh tests/fixtures/fork-crash.c \
     .github/scripts/ci-scope.sh .github/workflows/ci.yml '"a\tb"'; do
-  check pull_request feature/mac subset "$path" true 2
+  check pull_request feature/mac subset "$path" true "$pr_legs"
 done
 check pull_request feature/mac subset 'docs/installation.md
-install.sh' true 2
+install.sh' true "$pr_legs"
 for path in plugins/agent-guard/bin/agent-guard native/gitleaks-helper/internal/local/peer_linux.go \
     tools/install.sh tests/native-install.sh; do
   check pull_request feature/mac subset "$path" true 0
@@ -121,6 +127,7 @@ macos_job=$(awk '/^  test-shard-macos:$/ { on = 1; next } on && /^  [a-z-]+:$/ {
 printf '%s\n' "$macos_job" | grep -Fxq '    name: ${{ matrix.suite }} (${{ matrix.os }})' \
   && printf '%s\n' "$macos_job" | grep -Fxq '        include: ${{ fromJSON(needs.secret-guard.outputs.macos) }}' \
   && printf '%s\n' "$macos_job" | grep -Fxq '      max-parallel: 4' \
+  && printf '%s\n' "$macos_job" | grep -Fxq '          AGENT_GUARD_TEST_PART: ${{ matrix.part }}' \
   && printf '%s\n' "$macos_job" | grep -Fq "needs.secret-guard.outputs.macos != '[]'" \
   || { printf 'not ok - the macOS legs are one capped job named by suite and OS\n'; exit 1; }
 linux_job=$(awk '/^  test-shard:$/ { on = 1; next } on && /^  [a-z-]+:$/ { exit } on' "$ROOT/.github/workflows/ci.yml")
@@ -470,7 +477,7 @@ grep -Fq 'name: Packaged performance evidence' "$perf" || fail 'packaged measure
 for text in 'Packaged performance evidence' 'continue-on-error: true'; do
   if grep -Fq "$text" "$native"; then fail "native qualification has no $text"; fi
 done
-grep -Fq 'needs: [scope, platform, installation, hook-core, gate]' "$native" || fail 'native aggregate waits for the platform, installation and hook core jobs'
+grep -Fq 'needs: [scope, platform, installation, hook-core-build, hook-core-part, hook-core, gate]' "$native" || fail 'native aggregate waits for the platform, installation and hook core jobs'
 # No push run exists to reuse, so every run executes the platforms itself: the
 # aggregate has no reuse path that passes without them.
 if grep -Eq 'release-evidence|reuse-release-tree|REUSED' "$native"; then fail 'native platforms has no reused-tree path'; fi
@@ -483,12 +490,21 @@ native_complete=$(awk '/^  complete:$/ { on = 1; next } on && /^  [^ ]/ { exit }
 native_agg_tmp=$(mktemp -d)
 printf '%s\n' "$native_complete" | awk '/^        run: \|$/ { on = 1; next } on && /^          / { print substr($0, 11) }' > "$native_agg_tmp/aggregate.sh"
 [ -s "$native_agg_tmp/aggregate.sh" ] || fail 'the native aggregate has a run block'
-for outcome in 'success success success 0' 'failure success success 1' 'success failure success 1' 'success success failure 1' 'skipped success success 1' 'success success skipped 1'; do
+for outcome in 'success success success success success 0' 'success success success success skipped 0' \
+  'failure success success success success 1' 'success failure success success success 1' 'success success failure success success 1' \
+  'skipped success success success success 1' 'success success skipped success success 1' 'success success success failure success 1' \
+  'success success success skipped skipped 1' 'success success success success failure 1' 'success success success success cancelled 1'; do
   # shellcheck disable=SC2086
   set -- $outcome
   got=0
-  SCOPE=success GATE=success RESULT=$1 INSTALL=$2 HOOK_CORE=$3 sh -e "$native_agg_tmp/aggregate.sh" > /dev/null 2>&1 || got=1
-  [ "$got" = "$4" ] || fail "native aggregate with platform=$1 installation=$2 hook-core=$3 exits $got, want $4"
+  SCOPE=success GATE=success RESULT=$1 INSTALL=$2 HOOK_CORE=$3 HOOK_CORE_BUILD=$4 HOOK_CORE_PART=$5 sh -e "$native_agg_tmp/aggregate.sh" > /dev/null 2>&1 || got=1
+  [ "$got" = "$6" ] || fail "native aggregate with platform=$1 installation=$2 hook-core=$3 build=$4 parts=$5 exits $got, want $6"
+done
+for env in 'SCOPE=failure GATE=success' 'SCOPE=success GATE=failure'; do
+  # shellcheck disable=SC2086
+  if env $env RESULT=success INSTALL=success HOOK_CORE=success HOOK_CORE_BUILD=success HOOK_CORE_PART=success sh -e "$native_agg_tmp/aggregate.sh" > /dev/null 2>&1; then
+    fail "native aggregate with $env passes"
+  fi
 done
 rm -rf "$native_agg_tmp"
 native_needs=$(printf '%s\n' "$native_complete" | sed -n 's/^    needs: \[\(.*\)\]$/\1/p' | tr -d ' ' | tr ',' '\n')

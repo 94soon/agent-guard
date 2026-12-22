@@ -38,7 +38,9 @@ jobs:
   gate:
     # Passes when the jobs ran and passed, or when the scope skipped them all.
     name: Native platforms gate
-    needs: [scope, platform, installation, hook-core]
+    # The parts of the hook core comparison reach it through hook-core, which
+    # fails unless every part passed.
+    needs: [scope, platform, installation, hook-core-build, hook-core]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -50,7 +52,9 @@ jobs:
         env:
           SCOPE_RESULT: ${{ needs.scope.result }}
           RUN: ${{ needs.scope.outputs.run }}
-          RESULTS: ${{ needs.platform.result }} ${{ needs.installation.result }} ${{ needs.hook-core.result }}
+          RESULTS: >-
+            ${{ needs.platform.result }} ${{ needs.installation.result }}
+            ${{ needs.hook-core-build.result }} ${{ needs.hook-core.result }}
         run: sh .github/scripts/heavy-gate.sh
   platform:
     name: Native execution (${{ matrix.target }})
@@ -174,20 +178,26 @@ jobs:
           if-no-files-found: error
   # The experimental hook core of this SHA, for a later release step to pick
   # up. A core that differs from the CLI fails the run.
-  # It waits for the other macOS jobs of this run, so the run holds one of the
-  # account's shared macOS runners at a time; a failed job before it does not
-  # skip it.
-  hook-core:
-    name: Native hook core (aarch64-apple-darwin)
+  # The hook core is built once, compared with the CLI in three parts at once
+  # (the whole comparison took 27 minutes for 522 cases on 2026-12-21, over
+  # the 15 a heavy job may take), and the parts' reports are merged into the
+  # artifact a release reads.
+  # The build waits for the other macOS jobs of this run, so the run holds at
+  # most the three parts' shared macOS runners at a time; a failed job before
+  # it does not skip it.
+  hook-core-build:
+    name: Native hook core build (aarch64-apple-darwin)
     needs: [scope, platform, installation]
     if: ${{ !cancelled() && needs.scope.outputs.run == 'true' }}
     runs-on: macos-15
-    # The differential alone took 14 minutes for 371 cases (2026-12-06);
-    # runner speed varies up to 2x.
-    timeout-minutes: 35
+    timeout-minutes: 15
+    outputs:
+      built: ${{ steps.build.outputs.built }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          # bash-parity-build-status.sh diffs the merge result with its base.
+          fetch-depth: 2
           persist-credentials: false
       - name: Install the pinned compiler, scanner and jq
         timeout-minutes: 5
@@ -200,16 +210,12 @@ jobs:
         id: build
         run: |
           set -euo pipefail
-          # Exit 3: bin/agent-guard or bin/lib changed since the core was
-          # reviewed against them, so this SHA has no core to compare or keep.
           status=0
           sh scripts/build-hook-core.sh aarch64-apple-darwin plugins/agent-guard/libexec || status=$?
-          if [ "$status" -eq 3 ]; then
-            echo '::warning::bin/agent-guard or bin/lib changed since the native hook core was reviewed; no core built for this SHA'
-            echo 'built=false' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          [ "$status" -eq 0 ]
+          # Fails unless the build succeeded, or exit 3 (no reviewed core) does
+          # not come from this pull request's own change.
+          sh .github/scripts/bash-parity-build-status.sh "$GITHUB_EVENT_NAME" "$status" >> "$GITHUB_OUTPUT"
+          [ "$status" -eq 0 ] || exit 0
           out="$RUNNER_TEMP/hook-core"
           mkdir "$out"
           cp plugins/agent-guard/libexec/agent-guard-hook plugins/agent-guard/libexec/agent-guard-hook.sha256 "$out/"
@@ -225,9 +231,51 @@ jobs:
             vtool -show-build "$out/agent-guard-hook"
           } > "$out/agent-guard-hook.build.txt"
           echo 'built=true' >> "$GITHUB_OUTPUT"
-      - name: The core ends every corpus call as the CLI alone does
-        id: differential
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: steps.build.outputs.built == 'true'
+        with:
+          name: hook-core-build-aarch64-apple-darwin
+          path: ${{ runner.temp }}/hook-core/
+          if-no-files-found: error
+  hook-core-part:
+    name: Native hook core part ${{ matrix.part }} of 3 (aarch64-apple-darwin)
+    needs: [scope, hook-core-build]
+    if: ${{ !cancelled() && needs.scope.outputs.run == 'true' && needs.hook-core-build.outputs.built == 'true' }}
+    runs-on: macos-15
+    # The whole comparison took 27 minutes in one job (run 50824706120), so a
+    # part should take about 9 plus setup; runner speed varies up to 2x.
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install the pinned compiler, scanner and jq
+        timeout-minutes: 5
+        run: |
+          rustup toolchain install 1.85.1 --profile minimal --target aarch64-apple-darwin
+          sh scripts/install-native-test-tools.sh "$RUNNER_TEMP/native-bin"
+          # The pin and prune checks drive hooks that find the scanner on PATH.
+          echo "$RUNNER_TEMP/native-bin" >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: hook-core-build-aarch64-apple-darwin
+          path: ${{ runner.temp }}/hook-core
+      - name: Put the built core in the plugin
+        run: |
+          set -euo pipefail
+          [ "$(head -n 1 "$RUNNER_TEMP/hook-core/agent-guard-hook.build.txt")" = "$(git rev-parse HEAD)" ]
+          mkdir -p plugins/agent-guard/libexec
+          cp "$RUNNER_TEMP/hook-core/agent-guard-hook" "$RUNNER_TEMP/hook-core/agent-guard-hook.sha256" plugins/agent-guard/libexec/
+          chmod 755 plugins/agent-guard/libexec/agent-guard-hook
+          (cd plugins/agent-guard/libexec && shasum -a 256 -c agent-guard-hook.sha256)
+      - name: The core ends every corpus call of this part as the CLI alone does
+        id: differential
+        env:
+          AGENT_GUARD_DIFFERENTIAL_SHARD: ${{ matrix.part }}/3
         run: |
           set -euo pipefail
           cargo +1.85.1 build --manifest-path native/devtools/Cargo.toml --release --locked
@@ -236,34 +284,77 @@ jobs:
           sh tests/native-hook-differential.sh "$PWD/native/devtools/target/release/agent-guard-devtools" \
             "$RUNNER_TEMP/native-bin/gitleaks" "$RUNNER_TEMP/native-bin/jq" "$RUNNER_TEMP/evidence"
           date -u
-          cp "$RUNNER_TEMP/evidence"/native-hook-*.json "$RUNNER_TEMP/hook-core/"
       # A core built with the bash-engine feature, which no release carries,
       # ends a Bash call as the CLI does.
       - name: The Bash engine ends the calls it answers as the CLI does
-        if: steps.build.outputs.built == 'true'
+        if: matrix.part == 1
         run: sh tests/native-hook-bash-engine.sh "$PWD/plugins/agent-guard"
       # The same core scans a Bash command's text and shares the CLI's
       # clean-verdict cache.
       - name: The Bash engine scans a command as the CLI does
-        if: steps.build.outputs.built == 'true'
+        if: matrix.part == 1
         run: sh tests/native-hook-bash-scan.sh "$PWD/plugins/agent-guard"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always() && steps.build.outputs.built == 'true'
         with:
-          name: native-hook-core-aarch64-apple-darwin
-          path: ${{ runner.temp }}/hook-core/
+          name: hook-core-part-${{ matrix.part }}
+          path: ${{ runner.temp }}/evidence/native-hook-*.json
           if-no-files-found: error
-      # A comparison that did not pass copied no report into the artifact
-      # above, which a release reads as the proof it passed. What it wrote goes
-      # up apart, under a name the installation job's native-* does not match.
+      # A part that did not pass uploads its reports apart, under a name
+      # neither the merging job nor the installation job's native-* matches.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always() && steps.build.outputs.built == 'true' && steps.differential.outcome != 'success'
+        if: failure()
         with:
-          name: failed-hook-core-differential-aarch64-apple-darwin
+          name: failed-hook-core-differential-aarch64-apple-darwin-part-${{ matrix.part }}
           path: |
             ${{ runner.temp }}/evidence/native-hook-*.json
             ${{ runner.temp }}/evidence/native-hook-*.err
           if-no-files-found: warn
+  hook-core:
+    name: Native hook core (aarch64-apple-darwin)
+    needs: [scope, installation, hook-core-build, hook-core-part]
+    if: ${{ !cancelled() && needs.scope.outputs.run == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Require the build and every part
+        id: parts
+        env:
+          BUILD: ${{ needs.hook-core-build.result }}
+          BUILT: ${{ needs.hook-core-build.outputs.built }}
+          PARTS: ${{ needs.hook-core-part.result }}
+        run: |
+          test "$BUILD" = success
+          if [ "$BUILT" != true ]; then
+            echo '::warning::bin/agent-guard or bin/lib changed since the native hook core was reviewed; no core built for this SHA'
+            echo 'merge=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          test "$PARTS" = success
+          echo 'merge=true' >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: steps.parts.outputs.merge == 'true'
+        with:
+          name: hook-core-build-aarch64-apple-darwin
+          path: ${{ runner.temp }}/hook-core
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: steps.parts.outputs.merge == 'true'
+        with:
+          pattern: hook-core-part-*
+          path: ${{ runner.temp }}/parts
+      # One report of every corpus case, each compared once, beside the
+      # reports the parts alone write; the release reads them from here.
+      - name: Merge the parts' reports
+        if: steps.parts.outputs.merge == 'true'
+        run: sh .github/scripts/merge-hook-core-parts.sh tests/fixtures/native-hook-differential.json 3 "$RUNNER_TEMP/parts" "$RUNNER_TEMP/hook-core"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.parts.outputs.merge == 'true'
+        with:
+          name: native-hook-core-aarch64-apple-darwin
+          path: ${{ runner.temp }}/hook-core/
+          if-no-files-found: error
   installation:
     name: Native installation (${{ matrix.os }})
     needs: [scope, platform]
@@ -330,7 +421,9 @@ jobs:
     # Release verification waits on this check, and publish then downloads the
     # hook core from the completed run, so this job must wait for every job.
     # A pull request run qualifies no release; the gate judges it.
-    needs: [scope, platform, installation, hook-core, gate]
+    # hook-core succeeds only when the build and every part did (or no core
+    # was built for this SHA).
+    needs: [scope, platform, installation, hook-core-build, hook-core-part, hook-core, gate]
     runs-on: ubuntu-latest
     steps:
       - name: Require all three native executions
@@ -340,7 +433,14 @@ jobs:
           RESULT: ${{ needs.platform.result }}
           INSTALL: ${{ needs.installation.result }}
           HOOK_CORE: ${{ needs.hook-core.result }}
+          HOOK_CORE_BUILD: ${{ needs.hook-core-build.result }}
+          HOOK_CORE_PART: ${{ needs.hook-core-part.result }}
         run: |
-          test "$SCOPE" = success && test "$GATE" = success
+          # One test per line: -e ignores a failure on the left of &&.
+          test "$SCOPE" = success
+          test "$GATE" = success
           test "$HOOK_CORE" = success
+          test "$HOOK_CORE_BUILD" = success
+          # Parts skip only when no core was built; hook-core checked that.
+          case "$HOOK_CORE_PART" in success|skipped) ;; *) exit 1 ;; esac
           test "$RESULT" = success && test "$INSTALL" = success
