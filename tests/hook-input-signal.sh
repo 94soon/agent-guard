@@ -72,32 +72,58 @@ jq -nc --arg d "$REPO" --arg s "$ssn" '{hook_event_name:"PreToolUse",tool_name:"
 
 # $1 host, $2 hook command, $3 input file, $4 crash target (0 = none, "trace"
 # records what each forked child runs), $5 hook working directory, then
-# environment assignments. Sets status; out and err hold what it printed.
+# environment assignments. Sets status; out and err in the worker directory W
+# hold what it printed.
+W=$CASE/main
 run_hook() {
   rh_host=$1 rh_sub=$2 rh_in=$3 rh_target=$4 rh_cwd=$5
   shift 5
-  rm -rf "$CASE/forks" "$CASE/trace" "$CASE/state"
+  rm -rf "$W/forks" "$W/trace" "$W/state"
   rh_trace=
-  [ "$rh_target" != trace ] || { rh_trace=$CASE/trace rh_target=0; }
-  env "$@" "$ROOT/tests/helpers/agent-guard-personal" --run true
-  (cd "$rh_cwd" && env "$@" XDG_STATE_HOME="$CASE/state/s" XDG_CACHE_HOME="$CASE/state/c" \
-    AGENT_GUARD_WARNING_DIR="$CASE/state/w" AGENT_GUARD_HOOK_HOST="$rh_host" FC_COUNTER="$CASE/forks" \
+  [ "$rh_target" != trace ] || { rh_trace=$W/trace rh_target=0; }
+  env HOME="$W/home" "$@" "$ROOT/tests/helpers/agent-guard-personal" --run true
+  (cd "$rh_cwd" && env HOME="$W/home" "$@" XDG_STATE_HOME="$W/state/s" XDG_CACHE_HOME="$W/state/c" \
+    AGENT_GUARD_WARNING_DIR="$W/state/w" AGENT_GUARD_HOOK_HOST="$rh_host" FC_COUNTER="$W/forks" \
     FC_TARGET="$rh_target" FC_TRACE="$rh_trace" LD_PRELOAD="$CASE/fork-crash.so" \
-    "$GUARD" "$rh_sub" <"$rh_in" >"$CASE/out" 2>"$CASE/err")
+    "$GUARD" "$rh_sub" <"$rh_in" >"$W/out" 2>"$W/err")
   status=$?
 }
-forks() { wc -c <"$CASE/forks" 2>/dev/null | tr -d ' ' || echo 0; }
+forks() { wc -c <"$W/forks" 2>/dev/null | tr -d ' ' || echo 0; }
 # The fork index whose child is pid $1.
-fork_of() { awk -v p="child=$1" '$1 == "#FC" && $4 == p { print $2; exit }' "$CASE/trace"; }
+fork_of() { awk -v p="child=$1" '$1 == "#FC" && $4 == p { print $2; exit }' "$W/trace"; }
 # "pid ppid" of the first program whose command line, with its arguments
 # joined by spaces, starts with $1.
 exec_of() {
   awk -v w="$1" '$1 == "#EX" {
       c = $0; sub(/^#EX pid=[0-9]+ ppid=[0-9]+ /, "", c)
       if (index(c, w) == 1) { sub(/^pid=/, "", $2); sub(/^ppid=/, "", $3); print $2, $3; exit }
-    }' "$CASE/trace"
+    }' "$W/trace"
 }
-said() { grep -Fq -- "$1" "$CASE/err"; }
+said() { grep -Fq -- "$1" "$W/err"; }
+
+# The sweeps below look for the one fork whose death a reader reports, which
+# no trace names, so they try every index whatever AGENT_GUARD_TEST_FORK_SWEEP
+# says, on as many workers as there are processors.
+. "$ROOT/tests/helpers/fork-sweep.sh"
+fork_sweep_step=1
+fork_sweep_worker "$W" || { bad 'could not make the worker directory'; exit 1; }
+# $1 a fork index. Prints " N:reader" for a killed reader of the proposed
+# $label content, and " N:status" for one that did not block.
+content_reader_one() {
+  run_hook "$host" hook-pre-tool "$CASE/$name" "$1" "$REPO" AGENT_GUARD_PII_HOOK_MODE=off
+  said "proposed $label content could not be read" || return 0
+  [ "$status" = 2 ] || printf ' %s:%s' "$1" "$status"
+  printf ' %s:reader' "$1"
+}
+# $1 a fork index. Prints " N:status" for a signal status, or a killed PII
+# check that did not block, and " N:pii" for a killed PII check.
+pii_check_one() {
+  run_hook "$host" "$sub" "$CASE/$name" "$1" "$REPO" AGENT_GUARD_PII_HOOK_MODE=block
+  case "$status" in 0|2) ;; *) printf ' %s:%s' "$1" "$status" ;; esac
+  said 'was not checked for PII' || return 0
+  [ "$status" = 2 ] || printf ' %s:%s' "$1" "$status"
+  printf ' %s:pii' "$1"
+}
 
 for host in claude codex; do
   # The reader of the event dies before it reads anything: the event is read
@@ -108,7 +134,7 @@ for host in claude codex; do
     [ "$where" = REPO ] && dir=$REPO || dir=$NR
     run_hook "$host" "$sub" "$CASE/$name" trace "$dir"
     base=$status
-    cp "$CASE/out" "$CASE/base-out"
+    cp "$W/out" "$CASE/base-out"
     set -- $(exec_of 'cat ')
     reader=$(fork_of "${1:-x}") sub_shell=$(fork_of "${2:-x}")
     if [ -z "$reader" ] || [ -z "$sub_shell" ]; then
@@ -122,7 +148,7 @@ for host in claude codex; do
     changed=
     for n in "$sub_shell" "$reader"; do
       run_hook "$host" "$sub" "$CASE/$name" "$n" "$dir"
-      [ "$status" = "$base" ] && cmp -s "$CASE/out" "$CASE/base-out" || changed="$changed $n:$status"
+      [ "$status" = "$base" ] && cmp -s "$W/out" "$CASE/base-out" || changed="$changed $n:$status"
     done
     if [ -z "$changed" ]; then
       ok "$host $name: a reader of the event killed before it read decides as a call with no crash"
@@ -149,7 +175,7 @@ for host in claude codex; do
       ok "$host $name: an event lost to a killed reader follows the policy (status $want)"
     else
       bad "$host $name: an event lost to a killed reader (status $status, want $want)"
-      sed 's/^/  stderr: /' "$CASE/err"
+      sed 's/^/  stderr: /' "$W/err"
     fi
     if [ "$name" = stop ]; then
       run_hook "$host" "$sub" /dev/null "$reader" "$NR" AGENT_GUARD_INFRA_FAILURE_MODE=closed
@@ -185,15 +211,11 @@ for host in claude codex; do
       bad "$host $label: control: blocks with no crash (status $status)"
       continue
     fi
-    reader= odd= n=1
-    while [ "$n" -le "$total" ]; do
-      run_hook "$host" hook-pre-tool "$CASE/$name" "$n" "$REPO" AGENT_GUARD_PII_HOOK_MODE=off
-      if said "proposed $label content could not be read"; then
-        [ "$status" = 2 ] || odd="$odd $n:$status"
-        reader=$n
-      fi
-      n=$((n + 1))
+    reader= odd=
+    for word in $(fork_sweep_each "$total" content_reader_one); do
+      case $word in *:reader) reader=${word%%:*} ;; *) odd="$odd $word" ;; esac
     done
+    W=$CASE/main
     if [ -n "$reader" ] && [ -z "$odd" ]; then
       ok "$host $label: a killed reader of the proposed content follows the scan policy"
     else
@@ -211,16 +233,14 @@ for host in claude codex; do
       bad "$host $name: control: blocks PII with no crash (status $status)"
       continue
     fi
-    odd= pii_fork= n=1
-    while [ "$n" -le "$total" ]; do
-      run_hook "$host" "$sub" "$CASE/$name" "$n" "$REPO" AGENT_GUARD_PII_HOOK_MODE=block
-      case "$status" in 0|2) ;; *) odd="$odd $n:$status" ;; esac
-      if said 'was not checked for PII'; then
-        [ "$status" = 2 ] || odd="$odd $n:$status"
-        [ -n "$pii_fork" ] || pii_fork=$n
-      fi
-      n=$((n + 1))
+    odd= pii_fork=
+    for word in $(fork_sweep_each "$total" pii_check_one); do
+      case $word in
+        *:pii) [ -n "$pii_fork" ] || pii_fork=${word%%:*} ;;
+        *) odd="$odd $word" ;;
+      esac
     done
+    W=$CASE/main
     if [ -z "$odd" ] && [ -n "$pii_fork" ]; then
       ok "$host $name: a killed process of the PII check follows the scan policy, and no crash ends the hook with a signal status ($total forks)"
     else
@@ -228,11 +248,11 @@ for host in claude codex; do
       continue
     fi
     run_hook "$host" "$sub" "$CASE/$name" "$pii_fork" "$REPO" AGENT_GUARD_PII_HOOK_MODE=block AGENT_GUARD_INFRA_FAILURE_MODE=open
-    if [ "$status" = 0 ] && [ "$(jq -s length "$CASE/out" 2>/dev/null)" = 1 ] && grep -Fq 'was not checked for PII' "$CASE/out"; then
+    if [ "$status" = 0 ] && [ "$(jq -s length "$W/out" 2>/dev/null)" = 1 ] && grep -Fq 'was not checked for PII' "$W/out"; then
       ok "$host $name: open policy gives one response that says the PII check did not run"
     else
       bad "$host $name: open policy, killed PII check (status $status)"
-      sed 's/^/  stdout: /' "$CASE/out"
+      sed 's/^/  stdout: /' "$W/out"
     fi
   done
 done

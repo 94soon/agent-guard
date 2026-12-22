@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Run at most three independent partitions on one runner. Each keeps its own
-# temporary files, complete output, exit status and timing. Do not fail fast:
-# both results must be collected, including when the first partition fails.
+# Run at most four independent partitions on one runner (a Linux runner has
+# four processors). Each keeps its own temporary files, complete output, exit
+# status and timing. Do not fail fast: every result must be collected,
+# including when the first partition fails.
 set -uo pipefail
-case $# in 1|2|3) ;; *) echo 'expected one to three partition IDs' >&2; exit 2 ;; esac
+case $# in 1|2|3|4) ;; *) echo 'expected one to four partition IDs' >&2; exit 2 ;; esac
 seen=' '
 for shard in "$@"; do
   case "$shard" in 1|2|3|4|5|6|7|8|9) ;; *) echo "invalid partition: $shard" >&2; exit 2 ;; esac
