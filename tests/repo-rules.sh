@@ -30,7 +30,8 @@ plugins/agent-guard/commands/verify.md|plugins/agent-guard/bin|working tree adde
 plugins/agent-guard/commands/verify.md|plugins/agent-guard/bin|untracked files
 plugins/agent-guard/commands/checksum.md|plugins/agent-guard/scripts/gitleaks-checksum.sh|failed to fetch
 plugins/agent-guard/commands/checksum.md|plugins/agent-guard/scripts/gitleaks-checksum.sh|missing one or more required entries
-plugins/agent-guard/commands/checksum.md|plugins/agent-guard/scripts/gitleaks-checksum.sh|curl is required'
+plugins/agent-guard/commands/checksum.md|plugins/agent-guard/scripts/gitleaks-checksum.sh|curl is required
+plugins/agent-guard/commands/checksum.md|plugins/agent-guard/scripts/gitleaks-checksum.sh|expected [VERSION] as digits.digits.digits'
 
 CASE=$(mktemp -d "${TMPDIR:-/tmp}/ag-repo-rules.XXXXXX") || exit 1
 [ -n "$CASE" ] || exit 1
@@ -310,6 +311,28 @@ control 'a run.sh Bash command changed without the golden tables' 'bash-parity: 
 msg=$(printf '%s\n' "$PROMPT_MESSAGES" | sed -n '1s/^[^|]*|[^|]*|//p')
 break_message() { for f in $(grep -rlF -- "$msg" plugins/agent-guard/bin); do replace_text "$f" "$msg" 'message removed'; done; }
 control 'a prompt quoting a message the CLI no longer prints' "prompt-message: plugins/agent-guard/bin no longer has: $msg" break_message
+
+# scripts/validate-plugin-layout.sh holds the permission rules of the commands
+# and the setup-shell skill; its checks are broken the same way.
+layout() { sh "$1/scripts/validate-plugin-layout.sh" --codex --claude >"$CASE/out" 2>&1; }
+layout_control() {
+  label=$1 expect=$2
+  shift 2
+  rm -rf "$W" && cp -R "$PRISTINE" "$W" && (cd "$W" && "$@") || { not_ok "$label (break)"; return; }
+  if ! layout "$W" && grep '^not ok' "$CASE/out" | grep -Fq -- "$expect"; then ok "$label"; else not_ok "$label: not reported"; fi
+}
+if layout "$PRISTINE"; then ok 'an unchanged copy passes the plugin layout'; else not_ok 'an unchanged copy passes the plugin layout'; grep '^not ok' "$CASE/out"; fi
+P=plugins/agent-guard
+layout_control 'a command that allows every Bash call' 'verify.md allows only its plugin script' \
+  replace_text $P/commands/verify.md 'allowed-tools: Bash(' 'allowed-tools: Bash, Bash('
+layout_control 'a version input outside its tagged line' 'checksum.md keeps the version input check' \
+  append $P/commands/checksum.md '!`true $ARGUMENTS`'
+layout_control 'a version input without its check' 'checksum.md keeps the version input check' \
+  replace_text $P/commands/checksum.md 'run nothing' 'run it'
+layout_control 'a Claude setup-shell skill the model may start' 'Claude setup-shell skill is explicit-only' \
+  drop_exact $P/skills/setup-shell/SKILL.md 'disable-model-invocation: true'
+layout_control 'a Codex setup-shell skill Codex may start' 'Codex setup-shell UI metadata is explicit-only' \
+  replace_text $P/codex-skills/setup-shell/agents/openai.yaml 'allow_implicit_invocation: false' 'allow_implicit_invocation: true'
 
 printf 'repo-rules: %s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

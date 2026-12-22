@@ -1,5 +1,5 @@
 ---
-allowed-tools: Bash
+allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/bin/agent-guard" scan-working-tree)
 description: Run a deterministic one-shot secret scan over the repository's pending changes (staged content, unstaged worktree edits, and untracked files; gitignored paths excluded). Use for a quick "does the current state contain secrets?" check without going through hook triggers. It is a point-in-time check, not a gate, so it does not replace the pre-commit hook. For gitignored paths or a tree outside the repository, use `agent-guard scan-path <dir>` instead.
 ---
 
