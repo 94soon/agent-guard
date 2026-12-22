@@ -59,7 +59,9 @@ jobs:
     name: Golden tables (aarch64-apple-darwin, ${{ matrix.shard }})
     if: github.event_name != 'push'
     runs-on: macos-15
-    timeout-minutes: 20
+    # With the path and write checks, the other tables take 18 minutes
+    # locally with three workers and exceeded 20 on macos-15 (run 50986791422).
+    timeout-minutes: ${{ matrix.shard == 'other' && 45 || 20 }}
     strategy:
       fail-fast: false
       matrix:
