@@ -492,6 +492,34 @@ mod tests {
     }
 
     #[test]
+    fn a_list_changed_since_the_early_check_stores_no_cache() {
+        let root = fresh_dir("changed-root");
+        let state = fresh_dir("changed-state");
+        fs::create_dir_all(root.join("config")).unwrap();
+        fs::create_dir_all(root.join("bin/lib")).unwrap();
+        fs::write(root.join("bin/agent-guard"), "x").unwrap();
+        fs::write(root.join("bin/lib/bash-paths.sh"), "x").unwrap();
+        let list = root.join("config/deny-read-paths.txt");
+        let build = || -> Step<_> {
+            let id = crate::deny_path_cache_id(&root)?;
+            Ok(cache(&state, &id, Mode::Literal))
+        };
+        let cached = || fs::read_dir(&state).unwrap().count();
+
+        let mut changed = crate::DENY_READ_PATHS.to_vec();
+        changed.extend_from_slice(b"extra-protected-name\n");
+        fs::write(&list, &changed).unwrap();
+        assert_eq!(build(), Err("deny-file"));
+        assert_eq!(cached(), 0);
+
+        fs::write(&list, crate::DENY_READ_PATHS).unwrap();
+        assert!(build().unwrap().is_some());
+        assert!(cached() > 0);
+        fs::remove_dir_all(root).unwrap();
+        fs::remove_dir_all(state).unwrap();
+    }
+
+    #[test]
     fn a_stored_cache_leaves_at_most_the_files_the_shell_leaves() {
         let dir = fresh_dir("prune");
         for i in 0..6 {

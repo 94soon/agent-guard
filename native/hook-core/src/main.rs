@@ -986,6 +986,9 @@ fn deny_path_cache_id(root: &Path) -> Step<String> {
     {
         return Err(R);
     }
+    // A list edited since the early check must not get a cache of the
+    // embedded rules under its new stamp. Check again after reading the stamp.
+    deny_patterns(root)?;
     Ok(id)
 }
 
