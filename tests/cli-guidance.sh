@@ -87,6 +87,31 @@ else
   not_ok "checksum prints a setup --install snippet with the plugin executable: $(cat "$CASE_ROOT/out")"
 fi
 
+# Version input check: accepted calls reach the fetch, rejected ones stop first.
+checksum() {
+  ag env AG_PLUGIN_TEST_MODE=1 AGENT_GUARD_GITLEAKS_CHECKSUMS_URL="file://$ROOT/tests/fixtures/gitleaks-checksums-mock.txt" \
+    sh "$ROOT_V/scripts/gitleaks-checksum.sh" "$@" >"$CASE_ROOT/out" 2>"$CASE_ROOT/err"
+}
+accepted=yes
+checksum && grep -Fq 'fetching' "$CASE_ROOT/err" || accepted="no (no argument)"
+checksum '' && grep -Fq 'fetching' "$CASE_ROOT/err" || accepted="no (empty)"
+checksum 8.30.1 && grep -Fq 'fetching' "$CASE_ROOT/err" || accepted="no (version)"
+if [ "$accepted" = yes ]; then ok "checksum accepts no, empty and digits.digits.digits input"; else not_ok "checksum input accepted: $accepted"; fi
+rejected=yes
+reject() {
+  checksum "$@"
+  [ "$?" -eq 2 ] && grep -Fq 'expected [VERSION] as digits.digits.digits' "$CASE_ROOT/err" \
+    && ! grep -Fq 'fetching' "$CASE_ROOT/err" || rejected="no ($*)"
+}
+for value in 8.30 8.30.1.2 v8.30.1 .30.1 8..1 8.30. 8.30.x '8.30.1 ' '8.30.1
+8.30.1'; do
+  reject "$value"
+done
+reject 8.30.1 extra
+reject 8.30.1 ''
+reject '' extra
+if [ "$rejected" = yes ]; then ok "checksum rejects other input before any fetch"; else not_ok "checksum input rejected: $rejected"; fi
+
 # SessionStart output reaches the host as JSON; the path must survive it.
 ag env AGENT_GUARD_HOOK_HOST=claude SHELL=/bin/zsh "$AG" hook-session-start </dev/null >"$CASE_ROOT/out" 2>"$CASE_ROOT/err"
 message=$(jq -r .systemMessage "$CASE_ROOT/out" 2>/dev/null) || message=

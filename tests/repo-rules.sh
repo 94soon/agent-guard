@@ -30,7 +30,8 @@ plugins/agent-guard/commands/verify.md|plugins/agent-guard/bin|working tree adde
 plugins/agent-guard/commands/verify.md|plugins/agent-guard/bin|untracked files
 plugins/agent-guard/commands/checksum.md|plugins/agent-guard/scripts/gitleaks-checksum.sh|failed to fetch
 plugins/agent-guard/commands/checksum.md|plugins/agent-guard/scripts/gitleaks-checksum.sh|missing one or more required entries
-plugins/agent-guard/commands/checksum.md|plugins/agent-guard/scripts/gitleaks-checksum.sh|curl is required'
+plugins/agent-guard/commands/checksum.md|plugins/agent-guard/scripts/gitleaks-checksum.sh|curl is required
+plugins/agent-guard/commands/checksum.md|plugins/agent-guard/scripts/gitleaks-checksum.sh|expected [VERSION] as digits.digits.digits'
 
 CASE=$(mktemp -d "${TMPDIR:-/tmp}/ag-repo-rules.XXXXXX") || exit 1
 [ -n "$CASE" ] || exit 1
