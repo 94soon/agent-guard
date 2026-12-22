@@ -198,7 +198,7 @@ validate_codex_shell_setup_skill() {
   if [ -f "$metadata" ] \
      && grep -Eq '^[[:space:]]*display_name:[[:space:]]+"?.+"?$' "$metadata" \
      && grep -Eq '^[[:space:]]*short_description:[[:space:]]+"?.+"?$' "$metadata" \
-     && grep -Fq '$setup-shell' "$metadata" \
+     && grep -Fq '$agent-guard:setup-shell' "$metadata" \
      && grep -Fxq '  allow_implicit_invocation: false' "$metadata"; then
     ok "Codex setup-shell UI metadata is explicit-only"
   else
