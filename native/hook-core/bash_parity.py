@@ -124,6 +124,13 @@ def seeds(root):
               # Quoting that the word readers do not follow.
               "echo $'a\\'b' c", "echo \"${X:-'}\"", "echo \"${X:-\\\"}\"", "echo \"${X:-`:`}\"", "echo \"${X:-${Y}}\"",
               "echo $'x' \"${A}\" ${B}", "cat <<EOF\n$(date)\nEOF", "echo $((1 + 2)) $$ ${#X}"}
+    # Words the git gate reads as unresolved whether or not git is named: a
+    # shell or eval after xargs, the string of env -S, a { after a shell or eval.
+    found |= {"ls | xargs sh x.sh", "xargs -n1 /bin/bash", "ls | xargs eval x", "ls | xargs sudo sh x.sh", "sudo xargs bash -c x",
+              "ls | xargs ls", "ls | xargs python3 x.py",
+              "env -S x!y ls", "env -iS x!y ls", "/usr/bin/env -S x!y ls", "sudo env -S x!y ls", "env --split-string x!y ls",
+              "env -S 'x y' ls", "env FOO=1 make", "env -i FOO=1 make",
+              "eval { go BUILD; }", "eval x{y", "sh -c x { y; }", "bash { x; }"}
     # A quoted word after each word that leaves the next one in command position.
     found |= {w + " \"env\" -x" for w in ("sudo", "command", "builtin", "exec", "nohup", "nice", "time", "!", "{", "then", "do", "else", "elif", "FOO=1")}
     return sorted(s for s in found if s and "\0" not in s and "{{" not in s and len(s) < 2000)
@@ -210,6 +217,10 @@ def sandbox(base, scanner, jq):
     env = {"PATH": ":".join([os.path.dirname(scanner), os.path.dirname(jq), "/usr/bin", "/bin", "/usr/sbin", "/sbin"]),
            "HOME": os.path.join(base, "h"), "XDG_STATE_HOME": os.path.join(base, "s"),
            "TMPDIR": os.path.join(base, "t"), "AGENT_GUARD_HOOK_HOST": "claude"}
+    # The mode an infrastructure failure ends in (closed, or the default): the
+    # caller's to choose, so a run compares both.
+    if "AGENT_GUARD_INFRA_FAILURE_MODE" in os.environ:
+        env["AGENT_GUARD_INFRA_FAILURE_MODE"] = os.environ["AGENT_GUARD_INFRA_FAILURE_MODE"]
     git = ["git", "-c", "user.name=oracle", "-c", "user.email=oracle@example.invalid"]
     os.makedirs(os.path.join(work, "src"))
     open(os.path.join(work, "README.md"), "w").write("# demo\n")

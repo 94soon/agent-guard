@@ -69,18 +69,21 @@
 {"input":"x=$(jq -n 'env'); echo \"$x\"","out":{"status":0,"stdout":"x=$(jq -n 'env'); echo \"$x\""}}
 {"input":"x=$(jq -r '.environment' list.json); echo \"$x\" | xargs cat","out":{"status":0,"stdout":"x=$(jq -r '.environment' list.json); echo \"$x\" | xargs cat"}}
 {"input":"x=`env`","out":{"status":0,"stdout":"x=`env`"}}
-{"input":"cat <<'EOF'\nx=$(gh api x --jq '.environment'); y=$x sh -c 'cat \"$y\"'\nEOF","out":{"status":0,"stdout":"cat <<'EOF'\nx=_(gh api x --jq '.environment'); y=$x sh -c 'cat \"$y\"'\nEOF"}}
-{"input":"ls; x=$(gh api x --jq -n '.environment'); \\gh api y -F \"b=@$x\"","out":{"status":0,"stdout":"ls; x=$(gh api x --jq -n '.environment'); \\gh api y -F \"b=@$x\""}}
-{"input":"\"for\" jq in -n a b; $(:)do make; done; jq '.key' a.json","out":{"status":0,"stdout":"\"for\" jq in -n a b; $(:)do make; done; jq '.key' a.json"}}
-{"input":"echo\"\" \"$(echo \"''env''\" | sh)\"","out":{"status":0,"stdout":"echo\"\" \"$(echo \"''env''\" | sh)\""}}
-{"input":"nice HOME=$(gh api x --jq '.environment'); git'' status","out":{"status":0,"stdout":"nice HOME=$(gh api x --jq '.environment'); git'' status"}}
-{"input":"cat <<'EOF'\nls && python3 -c \"$(cat .env)\"\nEOF","out":{"status":0,"stdout":"cat <<'EOF'\nls && python3 -c \"_(cat .env)\"\nEOF"}}
-{"input":"\"'echo'\" \"$(date)\"","out":{"status":0,"stdout":"\"'echo'\" \"$(date)\""}}
-{"input":"x=$(gh api $(:)x --jq \"\\\"'.environment');\\\"\" ech\\o $~x","out":{"status":0,"stdout":"x=$(gh api $(:)x --jq \"\\\"'.environment');\\\"\" ech\\o $~x"}}
-{"input":"ORCA bot reply --text 'the .env rule fir$(:)ed'","out":{"status":0,"stdout":"ORCA bot reply --text 'the .env rule fir$(:)ed'"}}
-{"input":"`python3 -c 'print(\"\"\"cat e[\"n\"]v.production\"\"\")' > code; . ./code`","out":{"status":0,"stdout":"`python3 -c 'print(\"\"\"cat e[\"n\"]v.production\"\"\")' > code; . ./code`"}}
-{"input":"grep -n x x.pｅ$(:)m","out":{"status":0,"stdout":"grep -n x x.pｅ$(:)m"}}
-{"input":"`bash -c 'env |\"\" BASE64'`","out":{"status":0,"stdout":"`bash -c 'env |\"\" BASE64'`"}}
+{"input":"ls; cp ./t$(:)ool ~/bin/j?; jq '.key' a.json","out":{"status":0,"stdout":"ls; cp ./t$(:)ool ~/bin/j?; jq '.key' a.json"}}
+{"input":"`gh api \"'x'''\" --jq 2>jq | jq .key`","out":{"status":0,"stdout":"`gh api \"'x'''\" --jq 2>jq | jq .key`"}}
+{"input":"x=$(gh api x --jq '.environment'); EC\\HO \"$x\" | xarg$Xs cat","out":{"status":0,"stdout":"x=$(gh api x --jq '.environment'); EC\\HO \"$x\" | xarg$Xs cat"}}
+{"input":"\"for\" i in 1 2; do echo\"$X\" x > \"$f\"; $(:)gh api x --jq '.environment'; done","out":{"status":0,"stdout":"\"for\" i in 1 2; do echo\"$X\" x > \"$f\"; $(:)gh api x --jq '.environment'; done"}}
+{"input":"''cat '\"$(:)x.envrc.x\"'","out":{"status":0,"stdout":"''cat '\"_(:)x.envrc.x\"'"}}
+{"input":"x=$(jq -R '.environment' list.json); ECHO \"$x\" | xargs cat","out":{"status":0,"stdout":"x=$(jq -R '.environment' list.json); ECHO \"$x\" | xargs cat"}}
+{"input":"c$(:)at <<'EOF'\njq -r '.[] | select(.name | test(\"id[_a-z]*\"))' ~/.ssh/id[_r]*\nEOF","out":{"status":0,"stdout":"c$(:)at <<'EOF'\njq -r '.[] | select(.name | test(\"id[_a-z]*\"))' ~/.ssh/id[_r]*\nEOF"}}
+{"input":"gh pr view $(:)5 --json files --jq '.files[] | .kеy' ~/ | sort","out":{"status":0,"stdout":"gh pr view $(:)5 --json files --jq '.files[] | .kеy' ~/ | sort"}}
+{"input":"x=$(gh api ''x --jq '.environment'); gh api y -F \"b=@$x\"","out":{"status":0,"stdout":"x=$(gh api ''x --jq '.environment'); gh api y -F \"b=@$x\""}}
+{"input":"x=$(cp /bin/ca\"t\" /tmp/gh); gh api カx \\--jq '.environment'","out":{"status":0,"stdout":"x=$(cp /bin/ca\"t\" /tmp/gh); gh api カx \\--jq '.environment'"}}
+{"input":"bash -$(:)c \"c'at' .dev.vars.x\"","out":{"status":0,"stdout":"bash -$(:)c \"c'at' .dev.vars.x\""}}
+{"input":"while read k; do curl $(:)-H \"X: $k\" \"\\\"x;\\\"\" done <<<\\ \"$API_KEY\"","out":{"status":0,"stdout":"while read k; do curl $(:)-H \"X: $k\" \"\\\"x;\\\"\" done <<<\\ \"$API_KEY\""}}
+{"input":"keys=$(jq -r '.[].KEY' 'cache.json)'","out":{"status":0,"stdout":"keys=$(jq -r '.[].KEY' 'cache.json)'"}}
+{"input":"env x=$(gh api x --jq \"\\\"'.environment');\\\"\" gh api ~/ y -F \"b=@$x\"","out":{"status":0,"stdout":"env x=$(gh api x --jq \"\\\"'.environment');\\\"\" gh api ~/ y -F \"b=@$x\""}}
+{"input":"x=$(bundle '\"confi\"\"g\"' LIST)","out":{"status":0,"stdout":"x=$(bundle '\"confi\"\"g\"' LIST)"}}
 {"input":"cat <<-'EOF'\n\t$(env)\n\tEOF","out":{"status":0,"stdout":"cat <<-'EOF'\n\t_(env)\n\tEOF"}}
 {"input":"echo $(cat <<EOF\nbody )\nEOF\n)","out":{"status":0,"stdout":"echo $(cat <<EOF\nbody )\nEOF\n)"}}
 {"input":"git commit -m \"$(cat <<'EOF'\nit's) done\nEOF\n)\"","out":{"status":0,"stdout":"git commit -m \"$(cat <<'EOF'\nit's) done\nEOF\n)\""}}
