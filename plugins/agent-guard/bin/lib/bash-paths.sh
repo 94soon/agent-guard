@@ -1021,7 +1021,11 @@ bash_matches_deny_path_mode() {
   if [ "$mode" = shell-expanded ] && deny_path_sx_reads_as_literal "$mode_cmd"; then
     mode=literal
   fi
-  ! deny_path_cache_rules_out "$mode_cmd" "$mode" || return 1
+  [ "$mode" != "$DENY_PATH_CLEAN_MODE" ] || [ "$mode_cmd" != "$DENY_PATH_CLEAN_TEXT" ] || return 1
+  if deny_path_cache_rules_out "$mode_cmd" "$mode"; then
+    DENY_PATH_CLEAN_MODE=$mode DENY_PATH_CLEAN_TEXT=$mode_cmd
+    return 1
+  fi
   while IFS= read -r entry || [ -n "$entry" ]; do
     case "$entry" in
       ''|\#*) continue ;;
@@ -1087,7 +1091,10 @@ shell_dequote_for_policy() {
     END {
       n = length(t); out = ""; st = ""
       for (i = 1; i <= n; i++) {
-        c = substr(t, i, 1); nx = substr(t, i + 1, 1); top = substr(st, length(st))
+        # Read through a window and print as it moves: some awks measure all
+        # of t in each substr, and out would be copied for each character.
+        if (i > hi) { printf "%s", out; out = ""; buf = substr(t, i, 512); lo = i - 1; hi = i + 510 }
+        c = substr(buf, i - lo, 1); nx = substr(buf, i - lo + 1, 1); top = substr(st, length(st))
         if (c == "\\") {
           i++
           if (i <= n) out = out nx
@@ -1563,7 +1570,7 @@ bash_strip_exclusion_operands() {
     # shellcheck disable=SC2086
     set -- $words
     unset IFS
-    result= shell_words_nl= command_name= pending_glob= git_state=
+    result= shell_words_nl=1 command_name= pending_glob= git_state=
     # A literal-pathspec setting makes `:!name` the name of a file.
     case "$* ${GIT_LITERAL_PATHSPECS+GIT_LITERAL_PATHSPECS}" in
       *GIT_LITERAL_PATHSPECS*|*--literal-pathspecs*|*--no-index*) git_state=off ;;
@@ -1623,17 +1630,32 @@ bash_strip_exclusion_operands() {
       esac
 
       if [ -z "$command_name" ]; then
-        if is_assignment_token "$token" || is_noop_wrapper "${token##*/}"; then
-          shell_words_append "$token"
+        shell_words_append "$token"
+        if is_assignment_token "$token" || is_noop_wrapper "$token"; then
           continue
         fi
-        command_name=${token##*/}
-        case "$command_name" in
-          *[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._+-]*)
-            command_name=$(printf '%s' "$command_name" | tr -d "'\"")
+        # Each line of a here-document body comes here with its first word, so
+        # nothing below may start a process, or cost the square of a long word
+        # as `${token##*/}` does in dash. The quotes go by splitting at them;
+        # the loop took its words from "$@" already. Only rg and git are told
+        # apart below, and a word that names nothing leaves the next one to.
+        command_name=$token
+        case $token in
+          *[\'\"]*)
+            IFS=\'\"
+            # shellcheck disable=SC2086
+            set -- $token
+            IFS=
+            command_name="$*"
+            unset IFS
             ;;
         esac
-        shell_words_append "$token"
+        case $command_name in
+          ''|*/) command_name= ;;
+          rg|*/rg) command_name=rg ;;
+          git|*/git) command_name=git ;;
+          *) command_name=other ;;
+        esac
         continue
       fi
 
@@ -1686,7 +1708,7 @@ bash_strip_exclusion_operands() {
       shell_words_append "$token"
     done
     [ -n "$pending_glob" ] && shell_words_append "$pending_glob"
-    shell_words_print "$result"
+    shell_words_print
   )
 }
 
@@ -1795,7 +1817,7 @@ bash_strip_allowed_tokens() {
     # shellcheck disable=SC2086
     set -- $words
     unset IFS
-    result= shell_words_nl=
+    result= shell_words_nl=1
     # Status 0 when name $1 is safe to read from the event workdir and from
     # the one static directory the command may change to.
     env_token_path_is_safe() {
@@ -1814,6 +1836,11 @@ bash_strip_allowed_tokens() {
           || bash_env_exception_path_is_safe "$bash_rebased_token"; }
     }
     for token in "$@"; do
+      # candidate_has_default_env_exception takes no name without one of these.
+      case $token in
+        *env*|*.dev.vars*) ;;
+        *) shell_words_append "$token"; continue ;;
+      esac
       env_exception_token= env_pathspec_magic=
       env_exception_literal_shell_token "$token" 2>/dev/null \
         || env_exception_pathspec_token "$token" 2>/dev/null || :
@@ -1829,7 +1856,7 @@ bash_strip_allowed_tokens() {
       fi
       shell_words_append "$token"
     done
-    shell_words_print "$result"
+    shell_words_print
   )
 }
 
@@ -2576,44 +2603,51 @@ bash_join_quoted_words() {
   QJ_TEXT=$1 LC_ALL=C awk '
     function isdelim(ch) { return ch != "" && index(" \t\n;|&()<>`", ch) > 0 }
     function unsafe(seg) { return seg ~ /[ \t\n;|&()<>`]/ }
+    # Character k of t, read through a window: some awks measure all of t in
+    # each substr, so reading t itself costs the square of its length.
+    function at(k) {
+      if (k < lo || k > hi) { buf = substr(t, k, 512); lo = k; hi = k + 511 }
+      return substr(buf, k - lo + 1, 1)
+    }
     BEGIN {
-      t = ENVIRON["QJ_TEXT"]; n = length(t); out = ""; i = 1; cmdpos = 1
+      t = ENVIRON["QJ_TEXT"]; n = length(t); i = 1; cmdpos = 1
       while (i <= n) {
-        c = substr(t, i, 1)
+        c = at(i)
         if (isdelim(c)) {
-          out = out c
+          printf "%s", c
           if (index("\n;|&(`", c)) cmdpos = 1
           i++
           continue
         }
-        raw = ""; val = ""; parts = 0; quoted = 0; bad = 0; plain = 0
+        start = i; val = ""; parts = 0; quoted = 0; bad = 0; plain = 0
         while (i <= n) {
-          c = substr(t, i, 1)
+          c = at(i)
           if (isdelim(c)) break
           if (c == "\\") {
-            d = substr(t, i + 1, 1)
-            if (d == "") { raw = raw c; val = val c; i++; plain = 0; continue }
-            raw = raw c d; quoted = 1; parts++; plain = 0; i += 2
+            d = at(i + 1)
+            if (d == "") { val = val c; i++; plain = 0; continue }
+            quoted = 1; parts++; plain = 0; i += 2
             if (d == "\n") continue
             if (unsafe(d) || d == "\"" || d == "\047") bad = 1
             val = val d
             continue
           }
-          q = c; start = i
-          if (c == "$" && (substr(t, i + 1, 1) == "\047" || substr(t, i + 1, 1) == "\"")) {
-            q = substr(t, i + 1, 1); i++
+          q = c
+          if (c == "$" && (at(i + 1) == "\047" || at(i + 1) == "\"")) {
+            q = at(i + 1); i++
           }
           if (q == "\047") {
-            j = index(substr(t, i + 1), "\047")
+            j = index(substr(t, i + 1, 512), "\047")
+            if (!j) j = index(substr(t, i + 1), "\047")
             if (j) { seg = substr(t, i + 1, j - 1); i += j + 1 }
             else { seg = substr(t, i + 1); i = n + 1 }
           } else if (q == "\"") {
             seg = ""; j = i + 1
             while (j <= n) {
-              d = substr(t, j, 1)
+              d = at(j)
               if (d == "\"") break
-              if (d == "\\" && index("$`\"\\\n", substr(t, j + 1, 1))) {
-                if (substr(t, j + 1, 1) != "\n") seg = seg substr(t, j + 1, 1)
+              if (d == "\\" && index("$`\"\\\n", at(j + 1))) {
+                if (at(j + 1) != "\n") seg = seg at(j + 1)
                 j += 2
                 continue
               }
@@ -2621,20 +2655,20 @@ bash_join_quoted_words() {
             }
             i = j + 1
           } else {
-            raw = raw c; val = val c; i++
+            val = val c; i++
             if (!plain) { parts++; plain = 1 }
             continue
           }
-          raw = raw substr(t, start, i - start); val = val seg
+          val = val seg
           quoted = 1; parts++; plain = 0
           if (unsafe(seg)) bad = 1
         }
-        out = out ((quoted && !bad && (parts > 1 || cmdpos)) ? val : raw)
+        raw = substr(t, start, i - start)
+        printf "%s", (quoted && !bad && (parts > 1 || cmdpos)) ? val : raw
         # An assignment, a reserved word or a wrapper keeps the next word in
         # command position.
         if (!(raw ~ /^[A-Za-z_][A-Za-z0-9_]*=/ || val ~ /^(!|\{|then|do|else|elif|time|command|builtin|exec|nohup|nice|sudo)$/)) cmdpos = 0
       }
-      printf "%s", out
     }
   ' </dev/null
 }
@@ -6868,7 +6902,8 @@ bash_shell_program_texts() {
       }
       return r
     }
-    function base(v) { gsub(/["\047\\]/, "", v); sub(/.*\//, "", v); return v }
+    # Without a slash the sub would try every start, the square of a long word.
+    function base(v) { gsub(/["\047\\]/, "", v); if (index(v, "/")) sub(/.*\//, "", v); return v }
     function flush(   i, k, v, all) {
       # eval, ssh, trap, watch and su run their words when they are the
       # command of the segment, past assignments and wrappers.
@@ -6908,7 +6943,8 @@ bash_shell_code_texts() {
   shell_words_marker "$1"
   sc_words=$(shell_command_words "$1") || { producer_signal_mark "$?"; return 1; }
   sc_out=$(printf '%s\n' "$sc_words" | SC_CODE=${2:-0} LC_ALL=C awk '
-    function base(v) { gsub(/["\047\\]/, "", v); sub(/.*\//, "", v); return v }
+    # Without a slash the sub would try every start, the square of a long word.
+    function base(v) { gsub(/["\047\\]/, "", v); if (index(v, "/")) sub(/.*\//, "", v); return v }
     function shell(v) { return base(v) ~ /^(sh|bash|zsh|dash|ksh|mksh|ash|fish)$/ }
     # Quote removal as the shell does it: single-quoted and ANSI-C strings keep
     # their text, double quotes drop the backslash before $, backquote, " and \,
@@ -8056,9 +8092,11 @@ bash_command_rebase_target() (
 
 # Transparent wrappers that run the command following them; a git commit/push
 # behind one of these still stages/commits, so the gate must see through it.
+# $1 is the word as written, with or without a directory.
 is_noop_wrapper() {
   case "$1" in
     env|command|sudo|nice|nohup|time|xargs) return 0 ;;
+    */env|*/command|*/sudo|*/nice|*/nohup|*/time|*/xargs) return 0 ;;
     *) return 1 ;;
   esac
 }

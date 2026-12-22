@@ -5725,6 +5725,9 @@ deny_path_cache_file() {
 # which costs most of a plain Bash hook to build and to compile in grep.
 # A deny list with any other character keeps every shell-expanded pass.
 DENY_PATH_SX_LITERAL_LIST=
+# The mode and text the combined regex last ruled out: a shell-expanded pass
+# that reads as literal is often the pass before it again.
+DENY_PATH_CLEAN_MODE= DENY_PATH_CLEAN_TEXT=
 
 # INERT_SEGMENT_COMMANDS_ERE: bin/lib/data-inert-commands.sh.
 AWK_INERT_COMMAND='

@@ -168,7 +168,14 @@ shell_command_words() {
       n = length(t); nl = "\034"; w = ""; st = ""
       if (index(t, nl)) exit 1
       for (i = 1; i <= n; i++) {
-        c = substr(t, i, 1); nx = substr(t, i + 1, 1); top = substr(st, length(st))
+        # Read through a window and print a long word as it moves: some awks
+        # measure all of t in each substr, and w is copied for each character.
+        # The last character stays, for the tests of w below.
+        if (i > hi) {
+          buf = substr(t, i, 512); lo = i - 1; hi = i + 510
+          if (w != "") { printf "%s", substr(w, 1, length(w) - 1); w = substr(w, length(w)) }
+        }
+        c = substr(buf, i - lo, 1); nx = substr(buf, i - lo + 1, 1); top = substr(st, length(st))
         if (cm) {
           if (c == "\n") { cm = 0; flush(); print nl }
           else if (c == " " || c == "\t") flush()
@@ -218,41 +225,45 @@ shell_command_words() {
   '
 }
 
-# Append word $1 of shell_command_words to $result, after a blank unless it
-# is the first word or a newline word is on either side; shell_words_nl
-# carries that between calls. It runs once per word, so it uses case and
-# parameter expansion: a `[` per word cost the Bash pre-tool path 6% (#595).
+# Print word $1 of shell_command_words, after a blank unless it is the first
+# word or a newline word is on either side; shell_words_nl carries that
+# between calls and starts as 1. The words gather in $result, which goes out
+# whenever it reaches 1000 characters: a $result that held the whole text would
+# be copied once per word, so its cost would grow with the square of the text.
+# Callers end with shell_words_print. This runs once per word, so it uses case
+# and parameter expansion: a `[` per word cost the Bash pre-tool path 6% (#595).
 shell_words_append() {
   case $1 in
     "$SHELL_WORD_NL") result=$result$1 shell_words_nl=1 ;;
     *)
       case $shell_words_nl in
         1) result=$result$1 shell_words_nl= ;;
-        *) result=${result:+"$result "}$1 ;;
+        *) result="$result $1" ;;
       esac
       ;;
   esac
+  case ${#result} in ????*) shell_words_print ;; esac
 }
 
-# Print a result of shell_words_append with its newlines restored.
+# Print $result with its newlines restored, and empty it. Callers run with
+# set -f and IFS unset.
 shell_words_print() {
-  case "$1" in *"$SHELL_WORD_NL"*) ;; *) printf '%s' "$1"; return ;; esac
-  # Each \034 becomes a newline by field splitting, not by tr reading a pipe
-  # whose writer could die unseen. An empty marker is a printf that died,
-  # marked already. Both callers read this through $(), which drops the
-  # newline after the last field.
-  swp_fs=$SHELL_WORD_NL
-  [ "$swp_fs" != '
-' ] || swp_fs=$(printf '\034') || producer_signal_mark "$?"
-  [ -n "$swp_fs" ] || { printf '%s' "$1"; return; }
-  swp_had_ifs=${IFS+1} swp_ifs=${IFS-} swp_glob=
-  case $- in *f*) ;; *) swp_glob=1; set -f ;; esac
-  IFS=$swp_fs
-  # shellcheck disable=SC2086
-  set -- $1
-  if [ -n "$swp_had_ifs" ]; then IFS=$swp_ifs; else unset IFS; fi
-  [ -z "$swp_glob" ] || set +f
-  printf '%s\n' "$@"
+  case $result in
+    *"$SHELL_WORD_NL"*)
+      # Each \034 becomes a newline by field splitting, not by tr reading a
+      # pipe whose writer could die unseen. The x keeps a marker at the end.
+      IFS=$SHELL_WORD_NL
+      # shellcheck disable=SC2086
+      set -- ${result}x
+      IFS='
+'
+      result="$*"
+      result=${result%x}
+      unset IFS
+      ;;
+  esac
+  printf '%s' "$result"
+  result=
 }
 
 # Tokenize only enough POSIX shell syntax to locate git and its cwd-changing
