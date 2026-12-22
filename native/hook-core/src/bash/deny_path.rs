@@ -391,6 +391,9 @@ pub(crate) fn matching_entry(
 // symlink or a directory under the name stays, as the CLI leaves it.
 pub(crate) fn build_caches(env: &Env, root: &Path, text: &str) -> Step<()> {
     let id = crate::deny_path_cache_id(root)?;
+    // The CLI reads the stamp before the list; a list edited since the early
+    // check must not be stored under the stamp read above.
+    crate::deny_patterns(root)?;
     let mut modes = vec![Mode::Literal];
     if !sx_reads_as_literal(DENY_READ_PATHS, text.as_bytes()) {
         modes.push(Mode::ShellExpanded);
@@ -501,6 +504,37 @@ mod tests {
             }
         }
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_list_changed_since_the_early_check_stores_no_cache() {
+        let root = fresh_dir("changed-root");
+        let state = fresh_dir("changed-state");
+        fs::create_dir_all(root.join("config")).unwrap();
+        fs::create_dir_all(root.join("bin/lib")).unwrap();
+        fs::write(root.join("bin/agent-guard"), "x").unwrap();
+        fs::write(root.join("bin/lib/bash-paths.sh"), "x").unwrap();
+        let list = root.join("config/deny-read-paths.txt");
+        let env = crate::Env {
+            home: "/h".into(),
+            path: b"/usr/bin:/bin".to_vec(),
+            state_dir: state.to_str().unwrap().into(),
+            tmpdir: state.to_str().unwrap().into(),
+            gitleaks_dir: String::new(),
+        };
+        let cached = || fs::read_dir(&state).unwrap().count();
+
+        let mut changed = crate::DENY_READ_PATHS.to_vec();
+        changed.extend_from_slice(b"extra-protected-name\n");
+        fs::write(&list, &changed).unwrap();
+        assert_eq!(build_caches(&env, &root, "ls"), Err("deny-file"));
+        assert_eq!(cached(), 0);
+
+        fs::write(&list, crate::DENY_READ_PATHS).unwrap();
+        assert_eq!(build_caches(&env, &root, "ls"), Ok(()));
+        assert!(cached() > 0);
+        fs::remove_dir_all(root).unwrap();
+        fs::remove_dir_all(state).unwrap();
     }
 
     #[test]
