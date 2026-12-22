@@ -60,7 +60,7 @@ elif [ "$docs_skip" = true ]; then
   fi
 fi
 
-suites='{"bundle":"core","suite":"Core, host adapters and Git","shards":"1 6"},{"os":"ubuntu-latest","bundle":"core-partition-3","suite":"Core, host adapters and Git (partition 3)","shards":"3","timeout_minutes":25},{"bundle":"commands","suite":"Command policies","shards":"2 7 8"},{"bundle":"commands-partition-9","suite":"Command policies (partition 9)","shards":"9"},{"bundle":"navigation-claude","suite":"Shell navigation (Claude)","shards":"5","navigation_host":"claude"},{"bundle":"navigation-codex","suite":"Shell navigation (Codex)","shards":"5","navigation_host":"codex"},{"bundle":"scanner","suite":"CLI, scanner and output (part 1)","shards":"4","part":"1"},{"os":"ubuntu-latest","bundle":"scanner-cache","suite":"CLI, scanner and output (part 2)","shards":"4","part":"2","timeout_minutes":25},{"os":"ubuntu-latest","bundle":"scanner-failure","suite":"CLI, scanner and output (part 3)","shards":"4","part":"3","timeout_minutes":25}'
+suites='{"bundle":"core","suite":"Core, host adapters and Git","shards":"1 6"},{"os":"ubuntu-latest","bundle":"core-partition-3","suite":"Core, host adapters and Git (partition 3)","shards":"3","timeout_minutes":25},{"bundle":"commands","suite":"Command policies","shards":"2 7 8 9"},{"bundle":"navigation-claude","suite":"Shell navigation (Claude)","shards":"5","navigation_host":"claude"},{"bundle":"navigation-codex","suite":"Shell navigation (Codex)","shards":"5","navigation_host":"codex"},{"bundle":"scanner","suite":"CLI, scanner and output (part 1)","shards":"4","part":"1"},{"os":"ubuntu-latest","bundle":"scanner-cache","suite":"CLI, scanner and output (part 2)","shards":"4","part":"2","timeout_minutes":25},{"os":"ubuntu-latest","bundle":"scanner-failure","suite":"CLI, scanner and output (part 3)","shards":"4","part":"3","timeout_minutes":25}'
 # macOS runs each partition on a runner of its own: side by side on one
 # three-core runner two came to the job limit (#579), and the single core
 # partition 1 and command partition 2 jobs then ran 21 to 25 minutes. These
@@ -82,4 +82,7 @@ case "$scope" in
     ;;
 esac
 printf 'tests=%s\n' "$tests"
+# The fork crash suites (tests/helpers/fork-sweep.sh) kill a sample of the
+# forks a hook call makes on a pull request, and every one elsewhere.
+[ "$scope" = subset ] && printf 'fork_sweep=sample\n' || printf 'fork_sweep=all\n'
 printf 'gitleaks_rules=%s\n' "$gitleaks_rules"

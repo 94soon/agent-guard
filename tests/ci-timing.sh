@@ -31,6 +31,8 @@ printf '9\t0\tslow\n3\t7\tfast failure\n' >"$AGENT_GUARD_TEST_TIMINGS"
 export GITHUB_STEP_SUMMARY
 export RUNNER_TEMP="$CASE/runner"
 export TEST_JOB_TIMEOUT_MINUTES=1
+printf 'suite\tlevel\tbudget_seconds\nslow\tunit\t8\nfast failure\tunit\t30\n' >"$CASE/levels.tsv"
+export AGENT_GUARD_TEST_LEVELS="$CASE/levels.tsv"
 export TEST_JOB_STARTED=$(( $(date +%s) - 49 ))
 printf '20\n' >"$RUNNER_TEMP/test-partition-1.seconds"
 sh "$PROJECT_ROOT/.github/scripts/test-timing-summary.sh" >"$CASE/stdout"
@@ -43,6 +45,10 @@ grep '^| [0-9]' "$GITHUB_STEP_SUMMARY" >"$CASE/rows"
 tail -n 2 "$CASE/rows" >"$CASE/sorted"
 printf '| 9 | 0 | Partition 1: slow |\n| 3 | 7 | Partition 1: fast failure |\n' >"$CASE/expected"
 cmp "$CASE/expected" "$CASE/sorted"
+# A suite over its levels.tsv budget is warned about in the log and summary.
+grep -Fx '::warning::slow (unit) took 9 seconds; budget 8' "$CASE/stdout"
+grep -Fx '| slow | unit | 9 | 8 |' "$GITHUB_STEP_SUMMARY"
+printf 'suite\tlevel\tbudget_seconds\nslow\tunit\t9\nfast failure\tunit\t30\n' >"$CASE/levels.tsv"
 GITHUB_STEP_SUMMARY="$CASE/healthy.md"
 TEST_JOB_STARTED=$(date +%s)
 sh "$PROJECT_ROOT/.github/scripts/test-timing-summary.sh"

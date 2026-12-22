@@ -7,6 +7,7 @@
 # the shell writes itself, and a reader that did not finish follows the
 # infrastructure-failure policy. A preloaded fork wrapper
 # (tests/fixtures/fork-crash.c) kills each forked child of a hook call in turn
+# (a sample of them on pull requests, tests/helpers/fork-sweep.sh)
 # with SIGSEGV: no crash may end the hook with a signal status, and none may
 # let the call through without a block, a masked output or a notice; nor may
 # a crash be reported as a malformed event.
@@ -32,6 +33,7 @@ if [ "$(uname -s)" != Linux ] || ! command -v cc >/dev/null 2>&1 \
   exit 0
 fi
 
+. "$ROOT/tests/helpers/fork-sweep.sh"
 marker="AGENT_GUARD_TEST_""SECRET"
 ssn="123-45-""6789"
 # A scanner that reads its input with the shell's own read: every forked
@@ -188,17 +190,18 @@ check_case() {
     printf 'not ok - %s: control: with no crash the scan holds the call (status %s, %s forks)\n' "$label" "$status" "$total"
     return
   fi
-  odd= n=1
-  while [ "$n" -le "$total" ]; do
+  odd=
+  for n in $(fork_sweep_ns "$total"); do
     run_hook "$host" "$sub" "$CASE/$name" "$n" "$dir" AGENT_GUARD_PII_HOOK_MODE="$pii" ${policy:+AGENT_GUARD_INFRA_FAILURE_MODE="$policy"}
     held || odd="$odd $n:$status"
     # Every event here is one JSON object: a killed process is not a
     # malformed input.
     ! grep -Fq 'was not a JSON object' "$W/out" "$W/err" || odd="$odd $n:malformed"
-    n=$((n + 1))
   done
+  fork_sweep_note "$label" "$total" "$odd"
   if [ -z "$odd" ]; then
-    printf 'ok - %s: whichever of %s forked processes dies, the call is still held\n' "$label" "$total"
+    printf 'ok - %s: whichever of %s forked processes dies, the call is still held (%s sweep)\n' \
+      "$label" "$total" "$fork_sweep_mode"
   else
     printf 'not ok - %s: a killed process let the call through or was reported as a malformed input (fork:status)%s\n' "$label" "$odd"
   fi
@@ -216,6 +219,7 @@ i=0 reported=0
 report() {
   while [ "$reported" -lt "$i" ]; do
     reported=$((reported + 1))
+    grep '^# ' "$CASE/result$reported" 2>/dev/null
     line=$(grep -E '^(not )?ok - ' "$CASE/result$reported" 2>/dev/null)
     case "$line" in
       'ok - '*) pass=$((pass + 1)); printf '%s\n' "$line" ;;
