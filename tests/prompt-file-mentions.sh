@@ -161,6 +161,10 @@ else bad 'a quoted name with a line break blocks'; fi
 passes 'quotes across lines in prose' "he wrote \"ping @\"${nl}and k.pem${nl}\"then\" left. @\"a${nl}b\" too"
 passes 'an Objective-C string' "NSString *s = @\"k${nl}\"; return @\"http://x//y\";"
 passes 'a backslash in a name' 'see @a\k.pem and @"a\nk.pem"'
+tab=$(printf '\t')
+printf '%s\n' "$marker" | tee "$W/tab$tab\\0134.pem" >"$W/back\\0011.pem"
+blocks 'a name with a tab and a backslash' "see @\"tab$tab\\0134.pem\"" 0134.pem
+blocks 'a name with a backslash' 'see @back\0011.pem' 0011.pem
 
 # .. and a / at the end are read by name, before the disk is.
 blocks 'a path through a missing directory' 'see @nodir/../k.pem' k.pem
@@ -200,6 +204,22 @@ else bad 'blocked: a name sent from a directory of backslashes'; fi
 lines=$(repeated 'a line of a pasted log, with nothing to open\n' 2000)
 blocks 'a name after a long quoted text' "say @\"$lines\" then @k.pem" k.pem
 passes 'a long quoted text' "say @\"$lines\" then @a.txt"
+# reads_in SECONDS NAME LINE COUNT: the names of a quoted text of COUNT lines
+# are read in so much processor time, which other work on the machine does not
+# add to. The last two texts are as long as the assignment check still takes.
+reads_in() {
+  awk -v l="$3" -v n="$4" 'BEGIN { printf "say @\"a"; while (n-- > 0) print l; print "b\" then @k.pem" }' >"$CASE/long"
+  status=0
+  sh -c '. "$1"; prompt_mention_paths /w <"$2"; times' sh "$ROOT/plugins/agent-guard/bin/lib/prompt.sh" "$CASE/long" \
+    >"$CASE/out" 2>"$CASE/err" || status=$?
+  if [ "$status" -eq 0 ] && grep -Fxq "k.pem$(printf '\t')/w/k.pem" "$CASE/out" \
+    && tail -n 1 "$CASE/out" | tr 'ms' '  ' | awk -v max="$1" '{ exit !(NF == 4 && $1 * 60 + $2 + $3 * 60 + $4 < max) }'; then
+    ok "read in $1 s: $2"
+  else bad "read in $1 s: $2"; fi
+}
+reads_in 5 '1 MB of short lines' '}' 500000
+reads_in 1 '320 KB of short lines' '}' 163000
+reads_in 2 '320 KB of blank lines' '' 326000
 
 # The event says where the names are read; without that they are not checked.
 cwd_case() {

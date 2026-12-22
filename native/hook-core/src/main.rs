@@ -6101,8 +6101,13 @@ mod tests {
             let paths: Vec<String> = out
                 .lines()
                 .map(|line| line.split_once('\t').unwrap().1)
-                .map(|path| path.replace("\\0012", "\n").replace("\\0011", "\t"))
-                .map(|path| path.replace("\\0134", "\\"))
+                .map(|path| match path.strip_prefix('%') {
+                    Some(path) => path
+                        .replace("\\0012", "\n")
+                        .replace("\\0011", "\t")
+                        .replace("\\0134", "\\"),
+                    None => path.to_string(),
+                })
                 .collect();
             let set: BTreeSet<String> = paths.iter().cloned().collect();
             assert_eq!(set.len(), paths.len(), "sh prints a path twice: {text:?}");

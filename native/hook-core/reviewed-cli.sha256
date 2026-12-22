@@ -7,6 +7,6 @@ dbf55dee923441b346d46995ab8551bd5bfcec0a194001270029c8d8205393c7  plugins/agent-
 e35aa4b7e0c439f53868d3d0a0a8325eaf9a95c849e76065956b9f8d74be4fb7  plugins/agent-guard/bin/lib/git-gate.sh
 355ff4c9671a1d0a5118b5dbe8e085b2db2536a3130d9e5f43805768510a8dbb  plugins/agent-guard/bin/lib/gitleaks.sh
 96edd6a6027cde296f7446d94d4cf18d0761682078e0666a535ea5127f43a22c  plugins/agent-guard/bin/lib/masking.sh
-306b6dfaedae0fb6a4ee8283cdb3a58a083077fc598bd8da51856988e53271ab  plugins/agent-guard/bin/lib/prompt.sh
+c6dd8d26e1300a319ba3d155753d798f9d3a8787d258ed49b918e845ab05b004  plugins/agent-guard/bin/lib/prompt.sh
 02b81cdb0ea7534440f4fca5366aeaaeec51c320117f08f498d2cf422c527d3b  plugins/agent-guard/bin/lib/setup.sh
 f23166aaa7f74001767e8119e3bde70b2c53353793131bf6f30487803ac03233  plugins/agent-guard/bin/lib/shell-words.sh

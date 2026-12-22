@@ -174,8 +174,9 @@ take_blocked_injection_notice() {
 }
 
 # Print the files the prompt on stdin mentions with @, once each: the name, a
-# tab and the absolute path, a backslash, tab or line break in them as a
-# printf %b escape. $1 is the directory of the event. The names are those
+# tab and the absolute path. A backslash, tab or line break in the name is a
+# printf %b escape; so it is in a path with a tab or line break, which has a %
+# before it. $1 is the directory of the event. The names are those
 # Claude Code 2.1.355 attaches: after a blank, one of the marks U+3001, U+3002,
 # U+FF01 and U+FF1F, or at the start; a "quoted" name whole, or a run of
 # non-blanks up to its last ASCII word character. The blanks are those of a
@@ -185,7 +186,16 @@ take_blocked_injection_notice() {
 # the same.
 prompt_mention_paths() {
   MENTION_DIR=$1 MENTION_HOME=${HOME:-} LC_ALL=C awk '
-    function escaped(s) {
+    # Where to halve a long text, never inside a character, or 0. In some awks
+    # the time of a gsub grows with the square of the replacements it makes.
+    function half(s,   h, i) {
+      if (length(s) <= 2048) return 0
+      h = int(length(s) / 2)
+      for (i = 0; i < 3 && substr(s, h + 1, 1) ~ /[\200-\277]/; i++) h++
+      return h
+    }
+    function escaped(s,   h) {
+      if ((h = half(s))) return escaped(substr(s, 1, h)) escaped(substr(s, h + 1))
       gsub(/\\/, "\\0134", s); gsub(/\t/, "\\0011", s); gsub(/\n/, "\\0012", s)
       return s
     }
@@ -203,16 +213,20 @@ prompt_mention_paths() {
       for (i = 1; i <= m && length(out) <= 5 * 4096; i++) out = out "/" part[i]
       return out == "" ? "/" : out
     }
-    # The blanks become as many spaces, so that no run of them is read twice.
-    function trimmed(n,   s) {
-      s = n
+    # Each blank becomes as many spaces as it has bytes.
+    function spaced(s,   h) {
+      if ((h = half(s))) return spaced(substr(s, 1, h)) spaced(substr(s, h + 1))
       gsub(blank3, "   ", s); gsub(/\302\240/, "  ", s); gsub(/[\011-\015]/, " ", s)
+      return s
+    }
+    function trimmed(n,   s) {
+      s = spaced(n)
       if (!match(s, /[^ ]/)) return ""
       n = substr(n, RSTART); s = substr(s, RSTART)
       match(s, /^.*[^ ]/)
       return substr(n, 1, RLENGTH)
     }
-    function file(n,   path, s) {
+    function file(n,   path, s, i, m, part) {
       if (n == "") return
       if (substr(n, 1, 1) == "/") path = n
       else if (n == "~" || substr(n, 1, 2) == "~/") path = ENVIRON["MENTION_HOME"] substr(n, 2)
@@ -220,7 +234,13 @@ prompt_mention_paths() {
       # Escaped first: a split on "/" also splits at a line break in some awks.
       path = s = folded(escaped(path))
       # No system opens a path of more than 4096 bytes.
-      if (length(path) - 4 * gsub(/\\/, "", s) <= 4096 && !seen[path]++) print escaped(n) "\t" path
+      if (length(path) > 5 * 4096 || length(path) - 4 * gsub(/\\/, "", s) > 4096 || seen[path]++) return
+      if (path ~ /\\001[12]/) path = "%" path
+      else if ((m = split(path, part, /\\0134/)) > 1) {
+        path = part[1]
+        for (i = 2; i <= m; i++) path = path "\\" part[i]
+      }
+      print escaped(n) "\t" path
     }
     function mention(n,   i) {
       n = trimmed(n)
@@ -248,8 +268,7 @@ prompt_mention_paths() {
       }
     }
     index($0, "@") {
-      gsub(blank "+", " ")
-      words = split($0, word, " ")
+      words = split(spaced($0), word, " ")
       for (w = 1; w <= words; w++) {
         if (substr(word[w], 1, 1) == "@") at = 1
         else if (match(word[w], mark "@")) at = RSTART + RLENGTH - 1
@@ -292,7 +311,7 @@ check_prompt_mentions() {
   mention_tab=$(printf '\t')
   while IFS=$mention_tab read -r mention_name mention_path; do
     case $mention_path in
-      *\\*) mention_path=$(printf '%b.' "$mention_path"); mention_path=${mention_path%.} ;;
+      %*) mention_path=$(printf '%b.' "${mention_path#%}"); mention_path=${mention_path%.} ;;
     esac
     [ -e "$mention_path" ] || [ -L "$mention_path" ] || continue
     if [ $# -ge 100 ]; then
