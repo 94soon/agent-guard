@@ -1031,6 +1031,37 @@ pin_build=$ROOT/.github/scripts/bash-parity-build-status.sh
     [ "$(sh "$pin_build" "$event" 3 2>/dev/null)" = 'built=false' ] || fail "$event can skip a stale pin"
   done
   [ "$(sh "$pin_build" pull_request 0)" = 'built=true' ] || fail 'a built core runs the differential'
+
+  # native-platforms.yml hands its build status to the same script. Run its own
+  # steps: here HEAD changed the pinned shell, and "-" is a lost built output.
+  native_step() {
+    awk -v name="      - name: $1" '$0 == name { on = 1; next } on && /^      - / { exit }
+      on && /^        run: \|$/ { run = 1; next } run && /^          / { print substr($0, 11) }' "$native"
+  }
+  mkdir -p bin scripts .github/scripts plugins/agent-guard/libexec
+  cp "$pin_build" .github/scripts/
+  for tool in rustc cargo file otool vtool; do printf '#!/bin/sh\n' >"bin/$tool"; done
+  chmod +x bin/*
+  printf 'cd plugins/agent-guard/libexec; : >agent-guard-hook; : >agent-guard-hook.sha256; exit "$STUB"\n' >scripts/build-hook-core.sh
+  native_step 'Build the hook core' >build-step
+  native_step 'Require the build and every part' >parts-step
+  for row in 'pull_request 0 0 built=true' 'pull_request 1 1' 'pull_request 3 3' 'schedule 3 0 built=false'; do
+    # shellcheck disable=SC2086
+    set -- $row
+    : >out; got=0
+    PATH="$PWD/bin:$PATH" STUB=$2 GITHUB_EVENT_NAME=$1 RUNNER_TEMP=$PWD GITHUB_OUTPUT=out bash -e build-step >/dev/null 2>&1 || got=$?
+    [ "$got" = "$3" ] && [ "$(cat out)" = "${4-}" ] || fail "native hook core build on $1 with status $2 exits $got with [$(cat out)], want $3 [${4-}]"
+  done
+  for row in 'success true success 0 merge=true' 'success false skipped 0 merge=false' 'success - skipped 1' \
+    'success true failure 1' 'success true cancelled 1' 'success true skipped 1' \
+    'failure true success 1' 'cancelled false skipped 1' 'skipped - skipped 1'; do
+    # shellcheck disable=SC2086
+    set -- $row
+    : >out; got=0
+    BUILD=$1 BUILT=$2 PARTS=$3 GITHUB_OUTPUT=out bash -e parts-step >/dev/null 2>&1 || got=$?
+    [ "$got" = "$4" ] && [ "$(cat out)" = "${5-}" ] || fail "native hook core with build=$1 built=$2 parts=$3 exits $got with [$(cat out)], want $4 [${5-}]"
+  done
 )
 printf 'ok - a stale pin fails Bash parity for PR and push changes to the core or pinned shell\n'
+printf 'ok - the native hook core job needs the build and every part, or a build that said it has no core\n'
 printf 'CI scope fixtures passed: %s; matrix, aggregate and performance schedule wiring verified\n' "$pass"

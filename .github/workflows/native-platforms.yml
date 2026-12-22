@@ -231,7 +231,6 @@ jobs:
             otool -L "$out/agent-guard-hook"
             vtool -show-build "$out/agent-guard-hook"
           } > "$out/agent-guard-hook.build.txt"
-          echo 'built=true' >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: steps.build.outputs.built == 'true'
         with:
@@ -328,7 +327,7 @@ jobs:
           PARTS: ${{ needs.hook-core-part.result }}
         run: |
           test "$BUILD" = success
-          if [ "$BUILT" != true ]; then
+          if [ "$BUILT" = false ]; then
             echo '::warning::bin/agent-guard or bin/lib changed since the native hook core was reviewed; no core built for this SHA'
             echo 'merge=false' >> "$GITHUB_OUTPUT"
             exit 0
