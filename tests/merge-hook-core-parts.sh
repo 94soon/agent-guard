@@ -39,8 +39,12 @@ report() {
 parts() {
   rm -rf "$1"
   report "$1/parts/hook-core-part-1" '["a","d"]'
-  report "$1/parts/hook-core-part-2" '["b"]'
+  # Only part 2 answers Write: each tool counts over the corpus, not per part.
+  report "$1/parts/hook-core-part-2" '["b"]' '.native.allow_by_tool.Write = 1'
   report "$1/parts/hook-core-part-3" '["c"]'
+  for p_k in 1 2 3; do
+    printf '["Read","Write"]\n' >"$1/parts/hook-core-part-$p_k/native-hook-native-allow.json"
+  done
   printf '{"oracle":1}\n' >"$1/parts/hook-core-part-1/native-hook-oracle.json"
   printf '{"pack":1}\n' >"$1/parts/hook-core-part-2/native-hook-policy-pack.json"
   printf '[1]\n' >"$1/parts/hook-core-part-1/native-hook-corpus.json"
@@ -51,7 +55,7 @@ merge() { sh "$MERGE" "$CASE/corpus.json" 3 "$1/parts" "$1/out" >"$1/log" 2>&1; 
 
 parts "$CASE/good"
 if merge "$CASE/good" && jq -e '.complete and .differences == 0 and .case_count == 4 and ([.cases[].name] | sort) == ["a","b","c","d"]
-    and .native.allow == 6 and .native.allow_by_tool == {Read: 6} and .native.defer == {late: 3}
+    and .native.allow == 6 and .native.allow_by_tool == {Read: 6, Write: 1} and .native.defer == {late: 3}
     and .expected_deny.native_reasons == {deny: 3} and .baseline.settings == ["X"] and .parts == 3' \
     "$CASE/good/out/native-hook-differential.json" >/dev/null \
   && [ -f "$CASE/good/out/native-hook-oracle.json" ] && [ -f "$CASE/good/out/native-hook-policy-pack.json" ] \
@@ -96,5 +100,11 @@ parts "$CASE/x"; report "$CASE/x/parts/hook-core-part-2" '["b"]' '.native.new = 
 must_fail 'an inner report field the merge does not know' 'does not know, or lacks one'
 parts "$CASE/x"; printf '[2]\n' >"$CASE/x/parts/hook-core-part-3/native-hook-corpus.json"
 must_fail 'two parts that wrote different files under one name' 'the parts wrote different native-hook-corpus.json'
+parts "$CASE/x"; report "$CASE/x/parts/hook-core-part-2" '["b"]'
+must_fail 'a listed tool no part answered' 'the native core answered no Write call'
+parts "$CASE/x"; rm "$CASE/x/parts/hook-core-part-"[123]/native-hook-native-allow.json
+must_fail 'parts with no list of tools to answer' 'the parts left no native-hook-native-allow.json'
+parts "$CASE/x"; for x_k in 1 2 3; do printf '[]\n' >"$CASE/x/parts/hook-core-part-$x_k/native-hook-native-allow.json"; done
+must_fail 'an empty list of tools' 'is not a list of tools'
 printf '%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

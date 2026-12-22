@@ -9,8 +9,8 @@
 # the parts wrote. It fails when a part or its report is missing, a part did
 # not finish or found a difference, the parts did not compare every case of
 # CORPUS exactly once, the parts disagree on what they compared, a report has a
-# field this merge does not know, or two parts wrote different files under one
-# name.
+# field this merge does not know, two parts wrote different files under one
+# name, or no part answered a tool of native-hook-native-allow.json.
 set -eu
 corpus=${1:?corpus required}
 n=${2:?part count required}
@@ -38,7 +38,11 @@ while [ "$k" -le "$n" ]; do
   set -- "$@" "$dir/native-hook-differential.json"
   k=$((k + 1))
 done
-jq -s --slurpfile corpus "$corpus" '
+# The tools the core must answer over the whole corpus; every part wrote the
+# same list (checked above).
+allow=$out/native-hook-native-allow.json
+[ -f "$allow" ] || { echo "::error::the parts left no native-hook-native-allow.json" >&2; exit 1; }
+jq -s --slurpfile corpus "$corpus" --slurpfile allow "$allow" '
   def fail($why): error("merge-hook-core-parts: " + $why);
   def same($name): (map(.[$name]) | unique) as $u
     | if ($u | length) == 1 then $u[0] else fail("the parts differ in " + $name) end;
@@ -92,5 +96,10 @@ jq -s --slurpfile corpus "$corpus" '
       },
       parts: ($parts | length),
       cases: total(.cases)
-    }' "$@" >"$out/.native-hook-differential.json.tmp" || { rm -f "$out/.native-hook-differential.json.tmp"; exit 1; }
+    }
+  | . as $merged
+  | if ($allow[0] | type) != "array" or ($allow[0] | length) == 0 or any($allow[0][]; type != "string")
+    then fail("native-hook-native-allow.json is not a list of tools") else . end
+  | ($allow[0] | map(select(($merged.native.allow_by_tool[.] // 0) <= 0))) as $missing
+  | if $missing != [] then fail("the native core answered no " + ($missing | join(", ")) + " call") else $merged end' "$@" >"$out/.native-hook-differential.json.tmp" || { rm -f "$out/.native-hook-differential.json.tmp"; exit 1; }
 mv "$out/.native-hook-differential.json.tmp" "$out/native-hook-differential.json"
