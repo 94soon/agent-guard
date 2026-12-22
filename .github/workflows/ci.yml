@@ -3,6 +3,7 @@ name: CI
 on:
   workflow_dispatch:
   pull_request:
+    branches: [main]
   # Reuse the PR checks on an identical ordinary merge. Otherwise an ordinary
   # merge runs Linux only, and release verification also runs macOS.
   # There is no nightly run: it skipped a main that had not changed, so it

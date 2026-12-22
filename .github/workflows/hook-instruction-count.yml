@@ -7,6 +7,7 @@ name: Hook instruction count
 # hooks/ (launcher) change is not measured here.
 on:
   pull_request:
+    branches: [main]
     paths:
       - 'plugins/agent-guard/bin/agent-guard'
       - 'plugins/agent-guard/bin/lib/**'

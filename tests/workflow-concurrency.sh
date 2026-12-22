@@ -14,7 +14,14 @@ for wf in "$ROOT"/.github/workflows/*.yml; do
   group=$(printf '%s\n' "$block" | sed -n 's/^  group: //p')
   cancel=$(printf '%s\n' "$block" | sed -n 's/^  cancel-in-progress: //p')
   [ -n "$group" ] && [ -n "$cancel" ] || fail "$name: concurrency needs group and cancel-in-progress"
-  case "$cancel" in false) continue ;; true) fail "$name: cancel-in-progress is unconditional" ;; esac
+  case "$cancel" in
+    false) continue ;;
+    true)
+      # Safe for this file only: a group of one event and head commit cancels
+      # nothing but an earlier measurement of that commit.
+      case "$name $group" in 'pr-ci-time.yml '*workflow_run.event*workflow_run.head_sha*) continue ;; esac
+      fail "$name: cancel-in-progress is unconditional" ;;
+  esac
   # Every event the cancel expression names must be a replaceable one.
   events=$(printf '%s\n' "$cancel" | grep -o "github[.]event_name == '[a-z_]*'" | sed "s/.*== '//; s/'//")
   [ -n "$events" ] || fail "$name: cancel-in-progress expression names no event"

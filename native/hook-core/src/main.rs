@@ -496,7 +496,10 @@ fn run(args: &[OsString]) -> Step<Verdict> {
             }
         }
         Call::Bash { text, .. } => {
+            #[cfg(not(feature = "bash-engine"))]
             deny_path_caches_present(&env, &root)?;
+            #[cfg(feature = "bash-engine")]
+            bash::deny_path::build_caches(&env, &root, text)?;
             let key = clean_cache_key(&env, &root, text, start, uid, &probe, &version)?;
             if !clean_cache_entry_hit(&key) {
                 // Step 6 of check_bash_command: the scan the CLI runs on a miss.
@@ -1785,8 +1788,23 @@ fn bash_joined(env: &Env, text: &str) -> Step<Vec<u8>> {
 
 // deny_path_cache_file: deny-path-regex-<mode>-<DENY_PATH_CACHE_ID>, which a
 // pass in that mode builds when it is missing or empty. Which modes the CLI's
-// passes use depends on the text, so both are required.
+// passes use depends on the text, so both are required. A bash-engine build
+// builds them itself (bash::deny_path::build_caches).
+#[cfg(not(feature = "bash-engine"))]
 fn deny_path_caches_present(env: &Env, root: &Path) -> Step<()> {
+    let id = deny_path_cache_id(root)?;
+    for mode in ["literal", "shell-expanded"] {
+        let file = format!("{}/deny-path-regex-{mode}-{id}", env.state_dir);
+        match fs::symlink_metadata(file) {
+            Ok(m) if m.is_file() && m.len() > 0 => {}
+            _ => return Err("bash-path-cache"),
+        }
+    }
+    Ok(())
+}
+
+// DENY_PATH_CACHE_ID, the key the cache files of a plugin are named by.
+fn deny_path_cache_id(root: &Path) -> Step<String> {
     const R: &str = "bash-path-cache";
     let mut id = CLI_VERSION.to_string();
     for file in [
@@ -1822,14 +1840,7 @@ fn deny_path_caches_present(env: &Env, root: &Path) -> Step<()> {
     {
         return Err(R);
     }
-    for mode in ["literal", "shell-expanded"] {
-        let file = format!("{}/deny-path-regex-{mode}-{id}", env.state_dir);
-        match fs::symlink_metadata(file) {
-            Ok(m) if m.is_file() && m.len() > 0 => {}
-            _ => return Err(R),
-        }
-    }
-    Ok(())
+    Ok(id)
 }
 
 // GITLEAKS_CLEAN_CACHE_EMPTY_SUM, the SHA-256 of /dev/null.
@@ -4390,12 +4401,12 @@ fn commit(state_dir: &str, uid: u32, start: u64, hook: Hook, verdict: &Verdict) 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     // A new private directory only this test created: a shared temporary
     // directory may already hold an entry under a predictable name.
-    fn fresh_dir(tag: &str) -> PathBuf {
+    pub(crate) fn fresh_dir(tag: &str) -> PathBuf {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -5675,7 +5686,7 @@ mod tests {
 
     // The name below is the one the CLI gives on macOS, the only platform with
     // a core; GNU stat (Linux) takes another format and the CLI another name.
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", not(feature = "bash-engine")))]
     #[test]
     fn the_deny_path_caches_are_found_under_the_name_the_cli_gives_them() {
         let root = fresh_dir("dpc-root");

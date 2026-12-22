@@ -35,6 +35,18 @@ esac
 
 VERSION=${1:-$DEFAULT_VERSION}
 
+# Version input check. The rejected value is not echoed.
+bad=
+case $VERSION in
+  *[!0123456789.]*|.*|*.|*..*|*.*.*.*) bad=1 ;;
+  *.*.*) ;;
+  *) bad=1 ;;
+esac
+if [ -n "$bad" ] || [ "$#" -gt 1 ]; then
+  printf 'gitleaks-checksum: expected [VERSION] as digits.digits.digits (e.g. %s)\n' "$DEFAULT_VERSION" >&2
+  exit 2
+fi
+
 LOCAL_OS=$(uname -s | tr '[:upper:]' '[:lower:]')
 LOCAL_ARCH=$(uname -m)
 case "$LOCAL_ARCH" in

@@ -268,8 +268,8 @@ grep -Fq '  workflow_dispatch:' "$perf" || fail 'performance runs on dispatch'
 # on each one and can be required; the scope script picks what it measures.
 awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on' "$perf" | grep -Fxq '  pull_request:' \
   || fail 'performance runs on pull requests'
-if awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on' "$perf" | grep -Eq '^    (paths|paths-ignore|branches):'; then
-  fail 'no pull request filter can keep the shell instruction count off a pull request'
+if awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on' "$perf" | grep -Eq '^    (paths|paths-ignore):'; then
+  fail 'no path filter can keep the shell instruction count off a pull request to main'
 fi
 perf_case() { # $1 event, $2 packaged, $3 instruction_count, $4 changed paths (newline separated)
   got=$(printf '%s' "$4" | sh "$perf_scope" "$1" | tr '\n' ' ') \
