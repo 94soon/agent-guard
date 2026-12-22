@@ -208,4 +208,19 @@ awk '/^permissions:/ { on = 1; next } on && /^  / { print; next } on { exit }' "
   && [ "$(awk '/^permissions:/ { on = 1; next } on && /^  / { n++; next } on { exit } END { print n + 0 }' "$WORKFLOW")" = 1 ] \
   || fail 'PR CI time only reads Actions'
 ok 'the trigger lists every pull_request workflow, and the job checks out nothing and only reads Actions'
+
+# A newer run for the same event and head commit replaces the earlier one.
+one_run_per_commit() {
+  block=$(awk '/^concurrency:/ { on = 1; next } on && /^[^ ]/ { exit } on' "$1")
+  printf '%s\n' "$block" | grep -q '^  group: .*github\.event\.workflow_run\.event }}' \
+    && printf '%s\n' "$block" | grep -q '^  group: .*github\.event\.workflow_run\.head_sha }}' \
+    && printf '%s\n' "$block" | grep -Fxq '  cancel-in-progress: true'
+}
+one_run_per_commit "$WORKFLOW" || fail 'PR CI time keeps one run per event and head commit'
+# Must fail: each part broken on a copy.
+for broken in 's/run\.event }}/run.x }}/' 's/run\.head_sha }}/run.x }}/' 's/cancel-in-progress: true/cancel-in-progress: false/'; do
+  sed "$broken" "$WORKFLOW" > "$CASE/broken.yml"
+  if one_run_per_commit "$CASE/broken.yml"; then fail "control: $broken is not seen"; fi
+done
+ok 'a newer run for the same event and head commit cancels the earlier one'
 printf 'pr-ci-time: %s passed\n' "$pass"
