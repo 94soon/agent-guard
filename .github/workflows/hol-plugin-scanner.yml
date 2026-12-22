@@ -17,6 +17,7 @@ on:
   schedule:
     - cron: '11 18 * * *'
   pull_request:
+    branches: [main]
   workflow_dispatch:
 
 # Replace only obsolete runs of the same PR. Non-PR runs have unique groups,

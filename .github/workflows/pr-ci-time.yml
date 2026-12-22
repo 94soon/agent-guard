@@ -26,6 +26,7 @@ on:
       - PR ticket
       - release
       - Rule mutation check
+      - Secret scan
       - Warm gitleaks helper
     types: [completed]
 
