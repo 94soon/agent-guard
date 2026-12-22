@@ -5,6 +5,8 @@ name: PR CI time
 # the runs that push started. While any of them is still queued or running it
 # ends quietly, so the report comes from the last one to finish. The list is
 # every workflow with a pull_request trigger; tests/pr-ci-time.sh keeps it so.
+# A newer run for the same event and head commit cancels an earlier one, which
+# can be dropped because the run of the last workflow to finish reports.
 # workflow_run runs this file from the default branch, and the job checks out
 # nothing: the whole tool is the run block below, so no pull request code, and
 # no repository file at all, runs with this token. tests/pr-ci-time.sh runs
@@ -29,6 +31,10 @@ on:
 
 permissions:
   actions: read
+
+concurrency:
+  group: pr-ci-time-${{ github.event.workflow_run.event }}-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: true
 
 jobs:
   measure:
