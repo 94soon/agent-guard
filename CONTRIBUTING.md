@@ -784,6 +784,29 @@ runner's `test-output.txt` for the Linux real-scanner presence gate. Every
 child exit status is collected, including after another child fails; printing
 a summary cannot make a failing suite pass.
 
+### Time budgets
+
+A pull request's CI aims at a median of 10 minutes and a 90th percentile of 12
+from the first job start to the last job end. The `PR CI time` workflow
+(`pr-ci-time.yml`) runs on `workflow_run` each time a workflow that a pull
+request push starts completes, without waiting: while any run of that push is
+queued or running it ends quietly, so the last one to finish writes the time
+and the ten slowest jobs to its summary, with a warning past 600 seconds (a
+later PR body edit or dispatch on the same commit is not counted). The tool is
+the step's `run:` block itself, so the job checks out nothing and only reads
+Actions; `tests/pr-ci-time.sh` extracts that block and runs it against recorded
+API responses. A workflow with a `pull_request` trigger belongs in its list. It times every job, not only the
+required checks, and leaves out a job cancelled or abandoned before its first
+step, whose start is only its time in the runner queue. It is not a required
+check and never fails: when the jobs cannot be read or timed, or a `gh` call
+hangs past a minute, it warns. Under each test job's suite table, the summary also lists a suite over
+its `tests/levels.tsv` budget or without a line there, and the suites of one
+level in that job over the level's job budget: `unit` 180 seconds, `integration`
+480, `e2e` 300 (`tests/test-timing-summary.sh`). A path-filtered heavy job
+keeps its 15-minute limit. Both are warnings until 2027-01-05; from then a
+budget overrun fails the job, and the suite moves to a heavy workflow or is
+split.
+
 When comparing CI timing, separate wall time (creation to last job
 completion), queue/start delay, test-step duration and summed runner time.
 Hosted-runner variability can overwhelm a single comparison, and a lower wall
