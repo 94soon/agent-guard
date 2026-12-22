@@ -311,7 +311,7 @@ fn fake_git() -> (PathBuf, Host) {
     std::fs::write(
         &git,
         format!(
-            "#!/bin/sh\necho \"$*\" >>{0}/calls\ncase \"$*\" in\n--list-cmds=builtins) echo zzbuiltin ;;\n--exec-path) echo {0}/exec ;;\n*broken*) exit 128 ;;\n*killed*) kill -9 $$ ;;\nesac\n",
+            "#!/bin/sh\necho \"$*\" >>{0}/calls\n[ ! -e {0}/kill-lists ] || case \"$*\" in --list-cmds=*) kill -9 $$ ;; esac\n[ ! -e {0}/kill-exec ] || case \"$*\" in --exec-path) kill -9 $$ ;; esac\ncase \"$*\" in\n--list-cmds=builtins) echo zzbuiltin ;;\n--exec-path) echo {0}/exec ;;\n*broken*) exit 128 ;;\n*killed*) kill -9 $$ ;;\nesac\n",
             dir.display()
         ),
     )
@@ -386,6 +386,102 @@ fn a_git_that_fails_is_read_as_the_shell_reads_it() {
     // A signal is not a clean answer: the call defers.
     assert!(check(&host, b"git -c killed=1 zzalias", b"/", &mut no_scan).is_err());
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+// is_git_commit_or_push of the CLI under dash, with the fake git first on
+// PATH: its status, its records, and whether a process death was recorded
+// (producer_signal_mark).
+fn shell_gate(dir: &Path, text: &str) -> (i32, String, bool) {
+    let bin = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../plugins/agent-guard/bin/agent-guard"
+    );
+    let helpers = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/helpers");
+    let fns = dir.join("fn");
+    std::fs::create_dir_all(&fns).unwrap();
+    let lib = Path::new(bin).parent().unwrap().join("lib");
+    for name in [
+        "git-gate.sh",
+        "shell-words.sh",
+        "bash-paths.sh",
+        "data-shell-names.sh",
+    ] {
+        std::fs::copy(lib.join(name), fns.join(name)).unwrap();
+    }
+    let run = |script: &str, names: &[&str]| {
+        let status = std::process::Command::new("sh")
+            .arg(format!("{helpers}/{script}"))
+            .arg(bin)
+            .arg(&fns)
+            .args(names)
+            .status()
+            .unwrap();
+        assert!(status.success(), "{script}");
+    };
+    run(
+        "extract-functions.sh",
+        &["producer_signal_mark", "producer_signal_seen", "text_pipe"],
+    );
+    run(
+        "extract-assignments.sh",
+        &["AWK_RECORD_SEPARATOR", "DEFAULT_WORD_MARK"],
+    );
+    let marked = dir.join("signal");
+    let script = format!(
+        "for f in {0}/*.sh; do . \"$f\"; done\nPRODUCER_SIGNAL_FILE={1} PRODUCER_SIGNAL_STUCK=\nis_git_commit_or_push \"$1\" /\n",
+        fns.display(),
+        marked.display()
+    );
+    let output = std::process::Command::new("/bin/dash")
+        .args(["-c", &script, "sh", text])
+        .env_clear()
+        .env("PATH", format!("{}:/usr/bin:/bin", dir.display()))
+        .env("HOME", "/h")
+        .env("PROGRAM", "agent-guard")
+        .output()
+        .unwrap();
+    let signalled = std::fs::metadata(&marked).is_ok_and(|m| m.len() > 0);
+    (
+        output.status.code().unwrap(),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        signalled,
+    )
+}
+
+#[test]
+fn a_git_list_or_exec_path_killed_by_a_signal_is_a_failed_one_as_in_the_shell() {
+    for (flag, command) in [
+        ("kill-lists", "git zzbuiltin"),
+        ("kill-lists", "git zzalias"),
+        // An earlier write may change the configuration, so the alias is not
+        // read and git is asked for its --exec-path.
+        ("kill-exec", "echo x >f; git zzalias"),
+        ("kill-exec", "echo x >f; git zzalias commit"),
+    ] {
+        let (dir, host) = fake_git();
+        std::fs::write(dir.join(flag), "").unwrap();
+        let mut gate = Gate::new(&host, command.as_bytes());
+        let (matched, out) = gate.is_git_commit_or_push(b"/");
+        let (status, records, signalled) = shell_gate(&dir, command);
+        assert_eq!(
+            (
+                i32::from(!matched),
+                String::from_utf8_lossy(&out).into_owned()
+            ),
+            (status, records),
+            "{flag} {command}"
+        );
+        // Neither marks the call: the core answers it, as the shell does.
+        assert!(!signalled && !gate.signalled, "{flag} {command}");
+        let calls = std::fs::read_to_string(dir.join("calls")).unwrap();
+        let asked = if flag == "kill-lists" {
+            "--list-cmds="
+        } else {
+            "--exec-path"
+        };
+        assert!(calls.contains(asked), "{flag} {command}: {calls}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
 
 #[test]
