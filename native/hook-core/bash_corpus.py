@@ -62,6 +62,17 @@ def cases(prefix, commands, host):
         yield case
 
 
+def long_bodies(kb):
+    # A body with quotes and without, and a protected name in none of it or at
+    # its front, middle or end. The core must answer each one itself.
+    for line in ("alpha beta gamma delta\n", 'k: "alpha", m: \'beta\', n: "gamma",\n'):
+        lines = [line] * (kb * 1024 // len(line))
+        for at in (None, 0, len(lines) // 2, len(lines)):
+            body = lines if at is None else lines[:at] + ['k: "config/.env",\n'] + lines[at:]
+            yield dict(step("cat > out.js <<'EOF'\n%sEOF\nnode check.js\n" % "".join(body)),
+                       native="allow" if at is None else "block")
+
+
 out, stride, generated = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 seeds = bash_parity.seeds(root)
 # Exercise the first scan and a cached answer, and the first warning and its suppression.
@@ -76,6 +87,7 @@ checks = [
     ("eval\u00a0'x' \x1c", "allow"),
 ]
 corpus.append({"name": "bash-verdict", "steps": warmup() + [dict(step(c), native=v) for c, v in checks]})
+corpus += [{"name": "bash-long-%03d" % kb, "steps": warmup() + list(long_bodies(kb))} for kb in (15, 30, 60, 120)]
 corpus += cases("bash-seed", seeds[::stride], "claude")
 corpus += cases("bash-codex", codex_commands()[::stride], "codex")
 corpus += cases("bash-generated", bash_parity.generate(seeds, generated), "claude")

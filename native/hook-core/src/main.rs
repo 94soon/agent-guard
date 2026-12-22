@@ -948,6 +948,15 @@ fn holds(text: &[u8], word: &[u8]) -> bool {
     text.windows(word.len()).any(|w| w == word)
 }
 
+// ${LC_ALL:-${NAME:-${LANG:-}}}
+fn locale(name: &str) -> OsString {
+    ["LC_ALL", name, "LANG"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .find(|v| !v.is_empty())
+        .unwrap_or_default()
+}
+
 // DENY_PATH_CACHE_ID, the key the cache files of a plugin are named by.
 fn deny_path_cache_id(root: &Path) -> Step<String> {
     const R: &str = "bash-path-cache";
@@ -971,14 +980,8 @@ fn deny_path_cache_id(root: &Path) -> Step<String> {
             m.mtime_nsec()
         ));
     }
-    // L${LC_ALL:-${LC_CTYPE:-${LANG:-}}}
-    let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
-        .iter()
-        .filter_map(std::env::var_os)
-        .find(|v| !v.is_empty())
-        .unwrap_or_default();
     id.push_str(":L");
-    id.push_str(locale.to_str().ok_or(R)?);
+    id.push_str(locale("LC_CTYPE").to_str().ok_or(R)?);
     if !id
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || b".:_+ -".contains(&b))

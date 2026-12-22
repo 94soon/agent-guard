@@ -24,7 +24,8 @@ oracle=${7:?oracle count required}
 cd "$ROOT"
 sh tests/helpers/native-plugin-copy.sh "$out/plugin"
 python3 -I native/hook-core/bash_corpus.py "$out/bash-corpus.json" "$stride" "$generated"
-"$devtools" cli-differential \
+# The CLI needs over 20 seconds of CPU for a 120 KB body.
+"$devtools" cli-differential --timeout 180 \
   --baseline "$out/plugin/bin/agent-guard" --candidate "$out/plugin/bin/agent-guard" \
   --scanner "$scanner" --entry manifest --candidate-native --native-allow Bash \
   --corpus "$out/bash-corpus.json" --out "$out/bash-differential.json"

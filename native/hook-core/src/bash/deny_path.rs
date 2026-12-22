@@ -10,6 +10,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+use super::lines::worth_grepping;
 use crate::{printable_ascii, random_suffix, run_limited, Step, DENY_READ_PATHS};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -366,14 +367,20 @@ pub(crate) fn matching_entry(
     } else {
         mode
     };
+    let regexes = entries(list)
+        .map(|entry| Ok((entry, command_regex(entry, mode)?)))
+        .collect::<Step<Vec<_>>>()?;
+    let patterns: Vec<&[u8]> = regexes.iter().map(|(_, regex)| regex.as_slice()).collect();
+    // A word that matches in `pinned` is in a line that matches: what splits
+    // the words can stand on either side of a match.
+    let text = &*worth_grepping(&patterns, text);
     if let Some(file) = cache {
         let args = [OsStr::new("-Eq"), OsStr::new("-f"), file.as_os_str()];
         if piped(tool("grep")?, &args, text)?.0 == Some(1) {
             return Ok(None);
         }
     }
-    for entry in entries(list) {
-        let regex = command_regex(entry, mode)?;
+    for (entry, regex) in regexes {
         if finds(tool, &regex, text)?
             && (mode == Mode::Literal || pinned(tool, text, entry, &regex)?)
         {

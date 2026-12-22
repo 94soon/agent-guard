@@ -148,10 +148,22 @@ fn git_gate_fallback_scan_gives_what_the_shell_gives() {
     let host = host();
     same("git_gate_fallback_scan", |text, _| {
         let records = git_gate_records(text, false);
-        let found = Gate::new(&host, text).fallback_scan(false, records);
+        let found = Gate::new(&host, text).fallback_scan(false, &records);
         let out = format!("{} {}", flag(found.found), flag(found.flag));
         (0, out.into_bytes())
     });
+}
+
+// If every command of the body copies the rest of it, or every ${...} reads all
+// of it, a debug build takes about 20 seconds; read once, 0.2.
+#[test]
+fn a_long_body_is_read_in_time_that_grows_with_its_length() {
+    let body = "const f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n".repeat(2400);
+    let text = ["bash <<EOF\n", &body, "EOF\n"].concat();
+    let started = std::time::Instant::now();
+    Gate::new(&host(), text.as_bytes()).is_git_commit_or_push(b"/");
+    let took = started.elapsed();
+    assert!(took < std::time::Duration::from_secs(5), "{took:?}");
 }
 
 #[test]

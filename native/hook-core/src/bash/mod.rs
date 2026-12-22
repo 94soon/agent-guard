@@ -94,6 +94,7 @@ pub(crate) mod exceptions;
 pub(crate) mod git_gate;
 pub(crate) mod guard;
 pub(crate) mod heredoc;
+pub(crate) mod lines;
 pub(crate) mod mask;
 pub(crate) mod message;
 pub(crate) mod operand;
