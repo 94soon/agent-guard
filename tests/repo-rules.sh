@@ -248,6 +248,14 @@ fixture_git "$PRISTINE" init -q && fixture_git "$PRISTINE" add -A || { not_ok 'i
 if check_all "$PRISTINE" >"$CASE/out" 2>&1; then ok 'an unchanged copy passes'; else not_ok 'an unchanged copy passes'; sed 's/^/  /' "$CASE/out"; fi
 
 W=$CASE/work
+# A release candidate changes only the version lines, so no rule may break on that.
+if rm -rf "$W" && cp -R "$PRISTINE" "$W" && sh "$W/scripts/bump-release-version.sh" 99.0.0 >"$CASE/out" 2>&1 \
+  && check_all "$W" >"$CASE/out" 2>&1; then
+  ok 'a copy with only the release version bumped passes'
+else
+  not_ok 'a copy with only the release version bumped passes'; sed 's/^/  /' "$CASE/out"
+fi
+
 control() {
   label=$1 expect=$2
   shift 2
