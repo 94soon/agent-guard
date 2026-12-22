@@ -14,7 +14,7 @@ pub(super) struct Search<'a> {
     pub cwd: &'a Path,
     pub dir: &'a Path,
     pub shell: super::text::Shell<'a>,
-    pub gh_cache: bool,
+    pub gh_cache: Option<bool>,
 }
 
 const SOURCE: &str = include_str!("../../../../plugins/agent-guard/bin/lib/bash-paths.sh");
@@ -147,6 +147,13 @@ impl Search<'_> {
         Ok(false)
     }
 
+    // Quoting may hide "cache" until the word reader runs. When the
+    // initial scan left gcb_memo unset, check this pipeline's own text.
+    fn cache_builtin(&self, text: &[u8]) -> bool {
+        self.gh_cache
+            .unwrap_or_else(|| gh_cache_builtin(text, self.shell.home, |key| std::env::var_os(key)))
+    }
+
     fn mover_segments(&self, text: &[u8]) -> Step<Option<Vec<u8>>> {
         if text.contains(&b'\n')
             || holds(text, b"<<")
@@ -216,7 +223,14 @@ impl Search<'_> {
                 },
             ),
             ("home_ok", if plain { b"1" } else { b"" }),
-            ("gh_cache", if self.gh_cache { b"1" } else { b"" }),
+            (
+                "gh_cache",
+                if allow::glob(b"*gh*cache*", text) && self.cache_builtin(text) {
+                    b"1"
+                } else {
+                    b""
+                },
+            ),
             ("mode", mode),
             ("inert_names", names.as_bytes()),
             ("shellset", shell.as_bytes()),
@@ -263,8 +277,7 @@ pub(super) fn gh_cache_builtin(
     home: &[u8],
     env: impl Fn(&str) -> Option<OsString>,
 ) -> bool {
-    if !allow::glob(b"*gh*cache*", text)
-        || !home.starts_with(b"/")
+    if !home.starts_with(b"/")
         || [
             "HOME",
             "APPDATA",
@@ -544,7 +557,7 @@ mod tests {
                 home: b"/h",
                 path: b"/usr/bin:/bin",
             },
-            gh_cache: true,
+            gh_cache: Some(true),
         }
     }
 
@@ -597,7 +610,8 @@ mod tests {
         ] {
             for case in cases(name) {
                 let input = case.input.as_bytes();
-                s.gh_cache = gh_cache_builtin(input, s.shell.home, |_| None);
+                s.gh_cache = allow::glob(b"*gh*cache*", input)
+                    .then(|| gh_cache_builtin(input, s.shell.home, |_| None));
                 let stdout = match name {
                     "bash_strip_non_read_operands" => s.strip_operands(input, false),
                     "bash_strip_tracked_file_operands" => s.strip_operands(input, true),

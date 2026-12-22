@@ -60,7 +60,7 @@ pub(crate) fn check(
             let search = super::search::Search {
                 cwd: &host.cwd,
                 dir: &crate::rundir()?,
-                gh_cache: false,
+                gh_cache: None,
                 shell: super::text::Shell {
                     home: &(host.env)(b"HOME"),
                     path: host.path.as_bytes(),

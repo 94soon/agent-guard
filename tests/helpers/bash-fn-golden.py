@@ -283,6 +283,7 @@ def pipeline_inputs(seeds):
              "sed -n 's/\\.key$//p'", "sed -e 's/x/.env/'", "jq '.env\n| .key'", "gojq .key",
              "gh api repos/{owner}/{repo} --jq '.key'", "gh pr view 1 -q '.key' | cat", "gh pr list --jq=.key",
              "gh pr list --template '{{.key}}'", "gh api x --jq '.key' | sh", "gh run list -q '.key' >x",
+             "gh cac\\he lis''t --json key -q '.[].key' | head",
              "gh cache list -q '.key'", "gh issue list -q '.env' | while read x; do echo \"$x\"; done"]
     return list(dict.fromkeys([s for s in seeds if "jq" in s or "gh " in s and " -q " in s] +
                               [p + w for p in ["", "echo x | ", "echo hi; ", "source file; ", "cd sub && "] for w in parts] +
