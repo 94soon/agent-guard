@@ -46,4 +46,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.workflow_run.head_sha }}
-        run: sh .github/scripts/pr-ci-time.sh measure "$REPO" "$SHA" "$RUNNER_TEMP/pr-jobs.jsonl" 600
+          DONE_RUN: ${{ github.event.workflow_run.id }}
+        run: sh .github/scripts/pr-ci-time.sh measure "$REPO" "$SHA" "$RUNNER_TEMP/pr-jobs.jsonl" 600 "$DONE_RUN"

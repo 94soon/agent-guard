@@ -83,6 +83,19 @@ if grep -Fq 'PR ticket' "$CASE/nostart.out"; then fail 'a job with no start time
 grep -q '^[0-9]* seconds from the first job start' "$CASE/nostart.out" || fail 'the other jobs are timed'
 ok 'a run missing from the jobs response and a job with no start time leave the rest timed'
 
+# A fork's pull request names its jobs: a newline in a name must not start a
+# workflow command line on the base repository's run.
+jq -c 'if .name == "Native scanner partition (part 2)" then .name = "x\n::error::injected\r\u0007y"
+  elif .name == "PR ticket" then .name = "p\n::add-mask::z" else . end' "$CASE/jobs.jsonl" > "$CASE/inject.jsonl"
+GITHUB_STEP_SUMMARY="$CASE/inject.md" sh "$SCRIPT" report "$CASE/inject.jsonl" 600 > "$CASE/inject.out" || fail 'report runs over hostile names'
+if grep -v '^::warning::PR CI took ' "$CASE/inject.out" "$CASE/inject.md" | grep -q '^[^:]*:::'; then
+  fail 'a job name starts no workflow command line'
+fi
+grep -Fxq '| 874 | x ::error::injected  y |' "$CASE/inject.out" \
+  && grep -Fxq -- '- First start: 2026-12-21T17:26:57Z p ::add-mask::z' "$CASE/inject.out" \
+  || fail 'control characters in a job name become spaces'
+ok 'control characters in a job name become spaces, so no name starts a workflow command'
+
 sh "$SCRIPT" report "$CASE/jobs.jsonl" 999999 > "$CASE/quiet" || fail 'report within the target'
 if grep -q '::warning::' "$CASE/quiet"; then fail 'no warning within the target'; fi
 ok 'no warning within the target'
@@ -124,6 +137,11 @@ runs_rule runs-queued.json
 measure m-running 600
 grep -Fxq 'pr-ci-time: the last workflow of this commit to finish reports' "$CASE/m-running.out" || fail 'measure says the last workflow reports'
 if grep -q '::warning::\|seconds from the first' "$CASE/m-running.out"; then fail 'measure is quiet while a run is not completed'; fi
+ci_run=$(jq -r '.workflow_runs[] | select(.name == "CI") | .id' "$FIX/runs.json")
+status=0
+PATH="$CASE/bin:$PATH" sh "$SCRIPT" measure 94soon/agent-guard "$SHA" "$CASE/m-lag.jsonl" 600 "$ci_run" > "$CASE/m-lag.out" 2>&1 || status=$?
+[ "$status" = 0 ] && grep -Fxq '::warning::PR CI took 10599 seconds, over the 600-second target' "$CASE/m-lag.out" \
+  || fail 'the run that started measure counts as completed though the API lags'
 runs_rule runs.json
 measure m-target 10m
 grep -Fxq '::warning::could not time the jobs of this commit; PR CI time not measured' "$CASE/m-target.out" || fail 'a report that cannot run warns'
@@ -132,7 +150,8 @@ measure m-fetch 600
 grep -Fxq '::warning::could not read the jobs of this commit; PR CI time not measured' "$CASE/m-fetch.out" \
   && [ ! -e "$CASE/m-fetch.jsonl" ] || fail 'a failed fetch warns and reports nothing'
 runs_rule runs.json
-printf '#!/bin/sh\nsleep 30\n' > "$CASE/bin/gh"
+# The real gh ignores SIGALRM, as this one does.
+printf '#!/bin/sh\ntrap "" ALRM\nsleep 30\n' > "$CASE/bin/gh"
 start=$(date +%s)
 PR_CI_TIME_GH_SECONDS=1 measure m-hung 600
 [ $(($(date +%s) - start)) -lt 10 ] || fail 'a hung gh call is cut off'
@@ -143,8 +162,10 @@ ok 'measure reports when all has ended, waits quietly, and turns failures and a 
 # The workflow_run trigger lists every workflow a pull request push starts.
 listed=$(awk '/^    workflows:/ { on = 1; next } on && /^      - / { sub(/^      - /, ""); print; next } on { exit }' \
   "$ROOT/.github/workflows/pr-ci-time.yml" | sort)
-started=$(for file in "$ROOT"/.github/workflows/*.yml; do
-  if awk '/^on:/ { on = 1; next } on && /^  pull_request:/ { found = 1; exit } /^jobs:/ { exit } END { exit !found }' "$file"; then
+started=$(for file in "$ROOT"/.github/workflows/*.yml "$ROOT"/.github/workflows/*.yaml; do
+  [ -f "$file" ] || continue
+  if awk '/^on:.*[[ ,]pull_request[], ]/ { found = 1; exit } /^on:/ { on = 1; next }
+      on && /^  pull_request:/ { found = 1; exit } /^jobs:/ { exit } END { exit !found }' "$file"; then
     sed -n 's/^name: //p' "$file" | head -n 1
   fi
 done | sort)

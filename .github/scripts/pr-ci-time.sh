@@ -1,7 +1,9 @@
 #!/bin/sh
-# Usage: pr-ci-time.sh fetch REPO SHA OUT
+# Usage: pr-ci-time.sh fetch REPO SHA OUT [DONE_RUN_ID]
 #        pr-ci-time.sh report JOBS TARGET_SECONDS
-#        pr-ci-time.sh measure REPO SHA OUT TARGET_SECONDS
+#        pr-ci-time.sh measure REPO SHA OUT TARGET_SECONDS [DONE_RUN_ID]
+# DONE_RUN_ID is the run whose completion started this one: it counts as
+# completed even while the API still lists it as running.
 # fetch writes, as JSON lines, the first-attempt jobs of the pull_request runs
 # that the push of SHA started: the runs created within two minutes of the
 # first one, so a later PR body edit, a closing event or a dispatch on the
@@ -19,13 +21,17 @@
 # and any failure becomes a warning; it exits 0.
 set -eu
 gh_limited() {
-  # alarm survives exec: a gh call that hangs is killed and fails the fetch.
-  perl -e 'alarm shift; exec @ARGV or exit 127' "${PR_CI_TIME_GH_SECONDS:-60}" gh "$@"
+  # gh ignores SIGALRM (the Go runtime), so a forked child gets SIGTERM when
+  # the alarm fires: a gh call that hangs is ended and fails the fetch.
+  perl -e '$t = shift; defined($p = fork) or exit 126;
+    if (!$p) { exec @ARGV or exit 127 }
+    $SIG{ALRM} = sub { kill TERM => $p }; alarm $t; waitpid $p, 0;
+    exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "${PR_CI_TIME_GH_SECONDS:-60}" gh "$@"
 }
 case ${1-} in
   fetch)
-    [ "$#" = 4 ] || { echo 'usage: pr-ci-time.sh fetch REPO SHA OUT' >&2; exit 2; }
-    repo=$2 sha=$3 out=$4
+    [ "$#" = 4 ] || [ "$#" = 5 ] || { echo 'usage: pr-ci-time.sh fetch REPO SHA OUT [DONE_RUN_ID]' >&2; exit 2; }
+    repo=$2 sha=$3 out=$4 done_run=${5-}
     trap 'rm -f "$out.runs" "$out.page" "$out.tmp"' 0
     gh_limited api "repos/$repo/actions/runs?head_sha=$sha&event=pull_request&per_page=100" > "$out.runs"
     jq -c '
@@ -33,7 +39,9 @@ case ${1-} in
       | (map(.created_at | fromdateiso8601) | min) as $first
       | .[] | select((.created_at | fromdateiso8601) - $first <= 120)' "$out.runs" > "$out.page"
     [ -s "$out.page" ] || { echo "pr-ci-time: no pull_request run for $sha" >&2; exit 2; }
-    jq -c 'select(.status != "completed") | {name: ("workflow run " + .name), status, conclusion: null, started_at: null, completed_at: null, steps: null}' "$out.page" > "$out.tmp"
+    # The run whose completion started this one has ended, whatever the API
+    # still says.
+    jq -c --arg done "$done_run" 'select(.status != "completed" and (.id | tostring) != $done) | {name: ("workflow run " + .name), status, conclusion: null, started_at: null, completed_at: null, steps: null}' "$out.page" > "$out.tmp"
     ids=$(jq -r '.id' "$out.page")
     for id in $ids; do
       # A file, not a pipe: a failed gh call must fail the fetch.
@@ -43,8 +51,8 @@ case ${1-} in
     mv "$out.tmp" "$out"
     exit 0 ;;
   measure)
-    [ "$#" = 5 ] || { echo 'usage: pr-ci-time.sh measure REPO SHA OUT TARGET_SECONDS' >&2; exit 2; }
-    if ! sh "$0" fetch "$2" "$3" "$4"; then
+    [ "$#" = 5 ] || [ "$#" = 6 ] || { echo 'usage: pr-ci-time.sh measure REPO SHA OUT TARGET_SECONDS [DONE_RUN_ID]' >&2; exit 2; }
+    if ! sh "$0" fetch "$2" "$3" "$4" "${6-}"; then
       echo '::warning::could not read the jobs of this commit; PR CI time not measured'
       exit 0
     fi
@@ -64,8 +72,12 @@ case $target in '' | *[!0-9]*) echo "pr-ci-time: target is not a number of secon
 [ -r "$jobs" ] || { echo "pr-ci-time: cannot read $jobs" >&2; exit 2; }
 # A skipped job never ran: its times say nothing about the wait. Nor does a
 # job that ran no step.
+# A fork's pull request names its jobs and workflows: a control character,
+# a newline above all, could start a workflow command line, so each becomes a
+# space.
 report=$(jq -sr '
-  (map(select(.status != "completed")) | length) as $pending
+  map(.name |= (tostring | gsub("[[:cntrl:]]"; " ")))
+  | (map(select(.status != "completed")) | length) as $pending
   | if $pending > 0 then "pending \($pending)"
     else map(select(.conclusion != "skipped" and .steps != 0
                     and .started_at != null and .completed_at != null)) as $ran
