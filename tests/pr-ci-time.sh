@@ -160,6 +160,20 @@ measure m-fetch 600
 grep -Fxq '::warning::could not read the jobs of this commit; PR CI time not measured' "$CASE/m-fetch.out" \
   && [ ! -e "$CASE/m-fetch.jsonl" ] || fail 'a failed fetch warns and reports nothing'
 runs_rule runs.json
+# fetch and report run under errexit inside measure too: one failed jobs call
+# or a jq error stops them instead of timing what is left.
+printf 'match api --paginate repos/94soon/agent-guard/actions/runs/50857796459/*\nstatus 1\n' > "$CASE/rules/jobs-50857796459.rule"
+measure m-jobs 600
+grep -Fxq '::warning::could not read the jobs of this commit; PR CI time not measured' "$CASE/m-jobs.out" \
+  && ! grep -q 'seconds' "$CASE/m-jobs.out" || fail 'a failed jobs call in measure warns and reports no time'
+jq -c '.jobs[0].started_at = "not a time"' "$FIX/jobs-50857796459.json" > "$CASE/rules/jobs-baddate.json"
+# shellcheck disable=SC2059
+printf "$JOBS_RULE" 50857796459 jobs-baddate.json > "$CASE/rules/jobs-50857796459.rule"
+measure m-jq 600
+grep -Fxq '::warning::could not time the jobs of this commit; PR CI time not measured' "$CASE/m-jq.out" \
+  && ! grep -q 'seconds from the first' "$CASE/m-jq.out" || fail 'a jq error in report warns and reports no time'
+# shellcheck disable=SC2059
+printf "$JOBS_RULE" 50857796459 jobs-50857796459.json > "$CASE/rules/jobs-50857796459.rule"
 # The real gh ignores SIGALRM, as this one does.
 printf '#!/bin/sh\ntrap "" ALRM\nsleep 30\n' > "$CASE/bin/gh"
 start=$(date +%s)

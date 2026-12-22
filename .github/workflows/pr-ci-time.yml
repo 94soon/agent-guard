@@ -104,12 +104,20 @@ jobs:
                 exit 0 ;;
               measure)
                 [ "$#" = 5 ] || [ "$#" = 6 ] || { echo 'usage: pr_ci_time measure REPO SHA OUT TARGET_SECONDS [DONE_RUN_ID]' >&2; exit 2; }
-                if ! (pr_ci_time fetch "$2" "$3" "$4" "${6-}"); then
+                # A subshell tested by if, ! or || runs with errexit off, so
+                # each runs as a plain command with errexit on inside.
+                set +e
+                (set -e; pr_ci_time fetch "$2" "$3" "$4" "${6-}")
+                fetched=$?
+                set -e
+                if [ "$fetched" != 0 ]; then
                   echo '::warning::could not read the jobs of this commit; PR CI time not measured'
                   exit 0
                 fi
-                status=0
-                (pr_ci_time report "$4" "$5") || status=$?
+                set +e
+                (set -e; pr_ci_time report "$4" "$5")
+                status=$?
+                set -e
                 case $status in
                   0) ;;
                   3) echo 'pr-ci-time: the last workflow of this commit to finish reports' ;;
