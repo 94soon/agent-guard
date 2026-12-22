@@ -699,9 +699,9 @@ native_run() {
   # may offer extra calls (or fail); the core parses the actual tool name.
   nk=
   if [ "$sub" = hook-pre-tool ]; then
-    set -- -e '"Read"' -e '"Write"' -e '"Edit"' -e '\u00'
-    [ "${AGENT_GUARD_NATIVE_HOOKS:-}" != ab ] || set -- "$@" -e '"Bash"'
-    LC_ALL=C grep -F -q "$@" "$nd/input" 2>/dev/null
+    set -- -e '"(Read|Write|Edit)"' -e '\\u00'
+    [ "${AGENT_GUARD_NATIVE_HOOKS:-}" != ab ] || set -- "$@" -e '"tool_name"[[:space:]]*:[[:space:]]*"Bash"'
+    LC_ALL=C grep -E -q "$@" "$nd/input" 2>/dev/null
     [ "$?" -ne 1 ] || nk=1
   fi
   # A third reader, for the timing writer alone: every command this shell
