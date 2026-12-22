@@ -1187,7 +1187,8 @@ fn shell_word(text: &[u8]) -> bool {
 // What the CLI's git gate cannot read in a text, with or without git in it
 // (shell_command_code, the xargs and env -S cases of is_git_commit_or_push):
 // a { among the words of a shell or eval, a shell or eval after xargs, and the
-// string of env -S. bash_text_proven leaves such a text to the CLI.
+// string of env -S (a text with env, and --s or a - before an S, quotes and
+// backslashes left out). bash_text_proven leaves such a text to the CLI.
 fn gate_unreadable(readings: &[&[u8]; 3], plain: &[u8]) -> bool {
     let shell = readings.iter().any(|text| shell_word(text));
     if shell
@@ -1197,12 +1198,10 @@ fn gate_unreadable(readings: &[&[u8]; 3], plain: &[u8]) -> bool {
     {
         return true;
     }
-    // env anywhere, and anywhere after it a --s or a - followed by an S in the
-    // same run of non-blank bytes, whatever touches those words.
-    let runs = || plain.split(|b| b.is_ascii_whitespace());
+    // env, and a --s or a - with an S anywhere after it: the text has what
+    // env -S needs, whatever the words, blanks and quotes between.
     holds(readings[2], b"env")
-        && (holds(plain, b"--s")
-            || runs().any(|run| run.iter().skip_while(|b| **b != b'-').any(|b| *b == b'S')))
+        && (holds(plain, b"--s") || plain.iter().skip_while(|b| **b != b'-').any(|b| *b == b'S'))
 }
 
 // Non-ASCII characters that no case folding or canonical decomposition turns
@@ -5553,6 +5552,10 @@ mod tests {
             "env ->S x!y ls",
             "xargs -I{}env -S x!y ls",
             "env} -S x!y ls",
+            "env '-i S' x!y ls",
+            "env -i\\ S x!y ls",
+            "env '- S' x!y ls",
+            "env -u FOO SOME=1 make",
             // The deny-read rules: a literal in a reading, or split across words.
             "cat .env",
             "cat a.txt # .env",
