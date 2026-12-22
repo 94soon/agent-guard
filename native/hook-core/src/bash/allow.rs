@@ -10,6 +10,7 @@ use std::path::Path;
 
 use super::cwd::{base, may_rebase, rebase_target};
 use super::deny_path::entries;
+use super::text::Shell;
 use super::words::{shell_command_words, shell_words_marker};
 use crate::DENY_READ_PATHS;
 
@@ -168,22 +169,33 @@ pub(super) fn normalize(path: &[u8], home: &[u8]) -> Vec<u8> {
 
 // bash_env_exception_path_is_safe: neither the name nor the file it resolves
 // to is deny-listed. `cwd` is the directory the CLI's scan runs in.
-pub(super) fn is_safe(path: &[u8], cwd: &Path) -> bool {
+pub(super) fn is_safe(path: &[u8], cwd: &Path, search: &[u8]) -> bool {
     if matches_deny(path) {
         return false;
     }
     // resolve_path: realpath, or the path as written.
-    let resolved = match path {
-        [] => None,
-        _ => fs::canonicalize(cwd.join(OsStr::from_bytes(path))).ok(),
-    };
-    resolved.is_none_or(|resolved| {
-        let mut resolved = resolved.into_os_string().into_vec();
-        while resolved.last() == Some(&b'\n') {
-            resolved.pop();
+    let name = OsStr::from_bytes(path);
+    let resolved = match fs::canonicalize(cwd.join(name)) {
+        Ok(real) => real.into_os_string().into_vec(),
+        Err(_) => {
+            // GNU realpath can follow a dangling link through its missing
+            // last component. The system realpath on macOS keeps the input.
+            let Ok(tool) = crate::path_lookup(search, "realpath") else {
+                return false;
+            };
+            if tool == Path::new("/bin/realpath") {
+                return true;
+            }
+            let mut command = std::process::Command::new(tool);
+            command.current_dir(cwd).arg("--").arg(name);
+            let Ok((Some(_), out)) = crate::git_command_output(command, crate::INPUT_LIMIT) else {
+                return false;
+            };
+            out
         }
-        resolved == path || !matches_deny(&resolved)
-    })
+    };
+    let resolved = super::text::captured(resolved);
+    resolved.is_empty() || resolved == path || !matches_deny(&resolved)
 }
 
 // env_exception_literal_shell_token: the name a token gives to the program as
@@ -235,7 +247,7 @@ fn pathspec_token(token: &[u8], newline: u8) -> Option<(&'static [u8], Vec<u8>)>
 
 // bash_strip_allowed_tokens: the command without the tokens that name an
 // allowed template and nothing else, or as it is when its words are not read.
-pub(crate) fn strip_allowed_tokens(text: &[u8], cwd: &Path, home: &[u8]) -> Vec<u8> {
+pub(crate) fn strip_allowed_tokens(text: &[u8], cwd: &Path, shell: Shell<'_>) -> Vec<u8> {
     let mut relative_safe = true;
     let mut target = None;
     if may_rebase(text, true) {
@@ -249,14 +261,18 @@ pub(crate) fn strip_allowed_tokens(text: &[u8], cwd: &Path, home: &[u8]) -> Vec<
     // env_token_path_is_safe: from the event workdir and from the one static
     // directory the command may change to.
     let safe = |name: &[u8]| {
-        let path = normalize(name, home);
+        let path = normalize(name, shell.home);
         if path.starts_with(b"/") {
-            return is_safe(&path, cwd);
+            return is_safe(&path, cwd, shell.path);
         }
         relative_safe
-            && is_safe(&path, cwd)
+            && is_safe(&path, cwd, shell.path)
             && target.as_ref().is_none_or(|target| {
-                is_safe(&normalize(&[target, &b"/"[..], &path].concat(), home), cwd)
+                is_safe(
+                    &normalize(&[target, &b"/"[..], &path].concat(), shell.home),
+                    cwd,
+                    shell.path,
+                )
             })
     };
     let keep = words
@@ -327,14 +343,68 @@ mod tests {
     #[test]
     fn bash_strip_allowed_tokens_gives_what_the_shell_gives() {
         let dir = fresh_dir("allow");
+        let shell = Shell {
+            home: b"/h",
+            path: b"/bin",
+        };
         for case in cases("bash_strip_allowed_tokens") {
-            let got = strip_allowed_tokens(case.input.as_bytes(), &dir, b"/h");
+            let got = strip_allowed_tokens(case.input.as_bytes(), &dir, shell);
             for (locale, expected) in &case.outcomes {
                 assert_eq!(
                     String::from_utf8_lossy(&got),
                     String::from_utf8_lossy(&expected.stdout),
                     "{:?} {locale}",
                     case.input
+                );
+            }
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn template_tokens_follow_home_and_the_realpath_on_path() {
+        let _one = crate::RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = fresh_dir("tokens");
+        let home = dir.join("home");
+        fs::create_dir(&home).unwrap();
+        for name in [".env", "plain", ".env.tpl"] {
+            fs::write(home.join(name), "").unwrap();
+        }
+        for (target, link) in [
+            (".env", ".env.example"),
+            ("plain", ".env.sample"),
+            (".env.local", ".env.template"),
+        ] {
+            std::os::unix::fs::symlink(target, home.join(link)).unwrap();
+        }
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let tool = if cfg!(target_os = "macos") {
+            "grealpath"
+        } else {
+            "realpath"
+        };
+        let gnu = crate::path_lookup(path.as_bytes(), tool);
+        if let Ok(tool) = &gnu {
+            std::os::unix::fs::symlink(tool, dir.join("realpath")).unwrap();
+        }
+        for case in cases("bash_strip_allowed_tokens_fs") {
+            let bin = match case.mode.as_str() {
+                "gnu" if gnu.is_err() => continue,
+                "gnu" => dir.as_os_str().as_bytes(),
+                _ => b"/bin",
+            };
+            let home = if case.mode == "empty" {
+                &b""[..]
+            } else {
+                home.as_os_str().as_bytes()
+            };
+            let shell = Shell { home, path: bin };
+            let got = strip_allowed_tokens(case.input.as_bytes(), &dir, shell);
+            for (locale, expected) in &case.outcomes {
+                assert_eq!(
+                    got, expected.stdout,
+                    "{:?} {} {locale}",
+                    case.input, case.mode
                 );
             }
         }
@@ -351,7 +421,11 @@ mod tests {
         fs::create_dir(dir.join("sub")).unwrap();
         std::os::unix::fs::symlink("../.env", dir.join("sub/.env.tpl")).unwrap();
         fs::write(dir.join(".env.tpl"), "x").unwrap();
-        let stripped = |text: &str| strip_allowed_tokens(text.as_bytes(), &dir, b"");
+        let shell = Shell {
+            home: b"",
+            path: b"/bin",
+        };
+        let stripped = |text: &str| strip_allowed_tokens(text.as_bytes(), &dir, shell);
         assert_eq!(stripped("cat .env.example"), b"cat .env.example");
         assert_eq!(stripped("cat .env.sample"), b"cat");
         // Safe from the workdir, a protected file from the directory it moves to.

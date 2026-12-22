@@ -927,10 +927,9 @@ fn bash_call(obj: &serde_json::Map<String, Value>, tool_input: &Value) -> Step<C
     if text.contains('\0') || dir.contains('\0') {
         return Err("bash-bytes");
     }
-    // With fd 9 occupied the CLI cannot hand off to dash. Bash in a UTF-8
-    // locale may treat a non-ASCII blank next to a quote as a word boundary.
-    if text.contains(['\'', '"'])
-        && text.chars().any(|c| !c.is_ascii() && c.is_whitespace())
+    // With fd 9 occupied the CLI cannot hand off to dash. In a UTF-8 locale
+    // Bash treats non-ASCII blanks as space even in unquoted template names.
+    if text.chars().any(|c| !c.is_ascii() && c.is_whitespace())
         && (Path::new("/dev/fd/9").exists()
             || !executable(Path::new("/bin/dash")) && !executable(Path::new("/usr/bin/dash")))
     {

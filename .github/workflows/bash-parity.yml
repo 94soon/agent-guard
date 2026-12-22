@@ -95,7 +95,10 @@ jobs:
             [ "$shard" != "$SHARD" ] || set -- "$@" "$fn"
           done
           [ "$#" -gt 0 ]
-          [ "$SHARD" != other ] || set -- --controls "$@"
+          if [ "$SHARD" = other ]; then
+            command -v grealpath >/dev/null || brew install coreutils
+            set -- --controls "$@"
+          fi
           sh tests/bash-fn-golden.sh "$@"
   differential:
     name: Bash differential (aarch64-apple-darwin)

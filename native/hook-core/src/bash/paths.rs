@@ -202,10 +202,10 @@ impl Paths<'_> {
                 before = cmd;
             }
             cmd = captured(search.runtime_globals(&members)?);
-            cmd = captured(exceptions::prose(&cmd, self.cwd, shell.home));
+            cmd = captured(exceptions::prose(&cmd, self.cwd, shell));
             cmd = captured(exceptions::exclusions(&cmd, false));
         }
-        cmd = captured(allow::strip_allowed_tokens(&cmd, self.cwd, shell.home));
+        cmd = captured(allow::strip_allowed_tokens(&cmd, self.cwd, shell));
         if let Some(hit) = self.check(&cmd, Mode::Literal)? {
             return Ok(Some(hit));
         }

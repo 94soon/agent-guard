@@ -124,7 +124,7 @@ impl Search<'_> {
                 continue;
             }
             let path = allow::normalize(name, self.shell.home);
-            if !allow::is_safe(&path, self.cwd) {
+            if !allow::is_safe(&path, self.cwd, self.shell.path) {
                 continue;
             }
             if !base.is_empty()
@@ -132,6 +132,7 @@ impl Search<'_> {
                 && !allow::is_safe(
                     &allow::normalize(&[base, b"/", &path].concat(), self.shell.home),
                     self.cwd,
+                    self.shell.path,
                 )
             {
                 continue;

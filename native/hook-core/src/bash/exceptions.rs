@@ -1,6 +1,6 @@
 //! Narrow rewrites before the literal and shell-expanded path passes.
 
-use super::{allow, cwd::base, words};
+use super::{allow, cwd::base, text::Shell, words};
 use crate::holds;
 use std::path::Path;
 
@@ -142,7 +142,7 @@ pub(super) fn exclusions(text: &[u8], literal: bool) -> Vec<u8> {
     allow::print_words(kept, newline)
 }
 
-pub(super) fn prose(text: &[u8], cwd: &Path, home: &[u8]) -> Vec<u8> {
+pub(super) fn prose(text: &[u8], cwd: &Path, shell: Shell<'_>) -> Vec<u8> {
     let records = words::git_command_records(text, false);
     let fields = records
         .split(|&b| b == b'\n')
@@ -175,7 +175,7 @@ pub(super) fn prose(text: &[u8], cwd: &Path, home: &[u8]) -> Vec<u8> {
             candidate = &candidate[..candidate.len() - 1];
         }
         if !allow::is_source_module(candidate)
-            || !allow::is_safe(&allow::normalize(candidate, home), cwd)
+            || !allow::is_safe(&allow::normalize(candidate, shell.home), cwd, shell.path)
         {
             out.push(b' ');
             out.extend(word);
@@ -202,7 +202,14 @@ mod tests {
                 let stdout = match name {
                     "bash_strip_echo_literal_text" => echo_text(text),
                     "bash_strip_exclusion_operands" => exclusions(text, false),
-                    _ => prose(text, &cwd, b"/h"),
+                    _ => prose(
+                        text,
+                        &cwd,
+                        Shell {
+                            home: b"/h",
+                            path: b"/bin",
+                        },
+                    ),
                 };
                 let got = Outcome {
                     status: 0,

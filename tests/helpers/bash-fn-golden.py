@@ -586,6 +586,29 @@ bash_matches_deny_path() {
                           "modes": ["claude", "codex"], "inputs": writes},
 }
 
+FUNCTIONS["bash_strip_allowed_tokens_fs"] = {
+    **FUNCTIONS["bash_strip_allowed_tokens"],
+    "function": "bash_strip_allowed_tokens", "shell": "/bin/dash",
+    "setup": FUNCTIONS["bash_strip_allowed_tokens"]["setup"] + r"""
+mkdir home
+touch home/.env home/plain home/.env.tpl
+ln -s .env home/.env.example
+ln -s plain home/.env.sample
+ln -s .env.local home/.env.template
+case "$MODE" in
+  empty) HOME= ;;
+  *) HOME=$TMPDIR/home ;;
+esac
+""",
+    "modes": ["empty", "home", "gnu"],
+    "inputs": lambda _: [
+        "cat\u00a0home/.env.sample", "cat home/.env.sample\u00a0x", "cat\u3000home/.env.tpl",
+        "cat home/.env.tpl", "cat home/.env.sample", "cat home/.env.example", "cat home/.env.template",
+        "cat ~/.env.example", "cat ~/.env.sample", "cat ~/.env.template", "cd home && cat .env.example",
+        "cat home/.env.sample home/.env.example",
+    ],
+}
+
 FUNCTIONS["bash_path_scan"] = {
     **SEARCH, "inputs": path_inputs,
     "bodies": SEARCH["bodies"] + ["info", "text_pipe", "producer_signal_seen", "normalize_path",
@@ -751,6 +774,7 @@ def match_texts():
         "cat *", "cat .?*", "cat id_[r]sa", "cat ~/.ssh/i*", "cat .aws/cred*", "ls *.json", "cat a.pem",
         "cat ?????.pem", "cat .[e]nv", "cat /proc/1/environ", "cat /proc/*/envi*", "cat .npm?c",
         "cat [.]env", "div[id*=\"x\"]", "cat .env é", "cat .e\u00a0v", "cat é/.env", "echo a\\ b .np*",
+        "cat \u00e9.env", "cat .env\u00e9", "cat \ud55cid_rsa", "cat id_rsa\ud55c",
         "cat x\t.env\r", "cat .\\x65nv", "cat .e[n\n]v",
     ]
 
@@ -772,7 +796,7 @@ def extract(source, fn_dir, name, spec):
     for lib in libs:
         shutil.copy(os.path.join(os.path.dirname(source), "lib", lib), fn_dir)
     # A function of a library comes with it.
-    own = [] if libs else ["check_bash_command" if "cut" in spec else name]
+    own = [] if libs else ["check_bash_command" if "cut" in spec else spec.get("function", name)]
     names = dict.fromkeys([*own, *spec["bodies"]])
     helpers = os.path.join(root, "tests", "helpers")
     subprocess.run(["sh", os.path.join(helpers, "extract-functions.sh"), source, fn_dir, *names], check=True)
@@ -842,7 +866,12 @@ def run(spec, mode, locale, inputs, work, fn_dir):
            "BUNDLED": os.path.join(root, "plugins", "agent-guard", "config", "deny-read-paths.txt")}
     if locale != "unset":
         env["LC_ALL"] = locale
-    # An empty directory: a function that looks a relative name up finds none.
+    if mode == "gnu":
+        gnu = shutil.which("grealpath")
+        if not gnu:
+            sys.exit("bash_strip_allowed_tokens_fs needs grealpath (brew install coreutils)")
+        os.symlink(gnu, os.path.join(base, "realpath"))
+        env["PATH"] = base + ":" + env["PATH"]
     subprocess.run([spec.get("shell", "/bin/sh"), "-c", driver], env=env, check=True, cwd=base)
     results = []
     for i in range(len(inputs)):
