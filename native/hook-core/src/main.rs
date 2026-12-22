@@ -6166,6 +6166,26 @@ mod tests {
                 "core: {text:?}"
             );
         }
+        // A path of 4096 bytes, counted without the escapes of the shell, is
+        // read; how long the name is says nothing.
+        let longest = "\\".repeat(4096 - "/w/d/k".len()) + "k";
+        for name in [
+            " ".repeat(9000) + "k",
+            "\n".repeat(9000) + "k" + &"\u{3000}".repeat(9000),
+            "./".repeat(9000) + "k",
+            "zz\n/../".repeat(9000) + "k",
+            longest.clone(),
+        ] {
+            let text = format!("@\"{name}\"");
+            let read = shell(&text);
+            assert!(read
+                .iter()
+                .any(|p| p == "/w/d/k" || *p == format!("/w/d/{longest}")));
+            let mut core = mentioned_paths(&text, "/w/d", "/h");
+            core.retain(|p| p.len() <= 4096);
+            assert_eq!(read, core);
+        }
+        assert!(shell(&format!("@\"\\{longest}\"")).is_empty());
         let pieces = [
             "@",
             "@",

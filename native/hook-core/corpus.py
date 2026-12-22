@@ -283,6 +283,7 @@ for host in ("claude", "codex"):
 # Files a prompt names with @: name, prompt, files, and the Claude answer. The
 # core defers each file a deny rule matches; Codex attaches none of them.
 many = {"many/f%d" % i: "plain\n" for i in range(51)}
+slashes = ("\\" * 205 + "/") * 4
 mention_cases = [
     ("prompt-mention-clean", "compare @src/lib.js, @./README.md and @\"src/lib.js\"#L1-2", {}, "allow"),
     ("prompt-mention-words", "@types/node, @octocat, dev@example.com and (@.env)", {}, "allow"),
@@ -301,6 +302,9 @@ mention_cases = [
     ("prompt-mention-line-break", "see @\"my\napp.pem\"", {"my\napp.pem": "plain\n"}, "defer read-bytes"),
     ("prompt-mention-line-break-prose", "say \"hi @\"\nand \"\nbye\" @\"x\ny\"", {}, "allow"),
     ("prompt-mention-dotdot", "see @none/../app.pem and @\"app.pem/\"", {"app.pem": "plain\n"}, "defer read-deny"),
+    ("prompt-mention-long-blank", "see @\"" + " " * 9000 + "\napp.pem\"", {"app.pem": "plain\n"}, "defer read-deny"),
+    ("prompt-mention-backslashes", "see @" + slashes + "app.pem", {slashes + "app.pem": "plain\n"}, "defer read-deny"),
+    ("prompt-mention-backslashes-clean", "see @" + slashes + "a.txt", {slashes + "a.txt": "plain\n"}, "allow"),
     ("prompt-mention-50-files", " ".join("@many/f%d @many/g%d" % (i, i) for i in range(50)), many, "allow"),
     ("prompt-mention-51-files", " ".join("@many/f%d" % i for i in range(51)), many, "defer mention-count"),
 ]

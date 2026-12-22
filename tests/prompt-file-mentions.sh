@@ -170,6 +170,37 @@ blocks 'a path that doubles its /' 'see @sub//k.pem' sub//k.pem
 passes 'a .. path to no file' 'see @../server.pem and @sub/../server.pem'
 passes 'a .. path whose links lead elsewhere' 'see @linked/../.envrc'
 
+# Only the length of the path itself says that no file can be opened.
+repeated() { awk -v s="$1" -v n="$2" 'BEGIN { while (n-- > 0) printf "%s", s }'; }
+spaces=$(repeated ' ' 9000)
+blocks 'a quoted name after 9000 spaces' "see @\"${spaces}k.pem\"" k.pem
+blocks 'a quoted name after 9000 spaces and a line break' "see @\"$spaces${nl}k.pem\"" k.pem
+blocks 'a quoted name before 9000 spaces' "see @\"k.pem$spaces\"" k.pem
+blocks 'a quoted name after 9000 spaces and .. over lines' "see @\"a$spaces$nl/../k.pem\"" k.pem
+blocks 'a quoted name after 9000 lines' "see @\"$(repeated "\\n" 9000)k.pem\"" k.pem
+blocks 'a quoted name after 3000 wide blanks' "see @\"$(repeated "$ideographic" 3000)k.pem\"" k.pem
+blocks 'a quoted name after 5000 ./' "see @\"$(repeated ./ 5000)k.pem\"" k.pem
+passes 'an ordinary file after 9000 spaces' "see @\"${spaces}a.txt\""
+passes 'a name of 9000 letters' "see @$(repeated a 9000).pem and @\"$(repeated 'a ' 9000).pem\""
+# 820 bytes and more that are 4100 as escapes, in names a file system takes.
+slashes=$(repeated '\\' 205)
+slashed="$W/$slashes/$slashes/$slashes/$slashes"
+if (cd "$W" && for i in 1 2 3 4; do mkdir "$slashes" && cd "$slashes" || exit 1; done \
+  && printf '%s\n' "$marker" >k.pem && printf '%s\n' "$marker" >a.txt); then
+  ok 'a directory of backslashes'
+else bad 'a directory of backslashes'; fi
+blocks 'a name below a directory of backslashes' "see @$slashes/$slashes/$slashes/$slashes/k.pem" k.pem
+passes 'an ordinary file below a directory of backslashes' "see @$slashes/$slashes/$slashes/$slashes/a.txt"
+submit 'see @k.pem' claude "$slashed"
+if [ "$status" -eq 2 ] && grep -Fq 'protected file' "$CASE/err"; then
+  ok 'blocked: a name sent from a directory of backslashes'
+else bad 'blocked: a name sent from a directory of backslashes'; fi
+
+# A long text with an open quote is read in the time a hook has.
+lines=$(repeated 'a line of a pasted log, with nothing to open\n' 2000)
+blocks 'a name after a long quoted text' "say @\"$lines\" then @k.pem" k.pem
+passes 'a long quoted text' "say @\"$lines\" then @a.txt"
+
 # The event says where the names are read; without that they are not checked.
 cwd_case() {
   status=0

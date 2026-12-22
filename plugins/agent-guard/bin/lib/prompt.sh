@@ -198,19 +198,29 @@ prompt_mention_paths() {
         else if (m > 0) m--
       }
       out = ""
-      # A longer path cannot be opened.
-      for (i = 1; i <= m && length(out) <= 4096; i++) out = out "/" part[i]
+      # An escape is five bytes for one, so the rest of a longer path is not
+      # needed to tell that it cannot be opened.
+      for (i = 1; i <= m && length(out) <= 5 * 4096; i++) out = out "/" part[i]
       return out == "" ? "/" : out
     }
-    function trimmed(n) { sub("^" blank "+", "", n); sub(blank "+$", "", n); return n }
-    function file(n,   path) {
+    # The blanks become as many spaces, so that no run of them is read twice.
+    function trimmed(n,   s) {
+      s = n
+      gsub(blank3, "   ", s); gsub(/\302\240/, "  ", s); gsub(/[\011-\015]/, " ", s)
+      if (!match(s, /[^ ]/)) return ""
+      n = substr(n, RSTART); s = substr(s, RSTART)
+      match(s, /^.*[^ ]/)
+      return substr(n, 1, RLENGTH)
+    }
+    function file(n,   path, s) {
       if (n == "") return
       if (substr(n, 1, 1) == "/") path = n
       else if (n == "~" || substr(n, 1, 2) == "~/") path = ENVIRON["MENTION_HOME"] substr(n, 2)
       else path = ENVIRON["MENTION_DIR"] "/" n
       # Escaped first: a split on "/" also splits at a line break in some awks.
-      path = folded(escaped(path))
-      if (length(path) <= 4096 && !seen[path]++) print escaped(n) "\t" path
+      path = s = folded(escaped(path))
+      # No system opens a path of more than 4096 bytes.
+      if (length(path) - 4 * gsub(/\\/, "", s) <= 4096 && !seen[path]++) print escaped(n) "\t" path
     }
     function mention(n,   i) {
       n = trimmed(n)
@@ -218,7 +228,8 @@ prompt_mention_paths() {
       if ((i = index(n, "#")) > 1) file(trimmed(substr(n, 1, i - 1)))
     }
     BEGIN {
-      blank = "([\011-\015 ]|\302\240|\341\232\200|\342\200[\200-\212\250\251\257]|\342\201\237|\343\200\200|\357\273\277)"
+      blank3 = "(\341\232\200|\342\200[\200-\212\250\251\257]|\342\201\237|\343\200\200|\357\273\277)"
+      blank = "([\011-\015 ]|\302\240|" blank3 ")"
       mark = "(\343\200[\201\202]|\357\274[\201\237])"
     }
     # A quoted name may go on over lines; quoting is 1 while one is open.
@@ -227,16 +238,17 @@ prompt_mention_paths() {
       if (pieces == 0) { pieces = 1; piece[1] = "" }
       for (p = 1; p <= pieces; p++) {
         if (p > 1) {
-          if (quoting) mention(quote)
+          if (quoting) mention(quote lines)
           quoting = piece[p - 1] ~ ("(" (p == 2 ? "^|" : "") blank "|" mark ")@$")
-          quote = ""
+          quote = lines = ""
         }
-        # No name is that long: the rest of the text is not kept.
-        if (quoting && length(quote) <= 8192) quote = (p == 1 && quote != "" ? quote "\n" : quote) piece[p]
+        if (quoting) lines = (p == 1 ? lines "\n" : "") piece[p]
+        # Added to a long quote together: one by one, each line copies it all.
+        if (length(lines) > 1024) { quote = quote lines; lines = "" }
       }
     }
     index($0, "@") {
-      gsub(blank, " ")
+      gsub(blank "+", " ")
       words = split($0, word, " ")
       for (w = 1; w <= words; w++) {
         if (substr(word[w], 1, 1) == "@") at = 1
@@ -246,7 +258,7 @@ prompt_mention_paths() {
         if (match(name, /[A-Za-z0-9_][^A-Za-z0-9_]*$/)) mention(substr(name, 1, RSTART))
       }
     }
-    END { if (quoting) mention(quote) }'
+    END { if (quoting) mention(quote lines) }'
 }
 
 # $1 is empty or a colon and the names.
