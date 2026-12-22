@@ -2534,6 +2534,8 @@ fn run_limited(
     reasons: [&'static str; 2],
     started: impl FnOnce(&mut std::process::Child),
 ) -> Step<std::process::ExitStatus> {
+    #[cfg(test)]
+    assert!(RUNDIR_TEST.try_lock().is_err(), "RUNDIR_TEST is not held");
     let mut child = {
         let mut guard = CHILD.lock().map_err(|_| "scan")?;
         let mut child = command.process_group(0).spawn().map_err(|_| reasons[0])?;
@@ -3797,6 +3799,7 @@ pub(crate) mod tests {
 
     #[test]
     fn only_packs_that_apply_no_rule_and_can_be_used_pass() {
+        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let jq = path_lookup(std::env::var("PATH").unwrap().as_bytes(), "jq").unwrap();
         let dir = fresh_dir("pack-verdict");
         let write = br#"{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"/w/notes.txt","content":"plain"}}"#;
@@ -3935,6 +3938,7 @@ pub(crate) mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn a_personal_pack_is_taken_where_mask_allow_source_takes_it() {
+        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
         if !org_packs_absent() {
             return;
         }
@@ -5007,6 +5011,7 @@ printf '%s' "$?"
 
     #[test]
     fn tracked_text_is_the_one_the_cli_scans() {
+        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let git = git_bin();
         let work = fresh_dir("tracked");
         let here = std::env::current_dir().unwrap();
@@ -5108,6 +5113,7 @@ printf '%s' "$?"
 
     #[test]
     fn untracked_blob_is_the_one_the_cli_scans() {
+        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let git = git_bin();
         let work = fresh_dir("untracked");
         let repo = work.join("repo");
@@ -5257,6 +5263,7 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
     #[cfg(target_os = "macos")]
     #[test]
     fn a_covered_target_is_the_one_the_cli_leaves_unscanned() {
+        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let git = git_bin();
         let work = fresh_dir("target");
         let repo = work.join("repo");
@@ -5576,6 +5583,7 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
 
     #[test]
     fn a_binary_payload_is_found_as_the_cli_finds_it() {
+        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let dir = fresh_dir("binary");
         let walk = shell_walk(&dir);
         let masking = std::str::from_utf8(
@@ -5676,6 +5684,7 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
 
     #[test]
     fn token_records_are_found_as_the_cli_finds_them() {
+        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let dir = fresh_dir("tokens");
         let masking = std::str::from_utf8(
             CLI_LIB
