@@ -1,0 +1,49 @@
+name: PR CI time
+
+# Measures, never gates: branch protection does not require this name. When a
+# workflow that a pull request push starts completes, this times every job of
+# the runs that push started (.github/scripts/pr-ci-time.sh). While any of
+# them is still queued or running it ends quietly, so the report comes from
+# the last one to finish. The list is every workflow with a pull_request
+# trigger; tests/pr-ci-time.sh keeps it so.
+# workflow_run runs this file from the default branch and checks out no pull
+# request code, so a fork's pull request cannot change what runs here.
+on:
+  workflow_run:
+    workflows:
+      - Bash parity
+      - CI
+      - Experimental native redactor
+      - HOL Plugin Scanner
+      - Hook instruction count
+      - Legacy jq and awk contracts
+      - Native platform artifacts
+      - Performance evidence
+      - Plugin Validation
+      - PR ticket
+      - release
+      - Rule mutation check
+      - Warm gitleaks helper
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  measure:
+    name: PR CI time
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Time the checks of the head commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: sh .github/scripts/pr-ci-time.sh measure "$REPO" "$SHA" "$RUNNER_TEMP/pr-jobs.jsonl" 600

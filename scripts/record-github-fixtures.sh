@@ -28,7 +28,7 @@ gh run view -R "$REPO" "$(jq '.[0].databaseId' "$OUT/dispatch-runs.json")" --jso
 PR_CI_SHA=8e9b9e49fb4914b412ac7f31c7f560ac5459f656
 mkdir -p "$OUT/pr-ci-time"
 gh api "repos/$REPO/actions/runs?head_sha=$PR_CI_SHA&event=pull_request&per_page=100" \
-  --jq '{workflow_runs: [.workflow_runs[] | {id, name, event, created_at}]}' >"$OUT/pr-ci-time/runs.json"
+  --jq '{workflow_runs: [.workflow_runs[] | {id, name, event, created_at, status}]}' >"$OUT/pr-ci-time/runs.json"
 for id in $(jq -r '.workflow_runs[].id' "$OUT/pr-ci-time/runs.json"); do
   gh api --paginate "repos/$REPO/actions/runs/$id/attempts/1/jobs?per_page=100" \
     --jq '.jobs[] | {name, status, conclusion, started_at, completed_at, steps: (.steps | length)}' | jq -sc '{jobs: .}' >"$OUT/pr-ci-time/jobs-$id.json"
@@ -56,7 +56,7 @@ dispatch-runs.json, dispatch-run-view.json
 pr-ci-time/runs.json, pr-ci-time/jobs-<run id>.json
   Commands: gh api 'repos/$REPO/actions/runs?head_sha=$PR_CI_SHA&event=pull_request&per_page=100'
   --jq <filter>; gh api --paginate 'repos/$REPO/actions/runs/<id>/attempts/1/jobs?per_page=100'
-  --jq <filter> for each run. Kept: run id, name, event, created_at; job name,
+  --jq <filter> for each run. Kept: run id, name, event, created_at, status; job name,
   status, conclusion, started_at, completed_at, and the number of steps.
 
 Suites that need other values (a failed or foreign run, a chosen commit) patch
