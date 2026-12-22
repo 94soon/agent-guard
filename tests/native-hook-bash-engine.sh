@@ -105,6 +105,40 @@ for ai_agent in claude-code_2-1-300_harness claude-code_2-1-213_harness ''; do
     fail=1
   fi
 done
+
+# A missing deny-path regex cache: the engine writes the files the CLI writes,
+# under the same names, and answers; the release core defers. The backslash
+# makes the CLI build the shell-expanded file too.
+mkdir -p "$work/state.cache"
+chmod 700 "$work/state.cache"
+for command in 'ls -la' 'ls a\ b'; do
+  payload=$(jq -nc --arg c "$command" --arg d "$work/repo" \
+    '{session_id:"engine",hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c},cwd:$d}')
+  # caches PLUGIN SETTING: the files a call leaves when it finds none, copied
+  # to $work/cache.PLUGIN. The CLI names them by the plugin copy's own files.
+  for plugin in engine release; do
+    rm -rf "$work/cache.$plugin.cli" "$work/cache.$plugin"
+    mkdir "$work/cache.$plugin.cli" "$work/cache.$plugin"
+    rm -f "$work/state.cache/agent-guard"/deny-path-regex-*
+    run "$plugin" off state.cache ''
+    cp "$work/state.cache/agent-guard"/deny-path-regex-* "$work/cache.$plugin.cli/"
+    rm -f "$work/state.cache/agent-guard"/deny-path-regex-*
+    run "$plugin" ab state.cache ''
+    cp "$work/trace" "$work/trace.$plugin"
+    [ "$plugin" = release ] || cp "$work/state.cache/agent-guard"/deny-path-regex-* "$work/cache.$plugin/" 2>/dev/null
+  done
+  if [ -n "$(ls "$work/cache.engine.cli")" ] && diff -r "$work/cache.engine.cli" "$work/cache.engine" >&2 \
+    && grep -Eq '^allow core-[0-9a-z]+-bash$' "$work/trace.engine" \
+    && grep -Eq '^defer bash-path-cache ' "$work/trace.release"; then
+    echo "ok - $command: the engine builds the CLI's $(ls "$work/cache.engine" | wc -l | tr -d ' ') deny-path cache file(s), the release core defers"
+  else
+    echo "not ok - $command: the engine builds the CLI's deny-path cache files, the release core defers" >&2
+    ls "$work/cache.engine.cli" "$work/cache.engine" >&2
+    cat "$work/trace.engine" "$work/trace.release" >&2
+    fail=1
+  fi
+done
+
 # The deny-pattern step's refusals: the engine ends as the CLI does, audit
 # reason included. ROLE is AGENT_GUARD_SESSION_ROLE.
 state=state.step
