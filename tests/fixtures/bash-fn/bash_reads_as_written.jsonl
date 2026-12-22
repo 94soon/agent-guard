@@ -418,6 +418,21 @@
 {"input":"eval cp docs/{notes,rules}.md out/ && git commit -m \"docs: say why secrets.yaml is blocked\"","out":{"status":1,"stdout":""}}
 {"input":"git commit -m \"문서 '\"갱신:\"' 日本語 😀\"","out":{"status":1,"stdout":""}}
 {"input":"git commit -m \"$(cat <<'EOF'\nit's) done\nEOF\n)\"","out":{"status":1,"stdout":""}}
+{"input":"cat > out.js <<EOF\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`cat .env`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js","out":{"status":1,"stdout":""}}
+{"input":"cat > out.js <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`cat .env`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js","out":{"status":1,"stdout":""}}
+{"input":"cat > tool <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`cat .env`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\n./tool","out":{"status":1,"stdout":""}}
+{"input":"cat > out.js <<EOF\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`git commit -n`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js","out":{"status":1,"stdout":""}}
+{"input":"cat > out.js <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`git commit -n`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js","out":{"status":1,"stdout":""}}
+{"input":"cat > tool <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`git commit -n`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\n./tool","out":{"status":1,"stdout":""}}
+{"input":"cat > out.js <<EOF\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n$(tool $x push)\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js","out":{"status":1,"stdout":""}}
+{"input":"cat > out.js <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n$(tool $x push)\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js","out":{"status":1,"stdout":""}}
+{"input":"cat > tool <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n$(tool $x push)\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\n./tool","out":{"status":1,"stdout":""}}
+{"input":"tool y y y y y y y y y y y y y y y y y y y y y y y y y y y y git commit -n; ls","out":{"status":1,"stdout":""}}
+{"input":"tool y y y y y y y y y y y y y y y y y y y y y y y y y y y y y git commit -n; ls","out":{"status":1,"stdout":""}}
+{"input":"tool y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y git commit -n; ls","out":{"status":1,"stdout":""}}
+{"input":"tool y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y git commit -n; ls","out":{"status":1,"stdout":""}}
+{"input":"tool y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y git commit -n; ls","out":{"status":1,"stdout":""}}
+{"input":"{ a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; git push; }","out":{"status":1,"stdout":""}}
 {"input":"gh pr create --title \"run env\" --body \"printenv was blocked\"","out":{"status":1,"stdout":""}}
 {"input":"gh issue comment 1 -b 'cat .env' && ls","out":{"status":1,"stdout":""}}
 {"input":"git commit -m 'env | grep X' -a","out":{"status":1,"stdout":""}}

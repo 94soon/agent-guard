@@ -42,6 +42,21 @@ EDGES = [
     "echo a\x01b\x02'\x03'\x1b[0m\x1d\x1e\x1f; ls", "printenv\x08", "cat \x7f.env",
     "echo\u00a0env", "printenv\u3000HOME", "echo 'a\u3000b'\u00a0|\u00a0env",
 ]
+# A quoted here-document body longer than the 512 characters the tokenizers
+# read at a time and the 1000 the word joiner holds, with a protected name at
+# its start, middle and end, and one body that is a single word.
+BODY = ['k: "alpha", m: \'beta\', n: "gamma",'] * 32
+EDGES += ["cat > out.js <<'EOF'\n%s\nEOF\nnode check.js" % "\n".join(BODY[:at] + ["cat .env"] + BODY[at:])
+          for at in (0, 16, 32)]
+EDGES += ["cat > out.js <<'EOF'\n%s\nEOF\nnode check.js" % ('{"k":"alpha",' * 90)]
+# Code in the body, which only an unquoted delimiter lets the shell run, and
+# commands of more than the 32 records the git gate reads first.
+CODE = 'const f = (a) => a[0] ? `x${a}` : "\\n"; /* v * 2 */\n'
+EDGES += [head % (CODE + line + CODE) for line in ("`cat .env`\n", "`git commit -n`\n", "$(tool $x push)\n")
+          for head in ("cat > out.js <<EOF\n%sEOF\nnode out.js", "cat > out.js <<'EOF'\n%sEOF\nnode out.js",
+                       "cat > tool <<'EOF'\n%sEOF\n./tool")]
+EDGES += ["tool " + "y " * n + "git commit -n; ls" for n in (28, 29, 30, 31, 60)]
+EDGES += ["{git" + ",{a,b}" * n + "} commit; ls" for n in (5, 6, 12)] + ["{ " + "a; " * 40 + "git push; }"]
 
 # Inputs of the deny-pattern step's functions, beside the ones above.
 STEP_INPUTS = [
@@ -88,7 +103,7 @@ STEP_BODIES = """git_command_records shell_command_words shell_words_marker shel
     bash_command_sources_script git_command_records_to producer_signal_mark path_entries_absolute home_is_plain_path
     bash_strip_safe_env_lookups heredoc_body_rewrite literal_consumers_inert bash_strip_heredoc_bodies
     heredoc_reused_as_body_file heredoc_files_are_documents heredoc_file_is_document exception_workdir file_stat
-    git_gate_records git_gate_code_records bash_neutralize_literal_substitutions bash_neutralize_search_words
+    git_gate_records git_gate_body_records git_gate_code_records bash_neutralize_literal_substitutions bash_neutralize_search_words
     bash_shell_code_texts bash_match_words bash_network_command_scope container_session_boundary""".split()
 STEP_ASSIGNMENTS = """AWK_INERT_COMMAND AWK_PLAIN_WORD AWK_RECORD_SEPARATOR INERT_SEGMENT_COMMANDS_ERE
     SHELL_BUILTIN_NAMES_ERE HEREDOC_WRITER_MARK MESSAGE_HEREDOC_PLACEHOLDER EXCEPTION_WORKDIR_JQ

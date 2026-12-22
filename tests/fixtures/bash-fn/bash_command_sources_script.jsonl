@@ -167,6 +167,15 @@
 {"input":"`python3 -c 'print(\"\"\"cat e[\"n\"]v.production\"\"\")' > code; . ./code`","out":{"status":0,"stdout":""}}
 {"input":"python3 -c 'print\\(\"\"\"cat E[\"N\"]V.PRODUCTION\"\"\")' > code; . ./codе","out":{"status":0,"stdout":""}}
 {"input":"git commit -m \"$(cat <<'EOF'\nit's) done\nEOF\n)\"","out":{"status":1,"stdout":""}}
+{"input":"cat > out.js <<EOF\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`git commit -n`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js","out":{"status":1,"stdout":""}}
+{"input":"cat > out.js <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`git commit -n`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js","out":{"status":1,"stdout":""}}
+{"input":"cat > tool <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`git commit -n`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\n./tool","out":{"status":1,"stdout":""}}
+{"input":"tool y y y y y y y y y y y y y y y y y y y y y y y y y y y y git commit -n; ls","out":{"status":1,"stdout":""}}
+{"input":"tool y y y y y y y y y y y y y y y y y y y y y y y y y y y y y git commit -n; ls","out":{"status":1,"stdout":""}}
+{"input":"tool y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y git commit -n; ls","out":{"status":1,"stdout":""}}
+{"input":"tool y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y git commit -n; ls","out":{"status":1,"stdout":""}}
+{"input":"tool y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y git commit -n; ls","out":{"status":1,"stdout":""}}
+{"input":"{ a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; git push; }","out":{"status":1,"stdout":""}}
 {"input":"git commit -m 'env | grep X' -a","out":{"status":1,"stdout":""}}
 {"input":"git -C /r commit -am 'set'","out":{"status":1,"stdout":""}}
 {"input":"git commit -m \"$(cat <<'EOF'\nsee (env)\nEOF\n)\" && git push","out":{"status":1,"stdout":""}}
