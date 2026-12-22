@@ -216,6 +216,7 @@ check_prompt_messages() {
 
 check_all() {
   all=0
+  sh "$1/scripts/build-hook-core.sh" --check-reviewed-cli || all=1
   for check in check_translations check_english check_links check_doc_layout \
       check_old_repo_path check_compat_switches check_levels check_bash_parity check_prompt_messages; do
     "$check" "$1" || all=1
@@ -283,6 +284,8 @@ control 'the old repository path in a new file' 'old-repo-path: notes.txt' add_f
 control 'the old repository path elsewhere in the CLI' 'old-repo-path: plugins/agent-guard/bin/agent-guard outside' append plugins/agent-guard/bin/agent-guard "# $OLD_REPO_PATH"
 sw=$(config_table "$PRISTINE" '### Compatibility and hardening switches' | sed -n 1p)
 control 'a compatibility switch without an Unrecognized values row' "compat-switch: $sw" drop_row_after docs/configuration.md '### Unrecognized values' "| \`$sw\` |"
+control 'a shell library changed without native review' 'bin/agent-guard or bin/lib changed since the native core was reviewed' \
+  append plugins/agent-guard/bin/lib/gitleaks.sh '# changed'
 control 'a suite without a levels line' 'levels: tests/zz-new.sh has no line' add_file tests/zz-new.sh ':'
 control 'a levels line without a suite file' 'levels: ghost.sh has no file' append tests/levels.tsv "$(printf 'ghost.sh\tunit\t5')"
 control 'a levels line that repeats a suite' 'levels: unit-core.sh has more than one line' append tests/levels.tsv "$(printf 'unit-core.sh\tunit\t2')"
