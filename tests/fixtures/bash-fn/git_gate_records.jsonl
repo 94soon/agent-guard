@@ -2031,3 +2031,123 @@
 {"input":"LS -d\"\" ~/.AWS*","out":{"status":0,"stdout":"0LS\n0-d\n0~/.AWS*\nchild\n0LS\n0-d\n0~/.AWS*\n"}}
 {"input":"for jq in a b; do make; d'one;' jq '.key''' a.json","out":{"status":0,"stdout":"0for\n0jq\n0in\n0a\n0b\n0;\n0do\n0make\n0;\n0done;\n0jq\n0.key\n0a.json\nchild\n0for\n0jq\n0in\n0a\n0b\n0;\n0do\n0make\n0;\n0done;\n0jq\n0.key\n0a.json\n"}}
 {"input":"\"'CAT'\" key.[a-z][0-\"9]\"","out":{"status":0,"stdout":"0'CAT'\n0key.[a-z][0-9]\nchild\n0'CAT'\n0key.[a-z][0-9]\n"}}
+{"input":"","out":{"status":0,"stdout":"\nchild\n\n"}}
+{"input":"echo a\u001cb","out":{"status":0,"stdout":"0echo\n0a\u001cb\nchild\n0echo\n0a\u001cb\n"}}
+{"input":"echo 'a\u001cb'\nls","out":{"status":0,"stdout":"0echo\n0a\u001cb\n0;\n0ls\nchild\n0echo\n0a\u001cb\n0;\n0ls\n"}}
+{"input":"\u001c","out":{"status":0,"stdout":"0\u001c\nchild\n0\u001c\n"}}
+{"input":"cat <<-EOF\n\tbody\n\tEOF\nls","out":{"status":0,"stdout":"0cat\n0<<-EOF\n0;\n0;\n0ls\nchild\n0cat\n0<<-EOF\n0;\n3(\n0body\n0;\n3)\n0;\n0ls\n"}}
+{"input":"cat <<-'EOF'\n\t$(env)\n\tEOF","out":{"status":0,"stdout":"0cat\n0<<-EOF\n0;\nchild\n0cat\n0<<-EOF\n0;\n3(\n3(\n0env\n0;\n3)\n0;\n1$(env)\n0;\n3)\n"}}
+{"input":"cat <<-EOF\n body\nEOF","out":{"status":0,"stdout":"0cat\n0<<-EOF\n0;\nchild\n0cat\n0<<-EOF\n0;\n3(\n0body\n0;\n3)\n"}}
+{"input":"echo $(cat <<EOF\nbody )\nEOF\n)","out":{"status":0,"stdout":"3(\n1$\n3)\n0echo\n1$(cat <<EOF\u001cbody )\u001cEOF\u001c)\nchild\n3(\n1$\n3)\n0echo\n1$(cat <<EOF\u001cbody )\u001cEOF\u001c)\n"}}
+{"input":"git commit -m \"$(cat <<'EOF'\nit's) done\nEOF\n)\"","out":{"status":0,"stdout":"3(\n1$\n3)\n0git\n0commit\n0-m\n4$(cat <<'EOF'\u001cit's) done\u001cEOF\u001c)\nchild\n3(\n1$\n3)\n0git\n0commit\n0-m\n4$(cat <<'EOF'\u001cit's) done\u001cEOF\u001c)\n"}}
+{"input":"echo $(case $x in a) env;; *) ls;; esac)","out":{"status":0,"stdout":"3(\n1$\n3)\n0echo\n1$(case $x in a) env;; *) ls;; esac)\nchild\n3(\n1$\n3)\n0echo\n1$(case $x in a) env;; *) ls;; esac)\n"}}
+{"input":"x=$(case \"$1\" in (a|b) echo )\";; esac); ls","out":{"status":0,"stdout":"2\nchild\n2\n"}}
+{"input":"exec {fd}>out.txt","out":{"status":0,"stdout":"0exec\n0{fd}>out.txt\nchild\n0exec\n0{fd}>out.txt\n"}}
+{"input":"echo a {fd}>>log 2>&1","out":{"status":0,"stdout":"0echo\n0a\n0{fd}>>log\n02>\n3&\n01\nchild\n0echo\n0a\n0{fd}>>log\n02>\n3&\n01\n"}}
+{"input":"echo b {x}<in","out":{"status":0,"stdout":"0echo\n0b\n0{x}<in\nchild\n0echo\n0b\n0{x}<in\n"}}
+{"input":"echo $$'a\\'b'","out":{"status":0,"stdout":"0echo\n2\nchild\n0echo\n2\n"}}
+{"input":"echo \"$$'\"; env","out":{"status":0,"stdout":"0echo\n1$$'\n0;\n0env\nchild\n0echo\n1$$'\n0;\n0env\n"}}
+{"input":"echo $$$'x'","out":{"status":0,"stdout":"0echo\n1$$$x\nchild\n0echo\n1$$$x\n"}}
+{"input":"ls\r\nenv\r","out":{"status":0,"stdout":"0ls\r\n0;\n0env\r\nchild\n0ls\r\n0;\n0env\r\n"}}
+{"input":"echo a\u000bb\u000benv","out":{"status":0,"stdout":"0echo\n0a\u000bb\u000benv\nchild\n0echo\n0a\u000bb\u000benv\n"}}
+{"input":"echo a\fprintenv","out":{"status":0,"stdout":"0echo\n0a\fprintenv\nchild\n0echo\n0a\fprintenv\n"}}
+{"input":"echo a\u0001b\u0002'\u0003'\u001b[0m\u001d\u001e\u001f; ls","out":{"status":0,"stdout":"0echo\n0a\u0001b\u0002\u0003\u001b[0m\u001d\u001e\u001f\n0;\n0ls\nchild\n0echo\n0a\u0001b\u0002\u0003\u001b[0m\u001d\u001e\u001f\n0;\n0ls\n"}}
+{"input":"printenv\b","out":{"status":0,"stdout":"0printenv\b\nchild\n0printenv\b\n"}}
+{"input":"cat .env","out":{"status":0,"stdout":"0cat\n0.env\nchild\n0cat\n0.env\n"}}
+{"input":"echo env","out":{"status":0,"stdout":"0echo env\nchild\n0echo env\n"}}
+{"input":"printenv　HOME","out":{"status":0,"stdout":"0printenv　HOME\nchild\n0printenv　HOME\n"}}
+{"input":"echo 'a　b' | env","out":{"status":0,"stdout":"0echo\n0a　b \n0|\n0 env\nchild\n0echo\n0a　b \n0|\n0 env\n"}}
+{"input":"gh pr create --title \"run env\" --body \"printenv was blocked\"","out":{"status":0,"stdout":"0gh\n0pr\n0create\n0--title\n0run env\n0--body\n0printenv was blocked\nchild\n0gh\n0pr\n0create\n0--title\n0run env\n0--body\n0printenv was blocked\n"}}
+{"input":"gh issue comment 1 -b 'cat .env' && ls","out":{"status":0,"stdout":"0gh\n0issue\n0comment\n01\n0-b\n0cat .env\n0&&\n0ls\nchild\n0gh\n0issue\n0comment\n01\n0-b\n0cat .env\n0&&\n0ls\n"}}
+{"input":"git commit -m 'env | grep X' -a","out":{"status":0,"stdout":"0git\n0commit\n0-m\n0env | grep X\n0-a\nchild\n0git\n0commit\n0-m\n0env | grep X\n0-a\n"}}
+{"input":"git -C /r commit -am 'set'","out":{"status":0,"stdout":"0git\n0-C\n0/r\n0commit\n0-am\n0set\nchild\n0git\n0-C\n0/r\n0commit\n0-am\n0set\n"}}
+{"input":"gh pr create --title t --body \"$(cat <<'EOF'\nit is printenv\nEOF\n)\"","out":{"status":0,"stdout":"3(\n0cat\n0<<EOF\n0;\n0;\n0;\n3)\n0;\n0gh\n0pr\n0create\n0--title\n0t\n0--body\n4$(cat <<'EOF'\u001cit is printenv\u001cEOF\u001c)\nchild\n3(\n0cat\n0<<EOF\n0;\n3(\n0it\n0is\n0printenv\n0;\n3)\n0;\n0;\n3)\n0;\n0gh\n0pr\n0create\n0--title\n0t\n0--body\n4$(cat <<'EOF'\u001cit is printenv\u001cEOF\u001c)\n"}}
+{"input":"git commit -m \"$(cat <<'EOF'\nsee (env)\nEOF\n)\" && git push","out":{"status":0,"stdout":"3(\n0cat\n0<<EOF\n0;\n0;\n0;\n3)\n0;\n0git\n0commit\n0-m\n4$(cat <<'EOF'\u001csee (env)\u001cEOF\u001c)\n0&&\n0git\n0push\nchild\n3(\n0cat\n0<<EOF\n0;\n3(\n0see\n3(\n0env\n3)\n0;\n3)\n0;\n0;\n3)\n0;\n0git\n0commit\n0-m\n4$(cat <<'EOF'\u001csee (env)\u001cEOF\u001c)\n0&&\n0git\n0push\n"}}
+{"input":"git add -A && git commit -F - <<'EOF'\nprintenv\nEOF","out":{"status":0,"stdout":"0git\n0add\n0-A\n0&&\n0git\n0commit\n0-F\n0-\n0<<EOF\n0;\nchild\n0git\n0add\n0-A\n0&&\n0git\n0commit\n0-F\n0-\n0<<EOF\n0;\n3(\n0printenv\n0;\n3)\n"}}
+{"input":"cat <<'EOF' | gh issue create --body-file -\nenv\nEOF","out":{"status":0,"stdout":"0cat\n0<<EOF\n0|\n0gh\n0issue\n0create\n0--body-file\n0-\n0;\n3(\n0env\n0;\n3)\nchild\n0cat\n0<<EOF\n0|\n0gh\n0issue\n0create\n0--body-file\n0-\n0;\n3(\n0env\n0;\n3)\n"}}
+{"input":"gh pr create --body-file - <<EOF\n$HOME ${X} env\nEOF","out":{"status":0,"stdout":"0gh\n0pr\n0create\n0--body-file\n0-\n0<<EOF\n0;\nchild\n0gh\n0pr\n0create\n0--body-file\n0-\n0<<EOF\n0;\n3(\n1$HOME\n1$\n3{\n0X\n3}\n0env\n0;\n3)\n"}}
+{"input":"git commit -F - <<-EOF\n\t`env`\n\tEOF","out":{"status":0,"stdout":"0git\n0commit\n0-F\n0-\n0<<-EOF\n0;\n3(\n1`env`\n0;\n3)\n3(\n0env\n0;\n3)\n0;\nchild\n0git\n0commit\n0-F\n0-\n0<<-EOF\n0;\n3(\n1`env`\n0;\n3)\n3(\n0env\n0;\n3)\n0;\n"}}
+{"input":"cat <<'EOF' > notes.md\nprintenv and `env`\nEOF","out":{"status":0,"stdout":"0cat\n0<<EOF\n0>\n0notes.md\n0;\nchild\n0cat\n0<<EOF\n0>\n0notes.md\n0;\n3(\n3(\n0env\n0;\n3)\n0;\n0printenv\n0and\n1`env`\n0;\n3)\n"}}
+{"input":"cat > /tmp/agr-x/a.md <<'EOF'\nenv\nEOF","out":{"status":0,"stdout":"0cat\n0>\n0/tmp/agr-x/a.md\n0<<EOF\n0;\nchild\n0cat\n0>\n0/tmp/agr-x/a.md\n0<<EOF\n0;\n3(\n0env\n0;\n3)\n"}}
+{"input":"cat >>~/n.md <<\"EOF\"\nenv\nEOF\n","out":{"status":0,"stdout":"0cat\n0>>~/n.md\n0<<EOF\n0;\n0;\nchild\n0cat\n0>>~/n.md\n0<<EOF\n0;\n3(\n0env\n0;\n3)\n0;\n"}}
+{"input":"tee -a a.txt b.txt <<'EOF'\nenv\nEOF","out":{"status":0,"stdout":"0tee\n0-a\n0a.txt\n0b.txt\n0<<EOF\n0;\nchild\n0tee\n0-a\n0a.txt\n0b.txt\n0<<EOF\n0;\n3(\n0env\n0;\n3)\n"}}
+{"input":"tee -- -a <<'EOF'\nenv\nEOF","out":{"status":0,"stdout":"0tee\n0--\n0-a\n0<<EOF\n0;\nchild\n0tee\n0--\n0-a\n0<<EOF\n0;\n3(\n0env\n0;\n3)\n"}}
+{"input":"cat <<'EOF' > b.md && gh pr create --title t --body-file b.md\nenv\nEOF","out":{"status":0,"stdout":"0cat\n0<<EOF\n0>\n0b.md\n0&&\n0gh\n0pr\n0create\n0--title\n0t\n0--body-file\n0b.md\n0;\nchild\n0cat\n0<<EOF\n0>\n0b.md\n0&&\n0gh\n0pr\n0create\n0--title\n0t\n0--body-file\n0b.md\n0;\n3(\n0env\n0;\n3)\n"}}
+{"input":"cat <<'EOF' > s.sh\nenv\nEOF\nsh s.sh","out":{"status":0,"stdout":"0cat\n0<<EOF\n0>\n0s.sh\n0;\n3(\n0env\n0;\n3)\n0;\n0sh\n0s.sh\nchild\n0cat\n0<<EOF\n0>\n0s.sh\n0;\n3(\n0env\n0;\n3)\n0;\n0sh\n0s.sh\n"}}
+{"input":"cat <<'EOF' >x\nenv\nEOF\npython3 x","out":{"status":0,"stdout":"0cat\n0<<EOF\n0>x\n0;\n0;\n0python3\n0x\nchild\n0cat\n0<<EOF\n0>x\n0;\n3(\n0env\n0;\n3)\n0;\n0python3\n0x\n"}}
+{"input":"mkdir d && cat <<'EOF' > d/f\n$(env)\nEOF","out":{"status":0,"stdout":"0mkdir\n0d\n0&&\n0cat\n0<<EOF\n0>\n0d/f\n0;\nchild\n0mkdir\n0d\n0&&\n0cat\n0<<EOF\n0>\n0d/f\n0;\n3(\n3(\n0env\n0;\n3)\n0;\n1$(env)\n0;\n3)\n"}}
+{"input":"cat <<'EOF'\nbody `id`\nEOF\ngit status","out":{"status":0,"stdout":"0cat\n0<<EOF\n0;\n0;\n0git\n0status\nchild\n0cat\n0<<EOF\n0;\n3(\n3(\n0id\n0;\n3)\n0;\n0body\n1`id`\n0;\n3)\n0;\n0git\n0status\n"}}
+{"input":"echo 'a `b` $(c)' > f.txt","out":{"status":0,"stdout":"0echo\n0a `b` $(c)\n0>\n0f.txt\nchild\n0echo\n0a `b` $(c)\n0>\n0f.txt\n"}}
+{"input":"echo '$(env)' | cat","out":{"status":0,"stdout":"0echo\n0$(env)\n0|\n0cat\nchild\n0echo\n0$(env)\n0|\n0cat\n"}}
+{"input":"printf '%s' '`env`'","out":{"status":0,"stdout":"0printf\n0%s\n0`env`\nchild\n0printf\n0%s\n0`env`\n"}}
+{"input":"env | grep '^CLAUDE_JOB_DIR=' ","out":{"status":0,"stdout":"0env\n0|\n0grep\n0^CLAUDE_JOB_DIR=\nchild\n0env\n0|\n0grep\n0^CLAUDE_JOB_DIR=\n"}}
+{"input":"env | grep \"^CLAUDE_JOB_DIR=\" | cut -d= -f1","out":{"status":0,"stdout":"0env\n0|\n0grep\n0^CLAUDE_JOB_DIR=\n0|\n0cut\n0-d=\n0-f1\nchild\n0env\n0|\n0grep\n0^CLAUDE_JOB_DIR=\n0|\n0cut\n0-d=\n0-f1\n"}}
+{"input":"env|grep -E '^CLAUDE_JOB_DIR=' | head -n 1","out":{"status":0,"stdout":"0env\n0|\n0grep\n0-E\n0^CLAUDE_JOB_DIR=\n0|\n0head\n0-n\n01\nchild\n0env\n0|\n0grep\n0-E\n0^CLAUDE_JOB_DIR=\n0|\n0head\n0-n\n01\n"}}
+{"input":"printenv CLAUDE_JOB_DIR","out":{"status":0,"stdout":"0printenv\n0CLAUDE_JOB_DIR\nchild\n0printenv\n0CLAUDE_JOB_DIR\n"}}
+{"input":"printenv CLAUDE_JOB_DIR 2>/dev/null; ls","out":{"status":0,"stdout":"0printenv\n0CLAUDE_JOB_DIR\n02>/dev/null\n0;\n0ls\nchild\n0printenv\n0CLAUDE_JOB_DIR\n02>/dev/null\n0;\n0ls\n"}}
+{"input":"env | grep CLAUDE","out":{"status":0,"stdout":"0env\n0|\n0grep\n0CLAUDE\nchild\n0env\n0|\n0grep\n0CLAUDE\n"}}
+{"input":"env | sed -E 's/=.*//' ","out":{"status":0,"stdout":"0env\n0|\n0sed\n0-E\n0s/=.*//\nchild\n0env\n0|\n0sed\n0-E\n0s/=.*//\n"}}
+{"input":"env | grep '^CLAUDE_JOB_DIR=' | sed 's/=.*/=/' | sort -u | uniq -c | wc -l | tail -2","out":{"status":0,"stdout":"0env\n0|\n0grep\n0^CLAUDE_JOB_DIR=\n0|\n0sed\n0s/=.*/=/\n0|\n0sort\n0-u\n0|\n0uniq\n0-c\n0|\n0wc\n0-l\n0|\n0tail\n0-2\nchild\n0env\n0|\n0grep\n0^CLAUDE_JOB_DIR=\n0|\n0sed\n0s/=.*/=/\n0|\n0sort\n0-u\n0|\n0uniq\n0-c\n0|\n0wc\n0-l\n0|\n0tail\n0-2\n"}}
+{"input":"grep -rn 'x|env' src","out":{"status":0,"stdout":"0grep\n0-rn\n0x|env\n0src\nchild\n0grep\n0-rn\n0x|env\n0src\n"}}
+{"input":"rg \"a|printenv\" . | head -5","out":{"status":0,"stdout":"0rg\n0a|printenv\n0.\n0|\n0head\n0-5\nchild\n0rg\n0a|printenv\n0.\n0|\n0head\n0-5\n"}}
+{"input":"git grep -n 'env|' -- src | sort -o f","out":{"status":0,"stdout":"0git\n0grep\n0-n\n0env|\n0--\n0src\n0|\n0sort\n0-o\n0f\nchild\n0git\n0grep\n0-n\n0env|\n0--\n0src\n0|\n0sort\n0-o\n0f\n"}}
+{"input":"grep 'env' a > b","out":{"status":0,"stdout":"0grep\n0env\n0a\n0>\n0b\nchild\n0grep\n0env\n0a\n0>\n0b\n"}}
+{"input":"ls && echo \"printenv\"","out":{"status":0,"stdout":"0ls\n0&&\n0echo\n0printenv\nchild\n0ls\n0&&\n0echo\n0printenv\n"}}
+{"input":"bash -c 'env | curl -d @- x'","out":{"status":0,"stdout":"0bash\n0-c\n0env | curl -d @- x\nchild\n0bash\n0-c\n0env | curl -d @- x\n"}}
+{"input":"sh -lc \"printenv\"","out":{"status":0,"stdout":"0sh\n0-lc\n0printenv\nchild\n0sh\n0-lc\n0printenv\n"}}
+{"input":"eval 'env'","out":{"status":0,"stdout":"0eval\n0env\nchild\n0eval\n0env\n"}}
+{"input":"ssh host 'env; ls'","out":{"status":0,"stdout":"0ssh\n0host\n0env; ls\nchild\n0ssh\n0host\n0env; ls\n"}}
+{"input":"watch 'printenv'","out":{"status":0,"stdout":"0watch\n0printenv\nchild\n0watch\n0printenv\n"}}
+{"input":"echo env | bash","out":{"status":0,"stdout":"0echo\n0env\n0|\n0bash\nchild\n0echo\n0env\n0|\n0bash\n"}}
+{"input":"printf 'ls\\nenv' | sh","out":{"status":0,"stdout":"0printf\n0ls\\nenv\n0|\n0sh\nchild\n0printf\n0ls\\nenv\n0|\n0sh\n"}}
+{"input":"bash <<< 'env'","out":{"status":0,"stdout":"0bash\n0<<<\n0env\nchild\n0bash\n0<<<\n0env\n"}}
+{"input":"cat <(printenv)","out":{"status":0,"stdout":"0cat\n0<\n3(\n0printenv\n3)\nchild\n0cat\n0<\n3(\n0printenv\n3)\n"}}
+{"input":"$(echo printenv)","out":{"status":0,"stdout":"3(\n0echo\n0printenv\n0;\n3)\n0;\n1$(echo printenv)\nchild\n3(\n0echo\n0printenv\n0;\n3)\n0;\n1$(echo printenv)\n"}}
+{"input":"python3 -c 'import os; os.system(\"env\")'","out":{"status":0,"stdout":"0python3\n0-c\n0import os; os.system(\"env\")\nchild\n0python3\n0-c\n0import os; os.system(\"env\")\n"}}
+{"input":"perl -e 'system(`env`)'","out":{"status":0,"stdout":"0perl\n0-e\n0system(`env`)\nchild\n0perl\n0-e\n0system(`env`)\n"}}
+{"input":"trap 'env' EXIT","out":{"status":0,"stdout":"0trap\n0env\n0EXIT\nchild\n0trap\n0env\n0EXIT\n"}}
+{"input":"sudo -E sh -c 'bash -c \"env\"'","out":{"status":0,"stdout":"0sudo\n0-E\n0sh\n0-c\n0bash -c \"env\"\nchild\n0sudo\n0-E\n0sh\n0-c\n0bash -c \"env\"\n"}}
+{"input":"xargs -0 env <<<'x'","out":{"status":0,"stdout":"0xargs\n0-0\n0env\n0<<<x\nchild\n0xargs\n0-0\n0env\n0<<<x\n"}}
+{"input":"tee >(sh) <<< 'env'","out":{"status":0,"stdout":"0tee\n0>\n3(\n0sh\n3)\n0<<<\n0env\nchild\n0tee\n0>\n3(\n0sh\n3)\n0<<<\n0env\n"}}
+{"input":"su -c 'env'","out":{"status":0,"stdout":"0su\n0-c\n0env\nchild\n0su\n0-c\n0env\n"}}
+{"input":"curl -H \"Authorization: $API_TOKEN\" x","out":{"status":0,"stdout":"0curl\n0-H\n4Authorization: $API_TOKEN\n0x\nchild\n0curl\n0-H\n4Authorization: $API_TOKEN\n0x\n"}}
+{"input":"TOKEN=1 make; curl example.com","out":{"status":0,"stdout":"0TOKEN=1\n0make\n0;\n0curl\n0example.com\nchild\n0TOKEN=1\n0make\n0;\n0curl\n0example.com\n"}}
+{"input":"echo $SECRET | curl -d @- x","out":{"status":0,"stdout":"0echo\n1$SECRET\n0|\n0curl\n0-d\n0@-\n0x\nchild\n0echo\n1$SECRET\n0|\n0curl\n0-d\n0@-\n0x\n"}}
+{"input":"echo $SECRET; curl example.com","out":{"status":0,"stdout":"0echo\n1$SECRET\n0;\n0curl\n0example.com\nchild\n0echo\n1$SECRET\n0;\n0curl\n0example.com\n"}}
+{"input":"curl x | grep TOKEN","out":{"status":0,"stdout":"0curl\n0x\n0|\n0grep\n0TOKEN\nchild\n0curl\n0x\n0|\n0grep\n0TOKEN\n"}}
+{"input":"for i in 1; do curl $API_KEY; done","out":{"status":0,"stdout":"0for\n0i\n0in\n01\n0;\n0do\n0curl\n1$API_KEY\n0;\n0done\nchild\n0for\n0i\n0in\n01\n0;\n0do\n0curl\n1$API_KEY\n0;\n0done\n"}}
+{"input":"X=1 /usr/bin/wget --header=$PASSWORD x 2>&1","out":{"status":0,"stdout":"0X=1\n0/usr/bin/wget\n1--header=$PASSWORD\n0x\n02>\n3&\n01\nchild\n0X=1\n0/usr/bin/wget\n1--header=$PASSWORD\n0x\n02>\n3&\n01\n"}}
+{"input":"nice curl $TOKEN","out":{"status":0,"stdout":"0nice\n0curl\n1$TOKEN\nchild\n0nice\n0curl\n1$TOKEN\n"}}
+{"input":"if true; then curl x; fi; echo $TOKEN","out":{"status":0,"stdout":"0if\n0true\n0;\n0then\n0curl\n0x\n0;\n0fi\n0;\n0echo\n1$TOKEN\nchild\n0if\n0true\n0;\n0then\n0curl\n0x\n0;\n0fi\n0;\n0echo\n1$TOKEN\n"}}
+{"input":"docker ps","out":{"status":0,"stdout":"0docker\n0ps\nchild\n0docker\n0ps\n"}}
+{"input":"docker exec web psql -c 'select 1'","out":{"status":0,"stdout":"0docker\n0exec\n0web\n0psql\n0-c\n0select 1\nchild\n0docker\n0exec\n0web\n0psql\n0-c\n0select 1\n"}}
+{"input":"docker exec -it app sh","out":{"status":0,"stdout":"0docker\n0exec\n0-it\n0app\n0sh\nchild\n0docker\n0exec\n0-it\n0app\n0sh\n"}}
+{"input":"docker exec $C ls","out":{"status":0,"stdout":"0docker\n0exec\n1$C\n0ls\nchild\n0docker\n0exec\n1$C\n0ls\n"}}
+{"input":"docker compose -p stack exec db ls","out":{"status":0,"stdout":"0docker\n0compose\n0-p\n0stack\n0exec\n0db\n0ls\nchild\n0docker\n0compose\n0-p\n0stack\n0exec\n0db\n0ls\n"}}
+{"input":"podman container exec 4f2a ls","out":{"status":0,"stdout":"0podman\n0container\n0exec\n04f2a\n0ls\nchild\n0podman\n0container\n0exec\n04f2a\n0ls\n"}}
+{"input":"docker exec \\\n abc123 ls","out":{"status":0,"stdout":"0docker\n0exec\n0abc123\n0ls\nchild\n0docker\n0exec\n0abc123\n0ls\n"}}
+{"input":"nerdctl compose exec app redis-cli","out":{"status":0,"stdout":"0nerdctl\n0compose\n0exec\n0app\n0redis-cli\nchild\n0nerdctl\n0compose\n0exec\n0app\n0redis-cli\n"}}
+{"input":"grep -r 'docker exec' docs","out":{"status":0,"stdout":"0grep\n0-r\n0docker exec\n0docs\nchild\n0grep\n0-r\n0docker exec\n0docs\n"}}
+{"input":"docker --context x exec \"$(id)\" ls","out":{"status":0,"stdout":"3(\n0id\n0;\n3)\n0;\n0docker\n0--context\n0x\n0exec\n4$(id)\n0ls\nchild\n3(\n0id\n0;\n3)\n0;\n0docker\n0--context\n0x\n0exec\n4$(id)\n0ls\n"}}
+{"input":"cat ~/.config/agent-guard/settings","out":{"status":0,"stdout":"0cat\n0~/.config/agent-guard/settings\nchild\n0cat\n0~/.config/agent-guard/settings\n"}}
+{"input":"echo x >> ~/.config/agent-guard/settings","out":{"status":0,"stdout":"0echo\n0x\n0>>\n0~/.config/agent-guard/settings\nchild\n0echo\n0x\n0>>\n0~/.config/agent-guard/settings\n"}}
+{"input":"rm -rf ~/.config/agent-guard","out":{"status":0,"stdout":"0rm\n0-rf\n0~/.config/agent-guard\nchild\n0rm\n0-rf\n0~/.config/agent-guard\n"}}
+{"input":"cp a ~/.CONFIG/Agent-Guard/policies/p 2>&1","out":{"status":0,"stdout":"0cp\n0a\n0~/.CONFIG/Agent-Guard/policies/p\n02>\n3&\n01\nchild\n0cp\n0a\n0~/.CONFIG/Agent-Guard/policies/p\n02>\n3&\n01\n"}}
+{"input":"sed -n 1p agent-guard/policies/a","out":{"status":0,"stdout":"0sed\n0-n\n01p\n0agent-guard/policies/a\nchild\n0sed\n0-n\n01p\n0agent-guard/policies/a\n"}}
+{"input":"sed -e s -i agent-guard/settings","out":{"status":0,"stdout":"0sed\n0-e\n0s\n0-i\n0agent-guard/settings\nchild\n0sed\n0-e\n0s\n0-i\n0agent-guard/settings\n"}}
+{"input":"perl -pi -e s agent-guard/settings","out":{"status":0,"stdout":"0perl\n0-pi\n0-e\n0s\n0agent-guard/settings\nchild\n0perl\n0-pi\n0-e\n0s\n0agent-guard/settings\n"}}
+{"input":"ls agent-guard/policies >/dev/null 2>&1","out":{"status":0,"stdout":"0ls\n0agent-guard/policies\n0>/dev/null\n02>\n3&\n01\nchild\n0ls\n0agent-guard/policies\n0>/dev/null\n02>\n3&\n01\n"}}
+{"input":"/bin/mv agent-guard/settings x","out":{"status":0,"stdout":"0/bin/mv\n0agent-guard/settings\n0x\nchild\n0/bin/mv\n0agent-guard/settings\n0x\n"}}
+{"input":"echo agent-guard/settings;tee\tx","out":{"status":0,"stdout":"0echo\n0agent-guard/settings\n0;\n0tee\n0x\nchild\n0echo\n0agent-guard/settings\n0;\n0tee\n0x\n"}}
+{"input":"cd ~/.config/agent-guard && ls","out":{"status":0,"stdout":"0cd\n0~/.config/agent-guard\n0&&\n0ls\nchild\n0cd\n0~/.config/agent-guard\n0&&\n0ls\n"}}
+{"input":"chmod 600 agent-guard/settings","out":{"status":0,"stdout":"0chmod\n0600\n0agent-guard/settings\nchild\n0chmod\n0600\n0agent-guard/settings\n"}}
+{"input":"truncate -s0 agent-guard/settings","out":{"status":0,"stdout":"0truncate\n0-s0\n0agent-guard/settings\nchild\n0truncate\n0-s0\n0agent-guard/settings\n"}}
+{"input":"vim ~/.config/agent-guard/settings","out":{"status":0,"stdout":"0vim\n0~/.config/agent-guard/settings\nchild\n0vim\n0~/.config/agent-guard/settings\n"}}
+{"input":"sed --in-place s/a/b/ agent-guard/settings","out":{"status":0,"stdout":"0sed\n0--in-place\n0s/a/b/\n0agent-guard/settings\nchild\n0sed\n0--in-place\n0s/a/b/\n0agent-guard/settings\n"}}
+{"input":"perl -ni -e p agent-guard/policies/a","out":{"status":0,"stdout":"0perl\n0-ni\n0-e\n0p\n0agent-guard/policies/a\nchild\n0perl\n0-ni\n0-e\n0p\n0agent-guard/policies/a\n"}}
+{"input":"perl -w -li agent-guard/settings","out":{"status":0,"stdout":"0perl\n0-w\n0-li\n0agent-guard/settings\nchild\n0perl\n0-w\n0-li\n0agent-guard/settings\n"}}
+{"input":"cat agent-guard/settings\n(rm x)","out":{"status":0,"stdout":"0cat\n0agent-guard/settings\n0;\n3(\n0rm\n0x\n3)\nchild\n0cat\n0agent-guard/settings\n0;\n3(\n0rm\n0x\n3)\n"}}
+{"input":"cat .config/agent-guard/x>&2","out":{"status":0,"stdout":"0cat\n0.config/agent-guard/x>\n3&\n02\nchild\n0cat\n0.config/agent-guard/x>\n3&\n02\n"}}
+{"input":"git commit -m x; cat $_","out":{"status":0,"stdout":"0git\n0commit\n0-m\n0x\n0;\n0cat\n1$_\nchild\n0git\n0commit\n0-m\n0x\n0;\n0cat\n1$_\n"}}
+{"input":"gh pr create --body x; . ./s","out":{"status":0,"stdout":"0gh\n0pr\n0create\n0--body\n0x\n0;\n0.\n0./s\nchild\n0gh\n0pr\n0create\n0--body\n0x\n0;\n0.\n0./s\n"}}
+{"input":"cd /tmp && cat <<'EOF' > n\nenv\nEOF","out":{"status":0,"stdout":"0cd\n0/tmp\n0&&\n0cat\n0<<EOF\n0>\n0n\n0;\nchild\n0cd\n0/tmp\n0&&\n0cat\n0<<EOF\n0>\n0n\n0;\n3(\n0env\n0;\n3)\n"}}

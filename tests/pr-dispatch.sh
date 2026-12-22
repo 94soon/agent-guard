@@ -47,6 +47,9 @@ expect_plan native-platforms.yml native/hook-core/src/main.rs
 expect_plan 'native-platforms.yml performance.yml' bench/native/run-packaged.sh
 expect_plan ci.yml tests/rundir-cleanup.sh
 expect_plan mutation-check.yml tests/mutation-check.sh
+# Two rules select native-platforms.yml: its script, and the native-redaction
+# paths. The second selection is a no-op, not a failure.
+expect_plan 'gitleaks-helper.yml legacy-tools.yml native-platforms.yml native-redaction.yml' .github/scripts/heavy-scope.sh
 
 # --wait, on a change that selects native-platforms.yml only.
 change native/hook-core/src/main.rs
