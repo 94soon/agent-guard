@@ -37,7 +37,8 @@ impl Paths<'_> {
             cwd: self.cwd,
             dir: self.dir,
             shell,
-            gh_cache: search::gh_cache_builtin(text, shell.home, |key| std::env::var_os(key)),
+            gh_cache: allow::glob(b"*gh*cache*", text)
+                .then(|| search::gh_cache_builtin(text, shell.home, |key| std::env::var_os(key))),
         }
     }
 

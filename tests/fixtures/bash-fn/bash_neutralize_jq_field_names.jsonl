@@ -669,6 +669,7 @@
 {"input":"gh pr list --template '{{.key}}'","out":{"status":0,"stdout":"gh pr list --template '{{.}}'"}}
 {"input":"gh api x --jq '.key' | sh","out":{"status":0,"stdout":"gh api x --jq '.key' | sh"}}
 {"input":"gh run list -q '.key' >x","out":{"status":0,"stdout":"gh run list -q '.key' >x"}}
+{"input":"gh cac\\he lis''t --json key -q '.[].key' | head","out":{"status":0,"stdout":"gh cac\\he lis''t --json key -q '.[].' | head"}}
 {"input":"gh cache list -q '.key'","out":{"status":0,"stdout":"gh cache list -q '.'"}}
 {"input":"gh issue list -q '.env' | while read x; do echo \"$x\"; done","out":{"status":0,"stdout":"gh issue list -q '.' | while read x; do echo \"$x\"; done"}}
 {"input":"echo x | jq '.key'","out":{"status":0,"stdout":"echo x | jq '.'"}}
@@ -689,6 +690,7 @@
 {"input":"echo x | gh pr list --template '{{.key}}'","out":{"status":0,"stdout":"echo x | gh pr list --template '{{.}}'"}}
 {"input":"echo x | gh api x --jq '.key' | sh","out":{"status":0,"stdout":"echo x | gh api x --jq '.key' | sh"}}
 {"input":"echo x | gh run list -q '.key' >x","out":{"status":0,"stdout":"echo x | gh run list -q '.key' >x"}}
+{"input":"echo x | gh cac\\he lis''t --json key -q '.[].key' | head","out":{"status":0,"stdout":"echo x | gh cac\\he lis''t --json key -q '.[].' | head"}}
 {"input":"echo x | gh cache list -q '.key'","out":{"status":0,"stdout":"echo x | gh cache list -q '.'"}}
 {"input":"echo x | gh issue list -q '.env' | while read x; do echo \"$x\"; done","out":{"status":0,"stdout":"echo x | gh issue list -q '.' | while read x; do echo \"$x\"; done"}}
 {"input":"echo hi; jq '.key'","out":{"status":0,"stdout":"echo hi; jq '.'"}}
@@ -709,6 +711,7 @@
 {"input":"echo hi; gh pr list --template '{{.key}}'","out":{"status":0,"stdout":"echo hi; gh pr list --template '{{.}}'"}}
 {"input":"echo hi; gh api x --jq '.key' | sh","out":{"status":0,"stdout":"echo hi; gh api x --jq '.key' | sh"}}
 {"input":"echo hi; gh run list -q '.key' >x","out":{"status":0,"stdout":"echo hi; gh run list -q '.key' >x"}}
+{"input":"echo hi; gh cac\\he lis''t --json key -q '.[].key' | head","out":{"status":0,"stdout":"echo hi; gh cac\\he lis''t --json key -q '.[].' | head"}}
 {"input":"echo hi; gh cache list -q '.key'","out":{"status":0,"stdout":"echo hi; gh cache list -q '.'"}}
 {"input":"echo hi; gh issue list -q '.env' | while read x; do echo \"$x\"; done","out":{"status":0,"stdout":"echo hi; gh issue list -q '.' | while read x; do echo \"$x\"; done"}}
 {"input":"source file; jq '.key'","out":{"status":0,"stdout":"source file; jq '.key'"}}
@@ -729,6 +732,7 @@
 {"input":"source file; gh pr list --template '{{.key}}'","out":{"status":0,"stdout":"source file; gh pr list --template '{{.key}}'"}}
 {"input":"source file; gh api x --jq '.key' | sh","out":{"status":0,"stdout":"source file; gh api x --jq '.key' | sh"}}
 {"input":"source file; gh run list -q '.key' >x","out":{"status":0,"stdout":"source file; gh run list -q '.key' >x"}}
+{"input":"source file; gh cac\\he lis''t --json key -q '.[].key' | head","out":{"status":0,"stdout":"source file; gh cac\\he lis''t --json key -q '.[].key' | head"}}
 {"input":"source file; gh cache list -q '.key'","out":{"status":0,"stdout":"source file; gh cache list -q '.key'"}}
 {"input":"source file; gh issue list -q '.env' | while read x; do echo \"$x\"; done","out":{"status":0,"stdout":"source file; gh issue list -q '.env' | while read x; do echo \"$x\"; done"}}
 {"input":"cd sub && jq '.key'","out":{"status":0,"stdout":"cd sub && jq '.'"}}
@@ -749,6 +753,7 @@
 {"input":"cd sub && gh pr list --template '{{.key}}'","out":{"status":0,"stdout":"cd sub && gh pr list --template '{{.}}'"}}
 {"input":"cd sub && gh api x --jq '.key' | sh","out":{"status":0,"stdout":"cd sub && gh api x --jq '.key' | sh"}}
 {"input":"cd sub && gh run list -q '.key' >x","out":{"status":0,"stdout":"cd sub && gh run list -q '.key' >x"}}
+{"input":"cd sub && gh cac\\he lis''t --json key -q '.[].key' | head","out":{"status":0,"stdout":"cd sub && gh cac\\he lis''t --json key -q '.[].' | head"}}
 {"input":"cd sub && gh cache list -q '.key'","out":{"status":0,"stdout":"cd sub && gh cache list -q '.'"}}
 {"input":"cd sub && gh issue list -q '.env' | while read x; do echo \"$x\"; done","out":{"status":0,"stdout":"cd sub && gh issue list -q '.' | while read x; do echo \"$x\"; done"}}
 {"input":"for f in a b; do jq '.key' \"$f\"; done","out":{"status":0,"stdout":"for f in a b; do jq '.' \"$f\"; done"}}

@@ -119,7 +119,7 @@ impl Segment<'_> {
         }
     }
 
-    fn gh_option(&mut self, w: &[u8], i: usize, cache: bool) -> Option<bool> {
+    fn gh_option(&mut self, w: &[u8], i: usize, cache: impl FnOnce() -> bool) -> Option<bool> {
         let q = &mut self.query;
         if std::mem::take(&mut q.next) && !w.iter().any(|c| b"<>".contains(c)) {
             q.filters.push((i, false));
@@ -143,7 +143,7 @@ impl Segment<'_> {
                     b"api" | b"run view" | b"run list" | b"pr view" | b"pr list" | b"pr checks"
                     | b"pr status" | b"issue view" | b"issue list" | b"issue status"
                     | b"release view" | b"release list" | b"repo view" | b"repo list" => true,
-                    b"cache list" => cache,
+                    b"cache list" => cache(),
                     _ => false,
                 }
                 && (!q.previous.starts_with(b"-")
@@ -283,7 +283,12 @@ impl Segment<'_> {
 }
 
 impl Search<'_> {
-    fn filters(&self, rs: &[Vec<u8>], vars: Option<&[u8]>) -> Step<Option<Filters>> {
+    fn filters(
+        &self,
+        original: &[u8],
+        rs: &[Vec<u8>],
+        vars: Option<&[u8]>,
+    ) -> Step<Option<Filters>> {
         let all = vars.is_some();
         let vars = vars.unwrap_or_default();
         let sed = rs.iter().any(|r| r == b"0sed");
@@ -488,7 +493,7 @@ impl Search<'_> {
                 continue;
             }
             if seg.stage == Gh {
-                match seg.gh_option(w, i, self.gh_cache) {
+                match seg.gh_option(w, i, || self.cache_builtin(original)) {
                     None => return Ok(None),
                     Some(true) => continue,
                     _ => {}
@@ -540,7 +545,7 @@ impl Search<'_> {
             original.to_vec()
         };
         let mut rs = records(&view);
-        let Some(filters) = self.filters(&rs, vars)? else {
+        let Some(filters) = self.filters(original, &rs, vars)? else {
             return Ok(text);
         };
         let updates = filters
