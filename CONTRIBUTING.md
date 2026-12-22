@@ -783,8 +783,11 @@ from the first job start to the last job end. The `PR CI time` job of
 `ci.yml` waits for every job of the runs the push started (a later PR body
 edit or dispatch on the same commit is not counted) and writes that time and
 the ten slowest jobs to its summary, with a warning past 600 seconds
-(`.github/scripts/pr-ci-time.sh`, `tests/pr-ci-time.sh`). It is not a required
-check. Under each test job's suite table, the summary also lists a suite over
+(`.github/scripts/pr-ci-time.sh`, `tests/pr-ci-time.sh`). It times every job,
+not only the required checks, and leaves out a job cancelled or abandoned
+before its first step, whose start is only its time in the runner queue. It
+is not a required check and never fails: when the jobs cannot be read or
+timed, it warns. Under each test job's suite table, the summary also lists a suite over
 its `tests/levels.tsv` budget or without a line there, and the suites of one
 level in that job over the level's job budget: `unit` 180 seconds, `integration`
 480, `e2e` 300 (`tests/test-timing-summary.sh`). A path-filtered heavy job

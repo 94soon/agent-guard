@@ -486,14 +486,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -u
-          jobs="$RUNNER_TEMP/pr-jobs.jsonl"
-          for _ in $(seq 100); do
-            sh .github/scripts/pr-ci-time.sh fetch "$REPO" "$SHA" "$jobs"
-            status=0
-            sh .github/scripts/pr-ci-time.sh report "$jobs" 'PR CI time' 600 || status=$?
-            [ "$status" = 3 ] || exit "$status"
-            sleep 30
-          done
-          echo '::warning::jobs of this commit still running after 50 minutes; PR CI time not measured'
+        # Up to 100 tries 30 seconds apart: 50 minutes, inside the timeout.
+        run: sh .github/scripts/pr-ci-time.sh measure "$REPO" "$SHA" "$RUNNER_TEMP/pr-jobs.jsonl" 'PR CI time' 600 100 30

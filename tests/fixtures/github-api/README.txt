@@ -20,7 +20,7 @@ pr-ci-time/runs.json, pr-ci-time/jobs-<run id>.json
   Commands: gh api 'repos/94soon/agent-guard/actions/runs?head_sha=8e9b9e49fb4914b412ac7f31c7f560ac5459f656&event=pull_request&per_page=100'
   --jq <filter>; gh api --paginate 'repos/94soon/agent-guard/actions/runs/<id>/attempts/1/jobs?per_page=100'
   --jq <filter> for each run. Kept: run id, name, event, created_at; job name,
-  status, conclusion, started_at, completed_at.
+  status, conclusion, started_at, completed_at, and the number of steps.
 
 Suites that need other values (a failed or foreign run, a chosen commit) patch
 these rows with jq. A response the real API cannot produce sits beside its

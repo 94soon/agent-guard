@@ -31,7 +31,7 @@ gh api "repos/$REPO/actions/runs?head_sha=$PR_CI_SHA&event=pull_request&per_page
   --jq '{workflow_runs: [.workflow_runs[] | {id, name, event, created_at}]}' >"$OUT/pr-ci-time/runs.json"
 for id in $(jq -r '.workflow_runs[].id' "$OUT/pr-ci-time/runs.json"); do
   gh api --paginate "repos/$REPO/actions/runs/$id/attempts/1/jobs?per_page=100" \
-    --jq '.jobs[] | {name, status, conclusion, started_at, completed_at}' | jq -sc '{jobs: .}' >"$OUT/pr-ci-time/jobs-$id.json"
+    --jq '.jobs[] | {name, status, conclusion, started_at, completed_at, steps: (.steps | length)}' | jq -sc '{jobs: .}' >"$OUT/pr-ci-time/jobs-$id.json"
 done
 
 cat >"$OUT/README.txt" <<README
@@ -57,7 +57,7 @@ pr-ci-time/runs.json, pr-ci-time/jobs-<run id>.json
   Commands: gh api 'repos/$REPO/actions/runs?head_sha=$PR_CI_SHA&event=pull_request&per_page=100'
   --jq <filter>; gh api --paginate 'repos/$REPO/actions/runs/<id>/attempts/1/jobs?per_page=100'
   --jq <filter> for each run. Kept: run id, name, event, created_at; job name,
-  status, conclusion, started_at, completed_at.
+  status, conclusion, started_at, completed_at, and the number of steps.
 
 Suites that need other values (a failed or foreign run, a chosen commit) patch
 these rows with jq. A response the real API cannot produce sits beside its
