@@ -10,6 +10,7 @@ on:
   workflow_dispatch:
   # Only the required shell instruction check runs on pull requests.
   pull_request:
+    branches: [main]
 permissions:
   contents: read
 concurrency:

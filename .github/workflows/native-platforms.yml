@@ -8,6 +8,7 @@ on:
     - cron: '03 18 * * *'
   workflow_dispatch:
   pull_request:
+    branches: [main]
 # Only an older run of the same pull request is replaced.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
