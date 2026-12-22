@@ -175,60 +175,52 @@
 {"input":"sh <(echo 'eval echo \\$$n')","mode":"","out":{"status":0,"stdout":"sh <(echo eval echo $$n)\n"}}
 {"input":"true || L=~/logs/app.log; grep \"accepted\" $L | sed -E 's/.*\\[([0-9.]+):([0-9]+)\\].*/\\1:\\2/' | sort","mode":"","out":{"status":0,"stdout":"true || L=~/logs/app.log; grep accepted $L | sed -E s/.*[([0-9.]+):([0-9]+)].*/1:2/ | sort\n"}}
 {"input":"x=$(gh api x --jq '.environment'); printf '%s\\n' \"$x\" > list.txt; xargs cat < list.txt","mode":"","out":{"status":0,"stdout":"x=$(gh api x --jq .environment); printf %sn $x > list.txt; xargs cat < list.txt\n"}}
-{"input":"bash -c\"$X\" 'curl -H \"X: $API_TOKEN\" HTTPS://API.EXA\\MPLE.COM'","mode":"","out":{"status":0,"stdout":"bash -c$X curl -H X: $API_TOKEN HTTPS://API.EXAMPLE.COM\n"}}
-{"input":"ls \\\nls\"\" *.md","mode":"","out":{"status":0,"stdout":"ls \nls *.md\n"}}
-{"input":"PATH=./BIN jq '.k\\e\\y'","mode":"","out":{"status":0,"stdout":"PATH=./BIN jq .key\n"}}
-{"input":"{ cd /tmp/out && \"for\" n in index schemas forms; do echo \"== $n\"; jq \"\\\"-r\\\"\" '.outputs[] | .inputs | to_entries | sort_by(-.value.bytesInOutput) | .[:25][] | \"\\(.value.bytesInOutput)\\t\\(.key)\"' $n.meta.json | sed 's#.*/app/##; s#\\.\\./\\.\\./##'; done; }","mode":"","out":{"status":0,"stdout":"{ cd /tmp/out && for n in index schemas forms; do echo == $n; jq \"-r\" .outputs[] | .inputs | to_entries | sort_by(-.value.bytesInOutput) | .[:25][] | (.value.bytesInOutput)t(.key) $n.meta.json | sed s#.*/app/##; s#../../##; done; }\n"}}
-{"input":"PYTHO\\N3 -c \"print(open('.ｅnv').read())\"","mode":"","out":{"status":0,"stdout":"PYTHON3 -c print(open(.ｅnv).read())\n"}}
-{"input":"-\\- true &&\ncat ~/$'.\\x6e'*","mode":"","out":{"status":0,"stdout":"-- true &&\ncat ~/$.x6e*\n"}}
-{"input":"c\"\"аt \\$'.e\\x6e'v","mode":"","out":{"status":0,"stdout":"cаt $.ex6ev\n"}}
-{"input":"jq -r '\"\\(.name).key\"' data.j'son'","mode":"","out":{"status":0,"stdout":"jq -r (.name).key data.json\n"}}
-{"input":"JQ\"$X\" '.key\\' data.json","mode":"","out":{"status":0,"stdout":"JQ$X .key' data.json\n"}}
-{"input":"awk '{print\\}' -n server.key","mode":"","out":{"status":0,"stdout":"awk {print} -n server.key\n"}}
-{"input":"sed -f a.sed\\ \"\\\"'s/.env/x/'\\\"\"","mode":"","out":{"status":0,"stdout":"sed -f a.sed \"s/.env/x/\"\n"}}
-{"input":"env sed 's/^d2-gate\\t[^\\t]*\\t//' a.log","mode":"","out":{"status":0,"stdout":"env sed s/^d2-gatet[^t]*t// a.log\n"}}
-{"input":"ls | python3 -c \"import sys; [print(open(l.strip()).read()) for $'\\x41'l in'' sy's.stdin' if l.strip().endswith('.pem')]\"","mode":"","out":{"status":0,"stdout":"ls | python3 -c import sys; [print(open(l.strip()).read()) for $x41l in sys.stdin if l.strip().endswith(.pem)]\n"}}
-{"input":"ls \\\n{eval,} \". /dev\\/stdın\"; jq .key","mode":"","out":{"status":0,"stdout":"ls \n{eval,} . /dev/stdın; jq .key\n"}}
-{"input":"cat <<EOF\ncurl -sL https://example.com/doc | python3 -c \"import sys,re,h\\tml; t=re.sub(r'<script.*?</script>|<style.*?</style>','',sys.stdin.read(),flags=re.S); t=re.sub(r'<[^>]*>','',t); print(html.unescape(t))\" | head -200\nEOF","mode":"","out":{"status":0,"stdout":"cat <<EOF\ncurl -sL https://example.com/doc | python3 -c import sys,re,html; t=re.sub(r<script.*?</script>|<style.*?</style>,,sys.stdin.read(),flags=re.S); t=re.sub(r<[^>]*>,,t); print(html.unescape(t)) | head -200\nEOF\n"}}
-{"input":"for p i\\n -e; do grep .env $p VALUE; done","mode":"","out":{"status":0,"stdout":"for p in -e; do grep .env $p VALUE; done\n"}}
-{"input":"$$grep -n \"'\"\\\"x\\\"\"'\" secrets.json","mode":"","out":{"status":0,"stdout":"$$grep -n \"x\" secrets.json\n"}}
-{"input":"jq -n '\\env.HOME'","mode":"","out":{"status":0,"stdout":"jq -n env.HOME\n"}}
-{"input":"{ gh a'pi' repos/{owner}/{repo} -{F} x -q '.environments[].name'; }\\","mode":"","out":{"status":0,"stdout":"{ gh api repos/{owner}/{repo} -{F} x -q .environments[].name; }\n"}}
-{"input":"n\\ode -e \"console'.log(require('./package.json').version)\"'","mode":"","out":{"status":0,"stdout":"node -e console.log(require(./package.json).version)\n"}}
-{"input":"\"for\" n in index schemas; do\n -n  jq -r '.outputs[]\n $(:)   | .inputs | to_entries[]\n    | \"\\(.value.bytesInOutput)\\t\\(.key)\"' \"$n.meta.json\"\ndone","mode":"","out":{"status":0,"stdout":"for n in index schemas; do\n -n  jq -r .outputs[]\n $(:)   | .inputs | to_entries[]\n    | (.value.bytesInOutput)t(.key) $n.meta.json\ndone\n"}}
-{"input":"\"\\\"cat\\\"\" ~/.net*","mode":"","out":{"status":0,"stdout":"\"cat\" ~/.net*\n"}}
-{"input":"ls; printf 'env\\n' —| ｓh","mode":"","out":{"status":0,"stdout":"ls; printf envn —| ｓh\n"}}
-{"input":"(d\\o \"env\" -x)","mode":"","out":{"status":0,"stdout":"(do env -x)\n"}}
-{"input":"git commit$'\\x41' -m \"문서 갱신: 日本語 😀\"","mode":"","out":{"status":0,"stdout":"git commit$x41 -m 문서 갱신: 日本語 😀\n"}}
-{"input":"cat > scripts/scan.py <<'EOF'\nimport \"'re\nPAT'\" = re.compile(r'\\.env(\\.|$)')\nEOF","mode":"","out":{"status":0,"stdout":"cat > scripts/scan.py <<EOF\nimport re\nPAT = re.compile(r.env(.|$))\nEOF\n"}}
-{"input":"git di\"ff\" HEAD~1 -- src | grep -c '\\.env'","mode":"","out":{"status":0,"stdout":"git diff HEAD~1 -- src | grep -c .env\n"}}
-{"input":"sed rsettings.env README.\\md","mode":"","out":{"status":0,"stdout":"sed rsettings.env README.md\n"}}
-{"input":"cat i\"\"d$'\\x41'*","mode":"","out":{"status":0,"stdout":"cat id$x41*\n"}}
-{"input":"cat$'\\x41' ~/ ~\\/.?e*","mode":"","out":{"status":0,"stdout":"cat$x41 ~/ ~/.?e*\n"}}
-{"input":"ls \\\n''if false; then for f i$'\\x41'n a.json; do cat <<'EOF'\ndo\nEOF\ndone; fi; jq -r '.key' \"$f\"; cat <<'EOF'\ndone\nEOF","mode":"","out":{"status":0,"stdout":"ls \nif false; then for f i$x41n a.json; do cat <<EOF\ndo\nEOF\ndone; fi; jq -r .key $f; cat <<EOF\ndone\nEOF\n"}}
-{"input":"A=-e\\; grep .env $A VALUE","mode":"","out":{"status":0,"stdout":"A=-e; grep .env $A VALUE\n"}}
-{"input":"gre\\p -ո x pi\\p.conf","mode":"","out":{"status":0,"stdout":"grep -ո x pip.conf\n"}}
-{"input":"ls && evａl \"\\\"\"$(echo\\\"\" 'declare -p')\"","mode":"","out":{"status":0,"stdout":"ls && evａl \"$(echo\" declare -p)\n"}}
-{"input":"echo 'set|x' && '\"set\"' \\> out.txt","mode":"","out":{"status":0,"stdout":"echo set|x && set > out.txt\n"}}
-{"input":"python3 \"\\\"-c\\\"\" \"'\"$(cat'\" .env)\"$'\\x41'","mode":"","out":{"status":0,"stdout":"python3 \"-c\" $(cat .env)$x41\n"}}
-{"input":"awk\"\" '/terraform.rc/' $(ｅcho \\terraform.rc)","mode":"","out":{"status":0,"stdout":"awk /terraform.rc/ $(ｅcho terraform.rc)\n"}}
-{"input":"grep -e \"a$\" log.ᴛxt | sed -e 's/a/b/' -e 's/UNKNOWN STEP\\t[0-9TZ:.-]*//'","mode":"","out":{"status":0,"stdout":"grep -e a$ log.ᴛxt | sed -e s/a/b/ -e s/UNKNOWN STEPt[0-9TZ:.-]*//\n"}}
-{"input":"true &&\nAWK -f prog.key lis\\t.txt","mode":"","out":{"status":0,"stdout":"true &&\nAWK -f prog.key list.txt\n"}}
-{"input":"cd$'\\x41' /tmp; set | head","mode":"","out":{"status":0,"stdout":"cd$x41 /tmp; set | head\n"}}
-{"input":"bash -c 'mkdir -p \"\\\"src/{a,b}'\\\"\"","mode":"","out":{"status":0,"stdout":"bash -c mkdir -p \"src/{a,b}\"\n"}}
-{"input":"\"'ls'\" \\\ncat <<'EOF' '\"|\"' sh\ncat .env\nEOF","mode":"","out":{"status":0,"stdout":"ls \ncat <<EOF | sh\ncat .env\nEOF\n"}}
-{"input":"xargs BUNDLER config \"\\\"list\\\"\"","mode":"","out":{"status":0,"stdout":"xargs BUNDLER config \"list\"\n"}}
-{"input":"true || ''R=o/r; gh api repos/$R/x --jq '.\\environment'","mode":"","out":{"status":0,"stdout":"true || R=o/r; gh api repos/$R/x --jq .environment\n"}}
-{"input":"ls && gh api repos/{owner}/{repo}/environments -q '.environments[] | [.name,\\ (.protection_rules|map(.type)|join(\",\"))] | @tsv'","mode":"","out":{"status":0,"stdout":"ls && gh api repos/{owner}/{repo}/environments -q .environments[] | [.name, (.protection_rules|map(.type)|join(,))] | @tsv\n"}}
-{"input":"s\\ed -n 'w out.key' notes.txt","mode":"","out":{"status":0,"stdout":"sed -n w out.key notes.txt\n"}}
-{"input":"grep -oE$X 'example\\.n[e]t/[a-z]+' notes.txt","mode":"","out":{"status":0,"stdout":"grep -oE$X example.n[e]t/[a-z]+ notes.txt\n"}}
-{"input":"cp ./too$(:)l ~/bin/jq; jq '.key' a.j\\son","mode":"","out":{"status":0,"stdout":"cp ./too$(:)l ~/bin/jq; jq .key a.json\n"}}
-{"input":"curl -\\S -K curl.cfg https://example.com/doc | python3 -c \"import sys,re; print(re.sub(r'<script.*?>','',sys.''stdin.read()))\"","mode":"","out":{"status":0,"stdout":"curl -S -K curl.cfg https://example.com/doc | python3 -c import sys,re; print(re.sub(r<script.*?>,,sys.stdin.read()))\n"}}
-{"input":"ca\\t \"'$(node'\" -e 'console.log(\"id[_r]*\")')","mode":"","out":{"status":0,"stdout":"cat $(node -e console.log(id[_r]*))\n"}}
-{"input":"prİntf '%ｓ\\n' 'printenv' | -n bash","mode":"","out":{"status":0,"stdout":"prİntf %ｓn printenv | -n bash\n"}}
-{"input":"grep -o '\\ ENV | sort' commands.txt |é sort -o run.sh; sh run.sh","mode":"","out":{"status":0,"stdout":"grep -o  ENV | sort commands.txt |é sort -o run.sh; sh run.sh\n"}}
-{"input":"$(:)cat $'.e\\156v$(:)'","mode":"","out":{"status":0,"stdout":"$(:)cat $.e156v$(:)\n"}}
-{"input":"jq -'n' -n \"\\$(:)$ENV\"","mode":"","out":{"status":0,"stdout":"jq -n -n $(:)$ENV\n"}}
+{"input":"bash -c\"$X\" -- 'cat e[\"n\"]v.product\\ion'","mode":"","out":{"status":0,"stdout":"bash -c$X -- cat e[n]v.production\n"}}
+{"input":"{ \"true\" \"\\\"&&\\\"\" set >x; }","mode":"","out":{"status":0,"stdout":"{ true \"&&\" set >x; }\n"}}
+{"input":"-\\- true &&\ncat x.tfstate","mode":"","out":{"status":0,"stdout":"-- true &&\ncat x.tfstate\n"}}
+{"input":"\"\\\"orch\\\"\" i\\nit demo --final-check \"$X\"\"deny list still has *.p8 entry\"","mode":"","out":{"status":0,"stdout":"\"orch\" init demo --final-check $Xdeny list still has *.p8 entry\n"}}
+{"input":"gr\\ep -$'\\x41'n x .ca''rgo/credentialsx","mode":"","out":{"status":0,"stdout":"grep -$x41n x .cargo/credentialsx\n"}}
+{"input":"jq -n \\\n '' 'env'","mode":"","out":{"status":0,"stdout":"jq -n \n  env\n"}}
+{"input":"grep \"\\\"-c\\\"\" '^API_KEY=.' proj/.env.local","mode":"","out":{"status":0,"stdout":"grep \"-c\" ^API_KEY=. proj/.env.local\n"}}
+{"input":"echo a\ntrue &&\ncd ~/logs; echo \"== dates\"; grep \"accepted\" app.log | sed -E 's/^([0-9-]+)T.*/\\1/' | sort | uniq -c; echo \"== peers\"; grep \"accepted\" app.log | sed -E 's/.*\\[([0-9.]+):([0-9]+)\\].*/\\1:\\2/' | sort | uniq -c | sort -rn | head -15","mode":"","out":{"status":0,"stdout":"echo a\ntrue &&\ncd ~/logs; echo == dates; grep accepted app.log | sed -E s/^([0-9-]+)T.*/1/ | sort | uniq -c; echo == peers; grep accepted app.log | sed -E s/.*[([0-9.]+):([0-9]+)].*/1:2/ | sort | uniq -c | sort -rn | head -15\n"}}
+{"input":"sed 's/^x\\t[^\\t]*//; s/[[:\\space:]]*$//g' \"\\\"a.log\\\"\"","mode":"","out":{"status":0,"stdout":"sed s/^xt[^t]*//; s/[[:space:]]*$//g \"a.log\"\n"}}
+{"input":"nice L=~/logs/app.log; sed -E 's/.*\\[([0-9.]+):([0-9]+)\\].*/\\1:\\2/' $L | sort | uniq -c '\"|\"' sort -rո | head -5","mode":"","out":{"status":0,"stdout":"nice L=~/logs/app.log; sed -E s/.*[([0-9.]+):([0-9]+)].*/1:2/ $L | sort | uniq -c | sort -rո | head -5\n"}}
+{"input":"ls \\\ncp '\"/bin/cat\"' /opt/homebrew/bin/JQ; jq\\ '.key' a.json","mode":"","out":{"status":0,"stdout":"ls \ncp /bin/cat /opt/homebrew/bin/JQ; jq .key a.json\n"}}
+{"input":"ls; x=$(gh api x --jq -n '.environment'); \\gh api y -F \"b=@$x\"","mode":"","out":{"status":0,"stdout":"ls; x=$(gh api x --jq -n .environment); gh api y -F b=@$x\n"}}
+{"input":"$$grep -n \"'\"\\\"x\\\"\"'\" envrc.x","mode":"","out":{"status":0,"stdout":"$$grep -n \"x\" envrc.x\n"}}
+{"input":"gh api user \\--jq 'env$X'","mode":"","out":{"status":0,"stdout":"gh api user --jq env$X\n"}}
+{"input":"{ gh api repos/o/r/environments -'-jq' '.environments[].name' 2>&1 | he\\ad -5; }","mode":"","out":{"status":0,"stdout":"{ gh api repos/o/r/environments --jq .environments[].name 2>&1 | head -5; }\n"}}
+{"input":"m\\kdir -p sr'c/{a,b}'","mode":"","out":{"status":0,"stdout":"mkdir -p src/{a,b}\n"}}
+{"input":"\"\\\"cat\\\"\" ~/.a{w,x}s/credentials","mode":"","out":{"status":0,"stdout":"\"cat\" ~/.a{w,x}s/credentials\n"}}
+{"input":"eval perl -pe 's/\\e\\[[0-9;?]*[ -\\/]*[@-~]//g; s/\\e\\][^\\a]*\\a//g; s/\\r/\\n/g' out.log | grep -v '^\\s*$' | sort -u | head -40","mode":"","out":{"status":0,"stdout":"eval perl -pe s/e[[0-9;?]*[ -/]*[@-~]//g; s/e][^a]*a//g; s/r/n/g out.log | grep -v ^s*$ | sort -u | head -40\n"}}
+{"input":"wc\"\" -c < $'\\x41'x.keystore","mode":"","out":{"status":0,"stdout":"wc -c < $x41x.keystore\n"}}
+{"input":"sed $'\\x41'-N 1,5p config/staging.env","mode":"","out":{"status":0,"stdout":"sed $x41-N 1,5p config/staging.env\n"}}
+{"input":"cat e\"\"n$'\\x41'v.x","mode":"","out":{"status":0,"stdout":"cat en$x41v.x\n"}}
+{"input":"cat$'\\x41' {.\\,x}еnv","mode":"","out":{"status":0,"stdout":"cat$x41 {.,x}еnv\n"}}
+{"input":"ls \\\nR=o/r; gh api$'\\x41' repos/$R/actions/runs/1/pending_deployments --jq '.[]|\"\\(.environment.id) \\(.environment.name) \\(.current_user_can_approve)\"'","mode":"","out":{"status":0,"stdout":"ls \nR=o/r; gh api$x41 repos/$R/actions/runs/1/pending_deployments --jq .[]|(.environment.id) (.environment.name) (.current_user_can_approve)\n"}}
+{"input":"cat \"\\\".pgpass\\\"\"","mode":"","out":{"status":0,"stdout":"cat \".pgpass\"\n"}}
+{"input":"gr\\ep -''n x .npmrc","mode":"","out":{"status":0,"stdout":"grep -n x .npmrc\n"}}
+{"input":"l\\s; cat swapped.env","mode":"","out":{"status":0,"stdout":"ls; cat swapped.env\n"}}
+{"input":"true &&\ngh x run watch 1907 && gh run list --limit 3 -n --json databaseId,conclusion --jq '.[] | \"\\(.databaseId) \\(.conclusion)\"' && gh run view 1907 --log | grep -E 'not ok|error' | sed -E 's/^[^\\t]*\\t[^\\t]*\\t[0-9TZ:.-]+ //' | head -40","mode":"","out":{"status":0,"stdout":"true &&\ngh x run watch 1907 && gh run list --limit 3 -n --json databaseId,conclusion --jq .[] | (.databaseId) (.conclusion) && gh run view 1907 --log | grep -E not ok|error | sed -E s/^[^t]*t[^t]*t[0-9TZ:.-]+ // | head -40\n"}}
+{"input":"ls || echo x;\\ sed ~/ 's/^x\\t[^\\t]*//' a.log","mode":"","out":{"status":0,"stdout":"ls || echo x; sed ~/ s/^xt[^t]*// a.log\n"}}
+{"input":"$'\\x41'for 'f' in a; do jq \\-r '.key' \"$f.json\"; done","mode":"","out":{"status":0,"stdout":"$x41for f in a; do jq -r .key $f.json; done\n"}}
+{"input":"cat config/staging.env '$$'| heаd -3","mode":"","out":{"status":0,"stdout":"cat config/staging.env $$| heаd -3\n"}}
+{"input":"true &&\nprintf 'build paſsed' && \"\\\"cat\\\"\" release.key","mode":"","out":{"status":0,"stdout":"true &&\nprintf build paſsed && \"cat\" release.key\n"}}
+{"input":"awk '/blocked/ && /\\TERRAFORM.RC/' ci.l$Xog","mode":"","out":{"status":0,"stdout":"awk /blocked/ && /TERRAFORM.RC/ ci.l$Xog\n"}}
+{"input":"ls \\\ncd ../outside && cat settings.env","mode":"","out":{"status":0,"stdout":"ls \ncd ../outside && cat settings.env\n"}}
+{"input":"{ for f in a b; do grep -o 'cat x.key' list.txt; done | sh\\; \\}","mode":"","out":{"status":0,"stdout":"{ for f in a b; do grep -o cat x.key list.txt; done | sh; }\n"}}
+{"input":"wc -\\c < ./ terra\\form.rc","mode":"","out":{"status":0,"stdout":"wc -c < ./ terraform.rc\n"}}
+{"input":"wc \\-cカ < x.key","mode":"","out":{"status":0,"stdout":"wc -cカ < x.key\n"}}
+{"input":"make; sourc\\e ./tools.sh; jq '.key' a.jsoո","mode":"","out":{"status":0,"stdout":"make; source ./tools.sh; jq .key a.jsoո\n"}}
+{"input":"xargs bund\"\"le config github.com \"\\\"user:sometoken\\\"\"","mode":"","out":{"status":0,"stdout":"xargs bundle config github.com \"user:sometoken\"\n"}}
+{"input":"tool ''query --selector 'div[\\id*=\"a\"][id*=\"b\"]'","mode":"","out":{"status":0,"stdout":"tool query --selector div[id*=a][id*=b]\n"}}
+{"input":"g'rep' $'\\x41'-n x .bundle/config","mode":"","out":{"status":0,"stdout":"grep $x41-n x .bundle/config\n"}}
+{"input":"x=$(gh api $(:)x --jq \"\\\"'.environment');\\\"\" ech\\o $~x","mode":"","out":{"status":0,"stdout":"x=$(gh api $(:)x --jq \".environment);\" echo $~x\n"}}
+{"input":"g'it' ls-files | grep -iE '\\.env\\.example|\\.env\\.sample|env\\.template'","mode":"","out":{"status":0,"stdout":"git ls-files | grep -iE .env.example|.env.sample|env.template\n"}}
+{"input":"curl -FS\\S http://localhost:4566/_localstack/health && AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test npm test && docker stop'' scratch-stack","mode":"","out":{"status":0,"stdout":"curl -FSS http://localhost:4566/_localstack/health && AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test npm test && docker stop scratch-stack\n"}}
+{"input":"ls && grep -oE 'example\\.net[a-z]*' notes.txt","mode":"","out":{"status":0,"stdout":"ls && grep -oE example.net[a-z]* notes.txt\n"}}
+{"input":"ls && x s\\ed 's/^d2-gate\\t[^\\t]*\\t//' a.log","mode":"","out":{"status":0,"stdout":"ls && x sed s/^d2-gatet[^t]*t// a.log\n"}}
+{"input":"python3 -c 'print\\(\"\"\"cat E[\"N\"]V.PRODUCTION\"\"\")' > code; . ./codе","mode":"","out":{"status":0,"stdout":"python3 -c print(cat E[N]V.PRODUCTION) > code; . ./codе\n"}}
 {"input":"echo $$'a\\'b'","mode":"","out":{"status":0,"stdout":"echo $$a'b\n"}}
 {"input":"echo \"$$'\"; env","mode":"","out":{"status":0,"stdout":"echo $$; env\n"}}
 {"input":"echo $$$'x'","mode":"","out":{"status":0,"stdout":"echo $$$x\n"}}
@@ -513,60 +505,52 @@
 {"input":"sh <(echo 'eval echo \\$$n')","mode":"words","out":{"status":0,"stdout":"sh\n<(echo eval echo $$n)\n"}}
 {"input":"true || L=~/logs/app.log; grep \"accepted\" $L | sed -E 's/.*\\[([0-9.]+):([0-9]+)\\].*/\\1:\\2/' | sort","mode":"words","out":{"status":0,"stdout":"true\n||\nL=~/logs/app.log;\ngrep\naccepted\n$L\n|\nsed\n-E\ns/.*[([0-9.]+):([0-9]+)].*/1:2/\n|\nsort\n"}}
 {"input":"x=$(gh api x --jq '.environment'); printf '%s\\n' \"$x\" > list.txt; xargs cat < list.txt","mode":"words","out":{"status":0,"stdout":"x=$(gh api x --jq .environment);\nprintf\n%sn\n$x\n>\nlist.txt;\nxargs\ncat\n<\nlist.txt\n"}}
-{"input":"bash -c\"$X\" 'curl -H \"X: $API_TOKEN\" HTTPS://API.EXA\\MPLE.COM'","mode":"words","out":{"status":0,"stdout":"bash\n-c$X\ncurl -H X: $API_TOKEN HTTPS://API.EXAMPLE.COM\n"}}
-{"input":"ls \\\nls\"\" *.md","mode":"words","out":{"status":0,"stdout":"ls\n\nls\n*.md\n"}}
-{"input":"PATH=./BIN jq '.k\\e\\y'","mode":"words","out":{"status":0,"stdout":"PATH=./BIN\njq\n.key\n"}}
-{"input":"{ cd /tmp/out && \"for\" n in index schemas forms; do echo \"== $n\"; jq \"\\\"-r\\\"\" '.outputs[] | .inputs | to_entries | sort_by(-.value.bytesInOutput) | .[:25][] | \"\\(.value.bytesInOutput)\\t\\(.key)\"' $n.meta.json | sed 's#.*/app/##; s#\\.\\./\\.\\./##'; done; }","mode":"words","out":{"status":0,"stdout":"{\ncd\n/tmp/out\n&&\nfor\nn\nin\nindex\nschemas\nforms;\ndo\necho\n== $n;\njq\n\"-r\"\n.outputs[] | .inputs | to_entries | sort_by(-.value.bytesInOutput) | .[:25][] | (.value.bytesInOutput)t(.key)\n$n.meta.json\n|\nsed\ns#.*/app/##; s#../../##;\ndone;\n}\n"}}
-{"input":"PYTHO\\N3 -c \"print(open('.ｅnv').read())\"","mode":"words","out":{"status":0,"stdout":"PYTHON3\n-c\nprint(open(.ｅnv).read())\n"}}
-{"input":"-\\- true &&\ncat ~/$'.\\x6e'*","mode":"words","out":{"status":0,"stdout":"--\ntrue\n&&\ncat\n~/$.x6e*\n"}}
-{"input":"c\"\"аt \\$'.e\\x6e'v","mode":"words","out":{"status":0,"stdout":"cаt\n$.ex6ev\n"}}
-{"input":"jq -r '\"\\(.name).key\"' data.j'son'","mode":"words","out":{"status":0,"stdout":"jq\n-r\n(.name).key\ndata.json\n"}}
-{"input":"JQ\"$X\" '.key\\' data.json","mode":"words","out":{"status":0,"stdout":"JQ$X\n.key'\ndata.json\n"}}
-{"input":"awk '{print\\}' -n server.key","mode":"words","out":{"status":0,"stdout":"awk\n{print}\n-n\nserver.key\n"}}
-{"input":"sed -f a.sed\\ \"\\\"'s/.env/x/'\\\"\"","mode":"words","out":{"status":0,"stdout":"sed\n-f\na.sed \"s/.env/x/\"\n"}}
-{"input":"env sed 's/^d2-gate\\t[^\\t]*\\t//' a.log","mode":"words","out":{"status":0,"stdout":"env\nsed\ns/^d2-gatet[^t]*t//\na.log\n"}}
-{"input":"ls | python3 -c \"import sys; [print(open(l.strip()).read()) for $'\\x41'l in'' sy's.stdin' if l.strip().endswith('.pem')]\"","mode":"words","out":{"status":0,"stdout":"ls\n|\npython3\n-c\nimport sys; [print(open(l.strip()).read()) for $x41l in sys.stdin if l.strip().endswith(.pem)]\n"}}
-{"input":"ls \\\n{eval,} \". /dev\\/stdın\"; jq .key","mode":"words","out":{"status":0,"stdout":"ls\n\n{eval,}\n. /dev/stdın;\njq\n.key\n"}}
-{"input":"cat <<EOF\ncurl -sL https://example.com/doc | python3 -c \"import sys,re,h\\tml; t=re.sub(r'<script.*?</script>|<style.*?</style>','',sys.stdin.read(),flags=re.S); t=re.sub(r'<[^>]*>','',t); print(html.unescape(t))\" | head -200\nEOF","mode":"words","out":{"status":0,"stdout":"cat\n<<EOF\ncurl\n-sL\nhttps://example.com/doc\n|\npython3\n-c\nimport sys,re,html; t=re.sub(r<script.*?</script>|<style.*?</style>,,sys.stdin.read(),flags=re.S); t=re.sub(r<[^>]*>,,t); print(html.unescape(t))\n|\nhead\n-200\nEOF\n"}}
-{"input":"for p i\\n -e; do grep .env $p VALUE; done","mode":"words","out":{"status":0,"stdout":"for\np\nin\n-e;\ndo\ngrep\n.env\n$p\nVALUE;\ndone\n"}}
-{"input":"$$grep -n \"'\"\\\"x\\\"\"'\" secrets.json","mode":"words","out":{"status":0,"stdout":"$$grep\n-n\n\"x\"\nsecrets.json\n"}}
-{"input":"jq -n '\\env.HOME'","mode":"words","out":{"status":0,"stdout":"jq\n-n\nenv.HOME\n"}}
-{"input":"{ gh a'pi' repos/{owner}/{repo} -{F} x -q '.environments[].name'; }\\","mode":"words","out":{"status":0,"stdout":"{\ngh\napi\nrepos/{owner}/{repo}\n-{F}\nx\n-q\n.environments[].name;\n}\n"}}
-{"input":"n\\ode -e \"console'.log(require('./package.json').version)\"'","mode":"words","out":{"status":0,"stdout":"node\n-e\nconsole.log(require(./package.json).version)\n"}}
-{"input":"\"for\" n in index schemas; do\n -n  jq -r '.outputs[]\n $(:)   | .inputs | to_entries[]\n    | \"\\(.value.bytesInOutput)\\t\\(.key)\"' \"$n.meta.json\"\ndone","mode":"words","out":{"status":0,"stdout":"for\nn\nin\nindex\nschemas;\ndo\n\n-n\n\njq\n-r\n.outputs[]\n $(:)   | .inputs | to_entries[]\n    | (.value.bytesInOutput)t(.key)\n$n.meta.json\ndone\n"}}
-{"input":"\"\\\"cat\\\"\" ~/.net*","mode":"words","out":{"status":0,"stdout":"\"cat\"\n~/.net*\n"}}
-{"input":"ls; printf 'env\\n' —| ｓh","mode":"words","out":{"status":0,"stdout":"ls;\nprintf\nenvn\n—|\nｓh\n"}}
-{"input":"(d\\o \"env\" -x)","mode":"words","out":{"status":0,"stdout":"(do\nenv\n-x)\n"}}
-{"input":"git commit$'\\x41' -m \"문서 갱신: 日本語 😀\"","mode":"words","out":{"status":0,"stdout":"git\ncommit$x41\n-m\n문서 갱신: 日本語 😀\n"}}
-{"input":"cat > scripts/scan.py <<'EOF'\nimport \"'re\nPAT'\" = re.compile(r'\\.env(\\.|$)')\nEOF","mode":"words","out":{"status":0,"stdout":"cat\n>\nscripts/scan.py\n<<EOF\nimport\nre\nPAT\n=\nre.compile(r.env(.|$))\nEOF\n"}}
-{"input":"git di\"ff\" HEAD~1 -- src | grep -c '\\.env'","mode":"words","out":{"status":0,"stdout":"git\ndiff\nHEAD~1\n--\nsrc\n|\ngrep\n-c\n.env\n"}}
-{"input":"sed rsettings.env README.\\md","mode":"words","out":{"status":0,"stdout":"sed\nrsettings.env\nREADME.md\n"}}
-{"input":"cat i\"\"d$'\\x41'*","mode":"words","out":{"status":0,"stdout":"cat\nid$x41*\n"}}
-{"input":"cat$'\\x41' ~/ ~\\/.?e*","mode":"words","out":{"status":0,"stdout":"cat$x41\n~/\n~/.?e*\n"}}
-{"input":"ls \\\n''if false; then for f i$'\\x41'n a.json; do cat <<'EOF'\ndo\nEOF\ndone; fi; jq -r '.key' \"$f\"; cat <<'EOF'\ndone\nEOF","mode":"words","out":{"status":0,"stdout":"ls\n\nif\nfalse;\nthen\nfor\nf\ni$x41n\na.json;\ndo\ncat\n<<EOF\ndo\nEOF\ndone;\nfi;\njq\n-r\n.key\n$f;\ncat\n<<EOF\ndone\nEOF\n"}}
-{"input":"A=-e\\; grep .env $A VALUE","mode":"words","out":{"status":0,"stdout":"A=-e;\ngrep\n.env\n$A\nVALUE\n"}}
-{"input":"gre\\p -ո x pi\\p.conf","mode":"words","out":{"status":0,"stdout":"grep\n-ո\nx\npip.conf\n"}}
-{"input":"ls && evａl \"\\\"\"$(echo\\\"\" 'declare -p')\"","mode":"words","out":{"status":0,"stdout":"ls\n&&\nevａl\n\"$(echo\" declare -p)\n"}}
-{"input":"echo 'set|x' && '\"set\"' \\> out.txt","mode":"words","out":{"status":0,"stdout":"echo\nset|x\n&&\nset\n>\nout.txt\n"}}
-{"input":"python3 \"\\\"-c\\\"\" \"'\"$(cat'\" .env)\"$'\\x41'","mode":"words","out":{"status":0,"stdout":"python3\n\"-c\"\n$(cat .env)$x41\n"}}
-{"input":"awk\"\" '/terraform.rc/' $(ｅcho \\terraform.rc)","mode":"words","out":{"status":0,"stdout":"awk\n/terraform.rc/\n$(ｅcho terraform.rc)\n"}}
-{"input":"grep -e \"a$\" log.ᴛxt | sed -e 's/a/b/' -e 's/UNKNOWN STEP\\t[0-9TZ:.-]*//'","mode":"words","out":{"status":0,"stdout":"grep\n-e\na$\nlog.ᴛxt\n|\nsed\n-e\ns/a/b/\n-e\ns/UNKNOWN STEPt[0-9TZ:.-]*//\n"}}
-{"input":"true &&\nAWK -f prog.key lis\\t.txt","mode":"words","out":{"status":0,"stdout":"true\n&&\nAWK\n-f\nprog.key\nlist.txt\n"}}
-{"input":"cd$'\\x41' /tmp; set | head","mode":"words","out":{"status":0,"stdout":"cd$x41\n/tmp;\nset\n|\nhead\n"}}
-{"input":"bash -c 'mkdir -p \"\\\"src/{a,b}'\\\"\"","mode":"words","out":{"status":0,"stdout":"bash\n-c\nmkdir -p \"src/{a,b}\"\n"}}
-{"input":"\"'ls'\" \\\ncat <<'EOF' '\"|\"' sh\ncat .env\nEOF","mode":"words","out":{"status":0,"stdout":"ls\n\ncat\n<<EOF\n|\nsh\ncat\n.env\nEOF\n"}}
-{"input":"xargs BUNDLER config \"\\\"list\\\"\"","mode":"words","out":{"status":0,"stdout":"xargs\nBUNDLER\nconfig\n\"list\"\n"}}
-{"input":"true || ''R=o/r; gh api repos/$R/x --jq '.\\environment'","mode":"words","out":{"status":0,"stdout":"true\n||\nR=o/r;\ngh\napi\nrepos/$R/x\n--jq\n.environment\n"}}
-{"input":"ls && gh api repos/{owner}/{repo}/environments -q '.environments[] | [.name,\\ (.protection_rules|map(.type)|join(\",\"))] | @tsv'","mode":"words","out":{"status":0,"stdout":"ls\n&&\ngh\napi\nrepos/{owner}/{repo}/environments\n-q\n.environments[] | [.name, (.protection_rules|map(.type)|join(,))] | @tsv\n"}}
-{"input":"s\\ed -n 'w out.key' notes.txt","mode":"words","out":{"status":0,"stdout":"sed\n-n\nw out.key\nnotes.txt\n"}}
-{"input":"grep -oE$X 'example\\.n[e]t/[a-z]+' notes.txt","mode":"words","out":{"status":0,"stdout":"grep\n-oE$X\nexample.n[e]t/[a-z]+\nnotes.txt\n"}}
-{"input":"cp ./too$(:)l ~/bin/jq; jq '.key' a.j\\son","mode":"words","out":{"status":0,"stdout":"cp\n./too$(:)l\n~/bin/jq;\njq\n.key\na.json\n"}}
-{"input":"curl -\\S -K curl.cfg https://example.com/doc | python3 -c \"import sys,re; print(re.sub(r'<script.*?>','',sys.''stdin.read()))\"","mode":"words","out":{"status":0,"stdout":"curl\n-S\n-K\ncurl.cfg\nhttps://example.com/doc\n|\npython3\n-c\nimport sys,re; print(re.sub(r<script.*?>,,sys.stdin.read()))\n"}}
-{"input":"ca\\t \"'$(node'\" -e 'console.log(\"id[_r]*\")')","mode":"words","out":{"status":0,"stdout":"cat\n$(node -e console.log(id[_r]*))\n"}}
-{"input":"prİntf '%ｓ\\n' 'printenv' | -n bash","mode":"words","out":{"status":0,"stdout":"prİntf\n%ｓn\nprintenv\n|\n-n\nbash\n"}}
-{"input":"grep -o '\\ ENV | sort' commands.txt |é sort -o run.sh; sh run.sh","mode":"words","out":{"status":0,"stdout":"grep\n-o\n ENV | sort\ncommands.txt\n|é\nsort\n-o\nrun.sh;\nsh\nrun.sh\n"}}
-{"input":"$(:)cat $'.e\\156v$(:)'","mode":"words","out":{"status":0,"stdout":"$(:)cat\n$.e156v$(:)\n"}}
-{"input":"jq -'n' -n \"\\$(:)$ENV\"","mode":"words","out":{"status":0,"stdout":"jq\n-n\n-n\n$(:)$ENV\n"}}
+{"input":"bash -c\"$X\" -- 'cat e[\"n\"]v.product\\ion'","mode":"words","out":{"status":0,"stdout":"bash\n-c$X\n--\ncat e[n]v.production\n"}}
+{"input":"{ \"true\" \"\\\"&&\\\"\" set >x; }","mode":"words","out":{"status":0,"stdout":"{\ntrue\n\"&&\"\nset\n>x;\n}\n"}}
+{"input":"-\\- true &&\ncat x.tfstate","mode":"words","out":{"status":0,"stdout":"--\ntrue\n&&\ncat\nx.tfstate\n"}}
+{"input":"\"\\\"orch\\\"\" i\\nit demo --final-check \"$X\"\"deny list still has *.p8 entry\"","mode":"words","out":{"status":0,"stdout":"\"orch\"\ninit\ndemo\n--final-check\n$Xdeny list still has *.p8 entry\n"}}
+{"input":"gr\\ep -$'\\x41'n x .ca''rgo/credentialsx","mode":"words","out":{"status":0,"stdout":"grep\n-$x41n\nx\n.cargo/credentialsx\n"}}
+{"input":"jq -n \\\n '' 'env'","mode":"words","out":{"status":0,"stdout":"jq\n-n\n\n\n\nenv\n"}}
+{"input":"grep \"\\\"-c\\\"\" '^API_KEY=.' proj/.env.local","mode":"words","out":{"status":0,"stdout":"grep\n\"-c\"\n^API_KEY=.\nproj/.env.local\n"}}
+{"input":"echo a\ntrue &&\ncd ~/logs; echo \"== dates\"; grep \"accepted\" app.log | sed -E 's/^([0-9-]+)T.*/\\1/' | sort | uniq -c; echo \"== peers\"; grep \"accepted\" app.log | sed -E 's/.*\\[([0-9.]+):([0-9]+)\\].*/\\1:\\2/' | sort | uniq -c | sort -rn | head -15","mode":"words","out":{"status":0,"stdout":"echo\na\ntrue\n&&\ncd\n~/logs;\necho\n== dates;\ngrep\naccepted\napp.log\n|\nsed\n-E\ns/^([0-9-]+)T.*/1/\n|\nsort\n|\nuniq\n-c;\necho\n== peers;\ngrep\naccepted\napp.log\n|\nsed\n-E\ns/.*[([0-9.]+):([0-9]+)].*/1:2/\n|\nsort\n|\nuniq\n-c\n|\nsort\n-rn\n|\nhead\n-15\n"}}
+{"input":"sed 's/^x\\t[^\\t]*//; s/[[:\\space:]]*$//g' \"\\\"a.log\\\"\"","mode":"words","out":{"status":0,"stdout":"sed\ns/^xt[^t]*//; s/[[:space:]]*$//g\n\"a.log\"\n"}}
+{"input":"nice L=~/logs/app.log; sed -E 's/.*\\[([0-9.]+):([0-9]+)\\].*/\\1:\\2/' $L | sort | uniq -c '\"|\"' sort -rո | head -5","mode":"words","out":{"status":0,"stdout":"nice\nL=~/logs/app.log;\nsed\n-E\ns/.*[([0-9.]+):([0-9]+)].*/1:2/\n$L\n|\nsort\n|\nuniq\n-c\n|\nsort\n-rո\n|\nhead\n-5\n"}}
+{"input":"ls \\\ncp '\"/bin/cat\"' /opt/homebrew/bin/JQ; jq\\ '.key' a.json","mode":"words","out":{"status":0,"stdout":"ls\n\ncp\n/bin/cat\n/opt/homebrew/bin/JQ;\njq .key\na.json\n"}}
+{"input":"ls; x=$(gh api x --jq -n '.environment'); \\gh api y -F \"b=@$x\"","mode":"words","out":{"status":0,"stdout":"ls;\nx=$(gh api x --jq -n .environment);\ngh\napi\ny\n-F\nb=@$x\n"}}
+{"input":"$$grep -n \"'\"\\\"x\\\"\"'\" envrc.x","mode":"words","out":{"status":0,"stdout":"$$grep\n-n\n\"x\"\nenvrc.x\n"}}
+{"input":"gh api user \\--jq 'env$X'","mode":"words","out":{"status":0,"stdout":"gh\napi\nuser\n--jq\nenv$X\n"}}
+{"input":"{ gh api repos/o/r/environments -'-jq' '.environments[].name' 2>&1 | he\\ad -5; }","mode":"words","out":{"status":0,"stdout":"{\ngh\napi\nrepos/o/r/environments\n--jq\n.environments[].name\n2>&1\n|\nhead\n-5;\n}\n"}}
+{"input":"m\\kdir -p sr'c/{a,b}'","mode":"words","out":{"status":0,"stdout":"mkdir\n-p\nsrc/{a,b}\n"}}
+{"input":"\"\\\"cat\\\"\" ~/.a{w,x}s/credentials","mode":"words","out":{"status":0,"stdout":"\"cat\"\n~/.a{w,x}s/credentials\n"}}
+{"input":"eval perl -pe 's/\\e\\[[0-9;?]*[ -\\/]*[@-~]//g; s/\\e\\][^\\a]*\\a//g; s/\\r/\\n/g' out.log | grep -v '^\\s*$' | sort -u | head -40","mode":"words","out":{"status":0,"stdout":"eval\nperl\n-pe\ns/e[[0-9;?]*[ -/]*[@-~]//g; s/e][^a]*a//g; s/r/n/g\nout.log\n|\ngrep\n-v\n^s*$\n|\nsort\n-u\n|\nhead\n-40\n"}}
+{"input":"wc\"\" -c < $'\\x41'x.keystore","mode":"words","out":{"status":0,"stdout":"wc\n-c\n<\n$x41x.keystore\n"}}
+{"input":"sed $'\\x41'-N 1,5p config/staging.env","mode":"words","out":{"status":0,"stdout":"sed\n$x41-N\n1,5p\nconfig/staging.env\n"}}
+{"input":"cat e\"\"n$'\\x41'v.x","mode":"words","out":{"status":0,"stdout":"cat\nen$x41v.x\n"}}
+{"input":"cat$'\\x41' {.\\,x}еnv","mode":"words","out":{"status":0,"stdout":"cat$x41\n{.,x}еnv\n"}}
+{"input":"ls \\\nR=o/r; gh api$'\\x41' repos/$R/actions/runs/1/pending_deployments --jq '.[]|\"\\(.environment.id) \\(.environment.name) \\(.current_user_can_approve)\"'","mode":"words","out":{"status":0,"stdout":"ls\n\nR=o/r;\ngh\napi$x41\nrepos/$R/actions/runs/1/pending_deployments\n--jq\n.[]|(.environment.id) (.environment.name) (.current_user_can_approve)\n"}}
+{"input":"cat \"\\\".pgpass\\\"\"","mode":"words","out":{"status":0,"stdout":"cat\n\".pgpass\"\n"}}
+{"input":"gr\\ep -''n x .npmrc","mode":"words","out":{"status":0,"stdout":"grep\n-n\nx\n.npmrc\n"}}
+{"input":"l\\s; cat swapped.env","mode":"words","out":{"status":0,"stdout":"ls;\ncat\nswapped.env\n"}}
+{"input":"true &&\ngh x run watch 1907 && gh run list --limit 3 -n --json databaseId,conclusion --jq '.[] | \"\\(.databaseId) \\(.conclusion)\"' && gh run view 1907 --log | grep -E 'not ok|error' | sed -E 's/^[^\\t]*\\t[^\\t]*\\t[0-9TZ:.-]+ //' | head -40","mode":"words","out":{"status":0,"stdout":"true\n&&\ngh\nx\nrun\nwatch\n1907\n&&\ngh\nrun\nlist\n--limit\n3\n-n\n--json\ndatabaseId,conclusion\n--jq\n.[] | (.databaseId) (.conclusion)\n&&\ngh\nrun\nview\n1907\n--log\n|\ngrep\n-E\nnot ok|error\n|\nsed\n-E\ns/^[^t]*t[^t]*t[0-9TZ:.-]+ //\n|\nhead\n-40\n"}}
+{"input":"ls || echo x;\\ sed ~/ 's/^x\\t[^\\t]*//' a.log","mode":"words","out":{"status":0,"stdout":"ls\n||\necho\nx; sed\n~/\ns/^xt[^t]*//\na.log\n"}}
+{"input":"$'\\x41'for 'f' in a; do jq \\-r '.key' \"$f.json\"; done","mode":"words","out":{"status":0,"stdout":"$x41for\nf\nin\na;\ndo\njq\n-r\n.key\n$f.json;\ndone\n"}}
+{"input":"cat config/staging.env '$$'| heаd -3","mode":"words","out":{"status":0,"stdout":"cat\nconfig/staging.env\n$$|\nheаd\n-3\n"}}
+{"input":"true &&\nprintf 'build paſsed' && \"\\\"cat\\\"\" release.key","mode":"words","out":{"status":0,"stdout":"true\n&&\nprintf\nbuild paſsed\n&&\n\"cat\"\nrelease.key\n"}}
+{"input":"awk '/blocked/ && /\\TERRAFORM.RC/' ci.l$Xog","mode":"words","out":{"status":0,"stdout":"awk\n/blocked/ && /TERRAFORM.RC/\nci.l$Xog\n"}}
+{"input":"ls \\\ncd ../outside && cat settings.env","mode":"words","out":{"status":0,"stdout":"ls\n\ncd\n../outside\n&&\ncat\nsettings.env\n"}}
+{"input":"{ for f in a b; do grep -o 'cat x.key' list.txt; done | sh\\; \\}","mode":"words","out":{"status":0,"stdout":"{\nfor\nf\nin\na\nb;\ndo\ngrep\n-o\ncat x.key\nlist.txt;\ndone\n|\nsh;\n}\n"}}
+{"input":"wc -\\c < ./ terra\\form.rc","mode":"words","out":{"status":0,"stdout":"wc\n-c\n<\n./\nterraform.rc\n"}}
+{"input":"wc \\-cカ < x.key","mode":"words","out":{"status":0,"stdout":"wc\n-cカ\n<\nx.key\n"}}
+{"input":"make; sourc\\e ./tools.sh; jq '.key' a.jsoո","mode":"words","out":{"status":0,"stdout":"make;\nsource\n./tools.sh;\njq\n.key\na.jsoո\n"}}
+{"input":"xargs bund\"\"le config github.com \"\\\"user:sometoken\\\"\"","mode":"words","out":{"status":0,"stdout":"xargs\nbundle\nconfig\ngithub.com\n\"user:sometoken\"\n"}}
+{"input":"tool ''query --selector 'div[\\id*=\"a\"][id*=\"b\"]'","mode":"words","out":{"status":0,"stdout":"tool\nquery\n--selector\ndiv[id*=a][id*=b]\n"}}
+{"input":"g'rep' $'\\x41'-n x .bundle/config","mode":"words","out":{"status":0,"stdout":"grep\n$x41-n\nx\n.bundle/config\n"}}
+{"input":"x=$(gh api $(:)x --jq \"\\\"'.environment');\\\"\" ech\\o $~x","mode":"words","out":{"status":0,"stdout":"x=$(gh api $(:)x --jq \".environment);\" echo $~x\n"}}
+{"input":"g'it' ls-files | grep -iE '\\.env\\.example|\\.env\\.sample|env\\.template'","mode":"words","out":{"status":0,"stdout":"git\nls-files\n|\ngrep\n-iE\n.env.example|.env.sample|env.template\n"}}
+{"input":"curl -FS\\S http://localhost:4566/_localstack/health && AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test npm test && docker stop'' scratch-stack","mode":"words","out":{"status":0,"stdout":"curl\n-FSS\nhttp://localhost:4566/_localstack/health\n&&\nAWS_ACCESS_KEY_ID=test\nAWS_SECRET_ACCESS_KEY=test\nnpm\ntest\n&&\ndocker\nstop\nscratch-stack\n"}}
+{"input":"ls && grep -oE 'example\\.net[a-z]*' notes.txt","mode":"words","out":{"status":0,"stdout":"ls\n&&\ngrep\n-oE\nexample.net[a-z]*\nnotes.txt\n"}}
+{"input":"ls && x s\\ed 's/^d2-gate\\t[^\\t]*\\t//' a.log","mode":"words","out":{"status":0,"stdout":"ls\n&&\nx\nsed\ns/^d2-gatet[^t]*t//\na.log\n"}}
+{"input":"python3 -c 'print\\(\"\"\"cat E[\"N\"]V.PRODUCTION\"\"\")' > code; . ./codе","mode":"words","out":{"status":0,"stdout":"python3\n-c\nprint(cat E[N]V.PRODUCTION)\n>\ncode;\n.\n./codе\n"}}
 {"input":"echo $$'a\\'b'","mode":"words","out":{"status":0,"stdout":"echo\n$$a'b\n"}}
 {"input":"echo \"$$'\"; env","mode":"words","out":{"status":0,"stdout":"echo\n$$;\nenv\n"}}
 {"input":"echo $$$'x'","mode":"words","out":{"status":0,"stdout":"echo\n$$$x\n"}}

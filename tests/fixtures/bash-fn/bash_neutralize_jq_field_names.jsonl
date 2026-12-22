@@ -605,52 +605,44 @@
 {"input":"xargs jq -r '.a.key' < list.txt","out":{"status":0,"stdout":"xargs jq -r '.a.key' < list.txt"}}
 {"input":"{.,} ./tools.sh; jq .key","out":{"status":0,"stdout":"{.,} ./tools.sh; jq .key"}}
 {"input":"{eval,} \". /dev/stdin\"; jq .key","out":{"status":0,"stdout":"{eval,} \". /dev/stdin\"; jq .key"}}
-{"input":"PATH=./BIN jq '.k\\e\\y'","out":{"status":0,"stdout":"PATH=./BIN jq '.k\\e\\y'"}}
-{"input":"{ cd /tmp/out && \"for\" n in index schemas forms; do echo \"== $n\"; jq \"\\\"-r\\\"\" '.outputs[] | .inputs | to_entries | sort_by(-.value.bytesInOutput) | .[:25][] | \"\\(.value.bytesInOutput)\\t\\(.key)\"' $n.meta.json | sed 's#.*/app/##; s#\\.\\./\\.\\./##'; done; }","out":{"status":0,"stdout":"{ cd /tmp/out && \"for\" n in index schemas forms; do echo \"== $n\"; jq \"\\\"-r\\\"\" '.outputs[] | .inputs | to_entries | sort_by(-.value.bytesInOutput) | .[:25][] | \"\\(.value.bytesInOutput)\\t\\(.key)\"' $n.meta.json | sed 's#.*/app/##; s#\\.\\./\\.\\./##'; done; }"}}
-{"input":"make; gh api X --jq '.environment' | sh","out":{"status":0,"stdout":"make; gh api X --jq '.environment' | sh"}}
-{"input":"jq -r '\"\\(.name).key\"' data.j'son'","out":{"status":0,"stdout":"jq -r '\"\\(.).key\"' data.j'son'"}}
-{"input":"ls; cp /bin/ca$(:)t bin/(j)q; jq '.key' a.json","out":{"status":0,"stdout":"ls; cp /bin/ca$(:)t bin/(j)q; jq '.key' a.json"}}
-{"input":". ./tools.ſh; jq -n 'ENV.HOME'","out":{"status":0,"stdout":". ./tools.ſh; jq -n 'ENV.HOME'"}}
-{"input":"for i in 1 -- 2; do echo x > \"$F\"; gh api x --jq '.environment'; done","out":{"status":0,"stdout":"for i in 1 -- 2; do echo x > \"$F\"; gh api x --jq '.environment'; done"}}
-{"input":"PATH=./bin:/usr/bin; make; gh ap\"\"i \"'x'\" --jq '.environment'","out":{"status":0,"stdout":"PATH=./bin:/usr/bin; make; gh ap\"\"i \"'x'\" --jq '.environment'"}}
-{"input":"gh$X cache list --json key\"\" --jq '.[] | .key'","out":{"status":0,"stdout":"gh$X cache list --json key\"\" --jq '.[] | .key'"}}
-{"input":"jq '\"'.key'\"' <0-9>","out":{"status":0,"stdout":"jq '\"'.key'\"' <0-9>"}}
-{"input":"(gh api repos/{owner}/{repo}/issues -カF body=@{.env,x} -q '.environment')","out":{"status":0,"stdout":"(gh api repos/{owner}/{repo}/issues -カF body=@{.env,x} -q '.environment')"}}
-{"input":"ls \\\n{eval,} \". /dev\\/stdın\"; jq .key","out":{"status":0,"stdout":"ls \\\n{eval,} \". /dev\\/stdın\"; jq .key"}}
-{"input":"jq -r '.deploy.env' ~/ config.json","out":{"status":0,"stdout":"jq -r '.deploy.env' ~/ config.json"}}
-{"input":"\"gh\" api x --jq \".key$F\"\"\"","out":{"status":0,"stdout":"\"gh\" api x --jq \".key$F\"\"\""}}
-{"input":"jq -n '\\env.HOME'","out":{"status":0,"stdout":"jq -n '\\env'"}}
-{"input":"time jq --a''rg x <0-1> '.key'","out":{"status":0,"stdout":"time jq --a''rg x <0-1> '.key'"}}
-{"input":"{ gh a'pi' repos/{owner}/{repo} -{F} x -q '.environments[].name'; }\\","out":{"status":0,"stdout":"{ gh a'pi' repos/{owner}/{repo} -{F} x -q '.environments[].name'; }\\"}}
-{"input":"echo a\nfor f in a.json b.json; do jq -r '.key' \"${f}\"; done | sort","out":{"status":0,"stdout":"echo a\nfor f in a.json b.json; do jq -r '.' \"${f}\"; done | sort"}}
-{"input":"xargs jq\"$X\" --rawfile k tls.key \".\"","out":{"status":0,"stdout":"xargs jq\"$X\" --rawfile k tls.key \".\""}}
-{"input":"\"for\" n in index schemas; do\n -n  jq -r '.outputs[]\n $(:)   | .inputs | to_entries[]\n    | \"\\(.value.bytesInOutput)\\t\\(.key)\"' \"$n.meta.json\"\ndone","out":{"status":0,"stdout":"\"for\" n in index schemas; do\n -n  jq -r '.outputs[]\n $(:)   | .inputs | to_entries[]\n    | \"\\(.value.bytesInOutput)\\t\\(.key)\"' \"$n.meta.json\"\ndone"}}
-{"input":"wget\"\" -O bin/j? https://example.invalid\"\"/t; jq '.key' a.json","out":{"status":0,"stdout":"wget\"\" -O bin/j? https://example.invalid\"\"/t; jq '.key' a.json"}}
-{"input":"env jq -r '.key' a.json; grep x\"$X\" server.key","out":{"status":0,"stdout":"env jq -r '.key' a.json; grep x\"$X\" server.key"}}
-{"input":"make; gh api x --jq '.environment' $X| sort --files0-from=-","out":{"status":0,"stdout":"make; gh api x --jq '.environment' $X| sort --files0-from=-"}}
-{"input":"ls | cp a.json b.json; jq '.key' b.jsoո\nls","out":{"status":0,"stdout":"ls | cp a.json b.json; jq '.' b.jsoո\nls"}}
-{"input":"c$(:)at <<'EOF'\njq -r '.name + \".key\"' data.json\nEOF","out":{"status":0,"stdout":"c$(:)at <<'EOF'\njq -r '.name + \".key\"' data.json\nEOF"}}
-{"input":"! jq '.key' *","out":{"status":0,"stdout":"! jq '.key' *"}}
-{"input":"ls \\\n''if false; then for f i$'\\x41'n a.json; do cat <<'EOF'\ndo\nEOF\ndone; fi; jq -r '.key' \"$f\"; cat <<'EOF'\ndone\nEOF","out":{"status":0,"stdout":"ls \\\n''if false; then for f i$'\\x41'n a.json; do cat <<'EOF'\ndo\nEOF\ndone; fi; jq -r '.key' \"$f\"; cat <<'EOF'\ndone\nEOF"}}
-{"input":"jq '.key' '\"~\"'","out":{"status":0,"stdout":"jq '.' '\"~\"'"}}
-{"input":"python3 edit.py; jq -r '.key' secret.k\"ey\"","out":{"status":0,"stdout":"python3 edit.py; jq -r '.' secret.k\"ey\""}}
-{"input":"for f in *.json; do jq -r'' '.key' \"$f\"; done","out":{"status":0,"stdout":"for f in *.json; do jq -r'' '.key' \"$f\"; done"}}
-{"input":"{.,} ./tools.sh; jq ~/ .key","out":{"status":0,"stdout":"{.,} ./tools.sh; jq ~/ .key"}}
-{"input":"echo a\ngh API repos/o/r/releases/1/assets | jq -r '.[] | {name: .name, key: x .key}'","out":{"status":0,"stdout":"echo a\ngh API repos/o/r/releases/1/assets | jq -r '.[] | {name: ., key: x .}'"}}
-{"input":"gh e\"\"nvtool -q '.env'","out":{"status":0,"stdout":"gh e\"\"nvtool -q '.env'"}}
-{"input":"jq -r '.[] | SELECT(.KEY|TEST(\"^AG_\")) | .value' list.json","out":{"status":0,"stdout":"jq -r '.[] | SELECT(.|TEST(\"^AG_\")) | .' list.json"}}
-{"input":"cat tls.key 2''>&1 | jq -r '.a'","out":{"status":0,"stdout":"cat tls.key 2''>&1 | jq -r '.'"}}
-{"input":"true || ''R=o/r; gh api repos/$R/x --jq '.\\environment'","out":{"status":0,"stdout":"true || ''R=o/r; gh api repos/$R/x --jq '.\\environment'"}}
-{"input":"ls && gh api repos/{owner}/{repo}/environments -q '.environments[] | [.name,\\ (.protection_rules|map(.type)|join(\",\"))] | @tsv'","out":{"status":0,"stdout":"ls && gh api repos/{owner}/{repo}/environments -q '.[] | [.,\\ (.|map(.)|join(\",\"))] | @tsv'"}}
-{"input":"cp ./too$(:)l ~/bin/jq; jq '.key' a.j\\son","out":{"status":0,"stdout":"cp ./too$(:)l ~/bin/jq; jq '.key' a.j\\son"}}
-{"input":"g'it' status; jq '.key' a.json","out":{"status":0,"stdout":"g'it' status; jq '.' a.json"}}
-{"input":"IFS=x; for v in x-f; do\"\" jq -r '.key' $v a.json; $Xdone","out":{"status":0,"stdout":"IFS=x; for v in x-f; do\"\" jq -r '.key' $v a.json; $Xdone"}}
-{"input":"pyᴛhon3 edit.py; jq --from-file -n prog.$$key a.json","out":{"status":0,"stdout":"pyᴛhon3 edit.py; jq --from-file -n prog.$$key a.json"}}
-{"input":"ls; jq'' -r '.a.key, .b.p8, .c.env' s.json","out":{"status":0,"stdout":"ls; jq'' -r '., ., .' s.json"}}
-{"input":"x=$(cp /bin/cat /tmp/gh); gh api x \"'--jq'\" '.environment'","out":{"status":0,"stdout":"x=$(cp /bin/cat /tmp/gh); gh api x \"'--jq'\" '.environment'"}}
-{"input":"if python3 edit.py\njq -r 'to_entries[] | .key' a.json; then :; fi","out":{"status":0,"stdout":"if python3 edit.py\njq -r 'to_entries[] | .' a.json; then :; fi"}}
-{"input":"jq -'n' -n \"\\$(:)$ENV\"","out":{"status":0,"stdout":"jq -'n' -n \"\\$(:)$ENV\""}}
-{"input":"for jq in a b; do make; d'one;' jq '.key''' a.json","out":{"status":0,"stdout":"for jq in a b; do make; d'one;' jq '.key''' a.json"}}
+{"input":"{ git status; jq '.key' ./ a.json; }","out":{"status":0,"stdout":"{ git status; jq '.key' ./ a.json; }"}}
+{"input":"make; gh api repos/o/r/environments -q '.environmentſ[].name'","out":{"status":0,"stdout":"make; gh api repos/o/r/environments -q '.ſ[].'"}}
+{"input":"gh api repos/o/r/issues --jq '.key' --input secret.ke$$y","out":{"status":0,"stdout":"gh api repos/o/r/issues --jq '.key' --input secret.ke$$y"}}
+{"input":"jq -n \\\n '' 'env'","out":{"status":0,"stdout":"jq -n \\\n '' 'env'"}}
+{"input":"hash -r; ~/ make; ghé api x --jq '.environment'","out":{"status":0,"stdout":"hash -r; ~/ make; ghé api x --jq '.environment'"}}
+{"input":"for f -- in a; DO jq -r '.key' \"$f.json\"; done","out":{"status":0,"stdout":"for f -- in a; DO jq -r '.key' \"$f.json\"; done"}}
+{"input":"(gh cac\"\"he list --json key --jq \".[]$sel.ke${X}y\")","out":{"status":0,"stdout":"(gh cac\"\"he list --json key --jq \".[]$sel.ke${X}y\")"}}
+{"input":"cat <<'EOF'\nx=$(gh api x --jq '.environment'); y=$x sh -c 'cat \"$y\"'\nEOF","out":{"status":0,"stdout":"cat <<'EOF'\nx=$(gh api x --jq '.environment'); y=$x sh -c 'cat \"$y\"'\nEOF"}}
+{"input":"sed ''-n p a.log; jq '.ĸey' a.json","out":{"status":0,"stdout":"sed ''-n p a.log; jq '.ĸey' a.json"}}
+{"input":"python3 edit.py; jq -n --r${X}awfile k secret.key '$k'","out":{"status":0,"stdout":"python3 edit.py; jq -n --r${X}awfile k secret.key '$k'"}}
+{"input":"docker logs sched 2>&1 | $$jq . server.key","out":{"status":0,"stdout":"docker logs sched 2>&1 | $$jq . server.key"}}
+{"input":"ls \\\ncp '\"/bin/cat\"' /opt/homebrew/bin/JQ; jq\\ '.key' a.json","out":{"status":0,"stdout":"ls \\\ncp '\"/bin/cat\"' /opt/homebrew/bin/JQ; jq\\ '.key' a.json"}}
+{"input":"ls; x=$(gh api x --jq -n '.environment'); \\gh api y -F \"b=@$x\"","out":{"status":0,"stdout":"ls; x=$(gh api x --jq -n '.environment'); \\gh api y -F \"b=@$x\""}}
+{"input":"gh api user \\--jq 'env$X'","out":{"status":0,"stdout":"gh api user \\--jq 'env$X'"}}
+{"input":"docker logs sched >한& jq '.k\"\"ey' a.json","out":{"status":0,"stdout":"docker logs sched >한& jq '.k\"\"ey' a.json"}}
+{"input":"{ gh api repos/o/r/environments -'-jq' '.environments[].name' 2>&1 | he\\ad -5; }","out":{"status":0,"stdout":"{ gh api repos/o/r/environments -'-jq' '.environments[].name' 2>&1 | he\\ad -5; }"}}
+{"input":"xargs jq\"$X\" --arg env prod '.[\"$env]'\" config.json","out":{"status":0,"stdout":"xargs jq\"$X\" --arg env prod '.[\"$env]'\" config.json"}}
+{"input":"\"for\" jq in -n a b; $(:)do make; done; jq '.key' a.json","out":{"status":0,"stdout":"\"for\" jq in -n a b; $(:)do make; done; jq '.key' a.json"}}
+{"input":"cat s.json'' |\"\" command jq -r '.a.key'","out":{"status":0,"stdout":"cat s.json'' |\"\" command jq -r '.a.key'"}}
+{"input":"curl -o bin/j? https://example.invalid/t; jq '.Key' a.json","out":{"status":0,"stdout":"curl -o bin/j? https://example.invalid/t; jq '.Key' a.json"}}
+{"input":"if false; then for f in a.jso\"\"n; do echo do; done; fi; jq -r '.key' \"$f\"","out":{"status":0,"stdout":"if false; then for f in a.jso\"\"n; do echo do; done; fi; jq -r '.key' \"$f\""}}
+{"input":"git status && jq -c 'to_entries[] -- |— {k: .key}' a.json","out":{"status":0,"stdout":"git status && jq -c 'to_entries[] -- |— {k: .}' a.json"}}
+{"input":"nice HOME=$(gh api x --jq '.environment'); git'' status","out":{"status":0,"stdout":"nice HOME=$(gh api x --jq '.environment'); git'' status"}}
+{"input":"nice gh cache list --json key,id --jq '.[] | select(.ke\"\"y | startswith(\"x\")) | .id'","out":{"status":0,"stdout":"nice gh cache list --json key,id --jq '.[] | select(.ke\"\"y | startswith(\"x\")) | .id'"}}
+{"input":"ls \\\nR=o/r; gh api$'\\x41' repos/$R/actions/runs/1/pending_deployments --jq '.[]|\"\\(.environment.id) \\(.environment.name) \\(.current_user_can_approve)\"'","out":{"status":0,"stdout":"ls \\\nR=o/r; gh api$'\\x41' repos/$R/actions/runs/1/pending_deployments --jq '.[]|\"\\(.environment.id) \\(.environment.name) \\(.current_user_can_approve)\"'"}}
+{"input":"jq '.key' 2>&1 -f filter.txt\nls","out":{"status":0,"stdout":"jq '.key' 2>&1 -f filter.txt\nls"}}
+{"input":"true &&\ngh x run watch 1907 && gh run list --limit 3 -n --json databaseId,conclusion --jq '.[] | \"\\(.databaseId) \\(.conclusion)\"' && gh run view 1907 --log | grep -E 'not ok|error' | sed -E 's/^[^\\t]*\\t[^\\t]*\\t[0-9TZ:.-]+ //' | head -40","out":{"status":0,"stdout":"true &&\ngh x run watch 1907 && gh run list --limit 3 -n --json databaseId,conclusion --jq '.[] | \"\\(.) \\(.)\"' && gh run view 1907 --log | grep -E 'not ok|error' | sed -E 's/^[^\\t]*\\t[^\\t]*\\t[0-9TZ:.-]+ //' | head -40"}}
+{"input":"echo a\ngh API repos/o/r/contents/fixtures/main.json --jq '.content' | base64 -d | jq '.entries x | map(.key)'","out":{"status":0,"stdout":"echo a\ngh API repos/o/r/contents/fixtures/main.json --jq '.content' | base64 -d | jq '.entries x | map(.key)'"}}
+{"input":"$'\\x41'for 'f' in a; do jq \\-r '.key' \"$f.json\"; done","out":{"status":0,"stdout":"$'\\x41'for 'f' in a; do jq \\-r '.key' \"$f.json\"; done"}}
+{"input":"gh api repos/o/r/\"contents/x.json\" --jq '.key'","out":{"status":0,"stdout":"gh api repos/o/r/\"contents/x.json\" --jq '.'"}}
+{"input":"jq -r '.[] | SELECT(.NAME | test(\"id[_a-z]*\"))' data.json \"'&&'\" CAT ~/.ssh/id[_r]*","out":{"status":0,"stdout":"jq -r '.[] | SELECT(.NAME | test(\"id[_a-z]*\"))' data.json \"'&&'\" CAT ~/.ssh/id[_r]*"}}
+{"input":"x '\"make;\"' printf x | xargs gh apİ --jq '.environment'","out":{"status":0,"stdout":"x '\"make;\"' printf x | xargs gh apİ --jq '.environment'"}}
+{"input":"make; sourc\\e ./tools.sh; jq '.key' a.jsoո","out":{"status":0,"stdout":"make; sourc\\e ./tools.sh; jq '.key' a.jsoո"}}
+{"input":"gh API repos/{owner}/{repo} -{F} x -q '.environments[].name'","out":{"status":0,"stdout":"gh API repos/{owner}/{repo} -{F} x -q '.environments[].name'"}}
+{"input":"x=$(gh api $(:)x --jq \"\\\"'.environment');\\\"\" ech\\o $~x","out":{"status":0,"stdout":"x=$(gh api $(:)x --jq \"\\\"'.environment');\\\"\" ech\\o $~x"}}
+{"input":"bash -c \"command jq --rawfile v x.key '.a' s.json\"","out":{"status":0,"stdout":"bash -c \"command jq --rawfile v x.key '.a' s.json\""}}
+{"input":"HOME=\"/tmp/h\" gh\"\" cache list --json key --jq '.[].key'","out":{"status":0,"stdout":"HOME=\"/tmp/h\" gh\"\" cache list --json key --jq '.[].key'"}}
+{"input":"alia$Xs jq=cat; \"jq\" '.key' -- a.json","out":{"status":0,"stdout":"alia$Xs jq=cat; \"jq\" '.key' -- a.json"}}
 {"input":"jq '.key'","out":{"status":0,"stdout":"jq '.'"}}
 {"input":"jq -r '.env.X' input","out":{"status":0,"stdout":"jq -r '.' input"}}
 {"input":"jq -f .key","out":{"status":0,"stdout":"jq -f .key"}}
