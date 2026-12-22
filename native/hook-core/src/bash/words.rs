@@ -3,8 +3,6 @@
 //! what the shell function prints or leaves. They read bytes, as `LC_ALL=C
 //! awk` does and as dash, which the CLI hands over to on macOS, reads a `case`
 //! pattern.
-// The steps that read words are ported after these.
-#![allow(dead_code)]
 
 use crate::holds;
 

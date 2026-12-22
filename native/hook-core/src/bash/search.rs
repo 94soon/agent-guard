@@ -91,6 +91,62 @@ impl Search<'_> {
         }
     }
 
+    // message_value_records in gate mode accepts the marked command only
+    // when every mark is a command name, never an operand or a data word.
+    pub(super) fn gate_names(&self, marked: &[u8], mark: &[u8]) -> Step<bool> {
+        use super::heredoc::{rewrite, Rewrite};
+        let mut program = super::mask::program(&[
+            "AWK_PLAIN_WORD",
+            "AWK_RECORD_SEPARATOR",
+            "AWK_INERT_COMMAND",
+        ])?;
+        program.push(parser("message_value_records", "$AWK_INERT_COMMAND\"'")?);
+        let inert = data("INERT_SEGMENT_COMMANDS_ERE", "data-inert-commands.sh")?;
+        let builtins = data("SHELL_BUILTIN_NAMES_ERE", "data-shell-names.sh")?;
+        let vars: [(&str, &[u8]); 5] = [
+            ("mode", b"gate"),
+            (
+                "cd_ok",
+                if self.shell.path_entries_absolute() {
+                    b"1"
+                } else {
+                    b""
+                },
+            ),
+            ("inert_names", inert.as_bytes()),
+            ("builtin_names", builtins.as_bytes()),
+            ("writer_mark", message::WRITER_MARK),
+        ];
+        let env: [(&str, &[u8]); 3] = [
+            ("MV_CLI_WORD", mark),
+            ("MV_CLI_TEXT", marked),
+            (
+                "MV_CLI_GLOB",
+                if message::has_glob(marked, true) {
+                    b"1"
+                } else {
+                    b""
+                },
+            ),
+        ];
+        let accepted = |text: &[u8]| {
+            let mut records = super::text::records_of(text, false);
+            records.push(b'\n');
+            self.awk(&program, &vars, &env, &records)
+                .map(|out| out.is_some())
+        };
+        if accepted(marked)? {
+            return Ok(true);
+        }
+        if let Some((view, _)) = rewrite(marked, Rewrite::Gate) {
+            let view = trim_newlines(&view);
+            if let Some(at) = view.iter().position(|b| *b == b'\n') {
+                return accepted(&view[at + 1..]);
+            }
+        }
+        Ok(false)
+    }
+
     fn mover_segments(&self, text: &[u8]) -> Step<Option<Vec<u8>>> {
         if text.contains(&b'\n')
             || holds(text, b"<<")

@@ -23,15 +23,11 @@ case "$(uname -s):$(uname -m):$target" in
 esac
 mkdir -p "$out"
 out=$(CDPATH= cd -- "$out" && pwd -P)
-# Every release path calls this script with two arguments, so a release core is
-# built without cargo features. A third argument names features, for the test
-# that runs the Bash engine (tests/native-hook-bash-engine.sh).
-features=${3:-}
 # The short commit the core names itself by in its trace lines.
 core_id=$(git -C "$ROOT" rev-parse --short=7 HEAD 2>/dev/null) || core_id=
 case "$core_id" in ''|*[!0-9a-f]*) core_id=unknown ;; esac
 AGENT_GUARD_CORE_ID=$core_id cargo +1.85.1 build --release --locked --target "$target" \
-  ${features:+--features "$features"} --manifest-path "$ROOT/native/hook-core/Cargo.toml"
+  --manifest-path "$ROOT/native/hook-core/Cargo.toml"
 # The launcher looks for one unsuffixed name: only this target has a core.
 name=agent-guard-hook
 cp "$ROOT/native/hook-core/target/$target/release/agent-guard-hook" "$out/$name"

@@ -2,9 +2,6 @@
 //! regex of a deny-read entry, the regex cache files and the per-entry grep.
 //! An entry with a character outside printable ASCII is left to the CLI, which
 //! reads it once per locale reading; the bundled list holds none.
-// The step that answers with a match is wired after the other steps are ported.
-#![allow(dead_code)]
-
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{Read, Write};
@@ -13,7 +10,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use crate::{printable_ascii, random_suffix, run_limited, Env, Step, DENY_READ_PATHS};
+use crate::{printable_ascii, random_suffix, run_limited, Step, DENY_READ_PATHS};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Mode {
@@ -396,27 +393,6 @@ pub(super) fn cache(state: &Path, id: &str, mode: Mode) -> Option<std::path::Pat
         _ => store_cache(DENY_READ_PATHS, mode, &file).ok()?,
     }
     Some(file)
-}
-
-// deny_path_cache_rules_out's build half, for the passes over `text`: the
-// literal cache, and the shell-expanded one a pass may not read as literal. A
-// symlink or a directory under the name stays, as the CLI leaves it.
-pub(crate) fn build_caches(env: &Env, root: &Path, text: &str) -> Step<()> {
-    let id = crate::deny_path_cache_id(root)?;
-    let mut modes = vec![Mode::Literal];
-    if !sx_reads_as_literal(DENY_READ_PATHS, text.as_bytes()) {
-        modes.push(Mode::ShellExpanded);
-    }
-    for mode in modes {
-        let file = format!("{}/deny-path-regex-{}-{id}", env.state_dir, mode.name());
-        let file = Path::new(&file);
-        match fs::symlink_metadata(file) {
-            Ok(m) if m.is_dir() || m.is_symlink() => {}
-            Ok(m) if m.is_file() && m.len() > 0 => {}
-            _ => store_cache(DENY_READ_PATHS, mode, file)?,
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

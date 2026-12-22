@@ -30,7 +30,7 @@ fn executable(path: &Path) -> bool {
 // line of `dirs`. None when a cd fails, or where a logical cd and the physical
 // one of git -C and env -C resolve `..` apart. `cd -- -` goes to OLDPWD, which
 // is not followed here.
-pub(super) fn enter(from: &Path, start: &[u8], dirs: &[u8]) -> Option<PathBuf> {
+pub(in crate::bash) fn enter(from: &Path, start: &[u8], dirs: &[u8]) -> Option<PathBuf> {
     let path = |bytes: &[u8]| PathBuf::from(std::ffi::OsString::from_vec(bytes.to_vec()));
     let cd = |from: &Path, dir: &[u8]| {
         let dir = path(dir);

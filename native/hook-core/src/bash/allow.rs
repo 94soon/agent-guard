@@ -2,8 +2,6 @@
 //! whether a name is deny-listed, and the command with the words that only
 //! name an allowed `.env` template dropped. The rules are the bundled list,
 //! whose only wildcard is `*`; a custom list is the CLI's.
-// Called by the path step, which is wired after the other steps are ported.
-#![allow(dead_code)]
 
 use std::ffi::OsStr;
 use std::fs;

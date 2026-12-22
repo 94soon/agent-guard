@@ -384,7 +384,14 @@ fn a_git_that_fails_is_read_as_the_shell_reads_it() {
         "G\nU\nYgit `zzalias` is an alias or external command that could not be expanded\nG\n"
     );
     // A signal is not a clean answer: the call defers.
-    assert!(check(&host, b"git -c killed=1 zzalias", b"/", &mut no_scan).is_err());
+    assert!(check(
+        &host,
+        b"git -c killed=1 zzalias",
+        b"/",
+        &mut None,
+        &mut no_scan
+    )
+    .is_err());
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -706,6 +713,7 @@ fn a_commit_or_push_is_scanned_and_blocked_as_the_cli_does_it() {
             } else {
                 repo.as_os_str().as_bytes()
             },
+            &mut None,
             &mut |label, text, from| {
                 let scanner = scanner.to_str().unwrap();
                 crate::bash::scan::repo(&env, &root, scanner, "8.30.1", label, text, from)
@@ -743,7 +751,7 @@ fn no_scan(label: &str, _: &[u8], _: crate::RepoDir) -> crate::Step<Option<Strin
 }
 
 #[test]
-fn a_command_without_commit_or_push_passes_and_quoting_it_cannot_read_defers() {
+fn the_gate_checks_default_command_names_and_warns_on_unresolved_groups() {
     let host = host();
     for command in [
         "ls -la",
@@ -752,16 +760,41 @@ fn a_command_without_commit_or_push_passes_and_quoting_it_cannot_read_defers() {
         "cd /tmp; git -C . diff",
     ] {
         assert_eq!(
-            check(&host, command.as_bytes(), b"/", &mut no_scan),
+            check(&host, command.as_bytes(), b"/", &mut None, &mut no_scan),
             Ok(None),
             "{command}"
         );
     }
-    for command in ["echo $'\\'' git status", "${X:-git} status"] {
+    let mut notice = None;
+    let result = staged::check(
+        &host,
+        b"echo x",
+        b"/",
+        b"G\nU\nYquoting the scan does not follow",
+        &mut notice,
+        &mut no_scan,
+    );
+    assert_eq!(result, Ok(None));
+    assert!(notice.unwrap().contains("quoting the scan does not follow"));
+    let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
+    let run = crate::tests::fresh_dir("default-words");
+    *crate::RUNDIR.lock().unwrap() = Some(run.clone());
+    for (command, answer) in [
+        ("${X:-git} status", None),
+        (
+            "${X:-git} commit --no-verify",
+            Some("agent-guard: blocked git command that disables hooks/signing\n"),
+        ),
+        ("echo ${X:-git} commit --no-verify", None),
+    ] {
         assert_eq!(
-            check(&host, command.as_bytes(), b"/", &mut no_scan),
-            Err("bash-git-gate"),
+            check(&host, command.as_bytes(), b"/", &mut None, &mut no_scan)
+                .unwrap()
+                .as_deref(),
+            answer,
             "{command}"
         );
     }
+    *crate::RUNDIR.lock().unwrap() = None;
+    std::fs::remove_dir_all(run).unwrap();
 }

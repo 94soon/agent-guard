@@ -10,9 +10,7 @@ name: Bash parity
 # A pull request runs both when it touches the shell code, the core, the
 # fixtures or these tools, with a sample of the calls. Main pushes touching
 # the core or the pinned CLI run the same differential sample. Every day and
-# on request they run with all of the calls. The differential's core is built with the
-# bash-engine feature by default, which no release has;
-# native-platforms.yml holds the release core to the CLI.
+# on request they run with all of the calls, using the release core under ab.
 on:
   pull_request:
     paths:
@@ -50,9 +48,6 @@ on:
       oracle:
         description: Generated commands in the output oracle
         default: '100000'
-      core_features:
-        description: Cargo features of the core under test (a build with them is not a release)
-        default: 'bash-engine'
 permissions:
   contents: read
 concurrency:
@@ -110,7 +105,6 @@ jobs:
       STRIDE: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && '12' || inputs.stride || '1' }}
       GENERATED: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && '40' || inputs.generated || '1000' }}
       ORACLE: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && '2000' || inputs.oracle || '100000' }}
-      CORE_FEATURES: ${{ inputs.core_features || 'bash-engine' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -129,7 +123,7 @@ jobs:
         run: |
           set -euo pipefail
           status=0
-          sh scripts/build-hook-core.sh aarch64-apple-darwin plugins/agent-guard/libexec "$CORE_FEATURES" || status=$?
+          sh scripts/build-hook-core.sh aarch64-apple-darwin plugins/agent-guard/libexec || status=$?
           sh .github/scripts/bash-parity-build-status.sh "$GITHUB_EVENT_NAME" "$status" >> "$GITHUB_OUTPUT"
       - name: Build the differential runner
         if: steps.build.outputs.built == 'true'

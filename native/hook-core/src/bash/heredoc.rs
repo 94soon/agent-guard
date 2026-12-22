@@ -31,6 +31,8 @@ pub(crate) enum Rewrite {
     Targets,
     // The written names, then the command with each writer standing aside.
     View,
+    // The gate keeps each writer's command words.
+    Gate,
 }
 
 // /(;|&&)/: where the first separator starts and ends.
@@ -375,7 +377,7 @@ pub(crate) fn rewrite(cmd: &[u8], mode: Rewrite) -> Option<(Vec<u8>, bool)> {
         {
             return None;
         }
-        if mode == Rewrite::View {
+        if matches!(mode, Rewrite::View | Rewrite::Gate) {
             let numbered = (1..rest.len())
                 .any(|i| matches!(rest[i], b'<' | b'>') && rest[i - 1].is_ascii_digit());
             if !writer || !piped.is_empty() || numbered || has(rest, "<&") || has(rest, ">&") {
@@ -383,7 +385,11 @@ pub(crate) fn rewrite(cmd: &[u8], mode: Rewrite) -> Option<(Vec<u8>, bool)> {
             }
             view.insert(
                 kept.len(),
-                [lead.as_slice(), b" true ", WRITER_MARK, post].concat(),
+                if mode == Rewrite::Gate {
+                    [lead.as_slice(), pre, post].concat()
+                } else {
+                    [lead.as_slice(), b" true ", WRITER_MARK, post].concat()
+                },
             );
         }
         if !writer {
@@ -507,7 +513,7 @@ pub(crate) fn rewrite(cmd: &[u8], mode: Rewrite) -> Option<(Vec<u8>, bool)> {
     if names_interpreter(&text) {
         return None;
     }
-    if mode == Rewrite::View {
+    if matches!(mode, Rewrite::View | Rewrite::Gate) {
         out = targets.join(&b'/');
         out.push(b'\n');
         for (i, line) in kept.iter().enumerate() {

@@ -30,13 +30,20 @@ fn session_id(host: &str, session: Option<OsString>, input: &Value) -> String {
     }
 }
 
-pub(super) fn unresolved_due(tmpdir: &str, host: &str, input: &Value, uid: u32, now: u64) -> bool {
+pub(crate) fn notice_due(
+    marker: &str,
+    tmpdir: &str,
+    host: &str,
+    input: &Value,
+    uid: u32,
+    now: u64,
+) -> bool {
     let dir = std::env::var_os("AGENT_GUARD_WARNING_DIR")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(tmpdir).join(format!("agent-guard-warnings-{uid}")));
     let session = session_id(host, std::env::var_os("AGENT_GUARD_SESSION_ID"), input);
-    marker_due(&dir, &session, uid, now)
+    marker_due(&dir, &format!("{marker}-{session}"), uid, now)
 }
 
 fn marker_due(dir: &Path, session: &str, uid: u32, now: u64) -> bool {
@@ -49,7 +56,7 @@ fn marker_due(dir: &Path, session: &str, uid: u32, now: u64) -> bool {
     if !fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir() && bsd_mode_owner_ok(&m, uid, 0o700)) {
         return true;
     }
-    due(&dir.join(format!("unresolved-operand-{session}")), uid, now)
+    due(&dir.join(session), uid, now)
 }
 
 fn due(path: &Path, uid: u32, now: u64) -> bool {
@@ -116,10 +123,10 @@ mod tests {
             session_id("codex", Some("../bad".into()), &input),
             session_id("codex", None, &Value::Null)
         );
-        let due = |at| marker_due(&dir, "one", uid, at);
+        let due = |at| marker_due(&dir, "unresolved-operand-one", uid, at);
         assert!(due(1000));
         assert!(!due(1599));
-        assert!(marker_due(&dir, "two", uid, 1599));
+        assert!(marker_due(&dir, "unresolved-operand-two", uid, 1599));
         assert!(due(1600));
         assert_eq!(fs::read(&marker).unwrap(), b"1600\n");
         for value in ["", "01600", "1602", "not-time", "123456789012"] {

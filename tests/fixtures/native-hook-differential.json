@@ -29055,7 +29055,7 @@
       "command": "ls *.md"
      }
     },
-    "native": "defer bash-glob feat-g"
+    "native": "defer scan-marker"
    },
    {
     "args": [
@@ -29070,7 +29070,7 @@
       "command": "ls -la"
      }
     },
-    "native": "defer bash-scan-cache feat-"
+    "native": "allow"
    },
    {
     "args": [
@@ -29119,7 +29119,7 @@
       "command": "ls *.md"
      }
     },
-    "native": "defer bash-glob feat-g"
+    "native": "defer scan-marker"
    },
    {
     "args": [
@@ -29134,7 +29134,7 @@
       "command": "wc -l README.md src/lib.js"
      }
     },
-    "native": "defer bash-scan-cache feat-"
+    "native": "allow"
    },
    {
     "args": [
@@ -29183,7 +29183,7 @@
       "command": "ls *.md"
      }
     },
-    "native": "defer bash-glob feat-g"
+    "native": "defer scan-marker"
    },
    {
     "args": [
@@ -29198,7 +29198,7 @@
       "command": "git status --short"
      }
     },
-    "native": "defer bash-scan-cache feat-j"
+    "native": "allow"
    },
    {
     "args": [
@@ -29247,7 +29247,7 @@
       "command": "ls *.md"
      }
     },
-    "native": "defer bash-glob feat-g"
+    "native": "defer scan-marker"
    },
    {
     "args": [
@@ -29262,7 +29262,7 @@
       "command": "git log --oneline -3"
      }
     },
-    "native": "defer bash-scan-cache feat-j"
+    "native": "allow"
    },
    {
     "args": [
@@ -29311,7 +29311,7 @@
       "command": "ls *.md"
      }
     },
-    "native": "defer bash-glob feat-g"
+    "native": "defer scan-marker"
    },
    {
     "args": [
@@ -29326,7 +29326,7 @@
       "command": "git diff --stat HEAD"
      }
     },
-    "native": "defer bash-scan-cache feat-j"
+    "native": "allow"
    },
    {
     "args": [
@@ -29375,7 +29375,7 @@
       "command": "ls *.md"
      }
     },
-    "native": "defer bash-glob feat-g"
+    "native": "defer scan-marker"
    },
    {
     "args": [
@@ -29390,7 +29390,7 @@
       "command": "grep -n plain README.md"
      }
     },
-    "native": "defer bash-scan-cache feat-"
+    "native": "allow"
    },
    {
     "args": [
@@ -29439,7 +29439,7 @@
       "command": "ls *.md"
      }
     },
-    "native": "defer bash-glob feat-g"
+    "native": "defer scan-marker"
    },
    {
     "args": [
@@ -29454,7 +29454,7 @@
       "command": "cat README.md | head -1"
      }
     },
-    "native": "defer bash-scan-cache feat-"
+    "native": "allow"
    },
    {
     "args": [
@@ -29503,7 +29503,7 @@
       "command": "ls *.md"
      }
     },
-    "native": "defer bash-glob feat-g"
+    "native": "defer scan-marker"
    },
    {
     "args": [
@@ -29518,7 +29518,7 @@
       "command": "ls 'src'"
      }
     },
-    "native": "defer bash-scan-cache feat-"
+    "native": "allow"
    },
    {
     "args": [
@@ -29567,7 +29567,7 @@
       "command": "ls *.md"
      }
     },
-    "native": "defer bash-glob feat-g"
+    "native": "defer scan-marker"
    },
    {
     "args": [
@@ -29582,7 +29582,7 @@
       "command": "cd src && ls"
      }
     },
-    "native": "defer bash-scan-cache feat-"
+    "native": "allow"
    },
    {
     "args": [
@@ -29631,7 +29631,7 @@
       "command": "ls *.md"
      }
     },
-    "native": "defer bash-glob feat-g"
+    "native": "defer scan-marker"
    },
    {
     "args": [
@@ -29646,7 +29646,7 @@
       "command": "echo \ud55c\uae00 \ud14c\uc2a4\ud2b8"
      }
     },
-    "native": "defer bash-scan-cache feat-v"
+    "native": "allow"
    },
    {
     "args": [
@@ -29695,7 +29695,7 @@
       "command": "ls *.md"
      }
     },
-    "native": "defer bash-glob feat-g"
+    "native": "defer scan-marker"
    },
    {
     "args": [
@@ -29710,7 +29710,7 @@
       "command": "ls\npwd"
      }
     },
-    "native": "defer bash-scan-cache feat-n"
+    "native": "allow"
    },
    {
     "args": [
@@ -29759,7 +29759,7 @@
       "command": "ls -la"
      }
     },
-    "native": "defer bash-path-cache feat-"
+    "native": "defer scan-marker"
    },
    {
     "args": [
@@ -29774,7 +29774,7 @@
       "command": "ls -la"
      }
     },
-    "native": "defer bash-path-cache feat-"
+    "native": "allow"
    }
   ]
  },
@@ -29799,7 +29799,7 @@
     "args": [
      "hook-pre-tool"
     ],
-    "native": "defer bash-path-cache feat-",
+    "native": "defer scan-marker",
     "input": {
      "hook_event_name": "PreToolUse",
      "session_id": "parity",
@@ -29843,7 +29843,7 @@
       "command": "ls *.md"
      }
     },
-    "native": "defer bash-glob feat-g"
+    "native": "defer scan-marker"
    },
    {
     "args": [
@@ -29858,7 +29858,7 @@
       "command": "ls -la"
      }
     },
-    "native": "defer bash-scan-cache feat-"
+    "native": "allow"
    },
    {
     "args": [
@@ -29873,7 +29873,7 @@
       "command": "ls -l"
      }
     },
-    "native": "defer bash-scan-cache feat-"
+    "native": "allow"
    }
   ]
  },
@@ -29907,7 +29907,7 @@
       "command": "ls *.md"
      }
     },
-    "native": "defer bash-glob feat-g"
+    "native": "defer scan-marker"
    },
    {
     "args": [
@@ -29922,7 +29922,7 @@
       "command": "cat .env"
      }
     },
-    "native": "defer bash-c feat-pq"
+    "native": "block"
    },
    {
     "args": [
@@ -29937,7 +29937,7 @@
       "command": "cat .env"
      }
     },
-    "native": "defer bash-c feat-pq"
+    "native": "block"
    }
   ]
  },
@@ -29971,7 +29971,7 @@
       "command": "ls *.md"
      }
     },
-    "native": "defer bash-glob feat-g"
+    "native": "defer scan-marker"
    },
    {
     "args": [
@@ -29986,7 +29986,7 @@
       "command": "cat id_rsa"
      }
     },
-    "native": "defer bash-c feat-pq"
+    "native": "block"
    },
    {
     "args": [
@@ -30001,7 +30001,7 @@
       "command": "cat id_rsa"
      }
     },
-    "native": "defer bash-c feat-pq"
+    "native": "block"
    }
   ]
  },
@@ -30035,7 +30035,7 @@
       "command": "ls *.md"
      }
     },
-    "native": "defer bash-glob feat-g"
+    "native": "defer scan-marker"
    },
    {
     "args": [
@@ -30050,7 +30050,7 @@
       "command": "printenv"
      }
     },
-    "native": "defer bash-pattern feat-"
+    "native": "block"
    },
    {
     "args": [
@@ -30065,7 +30065,7 @@
       "command": "printenv"
      }
     },
-    "native": "defer bash-pattern feat-"
+    "native": "block"
    }
   ]
  },
@@ -30099,7 +30099,7 @@
       "command": "ls *.md"
      }
     },
-    "native": "defer bash-glob feat-g"
+    "native": "defer scan-marker"
    },
    {
     "args": [
@@ -30114,7 +30114,7 @@
       "command": "print'e'nv"
      }
     },
-    "native": "defer bash-pattern feat-l"
+    "native": "block"
    },
    {
     "args": [
@@ -30129,7 +30129,7 @@
       "command": "print'e'nv"
      }
     },
-    "native": "defer bash-pattern feat-l"
+    "native": "block"
    }
   ]
  },
@@ -30163,7 +30163,7 @@
       "command": "ls *.md"
      }
     },
-    "native": "defer bash-glob feat-g"
+    "native": "defer scan-marker"
    },
    {
     "args": [
@@ -30178,7 +30178,7 @@
       "command": "git commit -m x"
      }
     },
-    "native": "defer bash-git feat-k"
+    "native": "allow"
    },
    {
     "args": [
@@ -30193,7 +30193,7 @@
       "command": "git commit -m x"
      }
     },
-    "native": "defer bash-git feat-k"
+    "native": "allow"
    }
   ]
  },
@@ -30227,7 +30227,7 @@
       "command": "ls *.md"
      }
     },
-    "native": "defer bash-glob feat-g"
+    "native": "defer scan-marker"
    },
    {
     "args": [
@@ -30242,7 +30242,7 @@
       "command": "echo $HOME"
      }
     },
-    "native": "defer bash-dollar feat-d"
+    "native": "allow"
    },
    {
     "args": [
@@ -30257,7 +30257,7 @@
       "command": "echo $HOME"
      }
     },
-    "native": "defer bash-dollar feat-d"
+    "native": "allow"
    }
   ]
  }

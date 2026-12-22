@@ -8,7 +8,7 @@
 # defers too (or, naming another machine, keeps the launcher from starting
 # the core), as do a relative PWD and a setting the core does not know; the
 # shell integration's marker does not. Under ab a Bash call reaches the core,
-# whose defer line names its features. macOS arm64 only.
+# which must leave it to the CLI under on. macOS arm64 only.
 set -u
 src=${1:?plugin root with libexec/agent-guard-hook required}
 [ -x "$src/libexec/agent-guard-hook" ] || { echo "no native core in $src/libexec" >&2; exit 2; }
@@ -41,7 +41,7 @@ build_status() {
   mkdir -p "$work/build-$1/stub"
   printf '#!/bin/sh\necho "$*" >"%s"\nexit 42\n' "$work/build-$1/cargo-called" >"$work/build-$1/stub/cargo"
   chmod 755 "$work/build-$1/stub/cargo"
-  PATH="$work/build-$1/stub:$PATH" sh "$work/build-$1/scripts/build-hook-core.sh" aarch64-apple-darwin "$work/build-$1/out" ${2:+"$2"} >/dev/null 2>&1
+  PATH="$work/build-$1/stub:$PATH" sh "$work/build-$1/scripts/build-hook-core.sh" aarch64-apple-darwin "$work/build-$1/out" >/dev/null 2>&1
   echo $?
 }
 for build_case in lib-changed lib-added; do
@@ -60,13 +60,8 @@ else
   echo "not ok - build-unchanged: the pin of the reviewed files lets the build go on" >&2
   fail=1
 fi
-# The release paths pass no features; a third argument builds with them.
-status=$(build_status feature bash-engine)
-if ! grep -q -e '--features' "$work/build-unchanged/cargo-called" \
-    && grep -q -e '--features bash-engine' "$work/build-feature/cargo-called"; then
-  echo "ok - build-feature: only a build asked for features gets them"
-else
-  echo "not ok - build-feature: only a build asked for features gets them (cargo got: $(cat "$work/build-unchanged/cargo-called") / $(cat "$work/build-feature/cargo-called" 2>/dev/null))" >&2
+if grep -q -e '--features' "$work/build-unchanged/cargo-called"; then
+  echo "not ok - the release build must not enable cargo features" >&2
   fail=1
 fi
 mkdir -p "$work/home" "$work/state" "$work/tmp" "$work/repo"
@@ -135,42 +130,22 @@ else
   echo "not ok - unchanged AGENT_GUARD_SHELL_INIT_VERSION: the core answers as the CLI alone does (trace: $(cat "$work/trace" 2>/dev/null))" >&2
   fail=1
 fi
-# Under ab the launcher offers a Bash call to the core, which defers it with
-# its reason and the features the ab timing record keeps; the CLI alone
-# answers.
-payload=$(printf '{"session_id":"pin","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git -c x=y status && ls '"'"'a b'"'"'"},"cwd":"%s/repo"}' "$work")
-run unchanged off
-run unchanged ab
-if [ "$(cat "$work/status.off")" = 0 ] && [ "$(cat "$work/trace" 2>/dev/null)" = "defer bash-quote-git feat-k" ] \
-    && cmp -s "$work/status.off" "$work/status.ab" && cmp -s "$work/out.off" "$work/out.ab" && cmp -s "$work/err.off" "$work/err.ab"; then
-  echo "ok - unchanged ab Bash: the core defers with the command's features and the CLI alone answers"
-else
-  echo "not ok - unchanged ab Bash: the core defers with the command's features and the CLI alone answers (status $(cat "$work/status.off"), trace: $(cat "$work/trace" 2>/dev/null))" >&2
-  fail=1
-fi
-# Commands the core proves are answered by it, and one whose deny pattern
-# matches only once its quotes are joined defers as the CLI blocks it; either
-# way the host sees what the CLI alone gives. A glob command has the CLI build
-# both deny-path regex files, and the run with off before each ab run stores
-# the command's clean scan.
+# The same command reaches the core under ab, and only the CLI under on.
 bash_payload() {
   jq -nc --arg c "$1" --arg d "$work/repo" '{session_id:"pin",hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c},cwd:$d}'
 }
-payload=$(bash_payload 'ls *.txt')
-run unchanged off
 for bash_case in "0 allow ls -la && wc -l notes.txt" "0 allow git status --short" \
-    "2 defer bash-pattern feat-l print'e'nv"; do
+    "0 allow git -c x=y status && ls 'a b'" "2 block print'e'nv"; do
   set -- $bash_case
-  bash_status=$1
-  if [ "$2" = allow ]; then
-    bash_trace=allow
-    shift 2
-  else
-    bash_trace="$2 $3 $4"
-    shift 4
-  fi
+  bash_status=$1 bash_trace=$2
+  shift 2
   payload=$(bash_payload "$*")
   run unchanged off
+  run unchanged on
+  if [ -e "$work/trace" ] || ! cmp -s "$work/status.off" "$work/status.on" || ! cmp -s "$work/out.off" "$work/out.on" || ! cmp -s "$work/err.off" "$work/err.on"; then
+    echo 'not ok - Bash under on must stay with the CLI' >&2
+    fail=1
+  fi
   run unchanged ab
   if [ "$(cat "$work/status.off")" = "$bash_status" ] && [ "$(cat "$work/trace" 2>/dev/null)" = "$bash_trace" ] \
       && cmp -s "$work/status.off" "$work/status.ab" && cmp -s "$work/out.off" "$work/out.ab" && cmp -s "$work/err.off" "$work/err.ab"; then

@@ -1,8 +1,6 @@
 //! Whether a command can move the directory its relative operands resolve
 //! against, and the one static directory it may move to (bin/lib/bash-paths.sh),
 //! read from git_command_records.
-// Called by the template token step, which is wired with the others.
-#![allow(dead_code)]
 
 use super::message::command_sources_script;
 use super::words::git_command_records;

@@ -6,6 +6,7 @@ use crate::{Step, Verdict};
 pub(super) enum Finding {
     Text(String),
     Clear,
+    #[cfg(test)]
     Failed,
     ScanFailed(&'static str),
     Unknown(String),
@@ -68,6 +69,7 @@ pub(super) fn outcome(
     };
     match finding {
         Finding::Clear => Ok(Verdict::Allow),
+        #[cfg(test)]
         Finding::Failed => block(String::new()),
         Finding::ScanFailed(stage) => block(format!(
             "agent-guard: deny-read-paths {stage} failed; refusing to allow command\n"
@@ -78,7 +80,7 @@ pub(super) fn outcome(
             } else {
                 " (the default for this check)"
             };
-            Ok(Verdict::AllowWithNotice { notice: format!("{UNRESOLVED} was not checked against the deny list; {LITERAL} to have it checked; continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open{default}.") })
+            Ok(Verdict::AllowWithNotice { marker: "unresolved-operand", notice: format!("{UNRESOLVED} was not checked against the deny list; {LITERAL} to have it checked; continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open{default}.") })
         }
         Finding::Unknown(report) | Finding::Resolved(report) => {
             let advice = if codex {
@@ -159,7 +161,7 @@ mod tests {
             let status = verdict.exit();
             let stderr = match verdict {
                 Verdict::Allow => String::new(),
-                Verdict::AllowWithNotice { notice } => format!("{notice}\n"),
+                Verdict::AllowWithNotice { notice, .. } => format!("{notice}\n"),
                 Verdict::Block { stderr, .. } => stderr,
             };
             let got = Outcome {
