@@ -1436,20 +1436,24 @@ shell_decode_ansi_c_for_policy() {
       if (v < 32 || v > 126) v = 1
       out = out sprintf("%c", v)
     }
+    function at(k) { return substr(buf, k - lo, 1) }
     { s = (NR == 1) ? $0 : s "\n" $0 }
     END {
       q = "\047"; out = ""; state = ""; n = length(s)
       for (i = 1; i <= n; i++) {
-        c = substr(s, i, 1)
+        # As in shell_dequote_for_policy; the longest escape, \U and eight
+        # digits, still ends in the window.
+        if (i > hi) { gsub(/\\/, "\001", out); printf "%s", out; out = ""; buf = substr(s, i, 512); lo = i - 1; hi = i + 490 }
+        c = at(i)
         if (state == "single") {
           if (c == q) state = ""; else out = out c
           continue
         }
         if (state == "double") {
           if (c == "\"") { state = ""; continue }
-          if (c == "\\" && i < n && index("$`\"\\\n", substr(s, i + 1, 1))) {
+          if (c == "\\" && i < n && index("$`\"\\\n", at(i + 1))) {
             i++
-            if (substr(s, i, 1) != "\n") out = out substr(s, i, 1)
+            if (at(i) != "\n") out = out at(i)
             continue
           }
           out = out c
@@ -1459,18 +1463,18 @@ shell_decode_ansi_c_for_policy() {
           if (c == q) { state = ""; continue }
           if (c != "\\" || i == n) { if (!nul) out = out c; continue }
           i++
-          e = substr(s, i, 1)
+          e = at(i)
           if (e == "x" || e == "u" || e == "U") {
             max = (e == "x") ? 2 : ((e == "u") ? 4 : 8)
             v = 0; k = 0
-            while (k < max && i < n && hexval(substr(s, i + 1, 1)) >= 0) {
-              i++; v = v * 16 + hexval(substr(s, i, 1)); k++
+            while (k < max && i < n && hexval(at(i + 1)) >= 0) {
+              i++; v = v * 16 + hexval(at(i)); k++
             }
             if (k > 0) emit(v); else if (!nul) out = out "\\" e
           } else if (e ~ /[0-7]/) {
             v = e + 0; k = 1
-            while (k < 3 && i < n && substr(s, i + 1, 1) ~ /[0-7]/) {
-              i++; v = v * 8 + substr(s, i, 1); k++
+            while (k < 3 && i < n && at(i + 1) ~ /[0-7]/) {
+              i++; v = v * 8 + at(i); k++
             }
             emit(v)
           } else if (e == "c") {
@@ -1486,16 +1490,16 @@ shell_decode_ansi_c_for_policy() {
           continue
         }
         if (c == "\\") {
-          if (i < n) { i++; if (substr(s, i, 1) != "\n") out = out substr(s, i, 1) }
+          if (i < n) { i++; if (at(i) != "\n") out = out at(i) }
           continue
         }
         if (c == q) { state = "single"; continue }
         if (c == "\"") { state = "double"; continue }
-        if (c == "$" && i < n && substr(s, i + 1, 1) == q) {
+        if (c == "$" && i < n && at(i + 1) == q) {
           state = "ansi"; nul = 0; i++
           continue
         }
-        if (c == "$" && i < n && substr(s, i + 1, 1) == "\"") {
+        if (c == "$" && i < n && at(i + 1) == "\"") {
           state = "double"; i++
           continue
         }
@@ -7235,19 +7239,19 @@ bash_unresolved_read_operand_scan() (
 "*) uo_text=$(shell_join_line_continuations "$uo_text") ;;
   esac
   shell_words_marker "$uo_text"
+  uo_word_nl=$SHELL_WORD_NL
   uo_words=$(shell_command_words "$uo_text") || exit 3
   uo_moved=${3:-0}
-  uo_records=$(printf '%s\n' "$uo_words" | UO_TAB=${4-} LC_ALL=C awk -v moved="$uo_moved" "$AWK_READ_OPERAND_RECORDS") || exit 3
+  uo_records=$(printf '%s\n' "$uo_words" | UO_TAB=${4-} LC_ALL=C awk -v moved="$uo_moved" -v shallow="$((uo_depth == 0))" "$AWK_READ_OPERAND_RECORDS") || exit 3
   uo_tab=
   uo_unknown=0
-  uo_nl='
+  uo_ifs=$IFS
+  IFS='
 '
-  while [ -n "$uo_records" ]; do
-    uo_record=${uo_records%%"$uo_nl"*}
-    case "$uo_records" in
-      *"$uo_nl"*) uo_records=${uo_records#*"$uo_nl"} ;;
-      *) uo_records= ;;
-    esac
+  # shellcheck disable=SC2086
+  set -- $uo_records
+  IFS=$uo_ifs
+  for uo_record in "$@"; do
     case "$uo_record" in
       U) uo_unknown=1 ;;
       M) uo_moved=1 ;;
@@ -7262,7 +7266,10 @@ bash_unresolved_read_operand_scan() (
         bash_matches_deny_path "$uo_body" "${input-}" && exit 0
         ;;
       S*)
-        uo_body=$(printf '%s' "${uo_record#S}" | tr '\034' '\n')
+        uo_body=${uo_record#S}
+        case "$uo_body" in
+          *"$uo_word_nl"*) uo_body=$(printf '%s' "$uo_body" | tr '\034' '\n') ;;
+        esac
         bash_unresolved_read_operand "$uo_body" "$((uo_depth + 1))" "$uo_moved" "$uo_tab"
         uo_status=$?
         [ "$uo_status" -ne 0 ] || exit 0

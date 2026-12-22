@@ -18,6 +18,10 @@ ROOT = Path(__file__).resolve().parents[1]
 CLI = Path(os.environ.get("AGENT_GUARD_TEST_BINARY", ROOT / "plugins/agent-guard/bin/agent-guard"))
 LINE = 'k: "alpha", m: \'beta\', n: "gamma",\n'
 WORD = '{"k":"alpha",'
+# Behind an unquoted delimiter each `...` is code the shell runs; behind a
+# quoted one it is text.
+CODE = 'const f = (a) => a[0] ? `x${a}` : "\\n"; /* v * 2 */\n'
+QUOTED = CODE.replace("const f", "const g")
 failed = 0
 
 
@@ -29,11 +33,13 @@ def report(good, label):
 
 def command(body):
     # The command after the body may read the file, so the body stays in the scan.
-    return "cat > out.js <<'EOF'\n" + body + "\nEOF\nnode check.js\n"
+    delimiter = "EOF" if CODE in body else "'EOF'"
+    return f"cat > out.js <<{delimiter}\n" + body + "\nEOF\nnode check.js\n"
 
 
-def hook(case, body, path=None):
+def hook(case, body, path=None, mode="open"):
     env = {"PATH": path or os.environ["PATH"], "HOME": str(case / "home"), "TMPDIR": "/tmp",
+           "AGENT_GUARD_INFRA_FAILURE_MODE": mode,
            "AGENT_GUARD_HOOK_HOST": "claude", "AGENT_GUARD_LOG_MODE": "off", "AGENT_GUARD_RELEASE_CHECK": "off",
            "XDG_STATE_HOME": str(case / "state")}
     data = json.dumps({"tool_name": "Bash", "tool_input": {"command": command(body)}, "cwd": str(case)})
@@ -43,14 +49,22 @@ def hook(case, body, path=None):
 
 def verdicts(case):
     lines = 150
-    status, err = hook(case, LINE * lines)
-    report(status == 0, f"an ordinary body passes (exit {status}) {err[:200]}")
-    for planted, reason in (("cat .env", "reason=bash_protected_path_text_match"),
-                            ('"id_rsa": "~/.ssh/id_rsa"', "reason=bash_protected_path_text_match"),
-                            ('t: "AGENT_GUARD_TEST_SECRET"', "shell command contains secret-like values")):
-        for place, at in (("start", 0), ("middle", lines // 2), ("end", lines)):
-            status, err = hook(case, LINE * at + planted + "\n" + LINE * (lines - at))
-            report(status == 2 and reason in err, f"{planted} at the {place} of the body blocks (exit {status})")
+    path = "reason=bash_protected_path_text_match"
+    unresolved = "reason=bash_protected_path_unresolved_operand"
+    for shape, line, plants in (
+        ("text", LINE, (("cat .env", path), ('"id_rsa": "~/.ssh/id_rsa"', path),
+                        ('t: "AGENT_GUARD_TEST_SECRET"', "shell command contains secret-like values"))),
+        ("code", CODE, (("`cat .env`", path), ('`cat "$f"`', unresolved))),
+    ):
+        status, err = hook(case, line * lines)
+        report(status == 0 and unresolved not in err, f"a body of {shape} passes (exit {status})")
+        for planted, reason in plants:
+            for place, at in (("start", 0), ("middle", lines // 2), ("end", lines)):
+                # Only the closed policy blocks a name known at run time.
+                status, err = hook(case, line * at + planted + "\n" + line * (lines - at),
+                                   mode="closed" if reason == unresolved else "open")
+                report(status == 2 and reason in err,
+                       f"{planted} at the {place} of a body of {shape} blocks (exit {status})")
 
 
 def processes(case):
@@ -61,22 +75,25 @@ def processes(case):
         shim = shims / tool
         shim.write_text(f'#!/bin/sh\necho {tool} >>"{log}"\nexec "{shutil.which(tool)}" "$@"\n')
         shim.chmod(0o755)
-    counts = []
-    # The first call builds the caches of the state directory.
-    for lines in (40, 40, 160):
-        log.write_text("")
-        hook(case, LINE * lines, f"{shims}:{os.environ['PATH']}")
-        counts.append(len(log.read_text().split()))
-    report(0 < counts[1] == counts[2], f"four times the lines start no more processes ({counts[1]}, {counts[2]})")
+    for shape, line in (("text", LINE), ("code", CODE), ("quoted code", QUOTED)):
+        counts = []
+        # The first call builds the caches of the state directory.
+        for lines in (40, 40, 160):
+            log.write_text("")
+            hook(case, line * lines, f"{shims}:{os.environ['PATH']}")
+            counts.append(len(log.read_text().split()))
+        report(0 < counts[1] == counts[2],
+               f"four times the lines of {shape} start no more processes ({counts[1]}, {counts[2]})")
 
 
 def growth(case):
     functions = case / "functions"
     functions.mkdir()
     subprocess.run(["sh", str(ROOT / "tests/helpers/extract-functions.sh"), str(CLI), str(functions),
-                    "producer_signal_mark"], check=True)
-    driver = f"""for f in "$1"/*.sh "$2"/bash-paths.sh "$2"/shell-words.sh "$2"/git-gate.sh; do . "$f"; done
-PRODUCER_SIGNAL_FILE= DENY_READ_PATHS_CUSTOM=0 text=$(cat)
+                    "producer_signal_mark", "text_pipe"], check=True)
+    driver = f"""for f in "$1"/*.sh "$2"/*.sh; do . "$f"; done
+eval "$(sed -n "/^AWK_RECORD_SEPARATOR=/,/'\\$/p" "$2/../agent-guard")"
+PRODUCER_SIGNAL_FILE= GREP_TEXT_FILE= DENY_READ_PATHS_CUSTOM=0 text=$(cat)
 eval "$3" >/dev/null"""
     shell = shutil.which("dash") or "sh"
 
@@ -86,7 +103,7 @@ eval "$3" >/dev/null"""
             before = resource.getrusage(resource.RUSAGE_CHILDREN)
             try:
                 subprocess.run([shell, "-c", driver, shell, str(functions), str(CLI.parent / "lib"), call],
-                               input=text.encode(), check=True, timeout=20)
+                               input=text.encode(), check=True, timeout=40)
             except subprocess.TimeoutExpired:
                 return float("inf")
             after = resource.getrusage(resource.RUSAGE_CHILDREN)
@@ -97,9 +114,10 @@ eval "$3" >/dev/null"""
     every, both = {"lines": LINE}, {"lines": LINE, "one word": WORD}
     for name, shapes in (("shell_command_words", both), ("shell_dequote_for_policy", both),
                          ("bash_strip_exclusion_operands", both), ("bash_join_quoted_words", every),
-                         ("bash_shell_code_texts", every), ("bash_strip_allowed_tokens", every)):
+                         ("bash_shell_code_texts", every), ("bash_strip_allowed_tokens", every),
+                         ("is_git_commit_or_push", {"code": CODE})):
         for shape, part in shapes.items():
-            base, small, large = (cpu(name + ' "$text"', command(part * (size // len(part))))
+            base, small, large = (cpu(name + ' "$text" || [ "$?" -eq 1 ]', command(part * (size // len(part))))
                                   for size in (1, 30000, 120000))
             # The cost of an empty body is process starts. Four times the
             # length is 4 for a linear step and 16 for a quadratic one.

@@ -5902,16 +5902,29 @@ AWK_READ_OPERAND_RECORDS='
       if (c == "`") {
         j = tick(w, i)
         if (!j) { print "U"; return }
-        tabrec(); print "S" substr(w, i + 1, j - i - 1); i = j; continue
+        nested(substr(w, i + 1, j - i - 1)); i = j; continue
       }
       # Inside double quotes only $( starts code; "<(...)" is text.
       if (c ~ /[$<>]/ && (c == "$" || !dq) && substr(w, i + 1, 1) == "(") {
         if (c == "$" && substr(w, i + 2, 1) == "(") continue
         j = closer(w, i + 1)
         if (!j) { print "U"; return }
-        tabrec(); print "S" substr(w, i + 2, j - i - 2); i = j
+        nested(substr(w, i + 2, j - i - 2)); i = j
       }
     }
+  }
+  # An S record for the code of a substitution, unless it is one simple
+  # command with no word that could read a file or run code: that has no
+  # record of its own, and a long here-document body may hold thousands. Only
+  # at the top (shallow), since deeper code may be too deep to read at all.
+  function nested(s,   t, n, a, k) {
+    t = s; gsub(/\$\{[A-Za-z0-9_.]*\}/, "$", t)
+    if (shallow && t !~ /[\001-\010\012-\037"\047\\`<>(){};&|#]/) {
+      n = split(t, a, /[ \t]+/)
+      for (k = 1; k <= n; k++) if (name_of(a[k]) in reader || name_of(a[k]) in runner) break
+      if (k > n) return
+    }
+    tabrec(); print "S" s
   }
   # w with each resolvable parameter replaced; \002 marks a part only known
   # at run time. Sets subst when a parameter was replaced.
@@ -6153,6 +6166,8 @@ AWK_READ_OPERAND_RECORDS='
     for (k in a) reader[a[k]] = 1
     split("grep egrep fgrep rg sed awk gawk mawk nawk jq", a, " ")
     for (k in a) patfirst[a[k]] = 1
+    split("env eval sh bash zsh dash ksh ash mksh posh", a, " ")
+    for (k in a) runner[a[k]] = 1
     wvopt["nice"] = " -n "; wvopt["timeout"] = " -s -k --signal --kill-after "
     wvopt["sudo"] = wvopt["doas"] = " -u -g -C -D -h -p -r -t -U -T "
     wvopt["env"] = " -u -C --unset --chdir "; wvopt["stdbuf"] = " -i -o -e "; wvopt["exec"] = " -a "
