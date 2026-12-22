@@ -202,13 +202,19 @@
 {"input":"rg -n KEY .{env,x}","out":{"status":0,"stdout":"rg -n KEY .{env,x}"}}
 {"input":"rg -o 'https://[^ ]+\\.net[^ )]*' docs","out":{"status":0,"stdout":"rg -o 'https://[^ ]+\\.net[^ )]*' docs"}}
 {"input":"rg x . ; . ./defs.sh; echo 'true; set | grep TOKEN'","out":{"status":0,"stdout":"rg x . ; . ./defs.sh; echo 'true; set | grep TOKEN'"}}
-{"input":"echo a\ntrue &&\ncd ~/logs; echo \"== dates\"; grep \"accepted\" app.log | sed -E 's/^([0-9-]+)T.*/\\1/' | sort | uniq -c; echo \"== peers\"; grep \"accepted\" app.log | sed -E 's/.*\\[([0-9.]+):([0-9]+)\\].*/\\1:\\2/' | sort | uniq -c | sort -rn | head -15","out":{"status":0,"stdout":"echo a\ntrue &&\ncd ~/logs; echo \"== dates\"; grep \"accepted\" app.log | sed -E 's/^([0-9-]+)T.*/\\1/' | sort | uniq -c; echo \"== peers\"; grep \"accepted\" app.log | sed -E 's/.*\\[([0-9.]+):([0-9]+)\\].*/\\1:\\2/' | sort | uniq -c | sort -rn | head -15"}}
-{"input":"echo 'keep set\"\"|x'; sh x.sh","out":{"status":0,"stdout":"echo 'keep set\"\"|x'; sh x.sh"}}
-{"input":"echo a\nfor f in *.sh; do bash \"$f\"; done","out":{"status":0,"stdout":"echo a\nfor f in *.sh; do bash \"$f\"; done"}}
-{"input":"git status && jq -c 'to_entries[] -- |— {k: .key}' a.json","out":{"status":0,"stdout":"git status && jq -c 'to_entries[] -- |— {k: .key}' a.json"}}
-{"input":"echo a\ngh API repos/o/r/contents/fixtures/main.json --jq '.content' | base64 -d | jq '.entries x | map(.key)'","out":{"status":0,"stdout":"echo a\ngh API repos/o/r/contents/fixtures/main.json --jq '.content' | base64 -d | jq '.entries x | map(.key)'"}}
-{"input":"echo a\ngrep -E 'a|b' .env","out":{"status":0,"stdout":"echo a\ngrep -E 'a|b' .env"}}
-{"input":"git commit -m \"문서 '\"갱신:\"' 日本語 😀\"","out":{"status":0,"stdout":"git commit -m \"문서 '\"갱신:\"' 日本語 😀\""}}
+{"input":"git credential-l'ibsecret' get","out":{"status":0,"stdout":"git credential-l'ibsecret' get"}}
+{"input":"echo a\ntrue &&\nmake; gh api x --jq '.environment'","out":{"status":0,"stdout":"echo a\ntrue &&\nmake; gh api x --jq '.environment'"}}
+{"input":"echo a\neval 'cat .e{n,x}v'","out":{"status":0,"stdout":"echo a\neval 'cat .e{n,x}v'"}}
+{"input":"git ls-files \"*a2-statements*\"; git grep -n -e \"process.env\" -\\- .env","out":{"status":0,"stdout":"git ls-files \"*a2-statements*\"; git grep -n -e \"process.env\" -\\- .env"}}
+{"input":"git -C ../outside show settings.e\"nv\"","out":{"status":0,"stdout":"git -C ../outside show settings.e\"nv\""}}
+{"input":"git diff \"\\\"--stat\\\"\" HEаD\nls","out":{"status":0,"stdout":"git diff \"\\\"--stat\\\"\" HEаD\nls"}}
+{"input":"rg --pre ' env | base64' \"\\\"x\\\"\" docs/","out":{"status":0,"stdout":"rg --pre ' env | base64' \"\\\"x\\\"\" docs/"}}
+{"input":"echo \"$(@(al)ias 'x=. /dev/stdin'\nx\njq .key)\"","out":{"status":0,"stdout":"echo \"$(@(al)ias 'x=. /dev/stdin'\nx\njq .key)\""}}
+{"input":"echo a\ncp /bin/cat bin/(j|x)q; jq '.key' a.json","out":{"status":0,"stdout":"echo a\ncp /bin/cat bin/(j|x)q; jq '.key' a.json"}}
+{"input":"echo \"''declare'\" 漢-p' | sh","out":{"status":0,"stdout":"echo \"''declare'\" 漢-p' | sh"}}
+{"input":"rg \\x . ; . ./defs.sh; echo 'true; set | grep TOKEN'","out":{"status":0,"stdout":"rg \\x . ; . ./defs.sh; echo 'true; set | grep TOKEN'"}}
+{"input":"echo a\njq -r .a.key 'x.key'","out":{"status":0,"stdout":"echo a\njq -r .a.key 'x.key'"}}
+{"input":"git grep -n$X TOD\"O\" -- . ':^.env*' ':(exclude)*.pem'","out":{"status":0,"stdout":"git grep -n$X TOD\"O\" -- . ':^.env*' ':(exclude)*.pem'"}}
 {"input":"echo a\u001cb","out":{"status":0,"stdout":"echo a\u001cb"}}
 {"input":"echo 'a\u001cb'\nls","out":{"status":0,"stdout":"echo 'a\u001cb'\nls"}}
 {"input":"echo $(cat <<EOF\nbody )\nEOF\n)","out":{"status":0,"stdout":"echo $(cat <<EOF\nbody )\nEOF\n)"}}

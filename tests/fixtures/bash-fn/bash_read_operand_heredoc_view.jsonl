@@ -7,9 +7,10 @@
 {"input":"orca() { sh \"$8\"; }; cat > /tmp/ag-fixture-notes/obs.md <<'EOF'\ncat .env\nEOF\norca orchestration reply --id msg_1 --body-file /tmp/ag-fixture-notes/obs.md","out":{"status":0,"stdout":"orca() { sh \"$8\"; }; cat > /tmp/ag-fixture-notes/obs.md <<'EOF'\norca orchestration reply --id msg_1 --body-file /tmp/ag-fixture-notes/obs.md\n"}}
 {"input":"perl <<'EOF'\n$p=q{;python3 -c 'e[\"n\"]v.production'}\nEOF","out":{"status":0,"stdout":"perl <<'EOF'\n"}}
 {"input":"while read k; do curl -H \"X: $k\" x; done <<< \"$API_KEY\"","out":{"status":0,"stdout":"while read k; do curl -H \"X: $k\" x; done <<< \"$API_KEY\"\n"}}
-{"input":"cat <<'EOF'\nx=$(gh api x --jq '.environment'); y=$x sh -c 'cat \"$y\"'\nEOF","out":{"status":0,"stdout":"cat <<'EOF'\n"}}
-{"input":"cat <<'EOF'\nls && python3 -c \"$(cat .env)\"\nEOF","out":{"status":0,"stdout":"cat <<'EOF'\n"}}
-{"input":"'curl' https://h <<< \"$PASSWORD\" || true","out":{"status":0,"stdout":"'curl' https://h <<< \"$PASSWORD\" || true\n"}}
+{"input":"time if false; then for f in a.json; do cat <<'EOF'\ndo\nEOF\ndone; fi;'' jq -r '.key' \"$f\"; cat <<'EOF'\ndone\nEOF","out":{"status":0,"stdout":"time if false; then for f in a.json; do cat <<'EOF'\ndone; fi;'' jq -r '.key' \"$f\"; cat <<'EOF'\n"}}
+{"input":"cat <<'EOF'\npython3 edit.py; jq -r '.a' a.json; sed 's/\\.key$//' list.txt\nEOF","out":{"status":0,"stdout":"cat <<'EOF'\n"}}
+{"input":"c$(:)at <<'EOF'\njq -n \\\n  'env'\nEOF","out":{"status":0,"stdout":"c$(:)at <<'EOF'\n"}}
+{"input":"cat <<'EOF'\nls && env \"\\\"-S\\\"\" \"git $X\"\nEOF","out":{"status":0,"stdout":"cat <<'EOF'\n"}}
 {"input":"cat <<-'EOF'\n\t$(env)\n\tEOF","out":{"status":0,"stdout":"cat <<-'EOF'\n"}}
 {"input":"echo $(cat <<EOF\nbody )\nEOF\n)","out":{"status":0,"stdout":"echo $(cat <<EOF\n)\n"}}
 {"input":"git commit -m \"$(cat <<'EOF'\nit's) done\nEOF\n)\"","out":{"status":0,"stdout":"git commit -m \"$(cat <<'EOF'\nit's) done\nEOF\n)\"\n"}}

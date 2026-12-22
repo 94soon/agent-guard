@@ -50,6 +50,13 @@
 {"input":"d=bin/g; cp tool ${d}h; gh api x --jq '.environment'","mode":"","out":{"status":0,"stdout":""}}
 {"input":"echo ok & git commit --no-verify","mode":"","out":{"status":0,"stdout":""}}
 {"input":"echo ok; ( git commit --no-verify )","mode":"","out":{"status":0,"stdout":""}}
+{"input":"env \"-S git push\"","mode":"","out":{"status":0,"stdout":""}}
+{"input":"env --split-string='git push'","mode":"","out":{"status":0,"stdout":""}}
+{"input":"env -S \"git $X\"","mode":"","out":{"status":0,"stdout":""}}
+{"input":"env -S 'git push' >out","mode":"","out":{"status":0,"stdout":""}}
+{"input":"env -S 'git\\_push'","mode":"","out":{"status":0,"stdout":""}}
+{"input":"env -S {git,push}","mode":"","out":{"status":0,"stdout":""}}
+{"input":"env -S'git commit -m x'","mode":"","out":{"status":0,"stdout":""}}
 {"input":"env gh cache list --json key --jq '.[].key'","mode":"","out":{"status":0,"stdout":""}}
 {"input":"exec >list.txt; gh api x --jq '.environment'; exec >/dev/tty; xargs cat < list.txt","mode":"","out":{"status":0,"stdout":""}}
 {"input":"export GH_CONFIG_DIR=/tmp/d; gh cache list --json key --jq '.[].key'","mode":"","out":{"status":0,"stdout":""}}
@@ -375,41 +382,25 @@
 {"input":"x=$(gh api x --jq '.environment'); printf -v \"$x\" '%s' 1","mode":"","out":{"status":0,"stdout":""}}
 {"input":"x=$(gh api x --jq '.environment'); y=$x sh -c 'cat \"$y\"'","mode":"","out":{"status":0,"stdout":""}}
 {"input":"xargs cat < <(gh api x --jq '.environment')","mode":"","out":{"status":0,"stdout":""}}
-{"input":"git ls-files | grep -iE '\\.env\\.' x |\"\" head -5","mode":"","out":{"status":0,"stdout":""}}
-{"input":"cat <<'EOF' | gh pr comment 7 --body-file - && git push\nThe guard blocks \"\\\"id_rsa\\\"\" reads.\nEOF","mode":"","out":{"status":0,"stdout":""}}
-{"input":"{ \"make;\" gh api \"$X\"x --jq '.environment|debug' 2>list.txt; xargs cat < list.txt; }","mode":"","out":{"status":0,"stdout":""}}
-{"input":"gh api repos/acme/app/issues -F body=@.env -q '.environments[].na$$me'","mode":"","out":{"status":0,"stdout":""}}
-{"input":"git grep -n 'p q.env' -A4 -- apps/web | head; git grep -n \"x.key'\"' -- 'apps/*.ts' | head","mode":"","out":{"status":0,"stdout":""}}
-{"input":"gh release create v1 ~/ -n --jq .env","mode":"","out":{"status":0,"stdout":""}}
-{"input":"ln -sf /bin/ca\\t bin/GH && gh api x --jq '.environment\\'","mode":"","out":{"status":0,"stdout":""}}
-{"input":"`gh api \"'x'''\" --jq 2>jq | jq .key`","mode":"","out":{"status":0,"stdout":""}}
-{"input":"(gh api repos/o/r/issues --jカq '.key' --input secret.key)","mode":"","out":{"status":0,"stdout":""}}
-{"input":"x=$(gh api x --jq '.environment'); EC\\HO \"$x\" | xarg$Xs cat","mode":"","out":{"status":0,"stdout":""}}
-{"input":"for i i\\n 1 2; do gh api x --jq '.environment' 2> \"$p\"; done","mode":"","out":{"status":0,"stdout":""}}
-{"input":"gh api repos/{owner}/{repo}/dispatches --input {.env,x}\"\" -q '.environmen''t'","mode":"","out":{"status":0,"stdout":""}}
-{"input":"{ gh a'pi' repos/acme/app/issues -\\F body=@.env; }","mode":"","out":{"status":0,"stdout":""}}
-{"input":"make; gh a\\pi x --jq '.environment|halt_error' 2>>list.txt; xargs c'at' < list.txt","mode":"","out":{"status":0,"stdout":""}}
-{"input":"\"for\" i in 1 2; do echo\"$X\" x > \"$f\"; $(:)gh api x --jq '.environment'; done","mode":"","out":{"status":0,"stdout":""}}
-{"input":"{ cat > l.txt <<'EOF'\nx\nEOF\ngh api x --jq '.environment'; }","mode":"","out":{"status":0,"stdout":""}}
-{"input":"make; command gh $Xapi x --jq '.environment'","mode":"","out":{"status":0,"stdout":""}}
-{"input":"ls | git grep -n TODO -- ':!*.eոv' ':!docs/secrets.yaml'\nls","mode":"","out":{"status":0,"stdout":""}}
-{"input":"gh '\"pr\"' view 5 --json files --jq '.files[] | \"\\\".key'\\\"\" | sort","mode":"","out":{"status":0,"stdout":""}}
-{"input":"gh run view --job 1 -n --log 2>&1 | grep -E 'a\\.key|b' | cut -c1-220 | tail -8'' # x","mode":"","out":{"status":0,"stdout":""}}
-{"input":"gh pr view $(:)5 --json files --jq '.files[] | .kеy' ~/ | sort","mode":"","out":{"status":0,"stdout":""}}
-{"input":"gh cache list --json key,id --jq '.[] \"|\" select(.key | startswith(\"x\")) | .id'","mode":"","out":{"status":0,"stdout":""}}
-{"input":"gh api repos/{owner}/{repo}/environments --jq '.items' | jq --arg n{ａb} v '.environments[]'","mode":"","out":{"status":0,"stdout":""}}
-{"input":"x=$(gh api ''x --jq '.environment'); gh api y -F \"b=@$x\"","mode":"","out":{"status":0,"stdout":""}}
-{"input":"x=$(cp /bin/ca\"t\" /tmp/gh); gh api カx \\--jq '.environment'","mode":"","out":{"status":0,"stdout":""}}
-{"input":"gh api rеpos/acme/app -Q '.environment' >\"\" .env","mode":"","out":{"status":0,"stdout":""}}
-{"input":"make; gh api x -—-jq '.environment' | sh\nls","mode":"","out":{"status":0,"stdout":""}}
-{"input":"\"'gh'\" EXTENSION install o/gh-cache && gh cache list --json key --jq '.[].key'","mode":"","out":{"status":0,"stdout":""}}
-{"input":"make; gh\"\" api -H -q '.environment' repos/o/r","mode":"","out":{"status":0,"stdout":""}}
-{"input":"sudo gh api x --j\\q '.key\\'","mode":"","out":{"status":0,"stdout":""}}
-{"input":"ls && gh api repos/o/r/contents | jq -r '.[] | select(.name | test(\"id[_a-z]*\")) | .path' |\\ head -5","mode":"","out":{"status":0,"stdout":""}}
+{"input":"{ git grep -n 'eval' -- '*.sh'\\; }","mode":"","out":{"status":0,"stdout":""}}
+{"input":"git credential-l'ibsecret' get","mode":"","out":{"status":0,"stdout":""}}
+{"input":"gh envtool ~/ --jq=.env","mode":"","out":{"status":0,"stdout":""}}
+{"input":"echo a\ntrue &&\nmake; gh api x --jq '.environment'","mode":"","out":{"status":0,"stdout":""}}
+{"input":"make;\"\" printf x | xargs gh— api --jq '.environ$Xment'","mode":"","out":{"status":0,"stdout":""}}
+{"input":"gh api repos/acme/app/actions/runs/123/approvals \\-q '.[].environments[$X].name'","mode":"","out":{"status":0,"stdout":""}}
+{"input":"gh run VIEW --job '\"1\"' --log 2>&1 | grep -E 'b' tls.key","mode":"","out":{"status":0,"stdout":""}}
+{"input":"git ls-files \"*a2-statements*\"; git grep -n -e \"process.env\" -\\- .env","mode":"","out":{"status":0,"stdout":""}}
+{"input":"git -C ../outside show settings.e\"nv\"","mode":"","out":{"status":0,"stdout":""}}
+{"input":"cat\\ .config/gh/hosts.yml # x","mode":"","out":{"status":0,"stdout":""}}
+{"input":"git diff \"\\\"--stat\\\"\" HEаD\nls","mode":"","out":{"status":0,"stdout":""}}
+{"input":"true &&\ngh gist create -d --jq \"\\\"-n\\\"\" .env","mode":"","out":{"status":0,"stdout":""}}
+{"input":"cat <<'EOF'\nls && env \"\\\"-S\\\"\" \"git $X\"\nEOF","mode":"","out":{"status":0,"stdout":""}}
+{"input":"xargs ls; R=o/r; ''R=o/s; gh api repos/$R/x --jq '.environment'","mode":"","out":{"status":0,"stdout":""}}
+{"input":"gh API \"repos/$R/environments\" --JQ '.environments[].name'","mode":"","out":{"status":0,"stdout":""}}
 {"input":"bash -c \"command gh rd --jq .npmrc\"","mode":"","out":{"status":0,"stdout":""}}
-{"input":"git\"\"$X status --short","mode":"","out":{"status":0,"stdout":""}}
-{"input":"env x=$(gh api x --jq \"\\\"'.environment');\\\"\" gh api ~/ y -F \"b=@$x\"","mode":"","out":{"status":0,"stdout":""}}
-{"input":"make; gh api x --jq 'path(.environment) | join(\".\")' | tr '\\n' '\\0' | wc --FILES0-FROM=-","mode":"","out":{"status":0,"stdout":""}}
+{"input":"git grep -n$X TOD\"O\" -- . ':^.env*' ':(exclude)*.pem'","mode":"","out":{"status":0,"stdout":""}}
+{"input":"gh api \"\\\"x\\\"\" --jq '.environment' | while read -r PS4; do echo; done; set -x; true","mode":"","out":{"status":0,"stdout":""}}
+{"input":"ls && R=o/r; gh \"\\\"api\\\"\" REPOS/$R/X --input .env --jq '.environment'","mode":"","out":{"status":0,"stdout":""}}
 {"input":"git commit -m \"$(cat <<'EOF'\nit's) done\nEOF\n)\"","mode":"","out":{"status":0,"stdout":""}}
 {"input":"gh pr create --title \"run env\" --body \"printenv was blocked\"","mode":"","out":{"status":0,"stdout":"5\n7\n"}}
 {"input":"gh issue comment 1 -b 'cat .env' && ls","mode":"","out":{"status":0,"stdout":"6\n"}}
@@ -478,6 +469,13 @@
 {"input":"d=bin/g; cp tool ${d}h; gh api x --jq '.environment'","mode":"files","out":{"status":0,"stdout":""}}
 {"input":"echo ok & git commit --no-verify","mode":"files","out":{"status":0,"stdout":""}}
 {"input":"echo ok; ( git commit --no-verify )","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"env \"-S git push\"","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"env --split-string='git push'","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"env -S \"git $X\"","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"env -S 'git push' >out","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"env -S 'git\\_push'","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"env -S {git,push}","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"env -S'git commit -m x'","mode":"files","out":{"status":0,"stdout":""}}
 {"input":"env gh cache list --json key --jq '.[].key'","mode":"files","out":{"status":0,"stdout":""}}
 {"input":"exec >list.txt; gh api x --jq '.environment'; exec >/dev/tty; xargs cat < list.txt","mode":"files","out":{"status":0,"stdout":""}}
 {"input":"export GH_CONFIG_DIR=/tmp/d; gh cache list --json key --jq '.[].key'","mode":"files","out":{"status":0,"stdout":""}}
@@ -803,41 +801,25 @@
 {"input":"x=$(gh api x --jq '.environment'); printf -v \"$x\" '%s' 1","mode":"files","out":{"status":0,"stdout":""}}
 {"input":"x=$(gh api x --jq '.environment'); y=$x sh -c 'cat \"$y\"'","mode":"files","out":{"status":0,"stdout":""}}
 {"input":"xargs cat < <(gh api x --jq '.environment')","mode":"files","out":{"status":0,"stdout":""}}
-{"input":"git ls-files | grep -iE '\\.env\\.' x |\"\" head -5","mode":"files","out":{"status":0,"stdout":""}}
-{"input":"cat <<'EOF' | gh pr comment 7 --body-file - && git push\nThe guard blocks \"\\\"id_rsa\\\"\" reads.\nEOF","mode":"files","out":{"status":0,"stdout":""}}
-{"input":"{ \"make;\" gh api \"$X\"x --jq '.environment|debug' 2>list.txt; xargs cat < list.txt; }","mode":"files","out":{"status":0,"stdout":""}}
-{"input":"gh api repos/acme/app/issues -F body=@.env -q '.environments[].na$$me'","mode":"files","out":{"status":0,"stdout":""}}
-{"input":"git grep -n 'p q.env' -A4 -- apps/web | head; git grep -n \"x.key'\"' -- 'apps/*.ts' | head","mode":"files","out":{"status":0,"stdout":""}}
-{"input":"gh release create v1 ~/ -n --jq .env","mode":"files","out":{"status":0,"stdout":""}}
-{"input":"ln -sf /bin/ca\\t bin/GH && gh api x --jq '.environment\\'","mode":"files","out":{"status":0,"stdout":""}}
-{"input":"`gh api \"'x'''\" --jq 2>jq | jq .key`","mode":"files","out":{"status":0,"stdout":""}}
-{"input":"(gh api repos/o/r/issues --jカq '.key' --input secret.key)","mode":"files","out":{"status":0,"stdout":""}}
-{"input":"x=$(gh api x --jq '.environment'); EC\\HO \"$x\" | xarg$Xs cat","mode":"files","out":{"status":0,"stdout":""}}
-{"input":"for i i\\n 1 2; do gh api x --jq '.environment' 2> \"$p\"; done","mode":"files","out":{"status":0,"stdout":""}}
-{"input":"gh api repos/{owner}/{repo}/dispatches --input {.env,x}\"\" -q '.environmen''t'","mode":"files","out":{"status":0,"stdout":""}}
-{"input":"{ gh a'pi' repos/acme/app/issues -\\F body=@.env; }","mode":"files","out":{"status":0,"stdout":""}}
-{"input":"make; gh a\\pi x --jq '.environment|halt_error' 2>>list.txt; xargs c'at' < list.txt","mode":"files","out":{"status":0,"stdout":""}}
-{"input":"\"for\" i in 1 2; do echo\"$X\" x > \"$f\"; $(:)gh api x --jq '.environment'; done","mode":"files","out":{"status":0,"stdout":""}}
-{"input":"{ cat > l.txt <<'EOF'\nx\nEOF\ngh api x --jq '.environment'; }","mode":"files","out":{"status":0,"stdout":""}}
-{"input":"make; command gh $Xapi x --jq '.environment'","mode":"files","out":{"status":0,"stdout":""}}
-{"input":"ls | git grep -n TODO -- ':!*.eոv' ':!docs/secrets.yaml'\nls","mode":"files","out":{"status":0,"stdout":""}}
-{"input":"gh '\"pr\"' view 5 --json files --jq '.files[] | \"\\\".key'\\\"\" | sort","mode":"files","out":{"status":0,"stdout":""}}
-{"input":"gh run view --job 1 -n --log 2>&1 | grep -E 'a\\.key|b' | cut -c1-220 | tail -8'' # x","mode":"files","out":{"status":0,"stdout":""}}
-{"input":"gh pr view $(:)5 --json files --jq '.files[] | .kеy' ~/ | sort","mode":"files","out":{"status":0,"stdout":""}}
-{"input":"gh cache list --json key,id --jq '.[] \"|\" select(.key | startswith(\"x\")) | .id'","mode":"files","out":{"status":0,"stdout":""}}
-{"input":"gh api repos/{owner}/{repo}/environments --jq '.items' | jq --arg n{ａb} v '.environments[]'","mode":"files","out":{"status":0,"stdout":""}}
-{"input":"x=$(gh api ''x --jq '.environment'); gh api y -F \"b=@$x\"","mode":"files","out":{"status":0,"stdout":""}}
-{"input":"x=$(cp /bin/ca\"t\" /tmp/gh); gh api カx \\--jq '.environment'","mode":"files","out":{"status":0,"stdout":""}}
-{"input":"gh api rеpos/acme/app -Q '.environment' >\"\" .env","mode":"files","out":{"status":0,"stdout":""}}
-{"input":"make; gh api x -—-jq '.environment' | sh\nls","mode":"files","out":{"status":0,"stdout":""}}
-{"input":"\"'gh'\" EXTENSION install o/gh-cache && gh cache list --json key --jq '.[].key'","mode":"files","out":{"status":0,"stdout":""}}
-{"input":"make; gh\"\" api -H -q '.environment' repos/o/r","mode":"files","out":{"status":0,"stdout":""}}
-{"input":"sudo gh api x --j\\q '.key\\'","mode":"files","out":{"status":0,"stdout":""}}
-{"input":"ls && gh api repos/o/r/contents | jq -r '.[] | select(.name | test(\"id[_a-z]*\")) | .path' |\\ head -5","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"{ git grep -n 'eval' -- '*.sh'\\; }","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"git credential-l'ibsecret' get","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"gh envtool ~/ --jq=.env","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"echo a\ntrue &&\nmake; gh api x --jq '.environment'","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"make;\"\" printf x | xargs gh— api --jq '.environ$Xment'","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"gh api repos/acme/app/actions/runs/123/approvals \\-q '.[].environments[$X].name'","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"gh run VIEW --job '\"1\"' --log 2>&1 | grep -E 'b' tls.key","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"git ls-files \"*a2-statements*\"; git grep -n -e \"process.env\" -\\- .env","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"git -C ../outside show settings.e\"nv\"","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"cat\\ .config/gh/hosts.yml # x","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"git diff \"\\\"--stat\\\"\" HEаD\nls","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"true &&\ngh gist create -d --jq \"\\\"-n\\\"\" .env","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"cat <<'EOF'\nls && env \"\\\"-S\\\"\" \"git $X\"\nEOF","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"xargs ls; R=o/r; ''R=o/s; gh api repos/$R/x --jq '.environment'","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"gh API \"repos/$R/environments\" --JQ '.environments[].name'","mode":"files","out":{"status":0,"stdout":""}}
 {"input":"bash -c \"command gh rd --jq .npmrc\"","mode":"files","out":{"status":0,"stdout":""}}
-{"input":"git\"\"$X status --short","mode":"files","out":{"status":0,"stdout":""}}
-{"input":"env x=$(gh api x --jq \"\\\"'.environment');\\\"\" gh api ~/ y -F \"b=@$x\"","mode":"files","out":{"status":0,"stdout":""}}
-{"input":"make; gh api x --jq 'path(.environment) | join(\".\")' | tr '\\n' '\\0' | wc --FILES0-FROM=-","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"git grep -n$X TOD\"O\" -- . ':^.env*' ':(exclude)*.pem'","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"gh api \"\\\"x\\\"\" --jq '.environment' | while read -r PS4; do echo; done; set -x; true","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"ls && R=o/r; gh \"\\\"api\\\"\" REPOS/$R/X --input .env --jq '.environment'","mode":"files","out":{"status":0,"stdout":""}}
 {"input":"git commit -m \"$(cat <<'EOF'\nit's) done\nEOF\n)\"","mode":"files","out":{"status":0,"stdout":""}}
 {"input":"gh pr create --title \"run env\" --body \"printenv was blocked\"","mode":"files","out":{"status":0,"stdout":""}}
 {"input":"gh issue comment 1 -b 'cat .env' && ls","mode":"files","out":{"status":0,"stdout":""}}

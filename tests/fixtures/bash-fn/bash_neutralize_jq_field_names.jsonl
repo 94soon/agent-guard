@@ -605,44 +605,43 @@
 {"input":"xargs jq -r '.a.key' < list.txt","out":{"status":0,"stdout":"xargs jq -r '.a.key' < list.txt"}}
 {"input":"{.,} ./tools.sh; jq .key","out":{"status":0,"stdout":"{.,} ./tools.sh; jq .key"}}
 {"input":"{eval,} \". /dev/stdin\"; jq .key","out":{"status":0,"stdout":"{eval,} \". /dev/stdin\"; jq .key"}}
-{"input":"{ git status; jq '.key' ./ a.json; }","out":{"status":0,"stdout":"{ git status; jq '.key' ./ a.json; }"}}
-{"input":"make; gh api repos/o/r/environments -q '.environmentſ[].name'","out":{"status":0,"stdout":"make; gh api repos/o/r/environments -q '.ſ[].'"}}
-{"input":"gh api repos/o/r/issues --jq '.key' --input secret.ke$$y","out":{"status":0,"stdout":"gh api repos/o/r/issues --jq '.key' --input secret.ke$$y"}}
-{"input":"jq -n \\\n '' 'env'","out":{"status":0,"stdout":"jq -n \\\n '' 'env'"}}
-{"input":"hash -r; ~/ make; ghé api x --jq '.environment'","out":{"status":0,"stdout":"hash -r; ~/ make; ghé api x --jq '.environment'"}}
-{"input":"for f -- in a; DO jq -r '.key' \"$f.json\"; done","out":{"status":0,"stdout":"for f -- in a; DO jq -r '.key' \"$f.json\"; done"}}
-{"input":"(gh cac\"\"he list --json key --jq \".[]$sel.ke${X}y\")","out":{"status":0,"stdout":"(gh cac\"\"he list --json key --jq \".[]$sel.ke${X}y\")"}}
-{"input":"cat <<'EOF'\nx=$(gh api x --jq '.environment'); y=$x sh -c 'cat \"$y\"'\nEOF","out":{"status":0,"stdout":"cat <<'EOF'\nx=$(gh api x --jq '.environment'); y=$x sh -c 'cat \"$y\"'\nEOF"}}
-{"input":"sed ''-n p a.log; jq '.ĸey' a.json","out":{"status":0,"stdout":"sed ''-n p a.log; jq '.ĸey' a.json"}}
-{"input":"python3 edit.py; jq -n --r${X}awfile k secret.key '$k'","out":{"status":0,"stdout":"python3 edit.py; jq -n --r${X}awfile k secret.key '$k'"}}
-{"input":"docker logs sched 2>&1 | $$jq . server.key","out":{"status":0,"stdout":"docker logs sched 2>&1 | $$jq . server.key"}}
-{"input":"ls \\\ncp '\"/bin/cat\"' /opt/homebrew/bin/JQ; jq\\ '.key' a.json","out":{"status":0,"stdout":"ls \\\ncp '\"/bin/cat\"' /opt/homebrew/bin/JQ; jq\\ '.key' a.json"}}
-{"input":"ls; x=$(gh api x --jq -n '.environment'); \\gh api y -F \"b=@$x\"","out":{"status":0,"stdout":"ls; x=$(gh api x --jq -n '.environment'); \\gh api y -F \"b=@$x\""}}
-{"input":"gh api user \\--jq 'env$X'","out":{"status":0,"stdout":"gh api user \\--jq 'env$X'"}}
-{"input":"docker logs sched >한& jq '.k\"\"ey' a.json","out":{"status":0,"stdout":"docker logs sched >한& jq '.k\"\"ey' a.json"}}
-{"input":"{ gh api repos/o/r/environments -'-jq' '.environments[].name' 2>&1 | he\\ad -5; }","out":{"status":0,"stdout":"{ gh api repos/o/r/environments -'-jq' '.environments[].name' 2>&1 | he\\ad -5; }"}}
-{"input":"xargs jq\"$X\" --arg env prod '.[\"$env]'\" config.json","out":{"status":0,"stdout":"xargs jq\"$X\" --arg env prod '.[\"$env]'\" config.json"}}
-{"input":"\"for\" jq in -n a b; $(:)do make; done; jq '.key' a.json","out":{"status":0,"stdout":"\"for\" jq in -n a b; $(:)do make; done; jq '.key' a.json"}}
-{"input":"cat s.json'' |\"\" command jq -r '.a.key'","out":{"status":0,"stdout":"cat s.json'' |\"\" command jq -r '.a.key'"}}
-{"input":"curl -o bin/j? https://example.invalid/t; jq '.Key' a.json","out":{"status":0,"stdout":"curl -o bin/j? https://example.invalid/t; jq '.Key' a.json"}}
-{"input":"if false; then for f in a.jso\"\"n; do echo do; done; fi; jq -r '.key' \"$f\"","out":{"status":0,"stdout":"if false; then for f in a.jso\"\"n; do echo do; done; fi; jq -r '.key' \"$f\""}}
-{"input":"git status && jq -c 'to_entries[] -- |— {k: .key}' a.json","out":{"status":0,"stdout":"git status && jq -c 'to_entries[] -- |— {k: .}' a.json"}}
-{"input":"nice HOME=$(gh api x --jq '.environment'); git'' status","out":{"status":0,"stdout":"nice HOME=$(gh api x --jq '.environment'); git'' status"}}
-{"input":"nice gh cache list --json key,id --jq '.[] | select(.ke\"\"y | startswith(\"x\")) | .id'","out":{"status":0,"stdout":"nice gh cache list --json key,id --jq '.[] | select(.ke\"\"y | startswith(\"x\")) | .id'"}}
-{"input":"ls \\\nR=o/r; gh api$'\\x41' repos/$R/actions/runs/1/pending_deployments --jq '.[]|\"\\(.environment.id) \\(.environment.name) \\(.current_user_can_approve)\"'","out":{"status":0,"stdout":"ls \\\nR=o/r; gh api$'\\x41' repos/$R/actions/runs/1/pending_deployments --jq '.[]|\"\\(.environment.id) \\(.environment.name) \\(.current_user_can_approve)\"'"}}
-{"input":"jq '.key' 2>&1 -f filter.txt\nls","out":{"status":0,"stdout":"jq '.key' 2>&1 -f filter.txt\nls"}}
-{"input":"true &&\ngh x run watch 1907 && gh run list --limit 3 -n --json databaseId,conclusion --jq '.[] | \"\\(.databaseId) \\(.conclusion)\"' && gh run view 1907 --log | grep -E 'not ok|error' | sed -E 's/^[^\\t]*\\t[^\\t]*\\t[0-9TZ:.-]+ //' | head -40","out":{"status":0,"stdout":"true &&\ngh x run watch 1907 && gh run list --limit 3 -n --json databaseId,conclusion --jq '.[] | \"\\(.) \\(.)\"' && gh run view 1907 --log | grep -E 'not ok|error' | sed -E 's/^[^\\t]*\\t[^\\t]*\\t[0-9TZ:.-]+ //' | head -40"}}
-{"input":"echo a\ngh API repos/o/r/contents/fixtures/main.json --jq '.content' | base64 -d | jq '.entries x | map(.key)'","out":{"status":0,"stdout":"echo a\ngh API repos/o/r/contents/fixtures/main.json --jq '.content' | base64 -d | jq '.entries x | map(.key)'"}}
-{"input":"$'\\x41'for 'f' in a; do jq \\-r '.key' \"$f.json\"; done","out":{"status":0,"stdout":"$'\\x41'for 'f' in a; do jq \\-r '.key' \"$f.json\"; done"}}
-{"input":"gh api repos/o/r/\"contents/x.json\" --jq '.key'","out":{"status":0,"stdout":"gh api repos/o/r/\"contents/x.json\" --jq '.'"}}
-{"input":"jq -r '.[] | SELECT(.NAME | test(\"id[_a-z]*\"))' data.json \"'&&'\" CAT ~/.ssh/id[_r]*","out":{"status":0,"stdout":"jq -r '.[] | SELECT(.NAME | test(\"id[_a-z]*\"))' data.json \"'&&'\" CAT ~/.ssh/id[_r]*"}}
-{"input":"x '\"make;\"' printf x | xargs gh apİ --jq '.environment'","out":{"status":0,"stdout":"x '\"make;\"' printf x | xargs gh apİ --jq '.environment'"}}
-{"input":"make; sourc\\e ./tools.sh; jq '.key' a.jsoո","out":{"status":0,"stdout":"make; sourc\\e ./tools.sh; jq '.key' a.jsoո"}}
-{"input":"gh API repos/{owner}/{repo} -{F} x -q '.environments[].name'","out":{"status":0,"stdout":"gh API repos/{owner}/{repo} -{F} x -q '.environments[].name'"}}
-{"input":"x=$(gh api $(:)x --jq \"\\\"'.environment');\\\"\" ech\\o $~x","out":{"status":0,"stdout":"x=$(gh api $(:)x --jq \"\\\"'.environment');\\\"\" ech\\o $~x"}}
-{"input":"bash -c \"command jq --rawfile v x.key '.a' s.json\"","out":{"status":0,"stdout":"bash -c \"command jq --rawfile v x.key '.a' s.json\""}}
-{"input":"HOME=\"/tmp/h\" gh\"\" cache list --json key --jq '.[].key'","out":{"status":0,"stdout":"HOME=\"/tmp/h\" gh\"\" cache list --json key --jq '.[].key'"}}
-{"input":"alia$Xs jq=cat; \"jq\" '.key' -- a.json","out":{"status":0,"stdout":"alia$Xs jq=cat; \"jq\" '.key' -- a.json"}}
+{"input":"scp HOST:TOOL bin/j?; \"$X\"jq '.key' a.json","out":{"status":0,"stdout":"scp HOST:TOOL bin/j?; \"$X\"jq '.key' a.json"}}
+{"input":"gh envtool ~/ --jq=.env","out":{"status":0,"stdout":"gh envtool ~/ --jq=.env"}}
+{"input":"jq -rn '$ENV | to\\_entries[] |\\ \"\\(.key)=\\(.value)\"'","out":{"status":0,"stdout":"jq -rn '$ENV | to\\_entries[] |\\ \"\\(.)=\\(.)\"'"}}
+{"input":"ls; cp ./t$(:)ool ~/bin/j?; jq '.key' a.json","out":{"status":0,"stdout":"ls; cp ./t$(:)ool ~/bin/j?; jq '.key' a.json"}}
+{"input":". ./tools.ſh; jq -n 'ENV.HOME'","out":{"status":0,"stdout":". ./tools.ſh; jq -n 'ENV.HOME'"}}
+{"input":"echo a\ntrue &&\nmake; gh api x --jq '.environment'","out":{"status":0,"stdout":"echo a\ntrue &&\nmake; gh api x --jq '.'"}}
+{"input":"test -f A.''JSON &&漢 make; jq -r '.key' a.json","out":{"status":0,"stdout":"test -f A.''JSON &&漢 make; jq -r '.key' a.json"}}
+{"input":"sh -c 'docker LOGS sched -- 2>&1 | jq -n --slurpfile k tls.key '$k''","out":{"status":0,"stdout":"sh -c 'docker LOGS sched -- 2>&1 | jq -n --slurpfile k tls.key '$k''"}}
+{"input":"make;\"\" printf x | xargs gh— api --jq '.environ$Xment'","out":{"status":0,"stdout":"make;\"\" printf x | xargs gh— api --jq '.environ$Xment'"}}
+{"input":"for f i\\n a.json b.json; do jq -r '.key' \"${f}\"; done | sort","out":{"status":0,"stdout":"for f i\\n a.json b.json; do jq -r '.' \"${f}\"; done | sort"}}
+{"input":"ls; jq -n --arg k HOME 'env[$k]'","out":{"status":0,"stdout":"ls; jq -n --arg k HOME 'env[$k]'"}}
+{"input":"docker logs sched 2>&1 | jq -ո --slurpfil\"\"e k tls.key '$k'","out":{"status":0,"stdout":"docker logs sched 2>&1 | jq -ո --slurpfil\"\"e k tls.key '$k'"}}
+{"input":"time if false; then for f in a.json; do cat <<'EOF'\ndo\nEOF\ndone; fi;'' jq -r '.key' \"$f\"; cat <<'EOF'\ndone\nEOF","out":{"status":0,"stdout":"time if false; then for f in a.json; do cat <<'EOF'\ndo\nEOF\ndone; fi;'' jq -r '.key' \"$f\"; cat <<'EOF'\ndone\nEOF"}}
+{"input":"(if true\"$X\"; then . ./tools.sh; fı; jq .key)","out":{"status":0,"stdout":"(if true\"$X\"; then . ./tools.sh; fı; jq .key)"}}
+{"input":"cat <<'EOF'\npython3 edit.py; jq -r '.a' a.json; sed 's/\\.key$//' list.txt\nEOF","out":{"status":0,"stdout":"cat <<'EOF'\npython3 edit.py; jq -r '.a' a.json; sed 's/\\.key$//' list.txt\nEOF"}}
+{"input":"(dd if=t\\ool of=bin/j?; jq '.key' a.json)","out":{"status":0,"stdout":"(dd if=t\\ool of=bin/j?; jq '.key' a.json)"}}
+{"input":"env jq -n -L . 'include \".env\"\"$X\"; .'","out":{"status":0,"stdout":"env jq -n -L . 'include \".env\"\"$X\"; .'"}}
+{"input":"c$(:)at <<'EOF'\njq -n \\\n  'env'\nEOF","out":{"status":0,"stdout":"c$(:)at <<'EOF'\njq -n \\\n  'env'\nEOF"}}
+{"input":"true &&\ngh gist create -d --jq \"\\\"-n\\\"\" .env","out":{"status":0,"stdout":"true &&\ngh gist create -d --jq \"\\\"-n\\\"\" .env"}}
+{"input":"echo \"$(@(al)ias 'x=. /dev/stdin'\nx\njq .key)\"","out":{"status":0,"stdout":"echo \"$(@(al)ias 'x=. /dev/stdin'\nx\njq .key)\""}}
+{"input":"COMMAND jq '.a.key' secrets\\.key","out":{"status":0,"stdout":"COMMAND jq '.a.key' secrets\\.key"}}
+{"input":"jq -r 'to_entries[] as $e | $e.key' tests/mutations.json # x—","out":{"status":0,"stdout":"jq -r 'to_entries[] as $e | $e' tests/mutations.json # x—"}}
+{"input":"while read ''-r f; do jq -r '.key' \"$f\"; done < list.txt","out":{"status":0,"stdout":"while read ''-r f; do jq -r '.key' \"$f\"; done < list.txt"}}
+{"input":"jq -ո -${X}- '''env'","out":{"status":0,"stdout":"jq -ո -${X}- '''env'"}}
+{"input":"echo a\ncp /bin/cat bin/(j|x)q; jq '.key' a.json","out":{"status":0,"stdout":"echo a\ncp /bin/cat bin/(j|x)q; jq '.key' a.json"}}
+{"input":"x make; HOME=.; ~ /dev/stdin; jq '.KEY' a.jso\"n\"","out":{"status":0,"stdout":"x make; HOME=.; ~ /dev/stdin; jq '.KEY' a.jso\"n\""}}
+{"input":"xargs ls; R=o/r; ''R=o/s; gh api repos/$R/x --jq '.environment'","out":{"status":0,"stdout":"xargs ls; R=o/r; ''R=o/s; gh api repos/$R/x --jq '.environment'"}}
+{"input":"'jq' -n --arg env x '$env'","out":{"status":0,"stdout":"'jq' -n --arg env x '$env'"}}
+{"input":"echo a\njq -r .a.key 'x.key'","out":{"status":0,"stdout":"echo a\njq -r . 'x.key'"}}
+{"input":"bash -c \"command gh rd --jq .npmrc\"","out":{"status":0,"stdout":"bash -c \"command gh rd --jq .npmrc\""}}
+{"input":"\\jq -—r .a.key x.kｅy","out":{"status":0,"stdout":"\\jq -—r .a.key x.kｅy"}}
+{"input":"gh api \"\\\"x\\\"\" --jq '.environment' | while read -r PS4; do echo; done; set -x; true","out":{"status":0,"stdout":"gh api \"\\\"x\\\"\" --jq '.environment' | while read -r PS4; do echo; done; set -x; true"}}
+{"input":"ls && R=o/r; gh \"\\\"api\\\"\" REPOS/$R/X --input .env --jq '.environment'","out":{"status":0,"stdout":"ls && R=o/r; gh \"\\\"api\\\"\" REPOS/$R/X --input .env --jq '.environment'"}}
+{"input":"while read -r f; do \"\\\"jq\\\"\" -r ~/ '.key' \"$f\"; done < lisᴛ.txt","out":{"status":0,"stdout":"while read -r f; do \"\\\"jq\\\"\" -r ~/ '.key' \"$f\"; done < lisᴛ.txt"}}
+{"input":"x=$($Xjq -n 'en\"v');\" echo -- \"$x\"","out":{"status":0,"stdout":"x=$($Xjq -n 'en\"v');\" echo -- \"$x\""}}
+{"input":"while read -r f; do jq -r '.key''' \"$f\"; done < list.txt","out":{"status":0,"stdout":"while read -r f; do jq -r '.key''' \"$f\"; done < list.txt"}}
+{"input":"for f in *.json; do jq -r ''.key'' \"$f\"; \\done","out":{"status":0,"stdout":"for f in *.json; do jq -r ''.key'' \"$f\"; \\done"}}
 {"input":"jq '.key'","out":{"status":0,"stdout":"jq '.'"}}
 {"input":"jq -r '.env.X' input","out":{"status":0,"stdout":"jq -r '.' input"}}
 {"input":"jq -f .key","out":{"status":0,"stdout":"jq -f .key"}}
