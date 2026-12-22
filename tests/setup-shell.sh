@@ -71,11 +71,14 @@ if grep -q '_agbin=' "$INIT" 2>/dev/null \
 else
   not_ok "setup-shell bakes the stable invocation with resolver fallbacks"
 fi
-# The resolver file names the stable path, never a version directory.
-case "$(cat "$INIT")" in
-  */[0-9]*.[0-9]*.[0-9]*/bin/agent-guard*) not_ok "resolver file avoids version directories" ;;
-  *) ok "resolver file avoids version directories" ;;
-esac
+# The resolver file names the stable path, never a version directory: one
+# x.y.z path component right above bin/agent-guard on the _agbin= line (a glob
+# star would also span the dots of other components of the temporary path).
+if grep '_agbin=' "$INIT" | grep -Eq '/[0-9]+\.[0-9]+\.[0-9]+[^/]*/bin/agent-guard'; then
+  not_ok "resolver file avoids version directories"
+else
+  ok "resolver file avoids version directories"
+fi
 
 ag setup-shell --rc "$ss_rc" >/dev/null 2>&1
 ss_markers=$(grep -c '>>> agent-guard shell-init >>>' "$ss_rc" 2>/dev/null)

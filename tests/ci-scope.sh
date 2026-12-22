@@ -29,7 +29,8 @@ check() {
     [ "$(printf '%s\n' "$macos" | jq -r 'map(.bundle + " " + .shards) | join(",")')" = 'core 1,scanner 4' ] \
       || { printf 'not ok - a pull request runs the core and scanner macOS legs: %s\n' "$macos"; exit 1; }
   fi
-  actual=$(printf '%s\n' "$actual" | grep -v '^include=\|^macos=')
+  # gitleaks_rules has rows of its own, by the rule suites below.
+  actual=$(printf '%s\n' "$actual" | grep -v '^include=\|^macos=\|^gitleaks_rules=')
   # A pull request kills a sample of a hook call's forks, anything else all.
   sweep=all
   [ "$scope" != subset ] || sweep=sample
@@ -745,6 +746,7 @@ for rule_path in plugins/agent-guard/config/gitleaks.toml tests/real-gitleaks-ru
   [ -f "$ROOT/$rule_path" ] || fail "a rule suite input exists: $rule_path"
   rule_scope=$(printf '%s' "$rule_path" | sh "$ROOT/.github/scripts/ci-scope.sh" pull_request feature/rules)
   printf '%s\n' "$rule_scope" | grep -Fxq 'tests=true' || fail "a change to $rule_path runs the suites"
+  printf '%s\n' "$rule_scope" | grep -Fxq 'gitleaks_rules=true' || fail "a change to $rule_path runs the rule suite step"
   printf '%s\n' "$rule_scope" | sed -n 's/^include=//p' \
     | jq -e '[.[] | select(.bundle == "navigation-codex" and .suite == "Shell navigation (Codex)" and (has("os") | not))] | length == 1' >/dev/null \
     || fail "a change to $rule_path runs the Linux Codex navigation job"
@@ -752,8 +754,29 @@ done
 shards_job=$(awk '/^  test-shard:$/ { on = 1; next } on && /^  [a-z-]+:$/ { exit } on' "$ci_yml")
 if printf '%s\n' "$shards_job" | grep -Fq 'continue-on-error'; then fail 'no step of a test job may fail without failing the job'; fi
 rules_step=$(printf '%s\n' "$shards_job" | awk '/^      - name: Real gitleaks rule suites \(Linux\)$/ { on = 1; next } on && /^      - name:/ { exit } on')
-printf '%s\n' "$rules_step" | grep -Fxq "        if: runner.os == 'Linux' && matrix.bundle == 'navigation-codex' && needs.secret-guard.outputs.tests == 'true'" \
-  || fail 'the rule suites run in the Linux Codex navigation job whenever the suites run'
+printf '%s\n' "$rules_step" | grep -Fxq "        if: runner.os == 'Linux' && matrix.bundle == 'navigation-codex' && needs.secret-guard.outputs.tests == 'true' && needs.secret-guard.outputs.gitleaks_rules != 'false'" \
+  || fail 'the rule suites run in the Linux Codex navigation job whenever the suites run, unless the scope says false'
+skip_step=$(printf '%s\n' "$shards_job" | awk '/^      - name: Real gitleaks rule suites skipped \(Linux\)$/ { on = 1; next } on && /^      - name:/ { exit } on')
+printf '%s\n' "$skip_step" | grep -Fxq "        if: runner.os == 'Linux' && matrix.bundle == 'navigation-codex' && needs.secret-guard.outputs.tests == 'true' && needs.secret-guard.outputs.gitleaks_rules == 'false'" \
+  && printf '%s\n' "$skip_step" | grep -Fq 'GITHUB_STEP_SUMMARY' \
+  || fail 'a skipped rule suite step says so in the job summary'
+grep -Fxq '      gitleaks_rules: ${{ steps.scope.outputs.gitleaks_rules }}' "$ci_yml" || fail 'the scope job passes gitleaks_rules on'
+# A pull request that changes none of the files the suites read skips them;
+# an empty or unreadable list, a quoted path, a release pull request, main and
+# manual runs do not.
+for rule_off in tests/run.sh plugins/agent-guard/bin/agent-guard plugins/agent-guard/bin/lib/setup.sh docs/configuration.md; do
+  printf '%s\n' "$rule_off" | sh "$ROOT/.github/scripts/ci-scope.sh" pull_request feature/rules | grep -Fxq 'gitleaks_rules=false' \
+    || fail "a change to only $rule_off skips the rule suite step"
+done
+for rule_on in '' '"quoted\tname"'; do
+  printf '%s\n' "$rule_on" | sh "$ROOT/.github/scripts/ci-scope.sh" pull_request feature/rules | grep -Fxq 'gitleaks_rules=true' \
+    || fail "a pull request change list [$rule_on] runs the rule suite step"
+done
+for rule_run in 'pull_request release/v1.2.3' 'push main' 'push main true' 'workflow_dispatch main'; do
+  # shellcheck disable=SC2086
+  printf 'tests/run.sh\n' | sh "$ROOT/.github/scripts/ci-scope.sh" $rule_run | grep -Fxq 'gitleaks_rules=true' \
+    || fail "every $rule_run run keeps the rule suite step"
+done
 printf '%s\n' "$rules_step" | grep -Fxq '        run: sh tests/real-gitleaks-rules.sh' || fail 'the step runs the rule suite driver and nothing else'
 printf '%s\n' "$shards_job" | grep -Fxq "        if: runner.os == 'Linux' && (matrix.part != '' || matrix.bundle == 'navigation-codex') && needs.secret-guard.outputs.tests == 'true'" \
   || fail 'the Codex navigation job installs the same pinned gitleaks as the scanner job'
