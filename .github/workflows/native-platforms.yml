@@ -196,6 +196,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          # bash-parity-build-status.sh diffs the merge result with its base.
+          fetch-depth: 2
           persist-credentials: false
       - name: Install the pinned compiler, scanner and jq
         timeout-minutes: 5
@@ -208,16 +210,12 @@ jobs:
         id: build
         run: |
           set -euo pipefail
-          # Exit 3: bin/agent-guard or bin/lib changed since the core was
-          # reviewed against them, so this SHA has no core to compare or keep.
           status=0
           sh scripts/build-hook-core.sh aarch64-apple-darwin plugins/agent-guard/libexec || status=$?
-          if [ "$status" -eq 3 ]; then
-            echo '::warning::bin/agent-guard or bin/lib changed since the native hook core was reviewed; no core built for this SHA'
-            echo 'built=false' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          [ "$status" -eq 0 ]
+          # Fails unless the build succeeded, or exit 3 (no reviewed core) does
+          # not come from this pull request's own change.
+          sh .github/scripts/bash-parity-build-status.sh "$GITHUB_EVENT_NAME" "$status" >> "$GITHUB_OUTPUT"
+          [ "$status" -eq 0 ] || exit 0
           out="$RUNNER_TEMP/hook-core"
           mkdir "$out"
           cp plugins/agent-guard/libexec/agent-guard-hook plugins/agent-guard/libexec/agent-guard-hook.sha256 "$out/"
