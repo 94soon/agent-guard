@@ -280,6 +280,28 @@ for host in ("claude", "codex"):
         if helper:
             c["helper"] = helper[0]
         cases.append(c)
+# Files a prompt names with @: name, prompt, files, and the Claude answer. The
+# core defers each name a deny rule matches; Codex attaches none of them.
+mention_cases = [
+    ("prompt-mention-clean", "compare @src/lib.js, @./README.md and @\"src/lib.js\"#L1-2", {}, "allow"),
+    ("prompt-mention-words", "@types/node, @octocat, dev@example.com and (@.env)", {}, "allow"),
+    ("prompt-mention-korean", "@README.md" + korean + " " + korean, {}, "allow"),
+    ("prompt-mention-protected", "see @app.pem.", {"app.pem": "plain\n"}, "defer read-deny"),
+    ("prompt-mention-quoted", "see @\"my app.pem\"#L2", {"my app.pem": "plain\n"}, "defer read-deny"),
+    ("prompt-mention-directory", "see @certs.pem/readme.txt", {"certs.pem/readme.txt": "plain\n"}, "defer read-deny"),
+    ("prompt-mention-missing", "should I add @app.pem?", {}, "defer read-deny"),
+    ("prompt-mention-template", "copy @.env.example", {".env.example": "MODE=\n"}, "defer read-deny"),
+]
+for host in ("claude", "codex"):
+    for name, text, files, native in mention_cases:
+        c = {"name": ("codex-" if host == "codex" else "") + name,
+             "steps": [warm, {"args": ["hook-user-prompt"], "input": pr(text),
+                              "native": "allow" if host == "codex" else native}]}
+        if host == "codex":
+            c["host"] = "codex"
+        if files:
+            c["files"] = files
+        cases.append(c)
 # A blocked injected message queues a notice that the CLI prints with the next
 # prompt that passes, so the core leaves that prompt to it; the one after it
 # finds the queue empty again.

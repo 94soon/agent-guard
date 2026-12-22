@@ -4358,9 +4358,9 @@
   },
   {
     "id": "deny-chars-failed-scan-excepted",
-    "rule": "check_sensitive_reads: a hit from a match that did not run is refused before the tracked-file exception",
-    "old": "      if [ \"$DENY_SCAN_FAILED\" -eq 1 ]; then\n",
-    "new": "      if false; then\n",
+    "rule": "read_path_blocked: a hit from a match that did not run is refused before the tracked-file exception",
+    "old": "  [ \"$DENY_SCAN_FAILED\" -eq 0 ] || return 2\n",
+    "new": "",
     "tests": [
       "tests/deny-rule-characters.sh",
       "tests/unit-deny-rule-characters.sh"
@@ -6950,6 +6950,26 @@
     "new": "    prompt_assignment_framed=$(private_input \"$1\" frame_plaintext_leaf 2>/dev/null)\n",
     "tests": [
       "tests/hook-extract-unit.sh"
+    ]
+  },
+  {
+    "id": "prompt-mention-names-unread",
+    "rule": "check_prompt_mentions: names that could not be read block the prompt",
+    "file": "plugins/agent-guard/bin/lib/prompt.sh",
+    "old": "  mention_names=$(private_input \"$2\" prompt_mention_names 0) || mention_failed=1\n",
+    "new": "  mention_names=$(private_input \"$2\" prompt_mention_names 0) || :\n",
+    "tests": [
+      "tests/prompt-file-mentions.sh"
+    ]
+  },
+  {
+    "id": "prompt-mention-dotdot-followed",
+    "rule": "check_prompt_mentions: a path with .. is judged by its name, not by the file the links on its way lead to",
+    "file": "plugins/agent-guard/bin/lib/prompt.sh",
+    "old": "      */../*) ;;\n      *) [ -e",
+    "new": "      *) [ -e",
+    "tests": [
+      "tests/prompt-file-mentions.sh"
     ]
   },
   {

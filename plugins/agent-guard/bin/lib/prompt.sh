@@ -173,6 +173,89 @@ take_blocked_injection_notice() {
   fi
 }
 
+# Print the names the prompt on stdin mentions with @, once each, as Claude
+# Code reads them: after a blank or at the start, a "quoted" name whole or a
+# run of non-blanks up to its last ASCII word character, less a #fragment.
+# The blanks are those of a JavaScript \s, read as UTF-8 bytes. $1 is 1 to
+# print the quoted names instead of the others. native/hook-core/src/main.rs
+# (mentioned_names) reads the same names.
+prompt_mention_names() {
+  LC_ALL=C awk -v quoted="$1" '
+    function mention(n,   i) {
+      if ((i = index(n, "#")) > 0) n = substr(n, 1, i - 1)
+      sub(/^[ \t\r\n]+/, "", n)
+      sub(/[ \t\r\n]+$/, "", n)
+      if (n != "" && index(n, "\n") == 0 && !seen[n]++) print n
+    }
+    BEGIN { if (quoted) RS = "\"" }
+    {
+      if (open) mention($0)
+      gsub(/[\t\n\013\014\r]|\302\240|\341\232\200|\342\200[\200-\212\250\251\257]|\342\201\237|\343\200\200|\357\273\277/, " ")
+      if (quoted) { open = $0 ~ /(^| )@$/; next }
+      words = split($0, word, " ")
+      for (w = 1; w <= words; w++) {
+        if (substr(word[w], 1, 1) == "@" && match(word[w], /[A-Za-z0-9_][^A-Za-z0-9_]*$/))
+          mention(substr(word[w], 2, RSTART - 1))
+      }
+    }'
+}
+
+# Claude Code adds the content of a file the prompt names with @ to the
+# conversation without a tool call, so the prompt gets the decision a Read of
+# that file would. This is the read policy: AGENT_GUARD_PROMPT_GUARD_MODE does
+# not change it. Codex sends such a name as text.
+check_prompt_mentions() {
+  case $2 in *@*) ;; *) return 0 ;; esac
+  [ "${AGENT_GUARD_HOOK_HOST:-claude}" != codex ] || return 0
+  [ -f "$DENY_READ_PATHS" ] || die "deny read policy not found: $DENY_READ_PATHS"
+  mention_failed=0
+  mention_dir=
+  mention_names=$(private_input "$2" prompt_mention_names 0) || mention_failed=1
+  case $2 in
+    *'@"'*)
+      mention_names="$mention_names
+$(private_input "$2" prompt_mention_names 1)" || mention_failed=1
+      ;;
+  esac
+  [ -z "$mention_names" ] || mention_dir=$(json_value '.cwd | strings' "$1") || mention_failed=1
+  if [ "$mention_failed" -eq 1 ]; then
+    info "$PROGRAM: blocked user prompt: the files it names with @ could not be checked. Remove the @ before their names and send it again."
+    exit 2
+  fi
+  case $mention_dir in /*) ;; *) mention_dir=$(pwd) ;; esac
+  mention_blocked=
+  mention_exceptions=
+  while IFS= read -r mention_name; do
+    [ -n "$mention_name" ] || continue
+    case $mention_name in
+      /*) mention_path=$mention_name ;;
+      '~'|'~/'*) mention_path=${HOME:-}${mention_name#'~'} ;;
+      ./*) mention_path=$mention_dir/${mention_name#./} ;;
+      *) mention_path=$mention_dir/$mention_name ;;
+    esac
+    # A name without a file attaches nothing. Claude Code collapses .. by
+    # name, so only the name of such a path says which file it is.
+    case $mention_path in
+      */../*) ;;
+      *) [ -e "$mention_path" ] || [ -L "$mention_path" ] || continue ;;
+    esac
+    matches_deny_path "$mention_path" || continue
+    mention_input=$(jq -nc --arg d "$mention_dir" --arg f "$mention_path" \
+      '{cwd: $d, tool_name: "Read", tool_input: {file_path: $f}}') || mention_input=
+    [ -n "$mention_exceptions" ] || personal_exceptions_load "$mention_input" PreToolUse || :
+    mention_exceptions=1
+    read_path_blocked "$mention_path" "$mention_input" .tool_input.file_path
+    [ $? -eq 1 ] || mention_blocked=${mention_blocked:+$mention_blocked, }$mention_name
+  done <<EOF
+$mention_names
+EOF
+  [ -n "$mention_blocked" ] || return 0
+  block_injected_prompt "$1" "$2" 'an @ before the name of a protected file'
+  info "$PROGRAM: blocked user prompt: the @ before the name of a protected file adds the content of that file to the prompt: $mention_blocked. Remove the @ and send it again; if Claude needs something from the file, write that part without the secret values."
+  [ "$(deny_read_mode)" != mask ] || deny_read_mode_notice mask
+  exit 2
+}
+
 hook_user_prompt() {
   # Validate the prompt mode in the main shell (die inside $() would only exit
   # the subshell and silently fail-open).
@@ -209,6 +292,7 @@ hook_user_prompt() {
     return 0
   fi
   [ -n "$prompt" ] || { finish_pre_tool_scanner_unavailable; return 0; }
+  check_prompt_mentions "$input" "$prompt"
 
   # The PII input gate is governed by AGENT_GUARD_PII_HOOK_MODE alone and stays
   # active even when the secret guard is off: block mode blocks any PII; mask

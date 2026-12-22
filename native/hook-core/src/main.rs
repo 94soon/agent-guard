@@ -460,6 +460,11 @@ fn run(args: &[OsString]) -> Step<Verdict> {
             // A notice the CLI would print with this prompt, checked before
             // any scan so a deferred prompt starts no helper.
             injection_notices_absent(&env.tmpdir, uid)?;
+            if hook.host != "codex" {
+                for path in mentioned_paths(text, &input)? {
+                    deny_read_clear(&path, &env.home, &patterns)?;
+                }
+            }
             // scan_text_direct: printf '%s\n'.
             let mut scanned = text.clone();
             scanned.push(b'\n');
@@ -902,6 +907,57 @@ fn parse_prompt(input: &[u8]) -> Step<Call> {
         return Err("prompt-empty");
     }
     Ok(Call::Prompt(text.as_bytes().to_vec()))
+}
+
+// The names prompt_mention_names prints, repeats included: the CLI prints no
+// name that is not here.
+fn mentioned_names(text: &str) -> Vec<&str> {
+    // JavaScript's \s, the blanks of prompt_mention_names.
+    let blank = |c: char| {
+        matches!(c, '\t'..='\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}'
+            | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')
+    };
+    let words = text
+        .split(blank)
+        .filter_map(|word| word.strip_prefix('@'))
+        .map(|name| name.trim_end_matches(|c: char| !(c.is_ascii_alphanumeric() || c == '_')));
+    let mut quoted = Vec::new();
+    let mut open = false;
+    for part in text.split('"') {
+        if open {
+            quoted.push(part);
+        }
+        open = part
+            .strip_suffix('@')
+            .is_some_and(|before| before.is_empty() || before.ends_with(blank));
+    }
+    words
+        .chain(quoted)
+        .map(|name| name.split('#').next().unwrap_or_default())
+        .map(|name| name.trim_matches([' ', '\t', '\r', '\n']))
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+// The paths check_prompt_mentions compares with deny-read-paths, and those it
+// leaves out because no such file exists.
+fn mentioned_paths(text: &[u8], input: &[u8]) -> Step<Vec<String>> {
+    let names = mentioned_names(std::str::from_utf8(text).map_err(|_| "prompt-bytes")?);
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    let value: Value = serde_json::from_slice(input).map_err(|_| "json")?;
+    let dir = match value.get("cwd") {
+        Some(Value::String(dir)) if dir.starts_with('/') => dir,
+        _ => return Err("prompt-cwd"),
+    };
+    Ok(names
+        .into_iter()
+        .map(|name| match name {
+            _ if name.starts_with('/') || name == "~" || name.starts_with("~/") => name.to_string(),
+            _ => format!("{dir}/{}", name.strip_prefix("./").unwrap_or(name)),
+        })
+        .collect())
 }
 
 fn parse_call(input: &[u8]) -> Step<Call> {
@@ -5988,6 +6044,82 @@ mod tests {
         }
         assert_eq!(prompt("[]"), Err("json-object"));
         assert_eq!(prompt("{"), Err("json"));
+    }
+
+    #[test]
+    fn mentions_are_read_as_the_cli_reads_them() {
+        let prompt_sh = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../plugins/agent-guard/bin/lib/prompt.sh"
+        );
+        let shell = |text: &str| {
+            let mut names = Vec::new();
+            for quoted in ["0", "1"] {
+                let mut child = std::process::Command::new("sh")
+                    .args([
+                        "-c",
+                        ". \"$0\"; prompt_mention_names \"$1\"",
+                        prompt_sh,
+                        quoted,
+                    ])
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                child
+                    .stdin
+                    .take()
+                    .unwrap()
+                    .write_all(text.as_bytes())
+                    .unwrap();
+                let out = child.wait_with_output().unwrap();
+                assert!(out.status.success());
+                let out = String::from_utf8(out.stdout).unwrap();
+                names.extend(out.lines().map(str::to_string));
+            }
+            names
+        };
+        for (text, expected) in [
+            ("no mention, user@example.com, (@a) `@b` x=@c", &[][..]),
+            ("@a.txt and @sub/b.md.", &["a.txt", "sub/b.md"]),
+            ("@a.txt#L2-3 @b#x#y @#c", &["a.txt", "b"]),
+            (
+                "@a.txt\u{b97c} \u{bd10}@b @\u{d55c}.txt?",
+                &["a.txt", "\u{d55c}.txt"],
+            ),
+            ("see @\"sp ace.txt\"#L1 now", &["\"sp", "sp ace.txt"]),
+            ("@\" a.txt\n\" \"@b\"", &["a.txt"]),
+            ("x@\"a.txt\" (@\"b\")", &[]),
+            ("@x@y.txt @@z", &["x@y.txt", "@z"]),
+            (
+                "1\u{a0}@a\u{3000}@b\u{2003}@c\u{feff}@d\u{b}@e\r\n@f\t@g",
+                &["a", "b", "c", "d", "e", "f", "g"],
+            ),
+            ("1\u{85}@a 2\u{200b}@b 3\u{180e}@c", &[]),
+            ("@ @. @/ @~ @\"\" @", &[]),
+            ("@~/a @./b @../c @/d", &["~/a", "./b", "../c", "/d"]),
+        ] {
+            assert_eq!(shell(text), expected, "sh: {text:?}");
+            let core = mentioned_names(text);
+            for name in expected {
+                assert!(core.contains(name), "core lacks {name:?} of {text:?}");
+            }
+            if expected.is_empty() {
+                assert!(core.is_empty(), "core: {core:?} of {text:?}");
+            }
+        }
+        let paths = |cwd: &str| {
+            let input = format!("{{\"cwd\":{cwd}}}");
+            mentioned_paths(b"@a @./b @/c @~/d", input.as_bytes())
+        };
+        assert_eq!(
+            paths("\"/w\""),
+            Ok(["/w/a", "/w/b", "/c", "~/d"].map(str::to_string).to_vec())
+        );
+        for cwd in ["\"w\"", "null", "3"] {
+            assert_eq!(paths(cwd), Err("prompt-cwd"), "{cwd}");
+        }
+        assert_eq!(mentioned_paths(b"no mention", b"{}"), Ok(Vec::new()));
     }
 
     const MASKING: &str = concat!(
