@@ -285,6 +285,10 @@ for file in \
   "$PLUGIN_ROOT/scripts/gitleaks-checksum.sh" \
   "$ROOT/tests/hook-outcome-contract.sh" \
   "$ROOT/tests/hook-launcher.sh" \
+  "$ROOT/tests/hook-launcher-native.sh" \
+  "$ROOT/tests/helpers/hook-launcher-setup.sh" \
+  "$ROOT/tests/helpers/hook-launcher-timing.sh" \
+  "$ROOT/tests/helpers/hook-launcher-native.sh" \
   "$ROOT/plugins/agent-guard/hooks/launch.sh" \
   "$ROOT/tests/deny-read-mask.sh" \
   "$ROOT/tests/deny-read-mask-rules.sh" \
@@ -5570,6 +5574,11 @@ run_expect 0 "a field value that repeats the field name is code on both hosts; c
   sh "$ROOT/tests/key-name-masking.sh"
 run_expect 0 "token and secret names stay readable; credential values stay masked" \
   env AGENT_GUARD_TEST_REAL_GITLEAKS="$REAL_GITLEAKS" sh "$ROOT/tests/token-name-values.sh"
+# The first half of the launcher's native hand-over cases: in partition 5
+# beside the rest of tests/hook-launcher.sh, the Claude navigation job took
+# over ten minutes on Linux. tests/partition-membership.sh keeps it here.
+run_expect 0 "the hook launcher offers the native core a call only when it is on, may answer the tool, and the core is there" \
+  sh "$ROOT/tests/hook-launcher-native.sh"
 
 
 fi # end of shard 3
