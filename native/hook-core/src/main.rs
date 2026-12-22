@@ -1188,7 +1188,7 @@ fn shell_word(text: &[u8]) -> bool {
 // (shell_command_code, the xargs and env -S cases of is_git_commit_or_push):
 // a { among the words of a shell or eval, a shell or eval after xargs, and the
 // string of env -S. bash_text_proven leaves such a text to the CLI.
-fn gate_unreadable(readings: &[&[u8]; 3], segments: &[Option<String>]) -> bool {
+fn gate_unreadable(readings: &[&[u8]; 3], plain: &[u8]) -> bool {
     let shell = readings.iter().any(|text| shell_word(text));
     if shell
         && readings
@@ -1197,23 +1197,12 @@ fn gate_unreadable(readings: &[&[u8]; 3], segments: &[Option<String>]) -> bool {
     {
         return true;
     }
-    let mut env = false;
-    for word in segments {
-        let Some(word) = word else {
-            env = false;
-            continue;
-        };
-        let name = word.rsplit('/').next().unwrap_or_default();
-        let name = name.trim_start_matches(|c: char| !c.is_ascii_alphanumeric());
-        if env
-            && (word.starts_with("--s")
-                || word.starts_with('-') && !word.starts_with("--") && word.contains('S'))
-        {
-            return true;
-        }
-        env |= name.eq_ignore_ascii_case("env");
-    }
-    false
+    // env anywhere, and anywhere after it a --s or a - followed by an S in the
+    // same run of non-blank bytes, whatever touches those words.
+    let runs = || plain.split(|b| b.is_ascii_whitespace());
+    holds(readings[2], b"env")
+        && (holds(plain, b"--s")
+            || runs().any(|run| run.iter().skip_while(|b| **b != b'-').any(|b| *b == b'S')))
 }
 
 // Non-ASCII characters that no case folding or canonical decomposition turns
@@ -1555,11 +1544,12 @@ fn bash_text_proven(text: &str, features: &str, segments: &[Option<String>], pro
         .map(|word| word.to_ascii_lowercase().into_bytes())
         .collect();
     let joined = words.join(&b' ');
-    let stripped: Vec<u8> = String::from_utf8_lossy(&lower)
+    let plain: Vec<u8> = String::from_utf8_lossy(raw)
         .replace("\\\n", "")
         .bytes()
         .filter(|b| !matches!(b, b'\'' | b'"' | b'\\'))
         .collect();
+    let stripped = plain.to_ascii_lowercase();
     let readings = [&lower[..], &joined[..], &stripped[..]];
     let found = |word: &[u8]| word.is_empty() || readings.iter().any(|text| holds(text, word));
     let probe = probe.to_ascii_lowercase();
@@ -1571,7 +1561,7 @@ fn bash_text_proven(text: &str, features: &str, segments: &[Option<String>], pro
         return false;
     }
     let code = code_word_in(&readings);
-    if gate_unreadable(&readings, segments) {
+    if gate_unreadable(&readings, &plain) {
         return false;
     }
     if (raw.iter().any(|b| matches!(b, b'\'' | b'"' | b'\\')) || holds(raw, b"<(")) && code {
@@ -5554,6 +5544,15 @@ mod tests {
             "env -Sx!y ls",
             "env -S 'x y' ls",
             "nice env -iS x y ls",
+            // Whatever touches the words: a brace, a redirection, another word.
+            "env{} -S x!y ls",
+            "x{env -S x!y ls",
+            "env {-S x!y ls",
+            "env {}-S x!y ls",
+            "env -<S x!y ls",
+            "env ->S x!y ls",
+            "xargs -I{}env -S x!y ls",
+            "env} -S x!y ls",
             // The deny-read rules: a literal in a reading, or split across words.
             "cat .env",
             "cat a.txt # .env",
