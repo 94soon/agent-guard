@@ -244,8 +244,8 @@ jobs:
     needs: [scope, hook-core-build]
     if: ${{ !cancelled() && needs.scope.outputs.run == 'true' && needs.hook-core-build.outputs.built == 'true' }}
     runs-on: macos-15
-    # A part took up to 13 minutes in a dispatch (2026-12-22); runner speed
-    # varies up to 2x.
+    # The whole comparison took 27 minutes in one job (run 50824706120), so a
+    # part should take about 9 plus setup; runner speed varies up to 2x.
     timeout-minutes: 25
     strategy:
       fail-fast: false
