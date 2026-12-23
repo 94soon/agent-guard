@@ -293,7 +293,7 @@ def path_inputs(seeds):
         'python -c \'print(row.key)\'', 'node -e \'x.key()\'', 'node -e \'console.log("env.ts")\'',
         "jq '.env' file", "sed 's/\\.key/x/' file", "cat .env .env .env .env", "sh -c 'cat .e{n,x}v'",
         "cat .e{1..9999}v", "node -e 'console.log(process.env.NAME)'", "cat .e\\\nnv", "cat .e''nv",
-        r"\sed -e 's/a.key/b/' -e 's/c.e$'\x41'nv/d/' src/a.ts"]
+        r"\sed -e 's/a.key/b/' -e 's/c.e$'\x41'nv/d/' src/a.ts"] + bash_parity.REQUESTS
 
 
 def mover_inputs(seeds):
@@ -412,6 +412,8 @@ FUNCTIONS = {
     "shell_quoting_unmodelled": {"bodies": ["producer_signal_mark"], "call": 'shell_quoting_unmodelled "$text"'},
     "bash_strip_echo_literal_text": {"bodies": [], "inputs": exception_inputs,
                                      "call": 'bash_strip_echo_literal_text "$text"'},
+    "bash_strip_request_sentence_end": {"bodies": [], "inputs": lambda _: bash_parity.REQUESTS,
+                                        "call": 'bash_strip_request_sentence_end "$text"'},
     "bash_strip_exclusion_operands": {
         "shell": "/bin/dash", "libs": ["bash-paths.sh", "shell-words.sh", "git-gate.sh"],
         "bodies": ["producer_signal_mark"], "inputs": exception_inputs,

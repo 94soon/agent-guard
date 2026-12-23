@@ -6214,6 +6214,30 @@ bash_strip_echo_literal_text() {
   }' || printf '%s' "$1"
 }
 
+# Print $1 with the word `env.` replaced by `_` in the request text of one
+# `claude -p`, `claude --print` or `codex exec`, where it ends a sentence
+# (`claude -p "Compare it with the staging env. Then stop."`). The text is the
+# first operand, one quoted word that is no option and expands nothing, and
+# only plain words follow it, so nothing else runs or is opened. Every other
+# word stays in the scan, and any other command is printed unchanged.
+bash_strip_request_sentence_end() {
+  case "$1" in
+    "claude -p "[\'\"]*" env."*|"claude --print "[\'\"]*" env."*|"codex exec "[\'\"]*" env."*) ;;
+    *) printf '%s' "$1"; return 0 ;;
+  esac
+  RS_CMD=$1 LC_ALL=C awk 'BEGIN {
+    s = ENVIRON["RS_CMD"]
+    start = match(s, /["\047]/); q = substr(s, start, 1)
+    len = index(substr(s, start + 1), q) - 1
+    if (len < 0) exit 1
+    text = substr(s, start + 1, len); rest = substr(s, start + len + 2)
+    if (text ~ /^-/ || q == "\"" && text ~ /[$\140\\]/) exit 1
+    if (rest !~ /^([ \t]+[A-Za-z0-9_.\/:@%+,=-]+)*[ \t]*$/) exit 1
+    while (match(text, / env\.([ \t\n]|$)/)) text = substr(text, 1, RSTART) "_" substr(text, RSTART + 5)
+    printf "%s", substr(s, 1, start) text q rest
+  }' || printf '%s' "$1"
+}
+
 # Private variable name; see check_bash_command (#127).
 # The tracked-file exception: what is committed to the repository that holds
 # the event workdir is not secret from an agent working in that repository,
@@ -7719,6 +7743,7 @@ bash_deny_path_scan_text() {
   if ! bash_reads_as_written "$deny_cmd"; then
     deny_cmd=$(bash_strip_heredoc_bodies "$deny_cmd") || producer_signal_mark "$?"
     deny_cmd=$(bash_strip_echo_literal_text "$deny_cmd") || producer_signal_mark "$?"
+    deny_cmd=$(bash_strip_request_sentence_end "$deny_cmd") || producer_signal_mark "$?"
     # A plain cp, mv or mkdir before a search or message command stands aside
     # as `true` while the two exemptions below decide what is data, and comes
     # back right after them, so its own operands are scanned as written.

@@ -40,6 +40,43 @@ pub(super) fn echo_text(text: &[u8]) -> Vec<u8> {
     out
 }
 
+pub(super) fn request_sentence_end(text: &[u8]) -> Vec<u8> {
+    let quoted = ["claude -p ", "claude --print ", "codex exec "]
+        .iter()
+        .find_map(|command| text.strip_prefix(command.as_bytes()));
+    let Some((&quote @ (b'\'' | b'"'), quoted)) = quoted.and_then(<[u8]>::split_first) else {
+        return text.to_vec();
+    };
+    let Some(end) = quoted.iter().position(|&b| b == quote) else {
+        return text.to_vec();
+    };
+    let (request, rest) = (&quoted[..end], &quoted[end + 1..]);
+    if request.starts_with(b"-")
+        || quote == b'"' && request.iter().any(|b| b"$`\\".contains(b))
+        || !matches!(rest.first(), None | Some(b' ' | b'\t'))
+        || !rest
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || b" \t_./:@%+,=-".contains(b))
+    {
+        return text.to_vec();
+    }
+    let mut out = text[..text.len() - quoted.len()].to_vec();
+    let mut i = 0;
+    while i < request.len() {
+        if request[i..].starts_with(b" env.")
+            && matches!(request.get(i + 5), None | Some(b' ' | b'\t' | b'\n'))
+        {
+            out.extend(b" _");
+            i += 5;
+        } else {
+            out.push(request[i]);
+            i += 1;
+        }
+    }
+    out.extend(&quoted[end..]);
+    out
+}
+
 fn excluded(mut value: &[u8], git: bool, newline: u8) -> bool {
     if value.len() >= 2 && matches!(value[0], b'\'' | b'"') && value.last() == value.first() {
         value = &value[1..value.len() - 1];
@@ -194,6 +231,7 @@ mod tests {
         let cwd = crate::tests::fresh_dir("exceptions");
         for name in [
             "bash_strip_echo_literal_text",
+            "bash_strip_request_sentence_end",
             "bash_strip_exclusion_operands",
             "bash_strip_source_module_prose",
         ] {
@@ -201,6 +239,7 @@ mod tests {
                 let text = case.input.as_bytes();
                 let stdout = match name {
                     "bash_strip_echo_literal_text" => echo_text(text),
+                    "bash_strip_request_sentence_end" => request_sentence_end(text),
                     "bash_strip_exclusion_operands" => exclusions(text, false),
                     _ => prose(
                         text,

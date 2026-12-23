@@ -195,6 +195,7 @@ impl Paths<'_> {
             };
             cmd = captured(docs.strip_bodies(&cmd));
             cmd = captured(exceptions::echo_text(&cmd));
+            cmd = captured(exceptions::request_sentence_end(&cmd));
             cmd = captured(search.data_operands(&cmd)?);
             let fields = captured(search.fields(&cmd)?);
             let members = captured(search.jq_members(&fields)?);

@@ -700,6 +700,36 @@
     ]
   },
   {
+    "id": "request-sentence-end-alone",
+    "rule": "request text: only plain words follow the quoted request",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "    if (rest !~ /^([ \\t]+[A-Za-z0-9_.\\/:@%+,=-]+)*[ \\t]*$/) exit 1\n",
+    "new": "",
+    "tests": [
+      "tests/bash-path-text-data.sh"
+    ]
+  },
+  {
+    "id": "request-sentence-end-literal",
+    "rule": "request text: a double-quoted request that expands something is read as written",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "if (text ~ /^-/ || q == \"\\\"\" && text ~ /[$\\140\\\\]/) exit 1",
+    "new": "if (text ~ /^-/) exit 1",
+    "tests": [
+      "tests/bash-path-text-data.sh"
+    ]
+  },
+  {
+    "id": "request-sentence-end-word",
+    "rule": "request text: only the whole word env. is left out",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "while (match(text, / env\\.([ \\t\\n]|$)/))",
+    "new": "while (match(text, / env\\./))",
+    "tests": [
+      "tests/bash-path-text-data.sh"
+    ]
+  },
+  {
     "id": "bash-sink-xargs",
     "rule": "search pattern exemption (#616): the pipeline feeds only plain text filters",
     "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
