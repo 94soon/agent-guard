@@ -4418,9 +4418,9 @@
   },
   {
     "id": "deny-chars-failed-scan-excepted",
-    "rule": "check_sensitive_reads: a hit from a match that did not run is refused before the tracked-file exception",
-    "old": "      if [ \"$DENY_SCAN_FAILED\" -eq 1 ]; then\n",
-    "new": "      if false; then\n",
+    "rule": "read_path_blocked: a hit from a match that did not run is refused before the tracked-file exception",
+    "old": "  [ \"$DENY_SCAN_FAILED\" -eq 0 ] || return 2\n",
+    "new": "",
     "tests": [
       "tests/deny-rule-characters.sh",
       "tests/unit-deny-rule-characters.sh"
@@ -7010,6 +7010,46 @@
     "new": "    prompt_assignment_framed=$(private_input \"$1\" frame_plaintext_leaf 2>/dev/null)\n",
     "tests": [
       "tests/hook-extract-unit.sh"
+    ]
+  },
+  {
+    "id": "prompt-mention-names-unread",
+    "rule": "check_prompt_mentions: names that could not be read block the prompt",
+    "file": "plugins/agent-guard/bin/lib/prompt.sh",
+    "old": "    || { mention_dir= mention_paths=unread; }\n",
+    "new": "    || :\n",
+    "tests": [
+      "tests/prompt-file-mentions.sh"
+    ]
+  },
+  {
+    "id": "prompt-mention-cwd-unread",
+    "rule": "check_prompt_mentions: names of an event without an absolute cwd block the prompt",
+    "file": "plugins/agent-guard/bin/lib/prompt.sh",
+    "old": "  [ -n \"$mention_dir\" ] || block_unchecked_mentions ''\n",
+    "new": "",
+    "tests": [
+      "tests/prompt-file-mentions.sh"
+    ]
+  },
+  {
+    "id": "prompt-mention-no-limit",
+    "rule": "check_prompt_mentions: more files than the hook has time to check block the prompt",
+    "file": "plugins/agent-guard/bin/lib/prompt.sh",
+    "old": "    if [ $# -ge 100 ]; then\n",
+    "new": "    if false; then\n",
+    "tests": [
+      "tests/prompt-file-mentions.sh"
+    ]
+  },
+  {
+    "id": "prompt-mention-dotdot-followed",
+    "rule": "prompt_mention_paths: .. is taken by name, not by the links and folders on the way",
+    "file": "plugins/agent-guard/bin/lib/prompt.sh",
+    "old": "        if (part[i] != \"..\") part[++m] = part[i]\n",
+    "new": "        if (1) part[++m] = part[i]\n",
+    "tests": [
+      "tests/prompt-file-mentions.sh"
     ]
   },
   {

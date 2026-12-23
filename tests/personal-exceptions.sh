@@ -281,6 +281,14 @@ hook pre-tool "$(call Grep '{"pattern":"x","path":".","glob":"test/fixtures/dumm
 check 'a Grep glob is no path the exception takes, even one that names the file' 'rblocked'
 hook pre-tool "$(read_of "$W/other.pem")"
 check 'Read of another file stays blocked' 'rblocked'
+mentions() { jq -nc --arg p "$1" --arg d "$W" '{hook_event_name: "UserPromptSubmit", session_id: "personal-exceptions", cwd: $d, prompt: $p}'; }
+printf 'plain\n' >"$W/other.pem"
+mark; hook user-prompt "$(mentions 'see @test/fixtures/dummy-a.pem')"
+check 'control: a prompt may name the file of the exception with @' 'passed && audited read allow'
+hook user-prompt "$(mentions 'see @test/fixtures/dummy-a.pem and @other.pem')"
+check 'a prompt that also names another protected file is blocked for that one' \
+  '[ "$status" -eq 2 ] && err_has ": other.pem."'
+rm -f "$W/other.pem"
 # The host opens x/../dummy-a.pem by name, at the work tree top; through
 # the link it is the file the exception names.
 mkdir -p "$W/test/fixtures/deeper" && ln -s test/fixtures/deeper "$W/x" && printf 'x\n' >"$W/dummy-a.pem"
