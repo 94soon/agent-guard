@@ -1,6 +1,6 @@
 Recorded GitHub API responses
 
-Recorded on 2026-12-21 by scripts/record-github-fixtures.sh from the
+Recorded on 2026-12-23 by scripts/record-github-fixtures.sh from the
 public repository 94soon/agent-guard. Re-record by hand; CI never calls the API.
 
 actions-runs.json
@@ -21,6 +21,16 @@ pr-ci-time/runs.json, pr-ci-time/jobs-<run id>.json
   --jq <filter>; gh api --paginate 'repos/94soon/agent-guard/actions/runs/<id>/attempts/1/jobs?per_page=100'
   --jq <filter> for each run. Kept: run id, name, event, created_at, status; job name,
   status, conclusion, started_at, completed_at, and the number of steps.
+
+release/
+  candidate-runs.json  gh run list --branch release/v3.22.5 --event workflow_dispatch
+                       --json databaseId,headSha,workflowName,status,conclusion
+  required-checks.json gh pr checks 977 --required --json name,workflow,bucket
+  main-branch.json     gh api 'repos/94soon/agent-guard/branches/main' (the required check names)
+  pr-runs.json         gh api 'repos/94soon/agent-guard/actions/runs?head_sha=<head>&event=pull_request'
+                       (id, name, status, conclusion)
+  jobs-<case>.json     gh api 'repos/94soon/agent-guard/actions/runs/<id>/attempts/1/jobs?per_page=100'
+                       (job name, conclusion and steps cut to name, conclusion)
 
 Suites that need other values (a failed or foreign run, a chosen commit) patch
 these rows with jq. A response the real API cannot produce sits beside its
