@@ -346,7 +346,9 @@ differ. After such a change, run `sh tests/bash-fn-golden.sh --update` on a Mac,
 read the table diff, and commit it; a function that is already ported to Rust
 changes there in the same pull request. The awk and grep are the system's: a
 runner whose version differs from the Mac that made the tables fails the check
-and names the versions.
+and names the versions. A Bash row that moves from `tests/run.sh` to a
+`tests/fixtures/*.json` file changes only the two `seeds:` lines, as long as
+the two sets of commands together stay the same.
 
 ## Rule mutation check
 
