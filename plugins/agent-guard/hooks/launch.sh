@@ -158,28 +158,31 @@ timing_write() {
     esac
     # One writer at a time: the lock covers the file checks, the retention and
     # the append. A writer waits about three seconds for it, then drops its
-    # record. A lock older than a minute was left by a killed writer.
+    # record. A lock older than a minute was left by a killed writer. The shell
+    # creates the lock file itself: with the mkdir of uutils coreutils (Ubuntu
+    # 26.04) several writers at once can all succeed. Earlier versions made a
+    # directory of the same name; it holds this lock too.
     tn=0
-    until mkdir hook-timing.lock 2>/dev/null; do
+    until (set -C; : >hook-timing.lock); do
       tn=$((tn + 1))
       if [ "$tn" -ge 60 ]; then
         # Breaking takes a second lock and looks at the age again inside it,
         # so two writers that both saw a stale lock cannot remove a new one.
         # A breaker killed while it held the second lock left it behind.
         if [ -n "$(find hook-timing.break -prune -mmin +1 2>/dev/null)" ]; then
-          rmdir hook-timing.break
+          rmdir hook-timing.break || rm -f hook-timing.break
         fi
-        mkdir hook-timing.break 2>/dev/null || exit 0
+        (set -C; : >hook-timing.break) || exit 0
         if [ -n "$(find hook-timing.lock -prune -mmin +1 2>/dev/null)" ]; then
-          rmdir hook-timing.lock
+          rmdir hook-timing.lock || rm -f hook-timing.lock
         fi
-        rmdir hook-timing.break
-        mkdir hook-timing.lock 2>/dev/null && break
+        rm -f hook-timing.break
+        (set -C; : >hook-timing.lock) && break
         exit 0
       fi
       sleep 0.05 || sleep 1
     done
-    trap 'rmdir hook-timing.lock' EXIT
+    trap 'rm -f hook-timing.lock' EXIT
     umask 077
     timing_day $((te / 86400))
     tf=hook-timing-$tdate.log

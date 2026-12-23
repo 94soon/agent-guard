@@ -182,22 +182,32 @@ filler() {
   (umask 077; awk 'BEGIN { for (i = 0; i < 12000; i++) print "{\"filler\":\"0123456789012345678901234567890123456789012345678901234567890123456789012345678\"}" }' >"$AUDIT")
   chmod 600 "$AUDIT"
 }
-filler
-mkdir "$STATE/policy-audit.lock"
-hook claude "$PUBLISH" "$AI"
-check 'audit: with the rotation lock taken the log does not move and the record is still written' \
-  '[ ! -e "$AUDIT.1" ] && [ -d "$STATE/policy-audit.lock" ] && tail -n 1 "$AUDIT" | jq -e ".rule == \"publish-audit\"" >/dev/null'
-touch -t 202001010000 "$STATE/policy-audit.lock"
-filler
-hook claude "$PUBLISH" "$AI"
-check 'audit: a lock left by a killed hook is broken and the log moves' \
-  '[ -f "$AUDIT.1" ] && [ ! -e "$STATE/policy-audit.lock" ] && [ "$(wc -l <"$AUDIT" | tr -d " ")" = 2 ] && [ "$(wc -c <"$AUDIT.1" | tr -d " ")" -gt 1048576 ]'
-mkdir "$STATE/policy-audit.lock" "$STATE/policy-audit.lock.break"
-touch -t 202001010000 "$STATE/policy-audit.lock" "$STATE/policy-audit.lock.break"
-filler
-hook claude "$PUBLISH" "$AI"
-check 'audit: a breaking lock left by a killed hook is reclaimed too' \
-  '[ -f "$AUDIT.1" ] && [ ! -e "$STATE/policy-audit.lock" ] && [ ! -e "$STATE/policy-audit.lock.break" ]'
+# Earlier versions made the locks as directories (mkdir), this one as files
+# (touch). The mkdir on the hook's PATH succeeds on a directory that is there,
+# as the one in uutils coreutils does for several callers at once.
+mkdir "$CASE/lax-bin"
+printf '#!/bin/sh\n%s "$@" 2>/dev/null && exit 0\nfor d; do :; done\n[ -d "$d" ]\n' "$(command -v mkdir)" >"$CASE/lax-bin/mkdir"
+chmod +x "$CASE/lax-bin/mkdir"
+for make in mkdir touch; do
+  filler
+  "$make" "$STATE/policy-audit.lock"
+  hook claude "$PUBLISH" "$AI" PATH="$CASE/lax-bin:$PATH"
+  check "audit: with the rotation lock taken ($make) the log does not move and the record is still written" \
+    '[ ! -e "$AUDIT.1" ] && [ -e "$STATE/policy-audit.lock" ] && tail -n 1 "$AUDIT" | jq -e ".rule == \"publish-audit\"" >/dev/null'
+  touch -t 202001010000 "$STATE/policy-audit.lock"
+  filler
+  hook claude "$PUBLISH" "$AI"
+  check "audit: a lock left by a killed hook ($make) is broken and the log moves" \
+    '[ -f "$AUDIT.1" ] && [ ! -e "$STATE/policy-audit.lock" ] && [ "$(wc -l <"$AUDIT" | tr -d " ")" = 2 ] && [ "$(wc -c <"$AUDIT.1" | tr -d " ")" -gt 1048576 ]'
+  rm -rf "$STATE/policy-audit.lock"
+  "$make" "$STATE/policy-audit.lock" "$STATE/policy-audit.lock.break"
+  touch -t 202001010000 "$STATE/policy-audit.lock" "$STATE/policy-audit.lock.break"
+  filler
+  hook claude "$PUBLISH" "$AI"
+  check "audit: a breaking lock left by a killed hook ($make) is reclaimed too" \
+    '[ -f "$AUDIT.1" ] && [ ! -e "$STATE/policy-audit.lock" ] && [ ! -e "$STATE/policy-audit.lock.break" ]'
+  rm -rf "$STATE/policy-audit.lock" "$STATE/policy-audit.lock.break"
+done
 # A log that cannot move (here .1 is a directory) stops at 2 MiB, batch and all.
 filler
 rm -f "$AUDIT.1"

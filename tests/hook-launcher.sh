@@ -629,7 +629,7 @@ for shell in $shells; do
   # name and runs the real command; on is the control that the shims are used.
   SH="$CASE/timing-shims-$shell"
   mkdir -p "$SH"
-  for n in date perl ls find wc chmod mv rmdir mkdir; do
+  for n in date perl ls find wc chmod mv rm rmdir mkdir; do
     real=$(command -v "$n") || continue
     printf '#!/bin/sh\necho %s >>"$SHIM_LOG"\nexec %s "$@"\n' "$n" "$real" >"$SH/$n"
     chmod 755 "$SH/$n"
@@ -799,22 +799,29 @@ for shell in $shells; do
   # One writer at a time: while another writer holds a fresh lock this one
   # drops its record after its wait, and a lock older than a minute (left by
   # a killed writer) is broken, as is a second lock a killed breaker left.
+  # Earlier versions left directories of the same names.
   rm -f "$F"
-  mkdir "$G/hook-timing.lock"
+  : >"$G/hook-timing.lock"
   printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
     "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
   held_status=$?
   held=$(lines_of "$F")
-  mkdir "$G/hook-timing.break"
-  touch -t 200001010000 "$G/hook-timing.lock" "$G/hook-timing.break"
-  printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
-    "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
-  if [ "$held_status" -eq 0 ] && [ "$held" -eq 0 ] && [ "$(lines_of "$F")" -eq 2 ] \
-     && timing_last "$F" claude hook-pre-tool shell 0 \
-     && [ ! -e "$G/hook-timing.lock" ] && [ ! -e "$G/hook-timing.break" ]; then
+  : >"$G/hook-timing.break"
+  broken=yes
+  for left in files directories; do
+    [ "$left" = files ] || mkdir "$G/hook-timing.lock" "$G/hook-timing.break"
+    touch -t 200001010000 "$G/hook-timing.lock" "$G/hook-timing.break"
+    rm -f "$F"
+    printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+      "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
+    [ "$(lines_of "$F")" -eq 2 ] && timing_last "$F" claude hook-pre-tool shell 0 \
+      && [ ! -e "$G/hook-timing.lock" ] && [ ! -e "$G/hook-timing.break" ] || broken="no ($left)"
+    rm -rf "$G/hook-timing.lock" "$G/hook-timing.break"
+  done
+  if [ "$held_status" -eq 0 ] && [ "$held" -eq 0 ] && [ "$broken" = yes ]; then
     ok "$shell: timing writers take turns and break a lock left over a minute"
   else
-    bad "$shell: timing writers take turns and break a lock left over a minute ($held $(lines_of "$F"))"
+    bad "$shell: timing writers take turns and break a lock left over a minute (held $held, broken $broken)"
   fi
 
   # When a day starts, day files older than the 13 days before it go and
@@ -940,7 +947,7 @@ for shell in $shells; do
   # duration is -.
   NC="$CASE/no-clock-path-$shell"
   mkdir -p "$NC"
-  for utility in sh dash bash ls mkdir mv rmdir chmod wc cat sleep; do
+  for utility in sh dash bash ls mkdir mv rm rmdir chmod wc cat sleep; do
     utility_path=$(command -v "$utility" 2>/dev/null) || continue
     ln -s "$utility_path" "$NC/$utility"
   done
@@ -993,14 +1000,23 @@ for shell in $shells; do
     bad "$shell: a stalled timing write does not hold up the verdict (status $status, early $early)"
   fi
 
-  # Hooks that start a day together lose no record and write one W line.
+  # Hooks that start a day together lose no record and write one W line, also
+  # while a writer of an earlier version holds the lock as a directory (it
+  # goes at the first wait) and where mkdir succeeds for several callers at
+  # once, as the one in uutils coreutils does.
+  LX="$CASE/lax-lock-$shell"
+  mkdir -p "$LX"
+  printf '#!/bin/sh\n%s "$@" 2>/dev/null && exit 0\nfor d; do :; done\n[ -d "$d" ]\n' "$(command -v mkdir)" >"$LX/mkdir"
+  printf '#!/bin/sh\nrmdir "%s" 2>/dev/null\nexec %s "$@"\n' "$G/hook-timing.lock" "$(command -v sleep)" >"$LX/sleep"
+  chmod +x "$LX/mkdir" "$LX/sleep"
+  mkdir "$G/hook-timing.lock"
   rm -f "$F"
   # The pipe stays open until every launcher and its writer (which inherit
   # fd 9) has exited.
   (
     i=0
     while [ "$i" -lt 20 ]; do
-      printf '{}' | AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+      printf '{}' | PATH="$LX:$PATH" AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
         "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9" 9>&1 >/dev/null 2>&1 &
       i=$((i + 1))
     done
