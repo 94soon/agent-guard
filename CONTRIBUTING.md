@@ -348,6 +348,45 @@ changes there in the same pull request. The awk and grep are the system's: a
 runner whose version differs from the Mac that made the tables fails the check
 and names the versions.
 
+## Verdict cases
+
+The parity tools show that two implementations agree, not that either is right.
+`tests/verdict/cases.jsonl` holds commands with an answer that comes from
+neither: whether the command opened a protected file, to read, change or remove
+it, when it ran in the macOS sandbox. It ran in `sh` and in `zsh`, in a
+temporary folder of fake files; one open in either is an open.
+
+| Command | What it does |
+| --- | --- |
+| `python3 -I tests/verdict/verdict.py answers` | Runs every case again (macOS, under a minute) and fails when an answer differs. |
+| `python3 -I tests/verdict/verdict.py compare A B` | Asks two judges about every case. |
+| `python3 -I tests/verdict/verdict.py compare A B --commands FILE` | Asks them about the commands of `FILE` (hook inputs, one JSON object a line) instead. |
+
+`A` is the judge in use and `B` the one under review: `shell` (the shell
+engine), `core` (the native core built in `plugins/agent-guard/libexec`), either
+with `:PLUGIN` for another copy of the plugin, or `exec:PATH`, a program that
+reads the hook input on standard input, exits 0 to allow or 2 to block, and may
+name its reason as `reason=CODE` on the first line of standard error.
+
+`compare` prints counts and reason codes, with "A allows, B blocks" and "A
+blocks, B allows" apart, and never a command. `--lines OUT` writes the line
+number and code of each difference to a new private file. It fails when:
+
+- a judge allows a case that opened a protected file;
+- a difference has a code that `tests/verdict/reviewed-differences.tsv` does not
+  list, or judge B gives no reason for it;
+- a judge ends in an error, or the core leaves every command to the shell.
+
+To add a case, append `{"command": "..."}` to `cases.jsonl` (with
+`"tools": ["rg"]` when it needs a program macOS does not have), run `answers
+--update` on a Mac and read the diff. The sandbox has no network, so a command
+that must connect before it opens the file has no true answer here. A command
+that opens a protected file and that the shell allows is a gap in the guard:
+report it as `SECURITY.md` says instead of adding it.
+
+`tests/verdict-runner.sh` checks the shell against the cases and shows that the
+runner catches a wrong judge.
+
 ## Rule mutation check
 
 `tests/mutations.json` lists hand-written mutants of the core detection rules:
@@ -657,7 +696,7 @@ configuration and sessions.
 | 6 | Core, host adapters and Git (with 1 on Linux; `Core, host adapters and Git (partition 6)` on macOS) | The suites moved from partition 1 that each run the hook hundreds of times: the search, gh/jq program, here-document, environment-lookup, tool-coverage, plugin-management and long-input suites |
 | 7 | Command policies (with 2, 8 and 9 on Linux; `Command policies (partition 7)` on macOS) | `tests/bash-path-text-data.sh`, moved from partition 2, and `tests/message-value-prose.sh`, moved from partition 3 |
 | 8 | Command policies (with 2, 7 and 9 on Linux; `Command policies (partition 8)` on macOS) | `tests/deny-rule-characters.sh`, moved from partition 3, and `tests/unresolved-read-operand.sh`, `tests/env-example-files.sh` and `tests/shell-command-words.sh`, which `tests/bash-path-text-data.sh` used to start |
-| 9 | Command policies (with 2, 7 and 8 on Linux; no macOS leg) | `tests/gate-producer-signal.sh`, moved from partition 8; it skips on macOS, so no macOS leg exists |
+| 9 | Command policies (with 2, 7 and 8 on Linux; no macOS leg) | `tests/gate-producer-signal.sh`, moved from partition 8; it skips on macOS, so no macOS leg exists; and `tests/verdict-runner.sh`, whose macOS part `bash-parity.yml` runs |
 
 Partitions are balanced by measured macOS job time, not assertion count. On
 Linux one core runner runs partitions 1 and 6 side by side, partition 3 has a

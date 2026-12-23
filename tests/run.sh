@@ -5851,6 +5851,10 @@ fi # end of shard 8
 if in_shard 9; then
 run_expect 0 "a Bash check process that dies by a signal is run again, never read as nothing to block" \
   sh "$ROOT/tests/gate-producer-signal.sh"
+# Here because this partition has no macOS leg: bash-parity.yml runs the part
+# that needs macOS.
+run_expect 0 "the shell blocks every case that opened a protected file, and the verdict runner catches a wrong judge" \
+  sh "$ROOT/tests/verdict-runner.sh"
 fi # end of shard 9
 
 if in_shard 5; then
