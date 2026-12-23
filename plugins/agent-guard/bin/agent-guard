@@ -818,7 +818,7 @@ Usage:
   agent-guard setup [--install --gitleaks-checksum SHA [--gitleaks-version X.Y.Z]]
   agent-guard setup --install-gitleaks-helper
   agent-guard doctor
-  agent-guard logs [status|export [--output FILE]]
+  agent-guard logs [status|export [--output FILE]|masking]
   agent-guard plugin status|install|update|uninstall [--host claude|codex|all] [--scope user|project|local] [--check]
   agent-guard update
   agent-guard smoke-test
@@ -2376,7 +2376,7 @@ audit_export_to_file() (
 )
 
 audit_logs_usage() {
-  printf '%s\n' 'Usage: agent-guard logs [status|export [--output FILE]]' >&2
+  printf '%s\n' 'Usage: agent-guard logs [status|export [--output FILE]|masking]' >&2
 }
 
 audit_logs() {
@@ -2399,6 +2399,12 @@ audit_logs() {
         2) [ "$1" = --output ] || { audit_logs_usage; return 2; }; audit_export_to_file "$2" ;;
         *) audit_logs_usage; return 2 ;;
       esac
+      ;;
+    masking)
+      [ "$#" -eq 1 ] || { audit_logs_usage; return 2; }
+      need_cmd jq
+      . "$ROOT_DIR/scripts/mask-measure.sh"
+      mask_measure_summary
       ;;
     *) audit_logs_usage; return 2 ;;
   esac

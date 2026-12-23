@@ -283,6 +283,31 @@ for core in "$CASE/core" ${AG_TEST_RUST_CORE:+"$AG_TEST_RUST_CORE"}; do
 done
 check 'control: the core ran' '[ -s "$CASE/core-ran" ]'
 
+# --- The summary ---------------------------------------------------------------------------
+summary() { env -i PATH="$PATH" HOME="$H" TMPDIR="$CASE" XDG_STATE_HOME="$CASE/state" AGENT_GUARD_RELEASE_CHECK=off "$CLI" logs masking >"$CASE/sum" 2>"$CASE/err"; }
+rm -f "$LOG"
+summary
+check 'summary: without a record it says how to turn it on' 'grep -q "^No records. AGENT_GUARD_MASK_MEASURE=on" "$CASE/sum"'
+# One line in the earlier file, one cut short, and counts that differ in every
+# column, so a swapped column shows.
+out_line='{"schema":1,"record":"output","time":1767225600,"host":"claude","tool":"Bash","text":"source"'
+value_line='{"schema":1,"record":"value","time":1767225600,"host":"claude","tool":"Bash","text":"source"'
+printf '%s\n' "$out_line,\"masked\":\"none\",\"why\":null}" >"$LOG.1"
+printf '%s\n' "$out_line,\"masked\":\"values\",\"why\":null}" "$out_line,\"masked\":\"none\",\"why\":null}" \
+  "$out_line,\"masked\":\"whole\",\"why\":\"size\"}" \
+  "$value_line,\"family\":\"key-name\",\"length\":\"8-15\",\"classes\":\"lower\",\"look\":\"word\",\"places\":12,\"without_key\":9}" \
+  "$value_line,\"family\":\"gitleaks\",\"length\":\"16-31\",\"classes\":\"lower+digit\",\"look\":\"random\",\"places\":1,\"without_key\":0}" \
+  '{"schema":1,"record":"val' >"$LOG"
+chmod 600 "$LOG" "$LOG.1"
+summary
+row_is() { grep -Fxq -- "$1" "$CASE/sum"; }
+check 'summary: outputs, rates, families, shapes and places, from both files' \
+  'row_is "Checked outputs: 4, 2026-01-01T00:00:00Z to 2026-01-01T00:00:00Z" &&
+   row_is "| source | 4 | 1 | 25% | 1 | 25% | 2 | 13 |" && row_is "| Bash | 4 | 1 | 25% | 1 | 25% | 2 | 13 |" &&
+   row_is "| key-name | 1 | 12 | 9 | 75% |" && row_is "| gitleaks | 1 | 1 | 0 | 0% |" &&
+   row_is "| source | word | 1 | 12 | 9 | 75% |" && row_is "| word | lower | 8-15 | 1 | 12 | 9 | 75% |" &&
+   row_is "| 10-49 | 1 | 1 |" && row_is "| 1 | 1 | 0 |" && row_is "| size | 1 |"'
+
 # --- The key names are the detector's -----------------------------------------------------
 in_sync() { # NAME FILE
   sync_text=$(sed -n "s/^      $1 = \"\(.*\)\"\$/\1/p" "$2")

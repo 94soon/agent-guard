@@ -192,3 +192,54 @@ EOF
   state_log_append "$mm_dir/$MASK_MEASURE_FILE" "$mm_batch" || :
 }
 
+# Input: the record's lines. A line that is not whole is left out.
+# shellcheck disable=SC2016 # jq variables
+MASK_MEASURE_SUMMARY_JQ='
+def percent($n; $of): if $of == 0 then "-" else "\($n * 1000 / $of | round / 10)%" end;
+def total(f): map(f) | add // 0;
+def row: "| " + (map(tostring) | join(" | ")) + " |";
+def table($title; $head; $rows): "", "### " + $title, "", ($head | row), ($head | map("---") | row), ($rows[] | row);
+[inputs | fromjson? | select(type == "object" and .schema == 1)] as $all
+| [$all[] | select(.record == "output")] as $outputs
+| [$all[] | select(.record == "value")] as $values
+| [$values[] | select(.family | split("+") | index("key-name"))] as $key
+# The rows of a table over outputs, with the values of the same group.
+| def rates(f):
+    [$outputs | group_by(f) | sort_by(-length)[]
+     | (.[0] | f) as $name | [$values[] | select(f == $name)] as $v
+     | map(select(.masked == "values")) as $some | map(select(.masked == "whole")) as $whole
+     | [$name, length, ($some | length), percent($some | length; length), ($whole | length),
+        percent($whole | length; length), ($v | length), ($v | total(.places))]];
+  def counts(f):
+    [group_by(f) | sort_by(-length)[]
+     | [(.[0] | f)[], length, total(.places), total(.without_key), percent(total(.without_key); total(.places))]];
+  if $outputs == [] then "No records. AGENT_GUARD_MASK_MEASURE=on in ~/.config/agent-guard/settings turns them on."
+  else
+    ["checked outputs", "with masked values", "rate", "masked whole", "rate", "masked values", "places"] as $rate_head
+    | ["values", "places", "places without a key name", "share"] as $count_head
+    | "Checked outputs: \($outputs | length), \($all | map(.time) | min | todate) to \($all | map(.time) | max | todate)",
+      table("Kind of text"; ["text"] + $rate_head; rates(.text)),
+      table("Tool"; ["tool"] + $rate_head; rates(.tool)),
+      table("Rule family"; ["family"] + $count_head; $values | counts([.family])),
+      table("Values found by a key name"; ["text", "look"] + $count_head; $key | counts([.text, .look])),
+      table("Shape of the values"; ["look", "characters", "length"] + $count_head; $values | counts([.look, .classes, .length])),
+      table("Places one value replaced"; ["places", "values", "found by a key name"];
+        [["1", 1, 1], ["2-4", 2, 4], ["5-9", 5, 9], ["10-49", 10, 49], ["50+", 50, infinite]]
+        | map(. as [$name, $low, $high]
+              | [$name] + ([$values, $key] | map(map(select(.places >= $low and .places <= $high)) | length)))),
+      table("Outputs masked whole"; ["why", "outputs"];
+        $outputs | map(select(.masked == "whole")) | group_by(.why) | sort_by(-length) | map([.[0].why, length]))
+  end
+'
+
+mask_measure_summary() {
+  # Without a file jq would read the terminal.
+  set -- /dev/null
+  if mm_dir=$(audit_directory); then
+    for mm_file in "$mm_dir/$MASK_MEASURE_FILE.1" "$mm_dir/$MASK_MEASURE_FILE"; do
+      [ ! -f "$mm_file" ] || set -- "$@" "$mm_file"
+    done
+  fi
+  jq -nRr "$MASK_MEASURE_SUMMARY_JQ" "$@"
+}
+
