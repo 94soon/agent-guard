@@ -1,14 +1,12 @@
-//! The Bash engine (cargo feature `bash-engine`): `check_bash_command`
-//! (plugins/agent-guard/bin/agent-guard) ported step by step, in its order and
-//! with its output. A step answers with a `Verdict`, or leaves the call to the
-//! CLI by deferring. Release builds do not contain this module.
+//! The Bash engine follows check_bash_command in shell order. Only an
+//! infrastructure failure may leave the call to the CLI.
 //!
 //! One Rust function for each shell function; this table is the map the
 //! function-level comparisons read.
 //!
 //! | shell                                 | Rust                  |
 //! |---------------------------------------|-----------------------|
-//! | `check_bash_command`, the live probe  | `live_probe_block`    |
+//! | `check_bash_command`, the live probe  | `Check::run`    |
 //! | `check_bash_command`, up to the variable write check | `patterns::Step3::check` |
 //! | `scan_shell_command_text` (a miss), `gitleaks_scan`'s finding | `scan::miss`, `scan::finding_text` |
 //! | `gitleaks_clean_cache_store`          | `scan::store_clean`   |
@@ -21,7 +19,7 @@
 //! | `bash_join_quoted_words`              | `words::bash_join_quoted_words` |
 //! | `bash_pattern_copies`                 | `words::bash_pattern_copies` |
 //! | `deny_path_regex_fragment`, `deny_path_command_regex` | `deny_path::command_regex` |
-//! | `deny_path_cache_store`, `_rules_out` (build) | `deny_path::store_cache`, `deny_path::build_caches` |
+//! | `deny_path_cache_store`, `_rules_out` (build) | `deny_path::store_cache`, `deny_path::cache` |
 //! | `deny_path_sx_reads_as_literal`       | `deny_path::sx_reads_as_literal` |
 //! | `bash_matches_deny_path_mode`         | `deny_path::matching_entry` |
 //! | `bash_shell_expanded_match_is_pinned` | `deny_path::pinned`   |
@@ -32,6 +30,28 @@
 //! | `normalize_path`, `resolve_path` with `bash_env_exception_path_is_safe` | `allow::normalize`, `allow::is_safe` |
 //! | `env_exception_literal_shell_token`, `env_exception_pathspec_token` | `allow::literal_token`, `allow::pathspec_token` |
 //! | `bash_strip_allowed_tokens`           | `allow::strip_allowed_tokens` |
+//! | `shell_expand_braces_for_policy`      | `braces::expand` |
+//! | `shell_join_line_continuations`       | `quote::join_lines` |
+//! | `shell_decode_ansi_c_for_policy`      | `quote::decode_ansi` |
+//! | `shell_dequote_for_policy`            | `quote::dequote` |
+//! | `shell_dequote_escaped_globs_for_policy` | `quote::escaped_globs` |
+//! | `bash_read_operand_heredoc_view` | `operand::heredoc_view` |
+//! | `bash_unresolved_read_operand`, `bash_unresolved_read_operand_scan` | `operand::scan` |
+//! | `AWK_READ_OPERAND_RECORDS` | `operand::records::Reader` |
+//! | `check_bash_command`, protected path result, `deny_read_mode`, `deny_read_mode_notice` | `protected::outcome` |
+//! | `deny_read_masked_block` | `protected::masked_block` |
+//! | `mask_rules_collect`, `mask_rules_check`, `mask_deny_values`, `mask_allow_keys` | `mask::rules::collect`, `mask::rules::Rules::{check,deny,allow}` |
+//! | `cat_mask_target`, `mask_file_format`, `mask_file_render`, `masked_view` | `mask::target`, `mask::format`, `mask::render`, `mask::view` |
+//! | `hook_warning_due`, `warning_state_path` | `warning::due`, `warning::notice_due` |
+//! | `bash_strip_echo_literal_text`, `bash_strip_exclusion_operands`, `bash_strip_source_module_prose` | `exceptions::echo_text`, `exceptions::exclusions`, `exceptions::prose` |
+//! | `search_operand_spans`, `bash_strip_non_read_operands`, `bash_strip_tracked_file_operands`, `tracked_file_exception_applies` | `search::Search::{spans,strip_operands,tracked}` |
+//! | `bash_strip_program_text`, `program_text_bare_suffixes`, `program_text_residual`, `program_text_literals`, `bash_strip_empty_calls` | `search::Search::{strip_program,suffixes,residual,literals,empty_calls}` |
+//! | `bash_neutralize_jq_env_members`, `bash_neutralize_runtime_globals`, `shell_neutralize_quoted_brackets_for_policy` | `search::Search::{jq_members,runtime_globals,brackets}` |
+//! | `bash_neutralize_jq_field_names`, `bash_neutralize_first_pipeline` | `search::Search::{fields,pipeline}` |
+//! | `gh_cache_builtin` | `search::gh_cache_builtin` |
+//! | `bash_file_mover_segments`, `bash_file_mover_swap` | `search::Search::mover_segments`, `search::swap` |
+//! | `bash_matches_deny_path`, `bash_deny_path_scan`, `bash_deny_path_scan_text`, `bash_deny_path_dequoted_passes` | `paths::Paths::{report,scan,scan_text,dequoted}` |
+//! | `deny_path_report_print`, `deny_path_cache_rules_out` | `paths::Paths::{describe,check}` |
 //! | `bash_personal_config_write`          | `guard::writes_personal_config` |
 //! | `container_session_boundary`          | `guard::container_refusal` |
 //! | `bash_reads_as_written`               | `message::reads_as_written` |
@@ -59,126 +79,173 @@
 //! | `bash_file_write_env_names`           | `env_write::bash_file_write_env_names` |
 //! | `env_names_include_secretish`         | `env_write::env_name_is_secretish` |
 
+use crate::{Env, Step, Verdict};
+use std::ffi::OsStr;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
 
-use serde_json::Value;
-
 pub(crate) mod allow;
+pub(crate) mod braces;
 pub(crate) mod code;
 pub(crate) mod cwd;
 pub(crate) mod deny_path;
 pub(crate) mod env_write;
-// Step 7 is not wired into the call yet: the steps between are not all ported.
-#[allow(dead_code)]
+pub(crate) mod exceptions;
 pub(crate) mod git_gate;
 pub(crate) mod guard;
 pub(crate) mod heredoc;
+pub(crate) mod lines;
+pub(crate) mod mask;
 pub(crate) mod message;
+pub(crate) mod operand;
+pub(crate) mod paths;
 pub(crate) mod patterns;
+pub(crate) mod protected;
+pub(crate) mod quote;
 pub(crate) mod scan;
+pub(crate) mod search;
 #[cfg(test)]
 mod step_tests;
 pub(crate) mod text;
+pub(crate) mod warning;
 pub(crate) mod words;
 
-use patterns::{Refusal, Step3};
-
-// The CLI's `info "$PROGRAM: blocked the live PreToolUse probe"; exit 2` for a
-// command that holds the sentinel setup uses to prove PreToolUse is dispatched.
-// The text is `check_bash_command`'s `cmd`, searched as the shell's case does.
-pub(crate) fn live_probe_block(text: &str, probe: &[u8]) -> Option<Refusal> {
-    super::holds(text.as_bytes(), probe).then(|| Refusal {
-        stderr: "agent-guard: blocked the live PreToolUse probe\n".to_string(),
-        reason: None,
-    })
+pub(crate) struct Check<'a> {
+    pub env: &'a Env,
+    pub root: &'a Path,
+    pub input: &'a [u8],
+    pub host: &'a str,
+    pub gitleaks: &'a str,
+    pub version: &'a str,
+    pub probe: &'a str,
+    pub start: u64,
+    pub uid: u32,
 }
 
-// The call a step refuses, of a Bash event. None leaves it to parse_call, which
-// also answers the live probe that comes before every step.
-pub(crate) fn refusal(
-    root: &Path,
-    (home, path): (&[u8], &[u8]),
-    host: &str,
-    input: &[u8],
-) -> super::Step<Option<super::Call>> {
-    let Ok(event) = serde_json::from_slice::<Value>(input) else {
-        return Ok(None);
-    };
-    let tool_input = event.get("tool_input");
-    let command = tool_input
-        .and_then(|t| t.get("command"))
-        .and_then(Value::as_str);
-    let (Some("Bash"), Some(command)) = (event.get("tool_name").and_then(Value::as_str), command)
-    else {
-        return Ok(None);
-    };
-    // JV_COMMAND and JV_WORKDIR, read with jq -r into substitutions.
-    let cmd = command.trim_end_matches('\n');
-    let workdir = match super::jq_first([
-        tool_input.and_then(|t| t.get("workdir")),
-        tool_input.and_then(|t| t.get("cwd")),
-        event.get("cwd"),
-    ]) {
-        None => "",
-        Some(Value::String(dir)) => dir.trim_end_matches('\n'),
-        Some(_) => return Ok(None),
-    };
-    let probe = super::live_probe_in(super::CLI_BIN, b"\nLIVE_PRE_TOOL_PROBE=")?;
-    if cmd.is_empty()
-        || cmd.contains('\0')
-        || workdir.contains('\0')
-        || live_probe_block(cmd, probe).is_some()
-    {
-        return Ok(None);
+fn variable(name: &[u8]) -> Vec<u8> {
+    let value = std::env::var_os(OsStr::from_bytes(name)).map_or(Vec::new(), OsStringExt::into_vec);
+    // The host fixture also exercises both modes after trusted settings apply.
+    #[cfg(test)]
+    if let Ok(setting) = std::env::var("FIXTURE_TRUSTED_SETTING") {
+        if let Some((key, trusted)) = setting.split_once('=') {
+            if key.as_bytes() == name {
+                return trusted.as_bytes().to_vec();
+            }
+        }
     }
-    let var =
-        |name| std::env::var_os(name).map_or(Vec::new(), std::os::unix::ffi::OsStringExt::into_vec);
-    let (role, compose) = (var("AGENT_GUARD_SESSION_ROLE"), var("COMPOSE_PROJECT_NAME"));
-    let step = Step3 {
-        shell: text::Shell { path, home },
-        input,
-        role: &role,
-        compose_project: &compose,
-        root,
-        host,
-        grep: super::path_lookup(path, "grep")?,
-    };
-    Ok(step
-        .check(cmd.as_bytes(), workdir.as_bytes())?
-        .map(super::Call::Block))
+    // personal_settings_apply: without a settings file the environment
+    // cannot relax either default. Calls with such a file stay with the CLI.
+    match (name, value.as_slice()) {
+        (b"AGENT_GUARD_DENY_READ_MODE", b"mask") | (b"AGENT_GUARD_INFRA_FAILURE_MODE", b"open") => {
+            Vec::new()
+        }
+        _ => value,
+    }
 }
 
-#[cfg(test)]
-mod tests {
-    use crate::*;
-
-    fn parsed(command: &str) -> Step<Call> {
-        let event = serde_json::json!({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": "/r"});
-        parse_call(event.to_string().as_bytes())
-    }
-
-    #[test]
-    fn the_live_probe_is_blocked_by_the_engine() {
-        let probe = std::str::from_utf8(live_probe_in(CLI_BIN, b"\nLIVE_PRE_TOOL_PROBE=").unwrap())
-            .unwrap();
-        // Quoted, in a longer word or followed by newlines: the shell's case
-        // pattern matches the text anywhere.
-        for command in [
-            format!("echo {probe}"),
-            format!("echo 'x{probe}y' && ls\n\n"),
-            probe.to_string(),
-        ] {
-            assert!(
-                matches!(parsed(&command), Ok(Call::Block(r)) if r.stderr == "agent-guard: blocked the live PreToolUse probe\n"),
-                "{command:?}"
-            );
+impl Check<'_> {
+    pub(crate) fn run(&self, text: &str, workdir: &str, workdir_here: bool) -> Step<Verdict> {
+        if text.is_empty() {
+            return Ok(Verdict::Allow);
         }
-        // Another command, or the probe split by a quote, is not this block.
-        for command in ["ls -la".to_string(), probe.replacen('_', "'_'", 1)] {
-            assert!(
-                !matches!(parsed(&command), Ok(Call::Block(_))),
-                "{command:?}"
-            );
+        let block = |stderr| Verdict::Block {
+            stderr,
+            reason: None,
+        };
+        let probe = crate::live_probe_in(crate::CLI_BIN, b"\nLIVE_PRE_TOOL_PROBE=")?;
+        if crate::holds(text.as_bytes(), probe) {
+            return Ok(block(
+                "agent-guard: blocked the live PreToolUse probe\n".into(),
+            ));
         }
+        let (env, root, host) = (self.env, self.root, self.host);
+        let (cmd, dir) = (text.as_bytes(), workdir.as_bytes());
+        let step = patterns::Step3 {
+            shell: text::Shell {
+                path: &env.path,
+                home: env.home.as_bytes(),
+            },
+            input: self.input,
+            role: &variable(b"AGENT_GUARD_SESSION_ROLE"),
+            compose_project: &variable(b"COMPOSE_PROJECT_NAME"),
+            root,
+            host,
+            grep: crate::path_lookup(&env.path, "grep")?,
+        };
+        if let Some(refusal) = step.check(cmd, dir)? {
+            return Ok(Verdict::Block {
+                stderr: refusal.stderr,
+                reason: refusal.reason,
+            });
+        }
+        if let Some(stderr) = env_write::secret_write_block(cmd, host) {
+            return Ok(block(stderr));
+        }
+        let here = crate::shell_pwd()?;
+        let cwd = git_gate::git::enter(&here, dir, b"")
+            .filter(|d| crate::executable(d))
+            .ok_or("bash-workdir")?;
+        let paths = paths::Paths {
+            step: &step,
+            cwd: &cwd,
+            dir: &crate::rundir()?,
+            state: Path::new(&env.state_dir),
+            id: &crate::deny_path_cache_id(root)?,
+            workdir_here,
+            tracked: std::env::var_os("AGENT_GUARD_TRACKED_FILE_EXCEPTION")
+                .is_none_or(|v| v == "on"),
+        };
+        let mode = variable(b"AGENT_GUARD_DENY_READ_MODE");
+        let infra = variable(b"AGENT_GUARD_INFRA_FAILURE_MODE");
+        let pending = protected::outcome(
+            paths.finding(cmd)?,
+            host,
+            std::str::from_utf8(&mode).unwrap_or("invalid"),
+            std::str::from_utf8(&infra).unwrap_or_default(),
+            || mask::block(text, &cwd, env, root, self.gitleaks, self.version),
+        )?;
+        if matches!(pending, Verdict::Block { .. }) {
+            return Ok(pending);
+        }
+        let key = crate::clean_cache_key(
+            env,
+            root,
+            text,
+            self.start,
+            self.uid,
+            self.probe,
+            self.version,
+        )?;
+        if !crate::clean_cache_entry_hit(&key) {
+            if let Some(stderr) = scan::miss(env, root, self.gitleaks, self.version, text, &key)? {
+                return Ok(block(stderr));
+            }
+        }
+        let git = git_gate::Host {
+            cwd: here,
+            path: OsStr::from_bytes(&env.path).to_owned(),
+            env: variable,
+        };
+        let mut notice = None;
+        let refusal = git_gate::check(&git, cmd, dir, &mut notice, &mut |label, bytes, from| {
+            scan::repo(env, root, self.gitleaks, self.version, label, bytes, from)
+        })?;
+        if let Some(detail) = notice {
+            if matches!(pending, Verdict::AllowWithNotice { .. }) {
+                return Err("bash-git-unresolved");
+            }
+            let default = if infra == b"open" {
+                ""
+            } else {
+                " (the default for this check)"
+            };
+            return Ok(Verdict::AllowWithNotice {
+                marker: "infrastructure",
+                notice: format!(
+                    "{detail} continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open{default}."
+                ),
+            });
+        }
+        Ok(refusal.map_or(pending, block))
     }
 }

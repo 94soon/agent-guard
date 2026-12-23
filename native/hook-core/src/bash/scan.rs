@@ -61,8 +61,6 @@ pub(crate) fn miss(
 // scan_text_direct and run_gitleaks_stdin over the repository's own content,
 // from the directory the shell is in then: gitleaks's finding, or none. No
 // clean cache: only the command text has one.
-// The git gate is its caller, which is not wired into the call yet.
-#[allow(dead_code)]
 pub(crate) fn repo(
     env: &Env,
     root: &Path,
@@ -171,11 +169,10 @@ fn try_store(key: &CleanKey, run: &Path) -> Option<()> {
     let ctime = u64::try_from(config.ctime())
         .ok()
         .filter(|t| *t < 1_000_000_000_000)?;
-    if ctime >= key.start || !plain_absolute_path(&key.config_path) {
-        let out = clean_cache_hash(key.hasher, &[&key.config_path, "/dev/null"], None).ok()?;
-        if clean_cache_sums(&out, 2)?[0] != key.config_sum {
-            return None;
-        }
+    if (ctime >= key.start || !plain_absolute_path(&key.config_path))
+        && config_digest(&key.config_path).ok()? != key.config_sum
+    {
+        return None;
     }
     let entry = Path::new(&key.entry);
     if fs::metadata(entry).is_ok_and(|m| m.is_dir()) {
@@ -338,8 +335,7 @@ mod tests {
         let config = dir.join("gitleaks.toml");
         fs::write(&config, "title = \"x\"\n").unwrap();
         let config_path = config.to_str().unwrap().to_string();
-        let out = clean_cache_hash(hasher, &[&config_path, "/dev/null"], None).unwrap();
-        let config_sum = clean_cache_sums(&out, 2).unwrap().remove(0);
+        let config_sum = config_digest(&config_path).unwrap();
         let cache = dir.join("gitleaks-clean");
         Some(CleanKey {
             hasher,

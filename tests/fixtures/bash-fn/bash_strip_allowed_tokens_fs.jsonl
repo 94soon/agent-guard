@@ -1,0 +1,36 @@
+{"input":"cat home/.env.sample","mode":"empty","out":{"status":0,"stdout":""}}
+{"input":"cat home/.env.sample x","mode":"empty","out":{"status":0,"stdout":"cat home/.env.sample x"}}
+{"input":"cat　home/.env.tpl","mode":"empty","out":{"status":0,"stdout":""}}
+{"input":"cat home/.env.tpl","mode":"empty","out":{"status":0,"stdout":"cat"}}
+{"input":"cat home/.env.sample","mode":"empty","out":{"status":0,"stdout":"cat"}}
+{"input":"cat home/.env.example","mode":"empty","out":{"status":0,"stdout":"cat home/.env.example"}}
+{"input":"cat home/.env.template","mode":"empty","out":{"status":0,"stdout":"cat"}}
+{"input":"cat ~/.env.example","mode":"empty","out":{"status":0,"stdout":"cat"}}
+{"input":"cat ~/.env.sample","mode":"empty","out":{"status":0,"stdout":"cat"}}
+{"input":"cat ~/.env.template","mode":"empty","out":{"status":0,"stdout":"cat"}}
+{"input":"cd home && cat .env.example","mode":"empty","out":{"status":0,"stdout":"cd home && cat .env.example"}}
+{"input":"cat home/.env.sample home/.env.example","mode":"empty","out":{"status":0,"stdout":"cat home/.env.example"}}
+{"input":"cat home/.env.sample","mode":"home","out":{"status":0,"stdout":""}}
+{"input":"cat home/.env.sample x","mode":"home","out":{"status":0,"stdout":"cat home/.env.sample x"}}
+{"input":"cat　home/.env.tpl","mode":"home","out":{"status":0,"stdout":""}}
+{"input":"cat home/.env.tpl","mode":"home","out":{"status":0,"stdout":"cat"}}
+{"input":"cat home/.env.sample","mode":"home","out":{"status":0,"stdout":"cat"}}
+{"input":"cat home/.env.example","mode":"home","out":{"status":0,"stdout":"cat home/.env.example"}}
+{"input":"cat home/.env.template","mode":"home","out":{"status":0,"stdout":"cat"}}
+{"input":"cat ~/.env.example","mode":"home","out":{"status":0,"stdout":"cat ~/.env.example"}}
+{"input":"cat ~/.env.sample","mode":"home","out":{"status":0,"stdout":"cat"}}
+{"input":"cat ~/.env.template","mode":"home","out":{"status":0,"stdout":"cat"}}
+{"input":"cd home && cat .env.example","mode":"home","out":{"status":0,"stdout":"cd home && cat .env.example"}}
+{"input":"cat home/.env.sample home/.env.example","mode":"home","out":{"status":0,"stdout":"cat home/.env.example"}}
+{"input":"cat home/.env.sample","mode":"gnu","out":{"status":0,"stdout":""}}
+{"input":"cat home/.env.sample x","mode":"gnu","out":{"status":0,"stdout":"cat home/.env.sample x"}}
+{"input":"cat　home/.env.tpl","mode":"gnu","out":{"status":0,"stdout":""}}
+{"input":"cat home/.env.tpl","mode":"gnu","out":{"status":0,"stdout":"cat"}}
+{"input":"cat home/.env.sample","mode":"gnu","out":{"status":0,"stdout":"cat"}}
+{"input":"cat home/.env.example","mode":"gnu","out":{"status":0,"stdout":"cat home/.env.example"}}
+{"input":"cat home/.env.template","mode":"gnu","out":{"status":0,"stdout":"cat home/.env.template"}}
+{"input":"cat ~/.env.example","mode":"gnu","out":{"status":0,"stdout":"cat ~/.env.example"}}
+{"input":"cat ~/.env.sample","mode":"gnu","out":{"status":0,"stdout":"cat"}}
+{"input":"cat ~/.env.template","mode":"gnu","out":{"status":0,"stdout":"cat ~/.env.template"}}
+{"input":"cd home && cat .env.example","mode":"gnu","out":{"status":0,"stdout":"cd home && cat .env.example"}}
+{"input":"cat home/.env.sample home/.env.example","mode":"gnu","out":{"status":0,"stdout":"cat home/.env.example"}}

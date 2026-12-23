@@ -2,9 +2,6 @@
 //! secret-named variable to a file is blocked. The readers take bytes, as the
 //! shell's `LC_ALL=C awk` does, and follow its rules one for one; the comments
 //! of the shell functions say what those rules are for.
-// check_bash_command's steps are joined after all of them are ported.
-#![allow(dead_code)]
-
 use std::collections::HashMap;
 
 use super::git_gate::words::{is_git_gate_wrapper, wrapper_operands, wrapper_option};

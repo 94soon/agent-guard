@@ -628,46 +628,40 @@ for name, index, native in (("warm-prompt-clean", -1, "allow"), ("warm-prompt-lo
 for name in ("warm-pre-write-clean", "warm-pre-edit-clean", "warm-pre-write-protected-path",
              "warm-unicode-pre-write-clean"):
     named[name]["steps"][-1]["native"] = "allow"
-# PreToolUse Bash, through a launcher that offers it to the core (see
-# tests/native-hook-differential.sh). The core answers a command it proves the
-# CLI passes silently, and only once the CLI would fill no cache: a glob
-# command builds the deny-path regex file of the second mode, and the first
-# run of a command stores its clean scan.
+# Under ab the first scan of a config belongs to the CLI. Both the next
+# command and its repeat must be answered, including refusals.
 def bash_pre(command, native):
     return {"args": ["hook-pre-tool"], "input": ev({"command": command}, "Bash"), "native": native}
-glob_step = bash_pre("ls *.md", "defer bash-glob feat-g")
-for name, command, feat in [
-    ("bash-ls", "ls -la", "feat-"),
-    ("bash-wc", "wc -l README.md src/lib.js", "feat-"),
-    ("bash-git-status", "git status --short", "feat-j"),
-    ("bash-git-log", "git log --oneline -3", "feat-j"),
-    ("bash-git-diff", "git diff --stat HEAD", "feat-j"),
-    ("bash-grep", "grep -n plain README.md", "feat-"),
-    ("bash-pipe", "cat README.md | head -1", "feat-"),
-    ("bash-quoted", "ls 'src'", "feat-"),
-    ("bash-cd", "cd src && ls", "feat-"),
-    ("bash-hangul", "echo 한글 테스트", "feat-v"),
-    ("bash-two-lines", "ls\npwd", "feat-n"),
+glob_step = bash_pre("ls *.md", "defer scan-marker")
+for name, command in [
+    ("bash-ls", "ls -la"),
+    ("bash-wc", "wc -l README.md src/lib.js"),
+    ("bash-git-status", "git status --short"),
+    ("bash-git-log", "git log --oneline -3"),
+    ("bash-git-diff", "git diff --stat HEAD"),
+    ("bash-grep", "grep -n plain README.md"),
+    ("bash-pipe", "cat README.md | head -1"),
+    ("bash-quoted", "ls 'src'"),
+    ("bash-cd", "cd src && ls"),
+    ("bash-hangul", "echo 한글 테스트"),
+    ("bash-two-lines", "ls\npwd"),
 ]:
-    cases.append({"name": name, "steps": [warm, glob_step, bash_pre(command, "defer bash-scan-cache " + feat),
+    cases.append({"name": name, "steps": [warm, glob_step, bash_pre(command, "allow"),
                                           bash_pre(command, "allow")]})
-# Without a glob command only the literal regex file exists; another text
-# has no clean scan stored.
-cases.append({"name": "bash-one-regex-file", "steps": [warm, bash_pre("ls -la", "defer bash-path-cache feat-"),
-              bash_pre("ls -la", "defer bash-path-cache feat-")]})
-cases.append({"name": "pre-bash", "steps": [warm, {"args": ["hook-pre-tool"], "native": "defer bash-path-cache feat-",
+# Even a command that needs only the literal regex file can be answered.
+cases.append({"name": "bash-one-regex-file", "steps": [warm, bash_pre("ls -la", "defer scan-marker"),
+              bash_pre("ls -la", "allow")]})
+cases.append({"name": "pre-bash", "steps": [warm, {"args": ["hook-pre-tool"], "native": "defer scan-marker",
               "input": ev({"command": "ls -la", "description": "List files"}, "Bash")}]})
-cases.append({"name": "bash-other-text", "steps": [warm, glob_step, bash_pre("ls -la", "defer bash-scan-cache feat-"),
-              bash_pre("ls -l", "defer bash-scan-cache feat-")]})
-# What the CLI blocks, or passes through a rule the core does not prove, is
-# left to it every time.
+cases.append({"name": "bash-other-text", "steps": [warm, glob_step, bash_pre("ls -la", "allow"),
+              bash_pre("ls -l", "allow")]})
 for name, command, native in [
-    ("bash-deny-path", "cat .env", "defer bash-c feat-pq"),
-    ("bash-key-path", "cat id_rsa", "defer bash-c feat-pq"),
-    ("bash-deny-pattern", "printenv", "defer bash-pattern feat-"),
-    ("bash-deny-pattern-joined", "print'e'nv", "defer bash-pattern feat-l"),
-    ("bash-git-commit", "git commit -m x", "defer bash-git feat-k"),
-    ("bash-variable", "echo $HOME", "defer bash-dollar feat-d"),
+    ("bash-deny-path", "cat .env", "block"),
+    ("bash-key-path", "cat id_rsa", "block"),
+    ("bash-deny-pattern", "printenv", "block"),
+    ("bash-deny-pattern-joined", "print'e'nv", "block"),
+    ("bash-git-commit", "git commit -m x", "allow"),
+    ("bash-variable", "echo $HOME", "allow"),
 ]:
     cases.append({"name": name, "steps": [warm, glob_step, bash_pre(command, native), bash_pre(command, native)]})
 print("rules", len(rules))
@@ -753,7 +747,7 @@ reference_text = "const tokenId = " + q + reference + q + "+suffix;\n"
 R = ev({"file_path": "{{REPO}}/src/lib.js"})
 W = wr("plain")
 E = wr("new text", tool="Edit", key="new_string", extra={"old_string": "old"})
-bash_warm = [glob_step, bash_pre("ls -la", "defer bash-scan-cache feat-")]
+bash_warm = [glob_step, bash_pre("ls -la", "allow")]
 # "expect" is what the CLI answers (the report's decision for both sides):
 # allow, block, or a warning (context+message).
 def pre(step, native, expect=None):

@@ -51,11 +51,15 @@ pub(crate) fn command_sources_script(text: &[u8]) -> bool {
     false
 }
 
-// message_command_has_glob, without its `any` argument (the gate's).
+// message_command_has_glob, with its any argument for the gate.
 pub(crate) fn command_has_glob(s: &[u8]) -> bool {
+    has_glob(s, false)
+}
+
+pub(super) fn has_glob(s: &[u8], any: bool) -> bool {
     let (mut quote, mut first, mut in_first, mut started, mut glob) =
         (0u8, Vec::new(), true, false, false);
-    let is_cli = |word: &[u8]| word == b"git" || word == b"gh";
+    let is_cli = |word: &[u8]| any || word == b"git" || word == b"gh";
     let mut i = 0;
     while i < s.len() {
         let mut c = s[i];

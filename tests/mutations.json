@@ -300,13 +300,93 @@
     "id": "handback-tail-next-lines",
     "rule": "exempt_tail (#607): the lines below an exempt token are prose too",
     "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "      return !prose_tail(glued) || !prose_tail(leaf_tail)",
+    "old": "      return !prose_tail(glued) || !lower_prose()",
     "new": "      return !prose_tail(glued)",
     "tests": [
       "tests/prompt-prose-placeholder.sh",
       "tests/prompt-prose-reference.sh",
       "tests/handback-values.sh",
       "tests/unit-masking-decisions.sh"
+    ]
+  },
+  {
+    "id": "code-reference-log-comparison",
+    "rule": "code_reference: without a declaration only === and !== show code",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "          && ((tail ~ /^[ \\t]+[!=]==([ \\t]|$)/ \\\n",
+    "new": "          && ((tail ~ /^[ \\t]+[!=]==?([ \\t]|$)/ \\\n",
+    "tests": [
+      "tests/source-text-redaction.sh"
+    ]
+  },
+  {
+    "id": "code-reference-first-word",
+    "rule": "code_reference: without a declaration the assigned name is the first word of the line",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "               && substr(key_line, 1, key_offset) ~ /^[ \\t]*$/) \\\n",
+    "new": "               ) \\\n",
+    "tests": [
+      "tests/source-text-redaction.sh"
+    ]
+  },
+  {
+    "id": "code-reference-probe",
+    "rule": "code_reference: a probe judges the whole text, so it takes only a declaration that ; ends",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "      if (record_mode ~ /^probe/) {\n        if (index(value, \"?\")) return 0",
+    "new": "      if (0) {\n        if (index(value, \"?\")) return 0",
+    "tests": [
+      "tests/source-text-redaction.sh"
+    ]
+  },
+  {
+    "id": "code-reference-bare-line-end",
+    "rule": "code_reference: a declared bare word that ends the line keeps masking",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "                      || (index(value, \".\") && tail ~ /^[ \\t\\r]*$/))))) {",
+    "new": "                      || tail ~ /^[ \\t\\r]*$/)))) {",
+    "tests": [
+      "tests/source-text-redaction.sh"
+    ]
+  },
+  {
+    "id": "code-reference-quoted-value",
+    "rule": "code_reference: a quoted value word later in the expression keeps the old reading",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "        for (i = 2; i <= n; i += 2) if (prose_words(param[i]) < 0) return 0\n",
+    "new": "",
+    "tests": [
+      "tests/source-text-redaction.sh"
+    ]
+  },
+  {
+    "id": "lower-prose-read-once",
+    "rule": "lower_prose: the lines below are read once for the leaf, not once for each key",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "      if (tail_bad[k] <= leaf_at) {",
+    "new": "      if (1) {",
+    "tests": [
+      "tests/unit-key-value-lines.sh"
+    ]
+  },
+  {
+    "id": "lower-prose-enough-words",
+    "rule": "lower_prose: the eight words of prose are counted from the line below the key",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "        tail_enough[k] = n >= prose_tail_words ? letter_line[n - prose_tail_words + 1] : 0",
+    "new": "        tail_enough[k] = n >= prose_tail_words ? letter_line[n] : 0",
+    "tests": [
+      "tests/unit-key-value-lines.sh"
+    ]
+  },
+  {
+    "id": "lower-words-owned-first",
+    "rule": "emit_lower_words: a key that ends the line of the value owns the first word below",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "        if (lower_line[k] == i && lower_first[k]) continue\n",
+    "new": "",
+    "tests": [
+      "tests/unit-key-value-lines.sh"
     ]
   },
   {
@@ -1864,8 +1944,8 @@
     "id": "path-tail-fence-only",
     "rule": "path_tail: only a bare fence line is left out",
     "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "        if (lines[i] !~ /^[ \\t]*```[ \\t\\r]*$/ && !exempt_line(lines[i]))",
-    "new": "        if (lines[i] !~ /^[ \\t]*```/ && !exempt_line(lines[i]))",
+    "old": "          if (path_lines && (leaf_line[i] ~ /^[ \\t]*```[ \\t\\r]*$/ || exempt_line(leaf_line[i])))",
+    "new": "          if (path_lines && (leaf_line[i] ~ /^[ \\t]*```/ || exempt_line(leaf_line[i])))",
     "tests": [
       "tests/prompt-empty-path-placeholder.sh"
     ]
@@ -1874,8 +1954,8 @@
     "id": "path-tail-exempt-line",
     "rule": "path_tail: an exempt assignment line below is left out",
     "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "        if (lines[i] !~ /^[ \\t]*```[ \\t\\r]*$/ && !exempt_line(lines[i]))",
-    "new": "        if (lines[i] !~ /^[ \\t]*```[ \\t\\r]*$/)",
+    "old": "          if (path_lines && (leaf_line[i] ~ /^[ \\t]*```[ \\t\\r]*$/ || exempt_line(leaf_line[i])))",
+    "new": "          if (path_lines && leaf_line[i] ~ /^[ \\t]*```[ \\t\\r]*$/)",
     "tests": [
       "tests/prompt-empty-path-placeholder.sh"
     ]
@@ -5488,7 +5568,7 @@
     "id": "bash-gate-command-braces",
     "rule": "is_git_commit_or_push: a brace expansion where a command starts is scanned as the words it yields",
     "file": "plugins/agent-guard/bin/lib/git-gate.sh",
-    "old": "            if [ \"$git_fb_skip\" -eq 0 ] && git_gate_fallback_braces '' \"$@\"; then\n",
+    "old": "            if [ \"$git_fb_braces\" -eq 0 ]; then\n",
     "new": "            if false; then\n",
     "tests": [
       "tests/unit-gate-git-words.sh",
@@ -8963,8 +9043,8 @@
     "id": "handback-refused-span-closed-line",
     "rule": "closed_key_quote: a refused span whose quotes close on its line takes no value words from the lines below",
     "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "        if (gsub(quote, quote, after) % 2) refused_span = after \"\\n\" leaf_tail\n",
-    "new": "        refused_span = after \"\\n\" leaf_tail\n",
+    "old": "        if (gsub(quote, quote, after) % 2) refused_span = after \"\\n\"\n",
+    "new": "        refused_span = after \"\\n\"\n",
     "tests": [
       "tests/redaction-doc-prose.sh"
     ]
@@ -8973,7 +9053,7 @@
     "id": "handback-refused-span-open-quote",
     "rule": "closed_key_quote: a quote still open at the end of the span line carries the value words of the lines below",
     "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "        if (gsub(quote, quote, after) % 2) refused_span = after \"\\n\" leaf_tail\n",
+    "old": "        if (gsub(quote, quote, after) % 2) refused_span = after \"\\n\"\n",
     "new": "",
     "tests": [
       "tests/handback-values.sh",
@@ -9335,7 +9415,7 @@
     "id": "handback-open-span-tail-dropped",
     "rule": "secretish_env_values: a code span left open at the line end also records the lines below on the masked output",
     "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "      return text \"\\n\" leaf_tail\n    }",
+    "old": "      return text \"\\n\"\n    }",
     "new": "      return text\n    }",
     "tests": [
       "tests/handback-values.sh",
