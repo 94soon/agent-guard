@@ -238,10 +238,11 @@ return status 0 with no response. See [Output masking coverage](integrations.md#
   mapping (`{ password: same }`) or an env line, the bare word stays masked.
   In tool output, the name on the right also stays readable where only code
   can continue it: before ` === ` or ` !== ` when the assigned name is the
-  first word of the line (`wantsToken = kind === "api"`), and in such a
-  declaration before any comparison, logical, ternary or `+` operator, or
-  as a member read that ends the line (`const token = session.value`). The
-  prompt check does not use this and blocks such a line as before. A
+  first word of the line (`wantsToken = kind === "api"`) with no quote or
+  other character attached in front, and in such a declaration before any
+  comparison, logical, ternary or `+` operator, or as a member read that ends
+  the line (`const token = session.value`). The prompt check does not use this
+  and blocks such a line as before. A
   quoted value in the same expression that is itself shaped like a credential
   keeps the name masked.
   A quoted value made only of `${name}` interpolations

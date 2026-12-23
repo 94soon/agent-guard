@@ -11003,7 +11003,7 @@ hook_post_tool_failure() {
     failure_output=$(figma_file_key_scan_view "$failure_output")
   fi
   failure_bundle=
-  if ! failure_bundle=$(detect_output_secret_bundle "$failure_output") \
+  if ! failure_bundle=$(detect_output_secret_bundle "$failure_output" probe) \
     || ! classify_secret_bundle "$failure_bundle"; then
     post_tool_failure_unverified "$input" \
       "$PROGRAM: the failed tool output could not be scanned;"

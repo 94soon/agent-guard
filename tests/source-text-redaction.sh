@@ -289,6 +289,12 @@ hides "const token = $word || \"$secret\"" "$word"
 hides "wantsToken = $word === '$secret'" "$word"
 hides "AssertionError: token = $word === $word" "$word"
 
+# A character attached in front of the key: the line is no plain assignment.
+for front in '"' "'" '+' ';' '{' ' "' "  '"; do
+  hides "${front}token = $word === expected" "$word"
+done
+keeps "	wantsToken = $word === \"api\""
+
 # The prompt check blocks or passes the whole text, so there the name keeps
 # its record: a value beside or below it would otherwise reach the model.
 prompt() { # $1 expected status, $2 prompt

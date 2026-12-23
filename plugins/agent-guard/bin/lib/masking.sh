@@ -1864,8 +1864,9 @@ secretish_env_values() {
     # A digit-free identifier or member chain is a variable the code reads,
     # not a literal, when the line shows that it is one:
     # - `===` or `!==` follows it after ` = ` and the assigned name is the first
-    #   word of the line (`wantsToken = kind === "api"`). `==` and `!=` also
-    #   stand between a value and the expected one in a log.
+    #   word of the line (`wantsToken = kind === "api"`), with no quote or other
+    #   character attached in front. `==` and `!=` also stand between a value
+    #   and the expected one in a log.
     # - A const, let or var declaration assigns it, and what follows is a `;`
     #   that ends the line (`const password = generated;`), another operator
     #   (`const hasToken = count > 0`), or nothing after a member read
@@ -1890,7 +1891,8 @@ secretish_env_values() {
         if (key_declared && assignment ~ /[ \t]=$/ && tail ~ /^;[ \t\r]*$/) return 1
       } else if (assignment ~ /[ \t]=$/ && length(tail) <= 1024 \
           && ((tail ~ /^[ \t]+[!=]==([ \t]|$)/ \
-               && substr(key_line, 1, key_offset) ~ /^[ \t]*$/) \
+               && substr(key_line, 1, key_offset) ~ /^[ \t]*$/ \
+               && assignment ~ /^[ \t]?[A-Za-z0-9_]/) \
               || (key_declared \
                   && (tail ~ /^;[ \t\r]*$/ \
                       || tail ~ /^[ \t]+([!=]==?|[<>]=?|&&|[|][|]|[?][?]?|[+])([ \t]|$)/ \
@@ -2893,7 +2895,9 @@ mktemp_files() {
 # JSON ($1): gitleaks findings plus the env-assignment heuristic and compact
 # token rules. The env heuristic scans each string leaf independently so quote
 # state can never cross a stdout/stderr or array boundary. $2 = findings keeps
-# only the gitleaks findings, what blocks a file write.
+# only the gitleaks findings, what blocks a file write; $2 = probe is for a
+# caller that only asks whether the whole text holds a secret, and prints one
+# stand-in for what the env heuristic finds.
 # Materialize every detector stage before consuming its output. POSIX pipelines
 # expose only their final command status, so a producer that writes a prefix and
 # then fails must never be indistinguishable from a successful empty detector.
@@ -2983,6 +2987,12 @@ detect_output_secret_records() (
       >"$detector_work_a" 2>/dev/null || detector_fail
     secretish_env_values <"$detector_work_a" \
       >>"$detector_records" 2>/dev/null || detector_fail
+  elif [ "$env_records" = probe ]; then
+    frame_json_string_leaves <"$detector_input" \
+      >"$detector_work_a" 2>/dev/null || detector_fail
+    secretish_env_values probe <"$detector_work_a" \
+      >"$detector_work_b" 2>/dev/null || detector_fail
+    [ ! -s "$detector_work_b" ] || printf '"x"\n' >>"$detector_records" || detector_fail
   elif [ "$env_records" = findings ]; then
     cat "$detector_records"
     detector_status=$?

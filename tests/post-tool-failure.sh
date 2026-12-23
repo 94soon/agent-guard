@@ -99,6 +99,32 @@ $ASSIGNMENT" "finding-$kind") ;;
   fi
 done
 
+# The report judges the whole output, so the name of a variable the code reads
+# counts, as it does for a prompt: a value beside or below it is reported too.
+n=0
+while IFS= read -r source; do
+  n=$((n + 1))
+  status=0
+  run_hook "name-$n" "$(failure_payload "Exit code 1
+$source" "name-$n")" || status=$?
+  if [ "$status" -eq 0 ] && single_context 'was NOT masked'; then
+    ok "variable name $n is reported"
+  else
+    bad "variable name $n is reported (status $status)"
+  fi
+done <<'EOF'
+token = received === expectedvalue
+const token = received || x // was expectedvalue
+EOF
+status=0
+run_hook name-declared "$(failure_payload 'Exit code 1
+const password = generated;' name-declared)" || status=$?
+if [ "$status" -eq 0 ] && [ ! -s "$CASE/out" ]; then
+  ok "a declaration that ends with ; is not reported"
+else
+  bad "a declaration that ends with ; is not reported (status $status)"
+fi
+
 status=0
 run_hook clean "$(failure_payload 'Exit code 1
 Error: Cannot find module express' clean)" || status=$?

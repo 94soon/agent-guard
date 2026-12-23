@@ -322,10 +322,29 @@
     "id": "code-reference-first-word",
     "rule": "code_reference: without a declaration the assigned name is the first word of the line",
     "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "               && substr(key_line, 1, key_offset) ~ /^[ \\t]*$/) \\\n",
+    "old": "               && substr(key_line, 1, key_offset) ~ /^[ \\t]*$/ \\\n",
+    "new": "",
+    "tests": [
+      "tests/source-text-redaction.sh"
+    ]
+  },
+  {
+    "id": "code-reference-attached-character",
+    "rule": "code_reference: without a declaration no character is attached in front of the assigned name",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "               && assignment ~ /^[ \\t]?[A-Za-z0-9_]/) \\\n",
     "new": "               ) \\\n",
     "tests": [
       "tests/source-text-redaction.sh"
+    ]
+  },
+  {
+    "id": "failed-output-probe",
+    "rule": "the failed tool output report judges the whole output, as the prompt check does",
+    "old": "detect_output_secret_bundle \"$failure_output\" probe",
+    "new": "detect_output_secret_bundle \"$failure_output\"",
+    "tests": [
+      "tests/post-tool-failure.sh"
     ]
   },
   {
