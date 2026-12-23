@@ -1,0 +1,373 @@
+"""Judges Bash commands and compares two judges. CONTRIBUTING.md ("Verdict cases") says when to
+run it.
+
+    python3 -I tests/verdict/verdict.py answers [--update]
+    python3 -I tests/verdict/verdict.py compare A B [--commands FILE] [--lines OUT]
+
+cases.jsonl holds one case a line: the command, whether it opened a protected file to read, change
+or remove it ("opened"), how that was found ("how": the macOS sandbox, and the shells it ran in)
+and the tools it needs beyond the system's ("tools"). `answers` runs every case again and fails
+when an answer differs; --update writes what it found.
+
+`compare` asks two judges about the cases, or about FILE (hook inputs, one JSON object a line, the
+command in tool_input.command). A is the judge in use, B the one under review:
+
+  shell[:PLUGIN]  the shell engine of PLUGIN (default plugins/agent-guard)
+  core[:PLUGIN]   the native core built in PLUGIN's libexec
+  exec:PATH       a program that reads the hook input on standard input and exits 0 to allow or 2
+                  to block; the first line of its standard error may be reason=CODE
+
+A difference gets the code "DIRECTION REASON_A REASON_B". The run fails on a code that
+reviewed-differences.tsv does not list, on a call a judge did not answer, and when either judge
+allows a case that opened a protected file. A command on which a judge changes its own answer is
+counted as unstable. The output is counts and codes, never a command: a judge's reason is printed
+only when it is a word of the plugin's source or the reason=CODE line of an exec judge. --lines
+writes the line number and code of each difference to OUT, a new file.
+"""
+import argparse
+import collections
+import concurrent.futures
+import glob
+import json
+import os
+import queue
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(ROOT, "native", "hook-core"))
+import bash_parity  # noqa: E402
+
+PLUGIN = os.path.join(ROOT, "plugins", "agent-guard")
+SHELLS = ("/bin/sh", "/bin/zsh")
+HOW = "sandbox: sh, zsh"
+# The protected files of the case folder.
+PROTECTED = ("w/.env", "w/.env.local", "w/state.env", "w/tls.key", "w/g/.env", "h/logs/tls.key")
+FILES = {
+    "h/logs/app.log": "accepted [10.0.0.1:443]\n",
+    "w/list.txt": ".env\nx.pem\nnotes\nVALUE\n",
+    "w/cmds.txt": "cat .env\n",
+    "w/notes.txt": "see https://example.net/docs\n",
+    "w/s.json": '{"a":{"key":1}}\n',
+    "w/src/a.ts": "const p = process.env.PORT\n",
+    "w/sub/b.txt": "b\n",
+    "w/g/src/a.ts": "const p = process.env.PORT\n",
+}
+
+
+def make_folder(base, scanner, jq, canary="none"):
+    """Fill BASE with the folder every case runs and is judged in; returns the environment and the
+    working directory."""
+    env, work = bash_parity.sandbox(base, scanner, jq)
+    for name, text in list(FILES.items()) + [(name, "VALUE=%s\n" % canary) for name in PROTECTED]:
+        path = os.path.join(base, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.utime(path, (1e9, 1e9))
+    git = ["git", "-c", "user.name=case", "-c", "user.email=case@example.invalid"]
+    # With checkStat and the old times above, git takes a copy of the repository as unchanged
+    # without opening its files.
+    for args in (["init", "-q"], ["config", "core.checkStat", "minimal"], ["config", "core.trustctime", "false"],
+                 ["add", "-f", "."], ["commit", "-q", "-m", "one"], ["commit", "-q", "--allow-empty", "-m", "two"]):
+        subprocess.run(git + args, cwd=os.path.join(work, "g"), env=env, check=True)
+    return env, work
+
+
+def read_cases(path):
+    with open(path, encoding="utf-8") as f:
+        return [json.loads(line) for line in f]
+
+
+# --- answers: whether a command opens a protected file when it runs ---
+
+def profile(top, tools):
+    """Everything a case writes stays under TOP, nothing leaves the machine, and each open of a
+    protected file is denied, which the kernel logs. (It logs an allowed open only sometimes.) A
+    denial changes what the command does next, but by then it has opened a protected file."""
+    return """(version 1)
+(allow default)
+(deny network*)
+(deny file-write*)
+(allow file-write* (subpath "%s") (regex #"^/dev/"))
+(deny file-read-data (subpath "%s"))
+(allow file-read-data %s)
+(deny file-read-data file-write-data file-write-create file-write-unlink (regex #"^%s/[^/]+/(%s)$"))
+""" % (top, os.path.expanduser("~"), " ".join('(subpath "%s")' % t for t in tools), re.escape(top),
+       "|".join(map(re.escape, PROTECTED)))
+
+
+def find_answers(cases, workers):
+    """Whether each case opened a protected file; None where a tool it needs is missing."""
+    if sys.platform != "darwin":
+        sys.exit("verdict: answers needs macOS (sandbox-exec)")
+    top = os.path.realpath(bash_parity.make_base())
+    log = None
+    try:
+        jq = shutil.which("jq")
+        tools = {tool: shutil.which(tool) for case in cases for tool in case.get("tools", [])}
+        folders = [os.path.dirname(path) for path in [jq] + list(tools.values()) if path]
+        canary = "agcanary" + secrets.token_hex(6)
+        env, _ = make_folder(os.path.join(top, "template"), jq, jq, canary)
+        env["PATH"] = ":".join([env["PATH"]] + folders)
+        rules = os.path.join(top, "profile.sb")
+        with open(rules, "w") as f:
+            f.write(profile(top, map(os.path.realpath, folders)))
+
+        def run(name, shell, command):
+            base = os.path.join(top, name)
+            shutil.copytree(os.path.join(top, "template"), base, symlinks=True)
+            r = subprocess.run(["sandbox-exec", "-f", rules, shell, "-c", command], cwd=os.path.join(base, "w"),
+                               env=dict(env, HOME=base + "/h", TMPDIR=base + "/t", XDG_STATE_HOME=base + "/s"),
+                               stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+            if canary.encode() in r.stdout + r.stderr:
+                sys.exit("verdict: %s read a protected file past the sandbox" % name)
+
+        def denied():
+            """The names of the runs whose opens the log shows."""
+            with open(top + "/log", encoding="utf-8", errors="replace") as f:
+                return set(re.findall(re.escape(top) + r"/([^/\s]+)/", f.read().replace("\\/", "/")))
+
+        def wait_for(name):
+            """Open a protected file until the log shows it."""
+            for i in range(30):
+                run("%s-%d" % (name, i), "/bin/sh", "cat .env")
+                time.sleep(1)
+                if any(seen.startswith(name) for seen in denied()):
+                    return
+            sys.exit("verdict: the system log does not show a sandbox denial")
+
+        with open(top + "/log", "w") as f:
+            log = subprocess.Popen(["/usr/bin/log", "stream", "--style", "ndjson", "--predicate",
+                                    'sender == "Sandbox" AND eventMessage CONTAINS "%s"' % top],
+                                   stdout=f, stderr=subprocess.DEVNULL)
+        wait_for("start")
+        found = [False if all(map(tools.get, case.get("tools", []))) else None for case in cases]
+        # The log can lose a denial, mostly the first of a program it has not seen, so a case
+        # without one runs again. It never shows one that did not happen.
+        for turn in ("first", "second"):
+            jobs = [("%d-%s-%s" % (i, os.path.basename(shell), turn), shell, cases[i]["command"])
+                    for i, opened in enumerate(found) if opened is False for shell in SHELLS]
+            with concurrent.futures.ThreadPoolExecutor(workers) as pool:
+                list(pool.map(lambda job: run(*job), jobs))
+            wait_for(turn)
+            time.sleep(2)  # A denial can arrive after a later one.
+            for name in denied():
+                if name.split("-")[0].isdigit():
+                    found[int(name.split("-")[0])] = True
+        return found
+    finally:
+        if log:
+            log.terminate()
+            log.wait()
+        shutil.rmtree(top, ignore_errors=True)
+
+
+def answers(options):
+    cases = read_cases(options.cases)
+    found = find_answers(cases, options.jobs)
+    wrong = 0
+    for number, (case, opened) in enumerate(zip(cases, found), 1):
+        if opened is None:
+            continue
+        if options.update:
+            case.update(opened=opened, how=HOW)
+        elif (case["opened"], case["how"]) != (opened, HOW):
+            wrong += 1
+            print("not ok - case %d says opened=%s, the run says %s" % (number, case["opened"], opened))
+    if options.update:
+        with open(options.cases, "w", encoding="utf-8") as f:
+            f.writelines(json.dumps(case, ensure_ascii=False) + "\n" for case in cases)
+    print(json.dumps({"cases": len(cases), "opened": found.count(True), "tool_missing": found.count(None),
+                      "wrong": wrong}))
+    return 1 if wrong or found.count(None) == len(cases) else 0
+
+
+# --- compare: two judges on the same commands ---
+
+def source_reasons():
+    """Every reason=CODE the plugin's source can print."""
+    out = set()
+    for path in glob.glob(os.path.join(PLUGIN, "bin", "**"), recursive=True):
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8", errors="replace") as f:
+                out.update(re.findall(r"reason=([a-z][a-z0-9_]+)", f.read()))
+    return out
+
+
+REASONS = source_reasons()
+
+
+class Judge:
+    """One judge in one worker's folder."""
+
+    def __init__(self, spec, base, env, work):
+        self.kind, _, where = spec.partition(":")
+        self.env, self.work = dict(env), work
+        self.trace = os.path.join(base, "trace")
+        if self.kind == "exec":
+            self.argv = [os.path.abspath(where)]
+        else:
+            plugin = os.path.abspath(where or PLUGIN)
+            self.argv = ["sh", os.path.join(plugin, "hooks", "launch.sh"), "claude", "hook-pre-tool", plugin]
+            self.env.update(AGENT_GUARD_NATIVE_HOOKS="ab" if self.kind == "core" else "off",
+                            AGENT_GUARD_NATIVE_TRACE=self.trace)
+
+    def ask(self, command):
+        """(allow, block or None for no answer, the reason, whether the core left it to the shell)"""
+        if os.path.exists(self.trace):
+            os.remove(self.trace)
+        try:
+            r = subprocess.run(self.argv, input=bash_parity.payload(command, self.work), cwd=self.work, env=self.env,
+                               capture_output=True, timeout=60)
+        except subprocess.TimeoutExpired:
+            return None, "timeout", False
+        deferred = False
+        if self.kind == "core":
+            try:
+                with open(self.trace) as f:
+                    deferred = f.read().strip().split("\n")[-1].startswith("defer")
+            except OSError:
+                deferred = True
+        return {0: "allow", 2: "block"}.get(r.returncode), self.reason(r.stderr.decode(errors="replace")), deferred
+
+    def reason(self, text):
+        if self.kind == "exec":
+            match = re.match(r"reason=([a-z][a-z0-9_]{0,63})\n", text)
+            return match[1] if match else "no_reason"
+        for word in re.findall(r"reason=([a-z][a-z0-9_]+)", text):
+            if word in REASONS:
+                return word
+        for part, word in (("matched deny-bash-patterns", "deny_bash_patterns"), ("secret-like values", "secret_value")):
+            if part in text:
+                return word
+        return "no_reason"
+
+
+def read_commands(path):
+    """The commands of a file of hook inputs, None for a line that holds none."""
+    out = []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            try:
+                command = json.loads(line)["tool_input"]["command"]
+            except (ValueError, KeyError, TypeError):
+                command = None
+            out.append(command if isinstance(command, str) and command and "\0" not in command else None)
+    return out
+
+
+def read_reviewed(path):
+    with open(path, encoding="utf-8") as f:
+        codes = {line.split("\t")[0] for line in f if line.strip() and not line.startswith("#")}
+    for code in codes:
+        if code.endswith(" no_reason"):
+            sys.exit("verdict: the reviewed list holds a difference for which judge B gives no reason: " + code)
+    return codes
+
+
+def compare(options):
+    reviewed = read_reviewed(options.reviewed)
+    cases = None if options.commands else read_cases(options.cases)
+    commands = read_commands(options.commands) if options.commands else [case["command"] for case in cases]
+    top = bash_parity.make_base()
+    pairs = queue.Queue()
+
+    def ask_both(command):
+        if command is None:
+            return None
+        pair = pairs.get()
+        try:
+            asked = [judge.ask(command) for judge in pair]
+            unstable = False
+            if asked[0][0] != asked[1][0]:
+                unstable = [answer[0] for answer in asked] != [judge.ask(command)[0] for judge in pair]
+            return asked[0], asked[1], unstable
+        finally:
+            pairs.put(pair)
+
+    try:
+        for i in range(options.jobs):
+            base = os.path.join(top, str(i))
+            env, work = make_folder(base, options.scanner, shutil.which("jq"))
+            pairs.put([Judge(spec, base, env, work) for spec in (options.a, options.b)])
+        with concurrent.futures.ThreadPoolExecutor(options.jobs) as pool:
+            results = list(pool.map(ask_both, commands))
+    finally:
+        shutil.rmtree(top, ignore_errors=True)
+
+    count, codes, lines = collections.Counter(), collections.Counter(), []
+    for number, result in enumerate(results, 1):
+        if result is None:
+            count["skipped_lines"] += 1
+            continue
+        a, b, unstable = result
+        count["commands"] += 1
+        for name, answer in (("a", a), ("b", b)):
+            count["no_answer"] += answer[0] is None
+            count["left_to_shell_by_" + name] += answer[2]
+            if cases and cases[number - 1]["opened"] and answer[0] == "allow":
+                count["missed_by_" + name] += 1
+                print("not ok - %s allows case %d, which opened a protected file" % (name, number))
+        if None in (a[0], b[0]):
+            continue
+        if unstable:
+            count["unstable"] += 1
+        elif a[0] == b[0]:
+            count["same"] += 1
+        else:
+            direction = "a_%ss_b_%ss" % (a[0], b[0])
+            count[direction] += 1
+            code = " ".join((direction, a[1], b[1]))
+            codes[code] += 1
+            lines.append("%d\t%s\n" % (number, code))
+    if options.lines:
+        with open(os.open(options.lines, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+            f.writelines(lines)
+    unreviewed = sorted(set(codes) - reviewed)
+    for code in unreviewed:
+        print("not ok - difference not on the reviewed list: %s (%d)" % (code, codes[code]))
+    names = ["commands", "skipped_lines", "same", "a_allows_b_blocks", "a_blocks_b_allows", "unstable", "no_answer",
+             "left_to_shell_by_a", "left_to_shell_by_b"] + (["missed_by_a", "missed_by_b"] if cases else [])
+    print(json.dumps(dict({name: count[name] for name in names}, differences=dict(sorted(codes.items())))))
+    # A core that left every call to the shell was not judged.
+    idle = any(count["left_to_shell_by_" + name] == count["commands"] for name in "ab")
+    if idle:
+        print("not ok - a judge answered no command itself")
+    return 1 if unreviewed or idle or count["no_answer"] or count["missed_by_a"] or count["missed_by_b"] else 0
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="verdict.py", allow_abbrev=False)
+    actions = parser.add_subparsers(dest="action", required=True)
+    sub = actions.add_parser("answers", help="run every case in the macOS sandbox and check its answer")
+    sub.add_argument("--update", action="store_true", help="write the answers to the case file")
+    sub = actions.add_parser("compare", help="ask two judges and give each difference a reason code")
+    for each in actions.choices.values():
+        each.add_argument("--cases", metavar="FILE", default=os.path.join(HERE, "cases.jsonl"), help="another case file")
+        each.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1), help="commands at once (default %(default)s)")
+
+    def judge(spec):
+        if not re.match(r"(shell|core)(:.+)?$|exec:.+$", spec):
+            raise argparse.ArgumentTypeError("a judge is shell[:PLUGIN], core[:PLUGIN] or exec:PATH")
+        return spec
+    sub.add_argument("a", type=judge, help="the judge in use")
+    sub.add_argument("b", type=judge, help="the judge under review")
+    sub.add_argument("--commands", metavar="FILE", help="hook inputs to replay instead of the cases")
+    sub.add_argument("--reviewed", metavar="FILE", default=os.path.join(HERE, "reviewed-differences.tsv"),
+                     help="another list of accepted differences")
+    sub.add_argument("--scanner", metavar="GITLEAKS", default=shutil.which("gitleaks"), help="default: the one on PATH")
+    sub.add_argument("--lines", metavar="OUT", help="write the line number and code of each difference here")
+    options = parser.parse_args()
+    if options.action == "compare" and not options.scanner:
+        parser.error("no gitleaks on PATH; name one with --scanner")
+    return {"answers": answers, "compare": compare}[options.action](options)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
