@@ -89,7 +89,8 @@ def compare(base, host):
         assert got.returncode == status, (host, i, "wrong core status", got.returncode)
         assert (ref.stdout, ref.stderr) == (output, got.stderr), (host, i, "output")
         assert expected == snapshot(state), (host, i, "state")
-        assert len(expected[1]) == 2 and expected[1][-1]["reason"] is None
+        printed = re.search(rb"reason=(\w+);", ref.stderr) if status else None
+        assert len(expected[1]) == 2 and expected[1][-1]["reason"] == (printed and printed[1].decode())
         assert expected[1][-1]["outcome"] == ("blocked" if status else "degraded")
         shutil.rmtree(state)
     print(f"ok - {host} Bash: core_answered={len(cases)} differences=0")

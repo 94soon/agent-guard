@@ -293,7 +293,7 @@ impl Step3<'_> {
             || has(&pattern_cmd, "podman")
             || has(&pattern_cmd, "nerdctl")
         {
-            if let Some(message) = self.container_refusal(&pattern_cmd, workdir)? {
+            if let Some(refusal) = self.container_refusal(&pattern_cmd, workdir)? {
                 let mut view = Vec::new();
                 if !reads_as_written(&base) {
                     view = neutralize_search_words(self.shell, &base).unwrap_or_default();
@@ -306,12 +306,12 @@ impl Step3<'_> {
                     }
                 }
                 let held = if view.is_empty() {
-                    Some(message)
+                    Some(refusal)
                 } else {
                     self.container_refusal(&view, workdir)?
                 };
-                if let Some(message) = held {
-                    return Ok(Some(refused(&[message])));
+                if held.is_some() {
+                    return Ok(held);
                 }
             }
         }
@@ -369,7 +369,7 @@ impl Step3<'_> {
     pub(crate) fn check(&self, cmd: &[u8], workdir: &[u8]) -> Step<Option<Refusal>> {
         if writes_personal_config(cmd) {
             let mut refusal = refused(&["agent-guard: blocked command: reason=bash_personal_config_write; it writes to the agent-guard personal configuration (~/.config/agent-guard), whose files can loosen protection, so only the user changes them".to_string()]);
-            refusal.reason = Some("personal-config-write");
+            refusal.reason = Some("bash_personal_config_write");
             return Ok(Some(refusal));
         }
         self.deny_patterns(cmd, workdir)

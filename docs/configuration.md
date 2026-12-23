@@ -1407,7 +1407,7 @@ message names the line, never its value.
 An agent's tool call cannot change `~/.config/agent-guard`: a `Write`,
 `Edit`, `MultiEdit`, `NotebookEdit` or `apply_patch` aimed there is blocked
 (`reason=personal-config-write`), as is a Bash command whose text names that
-directory and writes to it. The Bash check reads the command text, so a
+directory and writes to it (`reason=bash_personal_config_write`). The Bash check reads the command text, so a
 command that builds the path at run time is not caught; to make the directory
 unwritable for agents, deny it in the host's sandbox.
 

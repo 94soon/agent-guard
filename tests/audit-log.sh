@@ -737,5 +737,47 @@ export_logs
 check 'export drops a record whose reason is not a known code' \
   sh -c '! grep -Fq lantern "$1" && ! jq -es "any(.[]; .phase == \"finished\")" "$1" >/dev/null' _ "$CASE/export"
 
+# A blocked Bash command keeps the name its message prints after reason=, and
+# nothing of the command, its paths or the listed container.
+new_case
+bash_block() {
+  # $1 reason, $2 command, remaining: extra environment assignments
+  block_reason=$1
+  block_command=$2
+  shift 2
+  jq -nc --arg c "$block_command" '{session_id:"reason",hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c}}' \
+    | env "$@" "$GUARD" hook-pre-tool >"$CASE/out" 2>"$CASE/err"
+  export_logs
+  check "a Bash block records the $block_reason it prints" sh -c \
+    'grep -Fq "reason=$1;" "$2" && [ "$(grep -Fc "\"reason\":\"$1\"" "$3")" -eq 1 ]' _ "$block_reason" "$CASE/err" "$CASE/export"
+}
+containers="$HOME/.config/agent-guard/protected-containers.txt"
+review=AGENT_GUARD_SESSION_ROLE=review
+mkdir "$CASE/no-awk"
+cat >"$CASE/no-awk/awk" <<EOSH
+#!/bin/sh
+case "\$*" in *cb_next*) exit 2 ;; esac
+exec "$REAL_AWK" "\$@"
+EOSH
+chmod +x "$CASE/no-awk/awk"
+bash_block bash_personal_config_write "echo $sentinel > ~/.config/agent-guard/settings"
+bash_block bash_protected_path_text_match "cat $sentinel/.env"
+bash_block bash_protected_path_unresolved_operand "cat \"$sentinel/\$TARGET\"" AGENT_GUARD_INFRA_FAILURE_MODE=closed
+bash_block bash_secret_env_value_file_write "echo \"\$API_TOKEN\" > $sentinel"
+bash_block bash_container_session_role_invalid "docker logs $sentinel" "AGENT_GUARD_SESSION_ROLE=$sentinel"
+bash_block bash_container_text_unreadable "docker logs $sentinel" "$review" PATH="$CASE/no-awk:$PATH"
+bash_block bash_container_db_client "docker exec $sentinel psql" "$review"
+bash_block bash_container_unresolved_target "docker exec \"$sentinel\$TARGET\" ls" "$review"
+mkdir -p "$containers"
+bash_block bash_container_policy_unreadable "docker logs $sentinel" "$review"
+rmdir "$containers"
+echo "$sentinel" >"$containers"
+bash_block bash_container_protected_stack "docker logs $sentinel" "$review"
+if cat "$XDG_STATE_HOME"/agent-guard/event-* | grep -Fq "$sentinel"; then
+  bad 'a Bash block records nothing of the command'
+else
+  ok 'a Bash block records nothing of the command'
+fi
+
 printf '%s audit log checks passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

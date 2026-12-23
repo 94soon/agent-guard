@@ -775,7 +775,7 @@ bash_personal_config_write() {
       ;;
   esac
   audit_note blocked
-  audit_reason personal-config-write
+  audit_reason bash_personal_config_write
   info "$PROGRAM: blocked command: reason=bash_personal_config_write; it writes to the agent-guard personal configuration (~/.config/agent-guard), whose files can loosen protection, so only the user changes them"
   exit 2
 }
@@ -1958,11 +1958,12 @@ AUDIT_NOTES='warned masked error degraded blocked'
 # Fixed codes for why an invocation blocked. A host can drop the block reason
 # a hook prints (codex exec shows only "hook: UserPromptSubmit Blocked"), so
 # the metadata log keeps the code. Never a value, path, or rule text.
-AUDIT_REASONS='secret-rule secret-assignment pii pii-detector-failure infra-failure-closed policy-pack personal-settings personal-config-write'
+# A blocked Bash command keeps the name its message prints after reason=.
+AUDIT_REASONS='secret-rule secret-assignment pii pii-detector-failure infra-failure-closed policy-pack personal-settings personal-config-write bash_personal_config_write bash_protected_path_text_match bash_protected_path_unresolved_operand bash_secret_env_value_file_write bash_container_text_unreadable bash_container_session_role_invalid bash_container_policy_unreadable bash_container_protected_stack bash_container_db_client bash_container_unresolved_target'
 
 # Succeeds when $1 is one word of the space-separated list $2.
 audit_word_in() {
-  case "$1" in ''|*[!abcdefghijklmnopqrstuvwxyz-]*) return 1 ;; esac
+  case "$1" in ''|*[!abcdefghijklmnopqrstuvwxyz_-]*) return 1 ;; esac
   case " $2 " in *" $1 "*) return 0 ;; esac
   return 1
 }
@@ -6967,6 +6968,8 @@ check_bash_command() {
 $joined_cmd"
           fi
           if [ -z "$cb_view" ] || ! container_session_boundary "$cb_view" "$workdir"; then
+            cb_reason=${cb_message#*reason=}
+            audit_reason "${cb_reason%%;*}"
             info "$cb_message"
             exit 2
           fi
@@ -7125,6 +7128,7 @@ $sw_program"
         for sw_name in $sw_names; do
           env_names_include_secretish "$sw_name" && sw_hit="$sw_hit $sw_name"
         done
+        audit_reason bash_secret_env_value_file_write
         info "$PROGRAM: blocked shell command that writes a secret-named variable's value to a file"
         info "$PROGRAM: reason=bash_secret_env_value_file_write; the value of$sw_hit reaches a > or >> file redirect, a tee file operand or an unquoted here-document body; command was not executed"
         case "${AGENT_GUARD_HOOK_HOST:-claude}" in
@@ -7188,6 +7192,7 @@ $sw_program"
       if [ "$dr_mode" = mask ] && dr_target=$(cat_mask_target "$raw_cmd" "$workdir"); then
         deny_read_masked_block "$dr_target" "$workdir"
       fi
+      audit_reason bash_protected_path_text_match
       info "$PROGRAM: blocked shell command referencing a deny-listed path"
       info "$PROGRAM: reason=bash_protected_path_text_match; raw Bash command text matched a protected-path pattern and may be a file operand or source/search text; command was not executed"
       [ -n "$deny_report" ] && info "$PROGRAM: $deny_report"
@@ -7219,6 +7224,7 @@ $sw_program"
       ;;
     1) ;;
     3|4)
+      audit_reason bash_protected_path_unresolved_operand
       info "$PROGRAM: blocked shell command whose file operand is only known at run time"
       info "$PROGRAM: reason=bash_protected_path_unresolved_operand; a file operand or input redirect of a reading program is built from a command substitution or variable the guard cannot resolve, so it may name a protected file; command was not executed"
       [ -n "$deny_report" ] && info "$PROGRAM: $deny_report"

@@ -52,12 +52,7 @@ pub(super) fn outcome(
     infra: &str,
     masked: impl FnOnce() -> Step<Option<String>>,
 ) -> Step<Verdict> {
-    let block = |stderr| {
-        Ok(Verdict::Block {
-            stderr,
-            reason: None,
-        })
-    };
+    let block = |reason, stderr| Ok(Verdict::Block { stderr, reason });
     let codex = host == "codex";
     let mask = mode == "mask";
     let line = |report: &str| {
@@ -70,10 +65,11 @@ pub(super) fn outcome(
     match finding {
         Finding::Clear => Ok(Verdict::Allow),
         #[cfg(test)]
-        Finding::Failed => block(String::new()),
-        Finding::ScanFailed(stage) => block(format!(
-            "agent-guard: deny-read-paths {stage} failed; refusing to allow command\n"
-        )),
+        Finding::Failed => block(None, String::new()),
+        Finding::ScanFailed(stage) => block(
+            None,
+            format!("agent-guard: deny-read-paths {stage} failed; refusing to allow command\n"),
+        ),
         Finding::Unknown(_) if infra != "closed" => {
             let default = if infra == "open" {
                 ""
@@ -88,12 +84,12 @@ pub(super) fn outcome(
             } else {
                 "or read an ordinary file with the Read tool. The Read tool cannot open a protected file either."
             };
-            block(format!("agent-guard: blocked shell command whose file operand is only known at run time\n{UNRESOLVED} may name a protected file; command was not executed\n{}agent-guard: {LITERAL}, {advice}\nagent-guard: if the content of a protected file is needed, {LIMITS}",line(&report)))
+            block(Some("bash_protected_path_unresolved_operand"), format!("agent-guard: blocked shell command whose file operand is only known at run time\n{UNRESOLVED} may name a protected file; command was not executed\n{}agent-guard: {LITERAL}, {advice}\nagent-guard: if the content of a protected file is needed, {LIMITS}",line(&report)))
         }
         Finding::Text(report) => {
             if mask {
                 if let Some(stderr) = masked()? {
-                    return block(stderr);
+                    return block(None, stderr);
                 }
             }
             let read = if mask {
@@ -122,7 +118,7 @@ pub(super) fn outcome(
                 "mask" => "agent-guard: for a masked view, read the protected file alone with the read tool or `cat <path>`\n",
                 _ => "agent-guard: AGENT_GUARD_DENY_READ_MODE must be block or mask; no masked view\n",
             };
-            block(format!("agent-guard: blocked shell command referencing a deny-listed path\n\
+            block(Some("bash_protected_path_text_match"), format!("agent-guard: blocked shell command referencing a deny-listed path\n\
 agent-guard: reason=bash_protected_path_text_match; raw Bash command text matched a protected-path pattern and may be a file operand or source/search text; command was not executed\n\
 {}agent-guard: for an ordinary file, {advice} A program an interpreter runs (python3 - <<EOF, node -e) stays blocked while its text names a protected file, because the guard cannot tell a string from a path it opens.\n\
 agent-guard: if the text is a request for claude or codex that only mentions a protected name, write it to an ordinary file with {writer} and pass that file as standard input: claude -p < FILE or codex exec - < FILE.\n\
@@ -168,7 +164,14 @@ mod tests {
             let stderr = match verdict {
                 Verdict::Allow => String::new(),
                 Verdict::AllowWithNotice { notice, .. } => format!("{notice}\n"),
-                Verdict::Block { stderr, .. } => stderr,
+                Verdict::Block { stderr, reason } => {
+                    // The audit record holds the name the message prints.
+                    let printed = stderr
+                        .split_once("reason=")
+                        .and_then(|(_, rest)| rest.split(';').next());
+                    assert_eq!(reason, printed, "{} {}", case.input, case.mode);
+                    stderr
+                }
             };
             let got = Outcome {
                 status,

@@ -177,14 +177,11 @@ impl Check<'_> {
             host,
             grep: crate::path_lookup(&env.path, "grep")?,
         };
-        if let Some(refusal) = step.check(cmd, dir)? {
-            return Ok(Verdict::Block {
-                stderr: refusal.stderr,
-                reason: refusal.reason,
-            });
-        }
-        if let Some(stderr) = env_write::secret_write_block(cmd, host) {
-            return Ok(block(stderr));
+        let refusal = step.check(cmd, dir)?;
+        if let Some(patterns::Refusal { stderr, reason }) =
+            refusal.or_else(|| env_write::secret_write_block(cmd, host))
+        {
+            return Ok(Verdict::Block { stderr, reason });
         }
         let here = crate::shell_pwd()?;
         let cwd = git_gate::git::enter(&here, dir, b"")

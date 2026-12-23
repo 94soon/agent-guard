@@ -57,9 +57,15 @@ identifier.
 that every scanner or host route was clean.
 A record of a blocked call may carry a fixed `reason` code: `secret-rule`,
 `secret-assignment`, `pii`, `pii-detector-failure`, `infra-failure-closed`,
-`policy-pack`, `personal-settings`, or `personal-config-write`. The code names
-the check
-that stopped the call, never the value, path, or rule text.
+`policy-pack`, `personal-settings`, or `personal-config-write`. A blocked Bash
+command keeps the name its message prints after `reason=`:
+`bash_personal_config_write`, `bash_protected_path_text_match`,
+`bash_protected_path_unresolved_operand`, `bash_secret_env_value_file_write`,
+`bash_container_text_unreadable`, `bash_container_session_role_invalid`,
+`bash_container_policy_unreadable`, `bash_container_protected_stack`,
+`bash_container_db_client`, or `bash_container_unresolved_target`. A block
+whose message prints no name is recorded without a reason. The code names the
+check that stopped the call, never the command, value, path, or rule text.
 
 The default retention target is 1,000 invocations and seven days. Cleanup runs
 once at invocation start, examines at most 2,000 top-level entries, and only

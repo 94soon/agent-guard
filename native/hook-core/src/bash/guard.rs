@@ -4,7 +4,7 @@ use std::os::unix::ffi::OsStrExt;
 
 use serde_json::Value;
 
-use super::patterns::Step3;
+use super::patterns::{Refusal, Step3};
 use super::text::*;
 use crate::Step;
 
@@ -75,7 +75,14 @@ const PIECE: &str = r#"([^[:space:];|&"'\\]|"([^"\\]|\\.)*"|'[^']*'|\\.)"#;
 const QUOTE: &str = r#"["']?"#;
 const DB_CLIENT: &str = "(^|[^[:alnum:]_.-])(psql|pg_dump|pg_dumpall|pg_restore|mysql|mysqldump|mariadb|mariadb-dump|mongosh|mongo|mongodump|mongoexport|redis-cli|valkey-cli|sqlite3|clickhouse-client|clickhouse|cqlsh|sqlcmd)([^[:alnum:]_.-]|$)";
 const ROLE_INVALID: &str = "AGENT_GUARD_SESSION_ROLE is set to a value that is not accepted (accepted values: review, or unset or empty for no effect)";
-const HELD: &str = "agent-guard: blocked container command from a review session";
+
+fn held(who: &str, reason: &'static str, text: &str) -> Refusal {
+    Refusal {
+        stderr: format!("agent-guard: blocked container command{who}: reason={reason}; {text}\n"),
+        reason: Some(reason),
+    }
+}
+const REVIEW: &str = " from a review session";
 
 // The joined lines of a command text, as `$(printf | awk)` holds them.
 fn joined(text: &[u8]) -> Vec<u8> {
@@ -107,8 +114,8 @@ fn line_of(parts: &[&[u8]]) -> Vec<u8> {
 }
 
 impl Step3<'_> {
-    // container_session_boundary: the message it refuses `text` with.
-    pub(crate) fn container_refusal(&self, text: &[u8], workdir: &[u8]) -> Step<Option<String>> {
+    // container_session_boundary: how it refuses `text`.
+    pub(crate) fn container_refusal(&self, text: &[u8], workdir: &[u8]) -> Step<Option<Refusal>> {
         let role = self.role;
         if role.is_empty() {
             if find(self.input, b"\"agent_type\"").is_none() {
@@ -138,9 +145,9 @@ impl Step3<'_> {
             return Ok(None);
         }
         if !role.is_empty() && role != b"review" {
-            return Ok(Some(format!(
-                "agent-guard: blocked container command: reason=bash_container_session_role_invalid; the cause is the session's environment, not this command: {ROLE_INVALID}, so every command that names docker, podman or nerdctl is refused, even as a plain word or a path. To fix it, the user sets AGENT_GUARD_SESSION_ROLE=review or unsets it and restarts the session; do not retry the command in another form."
-            )));
+            return Ok(Some(held("", "bash_container_session_role_invalid", &format!(
+                "the cause is the session's environment, not this command: {ROLE_INVALID}, so every command that names docker, podman or nerdctl is refused, even as a plain word or a path. To fix it, the user sets AGENT_GUARD_SESSION_ROLE=review or unsets it and restarts the session; do not retry the command in another form."
+            ))));
         }
         if !self.shell.home.is_empty() {
             let list = [
@@ -155,8 +162,8 @@ impl Step3<'_> {
                     .filter(std::fs::Metadata::is_file)
                     .and_then(|_| std::fs::read(list).ok());
                 let Some(bytes) = readable else {
-                    return Ok(Some(format!(
-                        "{HELD}: reason=bash_container_policy_unreadable; protected-containers.txt exists but is not a readable file, so the command cannot be checked against it. Ask the user to repair the file; do not retry the command in another form."
+                    return Ok(Some(held(REVIEW, "bash_container_policy_unreadable",
+                        "protected-containers.txt exists but is not a readable file, so the command cannot be checked against it. Ask the user to repair the file; do not retry the command in another form."
                     )));
                 };
                 let mut names = Vec::new();
@@ -175,8 +182,8 @@ impl Step3<'_> {
                     let haystack = line_of(&[&text, workdir, self.compose_project]);
                     let args: [&[u8]; 4] = [b"-F", b"-q", b"-e", &names];
                     if self.grep(&args, &haystack)?.0 != 1 {
-                        return Ok(Some(format!(
-                            "{HELD}: reason=bash_container_protected_stack; the command names a container stack listed in protected-containers.txt, which another session owns. Ask the session that owns the stack to run the check and report the result; do not retry it in another form."
+                        return Ok(Some(held(REVIEW, "bash_container_protected_stack",
+                            "the command names a container stack listed in protected-containers.txt, which another session owns. Ask the session that owns the stack to run the check and report the result; do not retry it in another form."
                         )));
                     }
                 }
@@ -190,8 +197,8 @@ impl Step3<'_> {
         }
         let found = captured(found);
         if self.grep_quiet(&line_of(&[&text]), DB_CLIENT)? != 1 {
-            return Ok(Some(format!(
-                "{HELD}: reason=bash_container_db_client; a container exec comes with a database client, and these sessions do not query a database inside a container. Ask the session that owns the database for the rows or the schema you need; do not retry it in another form."
+            return Ok(Some(held(REVIEW, "bash_container_db_client",
+                "a container exec comes with a database client, and these sessions do not query a database inside a container. Ask the session that owns the database for the rows or the schema you need; do not retry it in another form."
             )));
         }
         if !found.contains(&b'$') && !found.contains(&b'`') {
@@ -203,8 +210,8 @@ impl Step3<'_> {
                 return Ok(None);
             }
         }
-        Ok(Some(format!(
-            "{HELD}: reason=bash_container_unresolved_target; a container exec line holds a variable, a command substitution or a target that can be a container ID, so the stack it reaches cannot be read from the command. Name the container and the compose project literally to have the command checked, or ask the session that owns them to run it."
+        Ok(Some(held(REVIEW, "bash_container_unresolved_target",
+            "a container exec line holds a variable, a command substitution or a target that can be a container ID, so the stack it reaches cannot be read from the command. Name the container and the compose project literally to have the command checked, or ask the session that owns them to run it."
         )))
     }
 }
