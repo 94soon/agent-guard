@@ -66,6 +66,9 @@ else
       ;;
   esac
 fi
+# hooks/launch.sh sends USR1 at the time limit. It needs a trap from here on,
+# before anything can be slow; hook_post_tool sets the one that answers.
+trap 'exit 1' USR1
 
 PROGRAM=agent-guard
 VERSION=3.22.5
@@ -3023,12 +3026,12 @@ handle_hook_infrastructure_failure() {
   fi
   case "${AGENT_GUARD_HOOK_HOST:-claude}:$hif_event" in
     codex:PreToolUse|codex:PostToolUse|codex:PostToolUseFailure|codex:UserPromptSubmit)
-      printf '{"hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\n' "$hif_event" "$hif_notice"
+      emit_answer '{"hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\n' "$hif_event" "$hif_notice"
       INFRA_FAILURE_NOTICE_EMITTED=1
       ;;
     codex:*) ;;
     *:PreToolUse|*:PostToolUse|*:PostToolUseFailure|*:UserPromptSubmit)
-      printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\n' "$hif_notice" "$hif_event" "$hif_notice"
+      emit_answer '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\n' "$hif_notice" "$hif_event" "$hif_notice"
       INFRA_FAILURE_NOTICE_EMITTED=1
       ;;
     *:Stop)
@@ -6781,6 +6784,18 @@ bash_file_write_env_names() {
   '
 }
 
+# Command text is read as bytes, whatever the locale: from here on the checks
+# run in the C locale when this one does not read all of $@ as text. Hook input
+# is JSON, whose text a UTF-8 or C locale always reads, so there it costs no
+# process.
+command_text_as_bytes() {
+  case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in
+    ''|C|POSIX|*[Uu][Tt][Ff]-8|*[Uu][Tt][Ff]8) return 0 ;;
+  esac
+  printf '%s\n' "$@" | grep -v -q '^.*$'
+  [ "$?" -eq 1 ] || { LC_ALL=C; export LC_ALL; }
+}
+
 # A session started with AGENT_GUARD_SESSION_ROLE=review and a Claude agent
 # whose type names a review do not own the containers on this machine. Any
 # other non-empty role is a typo that fails closed: every container runtime
@@ -6814,7 +6829,10 @@ container_session_boundary() {
   cb_held="$PROGRAM: blocked container command from a review session"
   # A backslash at a line end continues the command on the next line.
   cb_text=$(printf '%s\n' "$1" \
-    | awk '{ while (sub(/\\$/, " ") && (getline cb_next) > 0) $0 = $0 cb_next; print }')
+    | LC_ALL=C awk '{ while (sub(/\\$/, " ") && (getline cb_next) > 0) $0 = $0 cb_next; print }') || {
+    cb_message="$cb_held: reason=bash_container_text_unreadable; the command text could not be read, which its character encoding can cause, so the command was not checked. Ask the user to run it; do not retry it in another form."
+    return 2
+  }
   printf '%s\n' "$cb_text" | grep -E -q -e "$cb_runtime(-compose)?([^[:alnum:]_.-]|\$)"
   [ "$?" -ne 1 ] || return 0
   if [ "${AGENT_GUARD_SESSION_ROLE-}" != review ] && [ -n "${AGENT_GUARD_SESSION_ROLE-}" ]; then
@@ -6879,6 +6897,7 @@ check_bash_command() {
   unset mv_strip_in mv_strip_out
   json_value_to "$JV_WORKDIR" "$input"
   workdir=$jv_out
+  command_text_as_bytes "$cmd" "$workdir"
 
   # A harmless, deterministic sentinel lets setup prove that the host really
   # dispatched PreToolUse without naming or touching any sensitive file. Keep
@@ -7186,10 +7205,14 @@ $sw_program"
           dr_limits='checking whether a protected file exists or reading its metadata is not supported'
           ;;
       esac
+      dr_writer='the Write tool'
       case "${AGENT_GUARD_HOOK_HOST:-claude}" in
-        codex) info "$PROGRAM: for an ordinary file, edit it with apply_patch and read it with a shell command on that file alone; Codex searches run as shell commands, so keep file name and content searches to paths that hold no protected file. A program an interpreter runs (python3 - <<EOF, node -e) stays blocked while its text names a protected file, because the guard cannot tell a string from a path it opens." ;;
+        codex)
+          dr_writer=apply_patch
+          info "$PROGRAM: for an ordinary file, edit it with apply_patch and read it with a shell command on that file alone; Codex searches run as shell commands, so keep file name and content searches to paths that hold no protected file. A program an interpreter runs (python3 - <<EOF, node -e) stays blocked while its text names a protected file, because the guard cannot tell a string from a path it opens." ;;
         *) info "$PROGRAM: for an ordinary file, use the Read, Edit or Write tool (write a document body with the Write tool, not a here-document); search outside protected paths: if your session has the Glob and Grep tools, find file names with the Glob tool and search contents with the Grep tool, otherwise write the search pattern to a file with the Write tool and pass it with grep -f, git grep -f or rg -f. $dr_read_note A program an interpreter runs (python3 - <<EOF, node -e) stays blocked while its text names a protected file, because the guard cannot tell a string from a path it opens." ;;
       esac
+      info "$PROGRAM: if the text is a request for claude or codex that only mentions a protected name, write it to an ordinary file with $dr_writer and pass that file as standard input: claude -p < FILE or codex exec - < FILE."
       info "$PROGRAM: $dr_limits; if that or the content of a protected file is needed, ask the user. Do not weaken the deny list or reshape the command to pass this check."
       deny_read_mode_notice "$dr_mode"
       exit 2
@@ -8529,11 +8552,20 @@ finish_post_tool_output() {
   exit 0
 }
 
+# Prints the hook's answer, printf arguments $@, in one piece. From here on the
+# launcher's signal at the time limit changes nothing: only the notices and the
+# exit status are left.
+emit_answer() {
+  trap '' USR1
+  # shellcheck disable=SC2059
+  printf "$@" || exit 1
+}
+
 emit_secret_free_post_tool_replacement() {
   audit_clear_live_probe_marker
   case "${AGENT_GUARD_HOOK_HOST:-claude}" in
     codex)
-      printf '%s\n' '{"decision":"block","reason":"Agent Guard blocked the original tool output because a sanitized replacement could not be serialized.","hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"Agent Guard blocked a sensitive tool output; the sanitized replacement could not be serialized safely."}}'
+      emit_answer '%s\n' '{"decision":"block","reason":"Agent Guard blocked the original tool output because a sanitized replacement could not be serialized.","hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"Agent Guard blocked a sensitive tool output; the sanitized replacement could not be serialized safely."}}'
       ;;
     *)
       # Claude Code drops a replacement that does not match a built-in tool's
@@ -8577,14 +8609,14 @@ emit_secret_free_post_tool_replacement() {
         Bash|REPL|Eval|Poll|mcp__*) ;;
         *) POST_TOOL_SHAPE_KEPT=0 ;;
       esac
-      printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","updatedToolOutput":%s}}\n' "$esf_shape"
+      emit_answer '{"hookSpecificOutput":{"hookEventName":"PostToolUse","updatedToolOutput":%s}}\n' "$esf_shape"
       ;;
   esac
 }
 
 # Why the output was masked whole instead of value by value, for the notices:
-# size, large, raw, records, replace, printenv, pack, pack-error or error.
-# Empty when only the values found were masked. A whole mask reads as "a
+# size, large, raw, records, replace, printenv, pack, pack-error, late, unsaved
+# or error. Empty when only the values found were masked. A whole mask reads as "a
 # secret was found" unless its notice says otherwise.
 WHOLE_MASK_REASON=
 WHOLE_MASK_BYTES=
@@ -8619,6 +8651,8 @@ whole_mask_cause() {
     printenv) wm_cause='because the command prints an environment variable with a secret-like name' ;;
     pack) wm_cause='because policy pack mask rules matched more than 256 spans or 64 KiB of it' ;;
     pack-error) wm_cause='because policy pack mask rules could not run on it, so no rule necessarily matched' ;;
+    late) wm_cause="because its check did not finish within the hook time limit, so no secret was necessarily found. $wm_narrow" ;;
+    unsaved) wm_cause='because it could not be saved for its check, so no secret was necessarily found. Free some disk space for temporary files and run the command again' ;;
     *) wm_cause='because a masking step failed on it, so it was not fully checked and no secret was necessarily found' ;;
   esac
 }
@@ -8645,16 +8679,14 @@ emit_post_tool_replacement() {
                hookEventName: "PostToolUse",
                additionalContext: ("Agent Guard sanitized tool output:\n" + (. | tojson))
              }}' 2>/dev/null); then
-        printf '%s\n' "$codex_envelope"
+        emit_answer '%s\n' "$codex_envelope"
       else
         emit_secret_free_post_tool_replacement
       fi
       ;;
     *)
       claude_post_tool_shape
-      printf '%s' '{"hookSpecificOutput":{"hookEventName":"PostToolUse","updatedToolOutput":'
-      printf '%s' "$replacement"
-      printf '%s\n' '}}'
+      emit_answer '{"hookSpecificOutput":{"hookEventName":"PostToolUse","updatedToolOutput":%s}}\n' "$replacement"
       ;;
   esac
 }
@@ -10781,7 +10813,148 @@ scan_post_tool_write_target() {
   esac
 }
 
+# Masks the whole output without a check. $1 says why: the check passed its
+# time limit (late), or its input could not be saved (unsaved). $2 is how far
+# the check of changed files got: pending, found or done. A finding blocks, and
+# so does a check that did not end, for a tool that can change files.
+# Only the first MiB of the hook input is read, so the time does not grow with
+# it: an output within that keeps its shape, and a longer one gets the tool's
+# fixed answer.
+post_tool_unchecked() {
+  input=$(head -c 1048576)
+  HOOK_EVENT=PostToolUse HOOK_INPUT=$input
+  ! policy_packs_present || POLICY_PACK_MASK=1
+  ptu_whole=
+  if hook_input_object "$input"; then
+    ptu_whole=1
+    hook_input_to "$JV_TOOL" || jv_out=
+    tool=$jv_out
+  else
+    # A quote inside a JSON string is escaped, so the first match is the field.
+    tool=$({ printf '%s' "$input"; } 2>/dev/null | LC_ALL=C awk '
+      match($0, /"tool_name"[ \t]*:[ \t]*"[A-Za-z0-9_.-]*"/) {
+        name = substr($0, RSTART, RLENGTH - 1)
+        sub(/.*"/, "", name)
+        print name
+        exit
+      }' 2>/dev/null)
+  fi
+  ptu_files=${2:-pending}
+  if [ "$ptu_files" = pending ]; then
+    infrastructure_failure_mode scan
+    if [ -n "$tool" ] && ! is_mutation_tool "$tool"; then ptu_files=done
+    elif [ "$ifm_mode" = open ]; then ptu_files=open
+    fi
+  fi
+  # Codex reads only the reason of a hook that ends with status 2. In a
+  # subshell: the rewrite can end the shell it runs in with status 0.
+  case "${AGENT_GUARD_HOOK_HOST:-claude}:$ptu_files" in
+    codex:found|codex:pending) ;;
+    *) (post_tool_mask_unchecked "$1"; exit 0) || exit 1 ;;
+  esac
+  case "$ptu_files" in
+    done) return 0 ;;
+    found) exit 2 ;;
+  esac
+  case "$1" in
+    late) ptu_cause='the check did not finish within the hook time limit' ;;
+    *) ptu_cause='the hook input could not be saved for the check' ;;
+  esac
+  REDACT_OUTPUT_EMITTED=1 POLICY_PACK_CHECKED=1 POLICY_PACK_MASK_DONE=1
+  begin_infrastructure_failure "$input" \
+    "$PROGRAM: files this tool call may have changed were not fully checked for secrets, because $ptu_cause;" scan
+}
+
+post_tool_mask_unchecked() {
+  if [ -n "$ptu_whole" ]; then
+    redact_tool_output "$input" "$tool" "$1"
+    return
+  fi
+  output_redact_enabled || [ "${AGENT_GUARD_PII_HOOK_MODE:-off}" = mask ] \
+    || [ -n "${POLICY_PACK_MASK:-}" ] || return 0
+  HOOK_INPUT="{\"tool_name\":\"$tool\"}"
+  WHOLE_MASK_REASON=$1
+  audit_note masked
+  ptu_shape=
+  case "${AGENT_GUARD_HOOK_HOST:-claude}:$tool" in
+    codex:*) emit_post_tool_replacement '"[REDACTED]"' ;;
+    *:Agent|*:Task)
+      POST_TOOL_SHAPE_KEPT=0
+      ptu_shape='{"status":"completed","prompt":"[REDACTED]","agentId":"[REDACTED]","content":[{"type":"text","text":"[REDACTED]"}],"totalToolUseCount":0,"totalDurationMs":0,"totalTokens":0,"usage":{"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":null,"cache_read_input_tokens":null,"server_tool_use":null,"service_tier":null,"cache_creation":null}}'
+      ;;
+    *:WebFetch)
+      POST_TOOL_SHAPE_KEPT=0
+      ptu_shape='{"bytes":0,"code":200,"codeText":"[REDACTED]","result":"[REDACTED]","durationMs":0,"url":"[REDACTED]"}'
+      ;;
+    *:mcp__*)
+      # An MCP result is a list of blocks, one object or a string.
+      ptu_kind=$({ printf '%s' "$input"; } 2>/dev/null | LC_ALL=C awk '
+        match($0, /"tool_response"[ \t]*:[ \t]*./) { print substr($0, RSTART + RLENGTH - 1, 1); exit }' 2>/dev/null)
+      case "$ptu_kind" in
+        '"') ptu_shape='"[REDACTED]"' ;;
+        '{')
+          POST_TOOL_SHAPE_KEPT=0
+          ptu_shape='{"content":[{"type":"text","text":"[REDACTED]"}]}'
+          ;;
+        *) ptu_shape='[{"type":"text","text":"[REDACTED]"}]' ;;
+      esac
+      ;;
+    *) emit_secret_free_post_tool_replacement ;;
+  esac
+  [ -z "$ptu_shape" ] \
+    || emit_answer '{"hookSpecificOutput":{"hookEventName":"PostToolUse","updatedToolOutput":%s}}\n' "$ptu_shape"
+  whole_mask_cause
+  if [ "${POST_TOOL_SHAPE_KEPT:-}" = 0 ]; then
+    info "$PROGRAM: replaced the whole ${tool:-tool} output $wm_cause; the replacement changes a field the host checks, so the host may reject it and pass the original output unchanged"
+  else
+    info "$PROGRAM: masked the whole ${tool:-tool} output $wm_cause"
+  fi
+}
+
+# The answer when hooks/launch.sh signals the time limit. A new process gives
+# it, whatever this one was in the middle of; this one records it and follows
+# the policy for a backstop that had already failed.
+post_tool_late() {
+  trap '' USR1
+  exec 1>&7 2>&6
+  # A part of the check found a secret before a later part passed the limit.
+  if [ "$POST_TOOL_FILES" = pending ] && [ -n "$AGENT_GUARD_RUNDIR" ] \
+      && [ -e "$AGENT_GUARD_RUNDIR/.files-found" ]; then
+    POST_TOOL_FILES=found
+    info "$PROGRAM: changed files contain secret-like values after tool execution"
+    audit_note blocked
+  fi
+  { printf '%s' "${HOOK_INPUT:-${input:-}}"; } 2>/dev/null \
+    | AGENT_GUARD_LOG_MODE=off "$SELF_BIN" hook-post-tool late "$POST_TOOL_FILES" 6>&- 7>&-
+  ptl_status=$?
+  case "$ptl_status" in
+    0|2) ;;
+    *)
+      emit_secret_free_post_tool_replacement
+      ptl_status=0
+      if [ "$POST_TOOL_FILES" != done ]; then
+        ptl_status=2
+        info "$PROGRAM: the check did not finish within the hook time limit; blocking because files this tool call may have changed were not fully checked for secrets"
+      fi
+      ;;
+  esac
+  if output_redact_enabled || [ "${AGENT_GUARD_PII_HOOK_MODE:-off}" = mask ] || [ -n "${POLICY_PACK_MASK:-}" ]; then
+    audit_note masked
+  fi
+  if [ "$ptl_status" -eq 2 ]; then
+    [ "$POST_TOOL_FILES" = found ] || { audit_note degraded; audit_reason infra-failure-closed; }
+    exit 2
+  fi
+  POST_TOOL_BACKSTOP_DEFER=0
+  finish_post_tool_output
+}
+
 hook_post_tool() {
+  case "${1:-}" in late|unsaved) post_tool_unchecked "$1" "${2:-}"; return 0 ;; esac
+  # The signal can arrive while a command here has its output redirected.
+  command exec 6>&2 7>&1
+  POST_TOOL_FILES=pending
+  trap post_tool_late USR1
   if ! hook_read_input PostToolUse; then
     handle_hook_infrastructure_failure PostToolUse '' "$HOOK_READ_LOST" scan
     return 0
@@ -10887,7 +11060,7 @@ hook_post_tool() {
         1)
           info "$PROGRAM: changed files contain secret-like values after tool execution"
           audit_note blocked
-          post_tool_disk_finding=1
+          post_tool_disk_finding=1 POST_TOOL_FILES=found
           ;;
         *)
           handle_git_infrastructure_failure "$input" \
@@ -10900,9 +11073,10 @@ hook_post_tool() {
     post_target_status=$?
     if [ "$post_target_status" -eq 1 ]; then
       audit_note blocked
-      post_tool_disk_finding=1
+      post_tool_disk_finding=1 POST_TOOL_FILES=found
     fi
   fi
+  [ "$POST_TOOL_FILES" = found ] || POST_TOOL_FILES=done
 
   # All matched tools: mask secret-like values (and PII, when
   # AGENT_GUARD_PII_HOOK_MODE=mask) using the selected host's output contract.
@@ -11014,7 +11188,7 @@ hook_post_tool_failure() {
     failure_output=$(figma_file_key_scan_view "$failure_output")
   fi
   failure_bundle=
-  if ! failure_bundle=$(detect_output_secret_bundle "$failure_output") \
+  if ! failure_bundle=$(detect_output_secret_bundle "$failure_output" probe) \
     || ! classify_secret_bundle "$failure_bundle"; then
     post_tool_failure_unverified "$input" \
       "$PROGRAM: the failed tool output could not be scanned;"
@@ -12618,9 +12792,10 @@ AG_EXIT_TMP_DIR=
 # Saved once so rundir_temp_file can restore it without a process per file.
 AG_UMASK=$(umask 2>/dev/null) || AG_UMASK=
 case "${1:-}:${2:-}" in check:--record-unmasked) AG_RECORD_UNMASKED=1 ;; *) AG_RECORD_UNMASKED= ;; esac
+# The second rm is for one that hooks/launch.sh killed at the time limit.
 # Logging is independent of stdout and never changes the guard's exit status.
 # SIGKILL cannot be trapped; a started-only record remains useful evidence.
-trap 'ag_final_status=$?; clear_gitleaks_probe_processes; clear_codex_trust_probe_processes; claude_block_capture_finish "$ag_final_status"; audit_finish "$ag_final_status"; [ -z "$AG_RECORD_UNMASKED" ] || [ "$ag_final_status" -eq 0 ] || unmasked_record;[ -z "$AGENT_GUARD_RUNDIR" ] || rm -rf "$AGENT_GUARD_RUNDIR"; [ -z "$AG_EXIT_TMP_DIR" ] || rm -rf "$AG_EXIT_TMP_DIR"; exit "$ag_final_status"' 0
+trap 'ag_final_status=$?; trap "" USR1; clear_gitleaks_probe_processes; clear_codex_trust_probe_processes; claude_block_capture_finish "$ag_final_status"; audit_finish "$ag_final_status"; [ -z "$AG_RECORD_UNMASKED" ] || [ "$ag_final_status" -eq 0 ] || unmasked_record;[ -z "$AGENT_GUARD_RUNDIR" ] || rm -rf "$AGENT_GUARD_RUNDIR" || rm -rf "$AGENT_GUARD_RUNDIR" 2>/dev/null; [ -z "$AG_EXIT_TMP_DIR" ] || rm -rf "$AG_EXIT_TMP_DIR"; exit "$ag_final_status"' 0
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -12706,7 +12881,7 @@ case "$cmd" in
     rundir_stale "$2" remove </dev/null >/dev/null 2>&1
     exit 0
     ;;
-  hook-post-tool) hook_post_tool ;;
+  hook-post-tool) hook_post_tool "${2:-}" "${3:-}" ;;
   hook-post-tool-failure) hook_post_tool_failure ;;
   hook-stop) claude_block_capture_begin Stop; hook_stop ;;
   hook-session-start) hook_session_start ;;

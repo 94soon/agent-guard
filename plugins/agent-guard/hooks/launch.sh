@@ -34,6 +34,10 @@
 #   compact-JSON parse without jq), else the parent PID. A marker that cannot
 #   be written still warns. The output of a tool that already ran cannot be
 #   withheld here: only the binary knows the shape each tool's output takes.
+# - hook-user-prompt and hook-post-tool end by themselves before the host's
+#   time limit: a prompt is blocked, and a tool output is masked whole by the
+#   binary, which this shell signals (USR1) or, when it has not read the
+#   output yet, runs again with `late` as a second argument.
 # - The binary runs with AGENT_GUARD_HOOK_HOST pinned and stdin untouched. For
 #   a hook that continues it replaces this shell (exec). For a hook that
 #   blocks, this shell stays as its parent: 0 and 2 pass through, any other
@@ -623,8 +627,95 @@ fi
 # /dev/null unless its input is another descriptor, hence 3.
 got=
 child=
-trap 'got=1; [ -z "$child" ] || kill -TERM "$child" 2>/dev/null' TERM INT HUP
+saving=
+trap 'got=1; [ -z "$child" ] || if [ -n "$saving" ]; then stop_tree KILL; else kill -TERM "$child" 2>/dev/null; fi' TERM INT HUP
 exec 3<&0
+# A prompt and a tool output hook answer within the host's time limit (10 and
+# 20 seconds in the manifests), whichever part of the check is slow: one timer
+# covers the native core, the binary and the scanner. The first number is the
+# check's; the second is what the answer after it may take. The longest tool
+# output check recorded took 4.5 seconds, and 99% took 0.6.
+late=
+limit=
+case "$sub" in
+  hook-user-prompt) limit='7 1' ;;
+  hook-post-tool) limit='12 6' ;;
+esac
+if [ -n "$limit" ]; then
+  trap 'late=1$late; [ -z "$child" ] || stop_late' USR1
+  (
+    trap 'kill "$!"; exit 0' TERM
+    for n in $limit; do
+      sleep "$n" &
+      wait "$!" && kill -USR1 "$$" || exit 0
+    done
+  ) >/dev/null 2>&1 </dev/null 3<&- &
+  timer=$!
+  trap 'kill "$timer" 2>/dev/null' 0
+fi
+# ends_by is the signal child answers or cleans up at, if it has a trap: macOS
+# may not end a stopped process by any other but KILL.
+ends_by=KILL
+stop_late() {
+  [ "$late" = 1 ] || ends_by=KILL
+  stop_tree "$ends_by"
+}
+# Kills every process below child, then sends child the signal $1: it runs its
+# trap only once the command it waits for has ended. Each one found is stopped
+# first, and the list read again until it holds no new one.
+stop_tree() {
+  kill -STOP "$child" 2>/dev/null
+  below=' '
+  for round in 1 2 3 4 5 6 7 8 9 10; do
+    new=
+    for pid in $(processes_below); do
+      case "$below" in *" $pid "*) continue ;; esac
+      kill -STOP "$pid" 2>/dev/null
+      below="$below$pid "
+      new=1
+    done
+    [ -n "$new" ] || break
+  done
+  # shellcheck disable=SC2086
+  [ "$below" = ' ' ] || kill -KILL $below 2>/dev/null
+  kill -"$1" "$child" 2>/dev/null
+  kill -CONT "$child" 2>/dev/null
+}
+processes_below() {
+  if [ -r /proc/self/status ]; then
+    cat /proc/[0-9]*/status 2>/dev/null
+  else
+    PATH="$PATH:/bin:/usr/bin" ps -A -o pid= -o ppid= 2>/dev/null
+  fi | awk -v top="$child" '
+      $1 == "Pid:" { pid = $2 }
+      $1 == "PPid:" { up[pid] = $2 }
+      $1 ~ /^[0-9]+$/ { up[$1] = $2 }
+      END { for (p in up) { n = up[p]; while (n != top && n in up && n != up[n]) n = up[n]; if (n == top) print p } }'
+}
+# Sets s to the exit status of child. A trapped signal ends a wait early.
+wait_child() {
+  s=127
+  while :; do
+    signals=$got:$late
+    wait "$child"
+    ended=$?
+    [ "$ended" -eq 127 ] || s=$ended
+    [ "$signals" != "$got:$late" ] || break
+  done
+  child=
+}
+# Reads what is left of the input after the answer at the time limit, for as
+# long as that answer may take: a host still writing it is not cut off.
+drain_input() {
+  [ "$late" = 1 ] && [ -z "$got" ] && command -v cat >/dev/null 2>&1 || return 0
+  answered=$s
+  ends_by=KILL
+  cat <&3 >/dev/null 2>&1 3<&- 4<&- 5<&- 6<&- 7<&- &
+  child=$!
+  { [ "$late" = 1 ] && [ -z "$got" ]; } || kill -KILL "$child" 2>/dev/null
+  wait_child 2>/dev/null
+  s=$answered
+}
 # AGENT_GUARD_NATIVE_HOOKS unset, empty or on first offers the call to the
 # native core packaged beside the binary, on macOS arm64 when its shipped
 # checksum matches. The core answers only an allow it can prove the binary
@@ -635,9 +726,9 @@ exec 3<&0
 # is removed by the CLI's run-directory reaping, and one that cannot be
 # removed at once is reported and the binary answers. Input that cannot be saved
 # before any of it is read leaves the call to the binary; a save that fails
-# partway blocks, since the input is gone. A core that crashes, or has not
-# ended within 3 seconds, is stopped and the binary runs. A PreToolUse call
-# the core never answers goes to the binary once its input is saved, without
+# partway blocks, since the input is gone, or masks a whole tool output. A
+# core that crashes, or has not ended within 3 seconds, is stopped and the
+# binary runs. A PreToolUse call the core never answers goes to the binary once its input is saved, without
 # starting the core. off, or any value but on and ab, runs no extra command.
 # AGENT_GUARD_NATIVE_HOOKS=ab is on, except that a timed call (see
 # AGENT_GUARD_HOOK_TIMING) whose start millisecond is odd skips the core once
@@ -664,7 +755,8 @@ native_run() {
   na=$(cd "$nr/libexec" 2>/dev/null && { sha256sum agent-guard-hook || shasum -a 256 agent-guard-hook; } 2>/dev/null) || return 0
   [ -n "$ne" ] && [ "$na" = "$ne" ] || return 0
   # The binary reads its input without cat; without one, stdin stays unread.
-  command -v cat >/dev/null 2>&1 || return 0
+  if [ "$sub" = hook-post-tool ]; then nc=tee; else nc=cat; fi
+  command -v "$nc" >/dev/null 2>&1 || return 0
   nd=$(umask 077; mktemp -d "${TMPDIR:-/tmp}/agent-guard-run.$$.XXXXXX" 2>/dev/null) || return 0
   case "$nd" in
     /*) [ -d "$nd" ] && [ ! -L "$nd" ] || return 0 ;;
@@ -672,15 +764,34 @@ native_run() {
   esac
   # A file that cannot be created leaves stdin unread for the binary; once cat
   # has read from it, only the saved copy can replay it, so a failure blocks.
+  # A tool output, which a block does not withhold, stays in memory until it is
+  # saved, and one that is not is masked whole: 100 plus the binary's status.
   # In the background, as child, so a stop before the host closes stdin ends
   # the copy instead of waiting for it.
-  (umask 077; set -C; { command : >"$nd/input"; } 2>/dev/null || exit 125; exec cat >>"$nd/input") <&3 2>/dev/null &
+  if [ "$nc" = tee ]; then saving=1 ends_by=USR1; fi
+  (
+    umask 077
+    set -C
+    { command : >"$nd/input"; } 2>/dev/null || exit 125
+    [ -n "$saving" ] || exec cat >>"$nd/input" 2>/dev/null
+    trap '' USR1
+    in=$(exec tee "$nd/input" 2>/dev/null)
+    s=$?
+    [ "$s" -ne 0 ] || [ ! -r "$nd/input" ] || exit 0
+    # Nothing was read, or nothing that names the tool.
+    [ -n "$in" ] || exit 125
+    n=unsaved
+    [ "$s" -le 128 ] || n=late
+    { printf '%s' "$in"; } 2>/dev/null | "$x" "$sub" "$n" 3<&-
+    exit "$((100 + $?))"
+  ) <&3 &
   child=$!
   [ -z "$got" ] || kill -TERM "$child" 2>/dev/null
-  wait "$child" 2>/dev/null
-  ns=$?
-  [ -z "$got" ] || { wait "$child" 2>/dev/null; ns=143; }
-  child=
+  [ -z "$late" ] || stop_late
+  wait_child 2>/dev/null
+  saving=
+  ends_by=KILL
+  ns=$s
   if [ -n "$got" ]; then
     rm -f "$nd/input" 2>/dev/null
     rmdir "$nd" 2>/dev/null
@@ -689,11 +800,24 @@ native_run() {
     timing_log native 2
     exit 2
   fi
-  if [ "$ns" -eq 125 ]; then
-    rm -f "$nd/input" 2>/dev/null
-    rmdir "$nd" 2>/dev/null
-    return 0
-  fi
+  case "$late:$ns" in
+    # Saved, though the time limit may have passed since.
+    *:0) ;;
+    # Unread, or stopped at the time limit, whose answer is the caller's.
+    *:125|1*:1[1-9]*|1*:[2-9]*)
+      rm -f "$nd/input" 2>/dev/null
+      rmdir "$nd" 2>/dev/null
+      return 0
+      ;;
+    *:100|*:102)
+      rm -f "$nd/input" 2>/dev/null
+      rmdir "$nd" 2>/dev/null
+      [ ! -e "$nd/input" ] || echo "agent-guard: the hook input saved for the native check could not be removed from $nd; delete that directory, and set AGENT_GUARD_NATIVE_HOOKS=off if this repeats" >&2
+      drain_input
+      timing_log shell "$((ns - 100))"
+      exit "$((ns - 100))"
+      ;;
+  esac
   if [ "$ns" -ne 0 ] || [ ! -f "$nd/input" ] || [ -L "$nd/input" ] \
       || ! { command exec 4<"$nd/input" 5<"$nd/input"; } 2>/dev/null; then
     rm -f "$nd/input" 2>/dev/null
@@ -754,15 +878,13 @@ native_run() {
   # KILL: a core that inherited an ignored TERM still stops at the deadline.
   (sleep 3 && kill -KILL "$child") >/dev/null 2>&1 </dev/null 3<&- 4<&- 5<&- 6<&- 7<&- &
   nw=$!
-  [ -z "$got" ] || kill -KILL "$child" 2>/dev/null
+  [ -z "$got$late" ] || kill -KILL "$child" 2>/dev/null
   # The shell's report of a core that died by a signal is not for the host.
-  wait "$child" 2>/dev/null
-  s=$?
-  [ -z "$got" ] || { wait "$child" 2>/dev/null; s=143; }
+  wait_child 2>/dev/null
+  [ -z "$got" ] || s=143
   kill "$nw" 2>/dev/null
   # The timing writer reads the trace from fd 7.
   [ -z "$nti" ] || rm -f "$ntf" 7<&- 2>/dev/null
-  child=
   exec 4<&-
   if [ -n "$got" ]; then
     exec 5<&-
@@ -782,15 +904,35 @@ case "${AGENT_GUARD_NATIVE_HOOKS:-on}:$host:$sub" in
   on:claude:hook-user-prompt|on:codex:hook-user-prompt|on:claude:hook-post-tool) settings_file_present || native_run ;;
   ab:claude:hook-user-prompt|ab:codex:hook-user-prompt|ab:claude:hook-post-tool) settings_file_present || native_run ;;
 esac
-"$x" "$sub" <&3 3<&- 4<&- 6<&- 7<&- &
-child=$!
+s=1
+if [ -z "$late" ]; then
+  if [ "$sub" = hook-post-tool ]; then ends_by=USR1; else ends_by=TERM; fi
+  "$x" "$sub" <&3 3<&- 4<&- 6<&- 7<&- &
+  child=$!
+  [ -z "$got" ] || kill -TERM "$child" 2>/dev/null
+  [ -z "$late" ] || stop_late
+  wait_child
+fi
+# The time limit passed before the binary was ready to answer at it, so the
+# tool output is still unread in 3.
+case "$got:$late:$sub:$s" in
+  :1:hook-post-tool:[02]) ;;
+  :1:hook-post-tool:*)
+    "$x" "$sub" late <&3 3<&- 4<&- 6<&- 7<&- &
+    child=$!
+    [ "$late" = 1 ] || stop_late
+    wait_child
+    ;;
+esac
+drain_input
 exec 3<&-
-[ -z "$got" ] || kill -TERM "$child" 2>/dev/null
-wait "$child"
-s=$?
-# A trapped signal ends that wait early; this one collects the binary.
-[ -z "$got" ] || { wait "$child" 2>/dev/null; s=143; }
+[ -z "$got" ] || s=143
 case "$s" in 0|2) timing_log shell "$s"; exit "$s" ;; esac
+if [ -n "$late" ] && [ -z "$got" ]; then
+  echo "agent-guard: the check did not finish within ${limit%% *} seconds$unchecked; blocking because $because; retry with a smaller input" >&2
+  timing_log shell 2
+  exit 2
+fi
 echo "agent-guard: the hook ended with status $s before it finished its check$unchecked; blocking because $because; retry the call, and reinstall or update the agent-guard plugin if it keeps failing" >&2
 timing_log shell 2
 exit 2

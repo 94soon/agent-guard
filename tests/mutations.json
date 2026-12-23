@@ -323,10 +323,29 @@
     "id": "code-reference-first-word",
     "rule": "code_reference: without a declaration the assigned name is the first word of the line",
     "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "               && substr(key_line, 1, key_offset) ~ /^[ \\t]*$/) \\\n",
+    "old": "               && substr(key_line, 1, key_offset) ~ /^[ \\t]*$/ \\\n",
+    "new": "",
+    "tests": [
+      "tests/source-text-redaction.sh"
+    ]
+  },
+  {
+    "id": "code-reference-attached-character",
+    "rule": "code_reference: without a declaration no character is attached in front of the assigned name",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "               && assignment ~ /^[ \\t]?[A-Za-z0-9_]/) \\\n",
     "new": "               ) \\\n",
     "tests": [
       "tests/source-text-redaction.sh"
+    ]
+  },
+  {
+    "id": "failed-output-probe",
+    "rule": "the failed tool output report judges the whole output, as the prompt check does",
+    "old": "detect_output_secret_bundle \"$failure_output\" probe",
+    "new": "detect_output_secret_bundle \"$failure_output\"",
+    "tests": [
+      "tests/post-tool-failure.sh"
     ]
   },
   {
@@ -678,6 +697,36 @@
     "new": "        break",
     "tests": [
       "tests/search-operand-ground-truth.sh",
+      "tests/bash-path-text-data.sh"
+    ]
+  },
+  {
+    "id": "request-sentence-end-alone",
+    "rule": "request text: only plain words follow the quoted request",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "    if (rest !~ /^([ \\t]+[A-Za-z0-9_.\\/:@%+,=-]+)*[ \\t]*$/) exit 1\n",
+    "new": "",
+    "tests": [
+      "tests/bash-path-text-data.sh"
+    ]
+  },
+  {
+    "id": "request-sentence-end-literal",
+    "rule": "request text: a double-quoted request that expands something is read as written",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "if (text ~ /^-/ || q == \"\\\"\" && text ~ /[$\\140\\\\]/) exit 1",
+    "new": "if (text ~ /^-/) exit 1",
+    "tests": [
+      "tests/bash-path-text-data.sh"
+    ]
+  },
+  {
+    "id": "request-sentence-end-word",
+    "rule": "request text: only the whole word env. is left out",
+    "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
+    "old": "while (match(text, / env\\.([ \\t\\n]|$)/))",
+    "new": "while (match(text, / env\\./))",
+    "tests": [
       "tests/bash-path-text-data.sh"
     ]
   },
@@ -3435,6 +3484,24 @@
     "rule": "container boundary: a session role other than review refuses every container runtime command",
     "old": "if [ \"${AGENT_GUARD_SESSION_ROLE-}\" != review ] && [ -n \"${AGENT_GUARD_SESSION_ROLE-}\" ]; then",
     "new": "if false; then",
+    "tests": [
+      "tests/container-session-boundary.sh"
+    ]
+  },
+  {
+    "id": "bash-container-text-as-bytes",
+    "rule": "Bash check: the command text is read as bytes, whatever the locale",
+    "old": "  [ \"$?\" -eq 1 ] || { LC_ALL=C; export LC_ALL; }",
+    "new": "  :",
+    "tests": [
+      "tests/container-session-boundary.sh"
+    ]
+  },
+  {
+    "id": "bash-container-text-unreadable",
+    "rule": "container boundary: a command text that cannot be read is held",
+    "old": "so the command was not checked. Ask the user to run it; do not retry it in another form.\"\n    return 2",
+    "new": "so the command was not checked. Ask the user to run it; do not retry it in another form.\"\n    return 0",
     "tests": [
       "tests/container-session-boundary.sh"
     ]
@@ -9777,6 +9844,70 @@
     "new": "(: ?|, | -> | => )[0-9a-f]+",
     "tests": [
       "tests/token-name-values.sh"
+    ]
+  },
+  {
+    "id": "late-answer-whole-mask",
+    "rule": "redact_tool_output_response: the answer at the hook time limit masks the whole output",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "  case \"$WHOLE_MASK_REASON\" in late|unsaved) rewrite_out_conservatively ;; esac\n",
+    "new": "",
+    "tests": [
+      "tests/hook-time-limit.sh"
+    ]
+  },
+  {
+    "id": "late-answer-argument",
+    "rule": "hook_post_tool: the launcher's late argument reaches the hook",
+    "old": "hook_post_tool \"${2:-}\" \"${3:-}\" ;;",
+    "new": "hook_post_tool ;;",
+    "tests": [
+      "tests/hook-time-limit.sh"
+    ]
+  },
+  {
+    "id": "answer-write-failure",
+    "rule": "emit_answer: an answer that could not be written is not a success",
+    "old": "  printf \"$@\" || exit 1\n",
+    "new": "  printf \"$@\"\n",
+    "tests": [
+      "tests/hook-time-limit.sh"
+    ]
+  },
+  {
+    "id": "late-answer-file-finding",
+    "rule": "hook_post_tool: a secret found in a changed file blocks at the time limit",
+    "old": "  case \"$ptu_files\" in\n    done) return 0 ;;\n    found) exit 2 ;;\n",
+    "new": "  case \"$ptu_files\" in\n    done|found) return 0 ;;\n",
+    "tests": [
+      "tests/hook-time-limit.sh"
+    ]
+  },
+  {
+    "id": "late-answer-part-finding",
+    "rule": "post_tool_late: a secret found by one part of the file check counts at the time limit",
+    "old": "    POST_TOOL_FILES=found\n    info \"$PROGRAM: changed files contain",
+    "new": "    info \"$PROGRAM: changed files contain",
+    "tests": [
+      "tests/hook-time-limit.sh"
+    ]
+  },
+  {
+    "id": "late-answer-files-pending",
+    "rule": "post_tool_unchecked: a check of changed files that did not end blocks at the time limit",
+    "old": "  ptu_files=${2:-pending}\n",
+    "new": "  ptu_files=${2:-done}; [ \"$ptu_files\" != pending ] || ptu_files=done\n",
+    "tests": [
+      "tests/hook-time-limit.sh"
+    ]
+  },
+  {
+    "id": "late-answer-signal",
+    "rule": "hook_post_tool: the hook answers the launcher's signal at the time limit",
+    "old": "  trap post_tool_late USR1\n",
+    "new": "",
+    "tests": [
+      "tests/hook-time-limit.sh"
     ]
   }
 ]

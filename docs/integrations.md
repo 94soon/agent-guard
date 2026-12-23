@@ -225,8 +225,9 @@ What masking cannot do on either host:
 
 - Undo the tool effect. Files, commands, and network requests already happened
   when `PostToolUse` runs; masking is a model-input boundary, not a rollback.
-- Survive a timeout. A hook killed at the host budget produces no replacement.
-  Keep the Git hook and CI backstops.
+- Survive the host's timeout. A hook killed at the host budget produces no
+  replacement, so `PostToolUse` ends by itself before it
+  ([Hook time limits](#hook-time-limits)). Keep the Git hook and CI backstops.
 - Force acceptance. If a Claude built-in replacement does not match the tool's
   output schema, the host may keep the original. Agent Guard preserves the
   original JSON shape whenever it can. The last-resort fixed replacement, used
@@ -247,16 +248,40 @@ What masking cannot do on either host:
   In `block` mode (the default), and for a secret that is not in a root dotenv
   file, this gap remains.
 
-Hook timeouts in every shipped manifest:
+### Hook time limits
 
-| Event | Timeout |
-| --- | --- |
-| `PreToolUse` | 60 s |
-| `PostToolUse` | 20 s |
-| `PostToolUseFailure` (Claude only) | 20 s |
-| `Stop` | 20 s |
-| `SessionStart` | 5 s |
-| `UserPromptSubmit` | 10 s |
+Hook timeouts in every shipped manifest, and the time after which the launcher
+ends the check itself:
+
+| Event | Host timeout | Own limit |
+| --- | --- | --- |
+| `PreToolUse` | 60 s | - |
+| `PostToolUse` | 20 s | 12 s |
+| `PostToolUseFailure` (Claude only) | 20 s | - |
+| `Stop` | 20 s | - |
+| `SessionStart` | 5 s | - |
+| `UserPromptSubmit` | 10 s | 7 s |
+
+At its own limit a hook stops the check with every process it started. A
+prompt is then blocked with the reason. A tool output is masked whole, with
+the replacement and the note that an output over the size cap gets; when the
+hook input is over 1 MiB, the replacement is a fixed one in the shape of that
+tool's output. The time this takes does not grow with the output, and it has a
+limit of its own (6 s, and 1 s for a prompt). A tool output that cannot be
+saved for its check, as on a full disk, is masked whole as well.
+
+After a tool that can change files (`Bash`, `Write`, `Edit`, `apply_patch`, an
+MCP tool), the hook also checks those files. If that check has found a secret,
+or has not finished, the hook ends with status 2 and the reason at its own
+limit, also with `AGENT_GUARD_OUTPUT_REDACT=off`. With
+`AGENT_GUARD_INFRA_FAILURE_MODE=open` there is no own limit, except with a
+policy pack installed; then a check that has not finished only warns.
+
+To find the processes to stop, the launcher reads `/proc`, or runs `ps` where
+there is none. On a system with neither, it can stop only the check's own
+shell, not the processes below it. The limit does not cover the few commands
+the launcher runs itself, such as `mktemp` and `uname`: if one of them hangs,
+the hook goes on until the host's timeout.
 
 `AGENT_GUARD_INFRA_FAILURE_MODE=closed`, and the default block for a secret
 scan that did not run, apply when Agent Guard itself can decide and return
@@ -306,18 +331,17 @@ or `HUP` sent to the launcher is passed on to the binary, and the launcher
 waits for it; a `KILL` cannot be passed on. `Stop` and `SessionStart` still
 run the binary in place of the launcher.
 
-A Claude `PreToolUse` hook that the host kills at its timeout, cannot start,
-exits with a status other than 0 or 2, or prints stdout that is not one valid
-JSON object, blocks the tool call: the
-Claude manifests set `"onFailure": "block"` on that hook, whatever
+A Claude `PreToolUse` or `UserPromptSubmit` hook that the host kills at its
+timeout, cannot start, exits with a status other than 0 or 2, or prints stdout
+that is not one valid JSON object, blocks the tool call or the prompt: the
+Claude manifests set `"onFailure": "block"` on those hooks, whatever
 `AGENT_GUARD_INFRA_FAILURE_MODE` says. The infrastructure mode covers failures
 Agent Guard detects and reports itself; a hook that never returns cannot apply
-it. The 60 s budget leaves room for slow but legitimate checks, such as a long
-inline script on a loaded machine. Claude Code before 2.1.295 ignores
-`onFailure` and lets a timed-out `PreToolUse` hook through, and the Codex
-manifests do not set it. Other events keep the host default: a timed-out
-`UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure`, `Stop`, or
-`SessionStart` hook does not block.
+it. The 60 s `PreToolUse` budget leaves room for slow but legitimate checks,
+such as a long inline script on a loaded machine. Claude Code before 2.1.295
+ignores `onFailure`, and the Codex manifests do not set it. Other events keep
+the host default: a `PostToolUse`, `PostToolUseFailure`, `Stop`, or
+`SessionStart` hook that the host times out does not block.
 
 A `PostToolUseFailure` hook cannot block or mask anything: the tool has already
 failed, and none of `updatedToolOutput`, `decision: "block"`, or exit status 2
