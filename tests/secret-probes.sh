@@ -85,10 +85,12 @@ for side in $sides; do
 done
 git -C "$T/repo" init -q || could_not_run 'cannot create a temporary repository'
 
-# gitleaks' generic rule passes over a low-entropy value or one with a stopword,
-# which a few random hex values are: a row would then answer by chance.
+# gitleaks' generic rule passes over a value without a digit, with low entropy
+# or with a stopword, which a few random values are: a row would then answer by
+# chance.
 steady() {
   printf '%s' "$1" | awk '{
+    if ($0 !~ /[0-9]/ || $0 !~ /[A-Za-z]/) exit 1
     if (tolower($0) ~ /dead|feed|add-|aaaaaa|000000/) exit 1
     for (i = 1; i <= length($0); i++) seen[substr($0, i, 1)]++
     for (c in seen) { p = seen[c] / length($0); bits -= p * log(p) / log(2) }
@@ -128,7 +130,7 @@ generate() {
   while [ "$draws" -lt 100 ]; do
     draws=$((draws + 1))
     g=$(random_value "$1") || return 1
-    case $1 in [hH][eE][xX]:*) steady "$g" || continue ;; esac
+    case $1 in hex:*|HEX:*|alnum:*|upnum:*) steady "$g" || continue ;; esac
     printf '%s' "$g"
     return
   done
