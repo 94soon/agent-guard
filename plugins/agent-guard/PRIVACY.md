@@ -94,6 +94,23 @@ way): the time and one of the reason codes `gitleaks-timeout`,
 command, its output, a path or a value. `agent-guard logs export` does not
 include it, and nothing is written to it with `AGENT_GUARD_LOG_MODE=off`.
 
+With `AGENT_GUARD_MASK_MEASURE=on` in the personal settings file (off by
+default; the environment cannot turn it on), `masking.jsonl` in the same
+directory gets one line for each tool output the `PostToolUse` hook checked
+and one for each value it masked, whatever `AGENT_GUARD_LOG_MODE` says. Every
+line holds the time, the host, the tool (`mcp` for every MCP tool, `other` for
+one the host does not ship) and a guess at the kind of text (`source`, `diff`,
+`log`, `json`, `env`, `prose`, `search` or `unknown`). The line of an output adds whether nothing,
+single values or the whole output was masked, and a fixed word for why it was
+whole. The line of a value adds the rule family, a length range, the classes
+of its characters, whether it looks like a word, an identifier or a random
+string, how many places it was replaced in, and before how many of those no
+key name stands. It never holds the value, the key name, a path, output text,
+a command, a digest or an exact length. The file has mode 0600 and moves to
+`masking.jsonl.1` past 16 MiB, replacing the previous one. `agent-guard logs
+masking` prints both as tables; `agent-guard logs export` does not include
+them. Nothing is sent anywhere. Delete both files when the measurement is done.
+
 The same directory holds three local caches. They make repeated hooks faster
 and never stand in for a scan:
 
