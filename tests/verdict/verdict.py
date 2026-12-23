@@ -1,5 +1,4 @@
-"""Judges Bash commands and compares two judges. CONTRIBUTING.md ("Verdict cases") says when to
-run it.
+"""Judges Bash commands and compares two judges.
 
     python3 -I tests/verdict/verdict.py answers [--update]
     python3 -I tests/verdict/verdict.py compare A B [--commands FILE] [--lines OUT]

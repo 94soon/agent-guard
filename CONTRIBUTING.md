@@ -385,7 +385,8 @@ that opens a protected file and that the shell allows is a gap in the guard:
 report it as `SECURITY.md` says instead of adding it.
 
 `tests/verdict-runner.sh` checks the shell against the cases and shows that the
-runner catches a wrong judge.
+runner catches a wrong judge. `bash-parity.yml` finds the answers again on macOS
+and compares the shell with the core.
 
 ## Rule mutation check
 
