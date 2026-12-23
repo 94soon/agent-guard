@@ -241,5 +241,60 @@ def sandbox(base, scanner, jq):
     return env, work
 
 
+def workdir_cases(base, env):
+    """Make directories under BASE and return (cwd, command, status): calls whose
+    answer hangs on where the workdir is and what is in it, with the exit status
+    both sides must give (0 allow, 2 block). generate() varies only the command."""
+    base = os.path.join(os.path.realpath(base), "d")
+    repo, other, plain, named, folder = (os.path.join(base, d) for d in ("repo", "other", "plain", "named", "folder"))
+    git = ["git", "-c", "user.name=oracle", "-c", "user.email=oracle@example.invalid"]
+
+    def write(directory, name, text="demo\n"):
+        path = os.path.join(directory, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+
+    for directory, names in ((repo, ("a/demo.pem", "changed.pem", "staged.pem", ".ssh/id_demo")),
+                             (other, ("demo.pem", "changed.pem"))):
+        for name in names:
+            write(directory, name)
+        for args in (["init", "-q"], ["add", "."], ["commit", "-q", "-m", "init"]):
+            subprocess.run(git + args, cwd=directory, env=env, check=True)
+        write(directory, "changed.pem", "changed\n")
+        write(directory, "new.pem")
+    write(repo, "staged.pem", "changed\n")
+    subprocess.run(git + ["add", "staged.pem"], cwd=repo, env=env, check=True)
+    write(plain, "demo.pem")
+    for directory in (named, folder):
+        write(directory, "README.md")
+    write(named, ".env")
+    os.makedirs(os.path.join(folder, ".env"))
+    for name, target in (("to-repo", repo), ("to-a", os.path.join(repo, "a")), ("to-other", other), ("to-plain", plain),
+                         ("repo/other", other), ("repo/plain", plain), ("repo/link.pem", "a/demo.pem")):
+        os.symlink(target, os.path.join(base, name))
+    linked, linked_other = os.path.join(base, "to-repo"), os.path.join(base, "to-other")
+    return [
+        # A committed, unchanged file of the repository the workdir leads into.
+        (repo, "cat a/demo.pem", 0), (linked, "cat a/demo.pem", 0), (linked, "cat ./a/demo.pem", 0),
+        (linked, "cat %s/a/demo.pem" % repo, 0), (os.path.join(base, "to-a"), "cat demo.pem", 0),
+        (linked_other, "cat demo.pem", 0),
+        # One that is changed, staged or new, a link, or in a protected directory.
+        (linked, "cat changed.pem", 2), (linked, "cat staged.pem", 2), (linked, "cat new.pem", 2),
+        (linked, "cat a/demo.pem new.pem", 2), (linked, "cat link.pem", 2), (linked, "cat .ssh/id_demo", 2),
+        (linked_other, "cat changed.pem", 2),
+        # A link out of the workdir's repository, or a path written through a link.
+        (linked, "cat other/demo.pem", 2), (linked, "cat plain/demo.pem", 2), (linked, "cat %s/demo.pem" % other, 2),
+        (linked, "cd other && cat demo.pem", 2), (linked, "cat %s/a/demo.pem" % linked, 2),
+        (linked_other, "cat %s/a/demo.pem" % repo, 2), (os.path.join(base, "to-plain"), "cat demo.pem", 2),
+        # link/.. is the repository by name and another directory on disk.
+        (os.path.join(repo, "plain", ".."), "cat a/demo.pem", 2),
+        # /.env/ names nothing beside a file .env; it names a directory .env.
+        (named, "awk '/.env/' README.md", 0), (folder, "awk '/.env/' README.md", 2),
+        (named, "cat .env", 2), (named, "cat .env/", 2), (named, "awk '/.env/' .env", 2),
+        (named, "awk '/.env/' README.md .env", 2),
+    ]
+
+
 def make_base():
     return tempfile.mkdtemp(prefix="agor.", dir="/tmp")

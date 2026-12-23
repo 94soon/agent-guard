@@ -268,8 +268,13 @@ fn number(n: &[u8]) -> Step<usize> {
         .ok_or(INVALID)
 }
 
+// `[ -e path ] || [ -L path ]`, except that an error which does not say the
+// file is absent (permission, a link loop) counts as a file.
 fn exists(path: &Path) -> bool {
-    !matches!(fs::symlink_metadata(path),Err(e) if e.kind()==ErrorKind::NotFound)
+    !matches!(
+        fs::symlink_metadata(path),
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
+    )
 }
 
 pub(super) fn gh_cache_builtin(
@@ -425,7 +430,11 @@ impl Search<'_> {
         if name.is_empty() || name.contains(&b'\n') {
             return Ok(false);
         }
-        let disk = self.cwd.join(OsStr::from_bytes(name));
+        // The shell compares with `pwd -P`: the workdir may be reached by a link.
+        let Ok(here) = fs::canonicalize(self.cwd) else {
+            return Ok(false);
+        };
+        let disk = here.join(OsStr::from_bytes(name));
         if !fs::symlink_metadata(&disk).is_ok_and(|m| m.is_file()) {
             return Ok(false);
         }
@@ -436,7 +445,7 @@ impl Search<'_> {
             name.to_vec()
         } else {
             [
-                self.cwd.as_os_str().as_bytes(),
+                here.as_os_str().as_bytes(),
                 b"/",
                 name.strip_prefix(b"./").unwrap_or(name),
             ]
@@ -486,13 +495,13 @@ impl Search<'_> {
             let (status, out) = crate::git_command_output(cmd, INPUT_LIMIT)?;
             Ok((status == Some(0)).then(|| trim_newlines(&out).to_vec()))
         };
-        let Some(top) = run(self.cwd, &["rev-parse", "--show-toplevel"], None)? else {
+        let Some(top) = run(&here, &["rev-parse", "--show-toplevel"], None)? else {
             return Ok(false);
         };
         let Ok(top) = fs::canonicalize(OsStr::from_bytes(&top)) else {
             return Ok(false);
         };
-        if !self.cwd.starts_with(&top) {
+        if !here.starts_with(&top) {
             return Ok(false);
         }
         let Ok(rel) = real.strip_prefix(&top) else {
@@ -673,9 +682,40 @@ mod tests {
         );
         std::os::unix::fs::symlink("example.txt", dir.join("link")).unwrap();
         assert!(!s.tracked(b"link").unwrap());
-        fs::write(dir.join("example.txt"), b"changed").unwrap();
+        // A workdir reached by a link is the directory it leads to; a path
+        // written through the link is not where the file is.
+        let linked = dir.join("workdir");
+        std::os::unix::fs::symlink(&dir, &linked).unwrap();
+        let physical = dir.join("example.txt");
+        let through = linked.join("example.txt");
+        let l = search(&linked);
+        assert!(l.tracked(b"./example.txt").unwrap());
+        assert!(l.tracked(physical.as_os_str().as_bytes()).unwrap());
+        assert!(!l.tracked(through.as_os_str().as_bytes()).unwrap());
+        assert!(!search(&dir.join("gone")).tracked(b"example.txt").unwrap());
+        fs::write(&physical, b"changed").unwrap();
         git(&["add", "example.txt"]);
         assert!(!s.tracked(b"example.txt").unwrap());
+        assert!(!l.tracked(b"example.txt").unwrap());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_an_error_that_says_absent_is_no_file() {
+        let dir = fresh_dir("exists");
+        fs::write(dir.join("file"), b"").unwrap();
+        std::os::unix::fs::symlink("loop", dir.join("loop")).unwrap();
+        std::os::unix::fs::symlink("gone", dir.join("dangling")).unwrap();
+        for (name, expected) in [
+            ("file", true),
+            ("dangling", true),
+            ("loop/x", true),
+            ("gone", false),
+            ("file/", false),
+            ("file/x", false),
+        ] {
+            assert_eq!(exists(&dir.join(name)), expected, "{name}");
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 }

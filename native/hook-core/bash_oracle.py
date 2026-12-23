@@ -15,6 +15,8 @@ A core that defers must write nothing. Report defer reasons separately.
 AGENT_GUARD_INFRA_FAILURE_MODE applies to both sides. Under closed, what a check
 cannot resolve is a block, not a notice, and the run starts with
 bash_parity.UNRESOLVED.
+Shard 0 also runs bash_parity.workdir_cases, each from its own directory: there
+the core must answer, as the CLI does and with the status the case names.
 
 Each worker has its own HOME, state directory and TMPDIR under /tmp (the
 gitleaks helper's socket path must stay short) and a git repository to run
@@ -59,9 +61,10 @@ lock = threading.Lock()
 totals = {"commands": 0, "answered": 0, "compared": 0}
 deferred = {}
 violations = []
+workdirs = {"cases": 0, "wrong": []}
 
 
-def worker(batch):
+def worker(batch, with_workdirs):
     base = bash_parity.make_base()
     try:
         env, work = bash_parity.sandbox(base, scanner, jq)
@@ -71,12 +74,12 @@ def worker(batch):
         if mode:
             env["AGENT_GUARD_INFRA_FAILURE_MODE"] = mode
 
-        def ask_core(data):
+        def ask_core(data, cwd):
             """The line the core traced, and what it exited with and wrote."""
             shutil.rmtree(env["AGENT_GUARD_WARNING_DIR"], ignore_errors=True)
             if os.path.exists(trace):
                 os.remove(trace)
-            r = subprocess.run([core, plugin, "claude", "hook-pre-tool"], input=data, cwd=work,
+            r = subprocess.run([core, plugin, "claude", "hook-pre-tool"], input=data, cwd=cwd,
                                env=dict(env, AGENT_GUARD_NATIVE_TRACE=trace, AGENT_GUARD_NATIVE_HOOKS="ab"), capture_output=True, timeout=10)
             try:
                 # The answer line ends with the core's build (core-<short commit>).
@@ -85,21 +88,32 @@ def worker(batch):
                 line = ""
             return line, r.returncode, r.stdout, r.stderr
 
-        def ask_cli(data):
-            r = subprocess.run(["sh", launcher, "claude", "hook-pre-tool", plugin], input=data, cwd=work,
+        def ask_cli(data, cwd):
+            r = subprocess.run(["sh", launcher, "claude", "hook-pre-tool", plugin], input=data, cwd=cwd,
                                env=dict(env, AGENT_GUARD_NATIVE_HOOKS="off"), capture_output=True, timeout=60)
             return r.returncode, r.stdout, r.stderr
 
-        # A glob command builds both deny-path regex files.
-        ask_cli(payload("ls *.md", work))
-        for command in batch:
-            data = payload(command, work)
-            first = ask_core(data)
+        def ask_both(command, cwd):
+            """The core's first answer, the CLI's, and the core's with the CLI's clean entry cached."""
+            data = payload(command, cwd)
+            first = ask_core(data, cwd)
             for entry in glob.glob(os.path.join(env["XDG_STATE_HOME"], "agent-guard", "gitleaks-clean", "?" * 64)):
                 os.remove(entry)
             shutil.rmtree(env["AGENT_GUARD_WARNING_DIR"], ignore_errors=True)
-            cli = ask_cli(data)
-            second = ask_core(data)
+            cli = ask_cli(data, cwd)
+            return first, cli, ask_core(data, cwd)
+
+        # A glob command builds both deny-path regex files.
+        ask_cli(payload("ls *.md", work), work)
+        for cwd, command, status in bash_parity.workdir_cases(base, env) if with_workdirs else []:
+            first, cli, second = ask_both(command, cwd)
+            workdirs["cases"] += 1
+            if (cli[0] != status or not any(r[1] in ANSWER for r in (first, second))
+                    or any(answered_differently(r, cli) for r in (first, second))):
+                workdirs["wrong"].append({"cwd": cwd, "command": command, "expected": status, "cli": cli[0],
+                                          "core": [first[:2], second[:2]]})
+        for command in batch:
+            first, cli, second = ask_both(command, work)
             with lock:
                 totals["commands"] += 1
                 totals["compared"] += int(any(r[1] in ANSWER for r in (first, second)))
@@ -118,13 +132,14 @@ def worker(batch):
 
 
 workers = max(1, min(4, os.cpu_count() or 1))
-threads = [threading.Thread(target=worker, args=(commands[i::workers],)) for i in range(workers)]
+threads = [threading.Thread(target=worker, args=(commands[i::workers], index == i == 0)) for i in range(workers)]
 for t in threads:
     t.start()
 for t in threads:
     t.join()
 print(json.dumps({"seeds": len(seeds), "mode": mode, "workers": workers, "index": index, "parts": parts,
-                  **totals, "deferred": deferred, "violations": violations},
+                  **totals, "deferred": deferred, "workdirs": workdirs, "violations": violations},
                  ensure_ascii=True, indent=1))
-if totals["commands"] != len(commands) or violations or not totals["answered"]:
+if (totals["commands"] != len(commands) or violations or not totals["answered"]
+        or workdirs["wrong"] or not (workdirs["cases"] or index)):
     sys.exit(1)
