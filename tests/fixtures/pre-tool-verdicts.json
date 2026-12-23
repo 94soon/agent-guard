@@ -1,4 +1,4 @@
-[
+{"row_count": 219, "groups": [
   {"about": "Written content and patches: added text is scanned, removed text is not.", "rows": [
     [2, "Claude Write secret is blocked", {"tool_name":"Write","tool_input":{"file_path":"app.txt","content":"AGENT_GUARD_TEST_SECRET"}}],
     [0, "safe example token is allowed", {"tool_name":"Write","tool_input":{"file_path":"app.txt","content":"example_token"}}],
@@ -266,4 +266,4 @@
     [2, "Read env template cannot bypass a built-in SSH key deny", {"tool_name":"Read","tool_input":{"file_path":".ssh/id_rsa.env.example"}}],
     [2, "Bash env template cannot bypass a built-in SSH key deny", "cat .ssh/id_rsa.env.example"]
   ]}
-]
+]}

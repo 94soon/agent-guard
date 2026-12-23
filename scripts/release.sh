@@ -34,6 +34,11 @@ halt() {
 
 say() { printf 'release: %s\n' "$*"; }
 
+# unread WHAT: stop because GitHub did not answer. Every lookup goes to a
+# variable first and ends here when it fails: inside a test or a loop list, a
+# failed lookup would look like an answer.
+unread() { halt "could not read $1 from GitHub; run the same command again to continue"; }
+
 bump=${1:-}
 case $bump in
   patch | minor) ;;
@@ -79,7 +84,8 @@ pause() {
 wait_for_run() {
   start_wait
   while :; do
-    state=$(ask run view "$1" -R "$REPO" --json status,conclusion --jq '.status + " " + .conclusion')
+    state=$(ask run view "$1" -R "$REPO" --json status,conclusion --jq '.status + " " + .conclusion') \
+      || unread "the state of run $1"
     case $state in
       "completed "*) conclusion=${state#completed }; return 0 ;;
       "queued " | "in_progress " | "waiting " | "pending " | "requested ") ;;
@@ -99,8 +105,11 @@ wait_for_checks() {
   start_wait
   absent=0
   while :; do
-    checks=$(ask pr checks "$checks_pr" -R "$checks_repo" "$@" --json name,bucket || true)
-    checks=${checks:-[]}
+    checks=$(ask pr checks "$checks_pr" -R "$checks_repo" "$@" --json name,bucket) || {
+      # gh fails with "no checks reported" or "no required checks reported".
+      grep -qE '^no (required )?checks reported' "$errors" || unread "the checks of $checks_repo#$checks_pr"
+      checks='[]'
+    }
     missing=$(printf '%s' "$checks" | jq -r --arg names "$names" '($names | split("\n")) - map(.name) | join(", ")')
     buckets=$(printf '%s' "$checks" | jq -r '[.[].bucket] | unique | join(" ")')
     case $buckets in
@@ -130,12 +139,15 @@ newest_run() {
 # this script. Wait for the new attempt, so the next look does not read the old
 # result.
 rerun_failed() {
-  attempt=$(ask run view "$1" -R "$REPO" --json attempt --jq .attempt)
+  attempt=$(ask run view "$1" -R "$REPO" --json attempt --jq .attempt) || unread "the attempts of run $1"
   [ "$attempt" -lt "$2" ] || halt "run $1 still fails after $attempt attempts"
   say "rerunning the failed jobs of run $1 (attempt $attempt)"
   ask run rerun "$1" -R "$REPO" --failed
   start_wait
-  while [ "$(ask run view "$1" -R "$REPO" --json attempt --jq .attempt)" = "$attempt" ]; do
+  while
+    latest=$(ask run view "$1" -R "$REPO" --json attempt --jq .attempt) || unread "the attempts of run $1"
+    [ "$latest" = "$attempt" ]
+  do
     pause "a new attempt of run $1"
   done
 }
@@ -150,7 +162,8 @@ failed_jobs() {
 # find_release_pr: set $number, $branch, $head and $version from the one open
 # release pull request.
 find_release_pr() {
-  pr=$(ask pr list -R "$REPO" --state open --label release --json number,headRefName,headRefOid,author)
+  pr=$(ask pr list -R "$REPO" --state open --label release --json number,headRefName,headRefOid,author) \
+    || unread 'the open release PR'
   [ "$(printf '%s' "$pr" | jq length)" = 1 ] || halt "expected exactly one open release PR (release run $run)"
   number=$(printf '%s' "$pr" | jq -r '.[0].number')
   branch=$(printf '%s' "$pr" | jq -r '.[0].headRefName')
@@ -182,7 +195,8 @@ pass_candidates() {
     unfinished=$(ask run list -R "$REPO" --branch "$branch" --event workflow_dispatch --limit 100 \
       --json databaseId,headSha,workflowName,status,conclusion --jq "
         map(select(.headSha == \"$head\")) | group_by(.workflowName) | map(max_by(.databaseId)) | .[]
-        | select(.conclusion != \"success\") | \"\(.databaseId) \(.status)\"")
+        | select(.conclusion != \"success\") | \"\(.databaseId) \(.status)\"") \
+      || unread "the candidate runs of $branch"
     [ -n "$unfinished" ] || return 0
     while read -r id status; do
       [ "$status" = completed ] || continue
@@ -195,7 +209,7 @@ pass_candidates() {
           or . == ["Require the jobs the scope selected"]
           or . == ["Require all three native executions"];
         if any(.[]; starved) then map(select(starved or gate | not) | .name) | join(", ")
-        else "no job was cancelled without a runner" end')
+        else "no job was cancelled without a runner" end') || unread "the jobs of run $id"
       [ -z "$real" ] || halt "candidate run $id did not fail from a runner shortage ($real)"
       rerun_failed "$id" 10
       start_wait
@@ -208,37 +222,48 @@ EOF
 
 # ---- 1. Where the release stands ----
 
-main_sha=$(ask api "repos/$REPO/commits/main" --jq .sha)
+main_sha=$(ask api "repos/$REPO/commits/main" --jq .sha) || unread 'the current main'
 [ "$(git rev-parse HEAD)" = "$main_sha" ] || halt "this checkout is not at the current main ($main_sha); update it first"
 current=$(jq -r .version plugins/agent-guard/.claude-plugin/plugin.json)
 
+run=$(newest_run databaseId --event workflow_dispatch) || unread 'the newest release run'
+run_status=$(newest_run status --event workflow_dispatch) || unread 'the state of the newest release run'
+release_prs=$(ask pr list -R "$REPO" --state open --label release --json number --jq length) \
+  || unread 'the open release PRs'
+released=true
+ask release view "v$current" -R "$REPO" >/dev/null || {
+  grep -qx 'release not found' "$errors" || unread "the release v$current"
+  released=false
+}
+tap_prs=$(ask pr list -R "$TAP" --state open --head "release/agent-guard-v$current" --json number --jq length) \
+  || unread "the tap PR for v$current"
+publish_status=$(newest_run status --event pull_request --branch "release/v$current") \
+  || unread "the publish run of v$current"
+
 stage=new
-run=$(newest_run databaseId --event workflow_dispatch)
-if [ "$(ask pr list -R "$REPO" --state open --label release --json number --jq length)" != 0 ]; then
+if [ "$release_prs" != 0 ]; then
   stage=candidate unfinished="a release PR is open"
-elif [ "$(newest_run status --event workflow_dispatch)" != completed ] && [ -n "$run" ]; then
+elif [ "$run_status" != completed ] && [ -n "$run" ]; then
   stage=candidate unfinished="release run $run is still in progress"
-elif ! ask release view "v$current" -R "$REPO" >/dev/null 2>&1; then
+elif [ "$released" = false ]; then
   stage=publish unfinished="v$current has no GitHub release"
-elif [ "$(ask pr list -R "$TAP" --state open --head "release/agent-guard-v$current" --json number --jq length)" != 0 ]; then
+elif [ "$tap_prs" != 0 ]; then
   stage=publish unfinished="the tap PR for v$current is still open"
-else
-  case $(newest_run status --event pull_request --branch "release/v$current") in
-    '' | completed) ;;
-    *) stage=publish unfinished="the publish run of v$current is still in progress" ;;
-  esac
+elif [ "${publish_status:-completed}" != completed ]; then
+  stage=publish unfinished="the publish run of v$current is still in progress"
 fi
 
 if [ "$stage" = new ]; then
   ci=$(ask run list -R "$REPO" --workflow ci.yml --branch main --event push --limit 1 \
-    --json headSha,status,conclusion --jq '.[0] | "\(.headSha) \(.status) \(.conclusion)"')
+    --json headSha,status,conclusion --jq '.[0] | "\(.headSha) \(.status) \(.conclusion)"') \
+    || unread 'the main CI run'
   [ "$ci" = "$main_sha completed success" ] || halt "main CI is not green at $main_sha (got: $ci)"
 
   shasum -a 256 -c --strict native/hook-core/reviewed-cli.sha256 >/dev/null 2>&1 \
     || halt "native/hook-core/reviewed-cli.sha256 does not match plugins/agent-guard/bin"
 
   published=$(ask release list -R "$REPO" --exclude-drafts --exclude-pre-releases --limit 1 \
-    --json publishedAt --jq '.[0].publishedAt // empty')
+    --json publishedAt --jq '.[0].publishedAt // empty') || unread 'the newest stable release'
   [ "${published%%T*}" != "$(date -u +%Y-%m-%d)" ] || halt "a stable release was already published today ($published)"
   say "preflight passed at $main_sha"
 else
@@ -256,7 +281,7 @@ if [ "$stage" = new ]; then
     n=$((n + 1))
     [ "$n" -le 10 ] || halt "the dispatched release.yml run did not appear"
     sleep "$POLL"
-    run=$(newest_run databaseId --event workflow_dispatch)
+    run=$(newest_run databaseId --event workflow_dispatch) || unread 'the dispatched release run'
   done
 fi
 
@@ -266,7 +291,8 @@ if [ "$stage" != publish ]; then
   say "release run: https://github.com/$REPO/actions/runs/$run"
   while wait_for_run "$run"; [ "$conclusion" != success ]; do
     # The verify job fails as soon as one candidate job is cancelled.
-    failed=$(failed_jobs "$run" 'map("\(.name): \(failed_steps | join(", "))") | join("; ")')
+    failed=$(failed_jobs "$run" 'map("\(.name): \(failed_steps | join(", "))") | join("; ")') \
+      || unread "the jobs of run $run"
     [ "$failed" = 'verify: Wait for candidate checks and measurement' ] \
       || halt "release run $run failed ($failed)"
     find_release_pr
@@ -280,17 +306,25 @@ if [ "$stage" != publish ]; then
   say "release PR #$number: v$version at $head"
 
   # Runs of a bot's pull request wait for approval before they start.
-  for id in $(ask api "repos/$REPO/actions/runs?head_sha=$head&status=action_required&per_page=100" \
-    --jq ".workflow_runs[] | select(.name | IN(${REQUIRED_WORKFLOWS}[])) | .id"); do
+  held=$(ask api "repos/$REPO/actions/runs?head_sha=$head&status=action_required&per_page=100" \
+    --jq ".workflow_runs[] | select(.name | IN(${REQUIRED_WORKFLOWS}[])) | .id") \
+    || unread "the runs of PR #$number that wait for approval"
+  for id in $held; do
     ask api -X POST "repos/$REPO/actions/runs/$id/approve" >/dev/null
     say "approved run $id"
   done
 
-  required=$(ask api "repos/$REPO/branches/main" --jq '.protection.required_status_checks.contexts[]')
+  required=$(ask api "repos/$REPO/branches/main" --jq '.protection.required_status_checks.contexts[]') \
+    || unread 'the required checks of main'
+  [ -n "$required" ] || halt "main has no required checks, so nothing proves PR #$number; restore them in the branch protection"
   wait_for_checks "$REPO" "$number" "$required" --required
 
-  [ "$(ask pr view "$number" -R "$REPO" --json headRefOid --jq .headRefOid)" = "$head" ] \
-    || halt "the head of PR #$number changed from $head"
+  now=$(ask pr view "$number" -R "$REPO" --json headRefOid --jq .headRefOid) || unread "the head of PR #$number"
+  [ "$now" = "$head" ] || halt "the head of PR #$number changed from $head"
+  parent=$(ask api "repos/$REPO/commits/$head" --jq '.parents[0].sha') || unread "the parent of $head"
+  main_sha=$(ask api "repos/$REPO/commits/main" --jq .sha) || unread 'the current main'
+  [ "$parent" = "$main_sha" ] \
+    || halt "main moved from $parent to $main_sha after PR #$number was made; close the PR, delete the branch $branch, update this checkout and run the same command for a new candidate"
   ask pr merge "$number" -R "$REPO" --squash --match-head-commit "$head" \
     || halt "could not merge PR #$number"
 else
@@ -302,7 +336,10 @@ fi
 
 # Merging the release PR starts a second release.yml run on its closing event.
 n=0
-while publish=$(newest_run databaseId --event pull_request --branch "$branch"); [ -z "$publish" ]; do
+while
+  publish=$(newest_run databaseId --event pull_request --branch "$branch") || unread "the publish run of v$version"
+  [ -z "$publish" ]
+do
   n=$((n + 1))
   [ "$n" -le 10 ] || halt "the publish run of v$version did not start"
   sleep "$POLL"
@@ -311,7 +348,8 @@ say "publish run: https://github.com/$REPO/actions/runs/$publish"
 wait_for_run "$publish"
 [ "$conclusion" = success ] || halt "publish run $publish ended with: $conclusion"
 
-tap=$(ask pr list -R "$TAP" --state open --head "release/agent-guard-v$version" --json number,headRefOid)
+tap=$(ask pr list -R "$TAP" --state open --head "release/agent-guard-v$version" --json number,headRefOid) \
+  || unread "the tap PR for v$version"
 [ "$(printf '%s' "$tap" | jq length)" = 1 ] || halt "expected exactly one open tap PR for v$version"
 tap_number=$(printf '%s' "$tap" | jq -r '.[0].number')
 tap_head=$(printf '%s' "$tap" | jq -r '.[0].headRefOid')
@@ -322,5 +360,7 @@ ask pr merge "$tap_number" -R "$TAP" --squash --match-head-commit "$tap_head" \
 # ---- 6. Result ----
 
 say "tag: v$version"
-say "release: $(ask release view "v$version" -R "$REPO" --json url --jq .url)"
+url=$(ask release view "v$version" -R "$REPO" --json url --jq .url) \
+  || halt "v$version is published and the tap PR is merged, but the release URL could not be read"
+say "release: $url"
 say "publish run conclusion: $conclusion"

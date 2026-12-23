@@ -3,9 +3,10 @@
 # The PreToolUse exit status of one event per row: written content and patches,
 # protected paths in Read and Bash, git flags, credential and environment
 # dumps, and env file names. The rows are groups of [status, name, event] in
-# tests/fixtures/pre-tool-verdicts.json. native/hook-core/bash_parity.py takes
-# each "command" there as a seed of the golden tables; an event that is a
-# string is a Bash command outside the seeds.
+# tests/fixtures/pre-tool-verdicts.json; its row_count must equal the number
+# of rows, so a lost row fails. native/hook-core/bash_parity.py takes each
+# "command" there as a seed of the golden tables; an event that is a string is
+# a Bash command outside the seeds.
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 FIXTURE="$ROOT/tests/fixtures/pre-tool-verdicts.json"
@@ -34,14 +35,15 @@ check() { # $1 expected status, $2 name, $3 event, $4 text the block must print
   fi
 }
 
-jq -r '.[].rows[] | .[0], .[1],
+jq -r '.groups[].rows[] | .[0], .[1],
   (.[2] | if type == "string" then {tool_name: "Bash", tool_input: {command: .}} else . end | tojson)' \
   "$FIXTURE" >"$CASE_ROOT/rows" || exit 1
 while IFS= read -r expected && IFS= read -r name && IFS= read -r event; do
   check "$expected" "$name" "$event"
 done <"$CASE_ROOT/rows"
-[ "$checked" -gt 0 ] && [ "$((checked * 3))" -eq "$(wc -l <"$CASE_ROOT/rows")" ] || {
-  printf 'not ok - %s of the rows in %s ran\n' "$checked" "${FIXTURE##*/}"
+expected=$(jq -r .row_count "$FIXTURE")
+[ "$checked" = "$expected" ] || {
+  printf 'not ok - %s rows ran, but row_count in %s is %s\n' "$checked" "${FIXTURE##*/}" "$expected"
   exit 1
 }
 

@@ -43,8 +43,37 @@ if [ -z "$GITLEAKS" ]; then
   exit "$failed"
 fi
 
-# A copy of the plugin whose key-name value masking finds nothing.
+# A core that answers the start-up question and nothing else: jq masks every row.
+cat >"$CASE/core" <<'CORE'
+#!/bin/sh
+grep -q '"secrets":\[\]' && echo '{}'
+CORE
+chmod +x "$CASE/core"
+env AGENT_GUARD_RUST_CORE_BIN="$CASE/core" sh "$ROOT/tests/secret-probes.sh" --only A1 >"$CASE/out" 2>&1
+status=$?
+if [ "$status" -eq 3 ] && grep -q '^summary: 2 rows, 0 failed' "$CASE/out" \
+  && grep -qx 'could not run: the Rust core failed a call and jq answered instead' "$CASE/out"; then
+  ok 'a Rust core that fails its calls could not run'
+else
+  not_ok "a Rust core that fails its calls: exit $status"
+fi
+
+# A copy of the plugin that never calls the core.
 cp -R "$ROOT/plugins/agent-guard" "$CASE/plugin" || exit 1
+awk '{ print } $0 == "select_rust_redactor() {" { print "  rust_core=; return 0"; found++ }
+  END { exit found != 1 }' "$ROOT/plugins/agent-guard/bin/lib/masking.sh" >"$CASE/plugin/bin/lib/masking.sh" \
+  || { echo 'not ok - secret probes: select_rust_redactor is not where the control expects it'; exit 1; }
+env AGENT_GUARD_RUST_CORE_BIN="$CASE/core" AGENT_GUARD_PROBE_HEAD="$CASE/plugin" \
+  sh "$ROOT/tests/secret-probes.sh" --only A1 >"$CASE/out" 2>&1
+status=$?
+if [ "$status" -eq 3 ] && grep -q '^summary: 2 rows, 0 failed' "$CASE/out" \
+  && grep -qx 'could not run: the Rust core was never called' "$CASE/out"; then
+  ok 'a Rust core that is never called could not run'
+else
+  not_ok "a Rust core that is never called: exit $status"
+fi
+
+# The same copy, with key-name value masking that finds nothing instead.
 awk '{ print } $0 == "secretish_env_values() {" { print "  cat >/dev/null; return 0"; found++ }
   END { exit found != 1 }' "$ROOT/plugins/agent-guard/bin/lib/masking.sh" >"$CASE/plugin/bin/lib/masking.sh" \
   || { echo 'not ok - secret probes: secretish_env_values is not where the control expects it'; exit 1; }

@@ -65,6 +65,23 @@ trap cleanup 0
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+if [ -n "$rust" ]; then
+  # The CLI falls back to jq without a word when the core fails or prints
+  # anything but one JSON value, so each call goes through a wrapper that
+  # records whether the CLI could use the answer.
+  ln -s "$rust" "$T/core" && cat >"$T/core.sh" <<EOF && chmod +x "$T/core.sh" || could_not_run 'cannot wrap the Rust core'
+#!/bin/sh
+if out=\$("$T/core" "\$@") && printf '%s\n' "\$out" | jq -e -s 'length == 1' >/dev/null 2>&1; then
+  echo ok >>"$T/core.log"
+  printf '%s\n' "\$out"
+else
+  echo failed >>"$T/core.log"
+  exit 1
+fi
+EOF
+  : >"$T/core.log"
+fi
+
 sides=head
 if [ -n "$base" ]; then
   git -C "$ROOT" worktree add -q --detach "$T/base" "$base" >/dev/null 2>&1 \
@@ -80,7 +97,7 @@ for side in $sides; do
   home=$T/$side.home
   (umask 077 && mkdir -p "$home/.config/agent-guard" "$T/$side.state" "$T/repo" "$T/r" \
     && { printf 'AGENT_GUARD_GITLEAKS_BIN=%s\n' "$GITLEAKS"
-         [ -z "$rust" ] || printf 'AGENT_GUARD_RUST_CORE_BIN=%s\n' "$rust"
+         [ -z "$rust" ] || printf 'AGENT_GUARD_RUST_CORE_BIN=%s\n' "$T/core.sh"
        } >"$home/.config/agent-guard/settings") || could_not_run 'cannot set up a temporary HOME'
 done
 git -C "$T/repo" init -q || could_not_run 'cannot create a temporary repository'
@@ -292,5 +309,10 @@ printf '%s\n' "$cases" | jq -e -s --arg report "$report" \
   "$JQ_SHOWS"'any(.[]; .v as $v | $report | shows($v)) | not' >/dev/null \
   || could_not_run 'a generated value reached the report, which is withheld'
 printf '%s\n' "$report"
+if [ -n "$rust" ]; then
+  # A row that jq answered says nothing about the Rust core.
+  ! grep -qx failed "$T/core.log" || could_not_run 'the Rust core failed a call and jq answered instead'
+  [ -s "$T/core.log" ] || could_not_run 'the Rust core was never called'
+fi
 [ "$failed" -eq 0 ] || exit 1
 [ "$unjudged" -eq 0 ] || exit 3

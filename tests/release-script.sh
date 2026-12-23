@@ -53,12 +53,25 @@ fi
 if [ -n "${STUB_STOP:-}" ]; then
   case "$*" in $STUB_STOP) touch "$STUB_STATE/stopped" ;; esac
 fi
+# Call number $STUB_FAIL_AT that matches $STUB_FAIL meets a server error.
+if [ -n "${STUB_FAIL:-}" ]; then
+  case "$*" in $STUB_FAIL)
+    echo >>"$STUB_STATE/matched"
+    [ "$(wc -l <"$STUB_STATE/matched")" -ne "$STUB_FAIL_AT" ] || { echo 'gh: HTTP 502: Bad Gateway' >&2; exit 1; } ;;
+  esac
+fi
 case " $* " in
   *" run list "*" --workflow ci.yml "*)
     set -- ${STUB_CI:-$STUB_MAIN completed success}
     printf '[{"headSha":"%s","status":"%s","conclusion":"%s"}]' "$1" "$2" "${3-}" | emit ;;
-  *"commits/main"*) printf '{"sha":"%s"}' "$STUB_MAIN" | emit ;;
-  *"branches/main"*) emit <"$FIXTURES/main-branch.json" ;;
+  # With $STUB_MOVE, main moves once the held runs are approved.
+  *"commits/main"*)
+    if [ -n "${STUB_MOVE:-}" ] && has approved; then echo '{"sha":"moved"}'; else printf '{"sha":"%s"}' "$STUB_MAIN"; fi | emit ;;
+  # The release commit sits on the main of the dispatch.
+  *"commits/headsha "*) printf '{"parents":[{"sha":"%s"}]}' "$(cat "$STUB_STATE/dispatched")" | emit ;;
+  *"branches/main"*)
+    jq --argjson names "${STUB_REQUIRED:-null}" '.protection.required_status_checks.contexts |= ($names // .)' \
+      "$FIXTURES/main-branch.json" | emit ;;
   *" release list "*) printf '[{"publishedAt":"%s"}]' "${STUB_PUBLISHED:-2000-01-01T00:00:00Z}" | emit ;;
   *" release view "*" --json "*) echo '{"url":"https://example.invalid/release"}' | emit ;;
   *" release view v3.22.1 "*) ;;
@@ -87,7 +100,7 @@ case " $* " in
   *"status=action_required"*)
     if has approved; then echo '{"workflow_runs":[]}'; else jq '.workflow_runs[].conclusion = "action_required"' "$FIXTURES/pr-runs.json"; fi | emit ;;
   *"/approve "*) touch "$STUB_STATE/approved" ;;
-  *" workflow run "*) touch "$STUB_STATE/dispatched" ;;
+  *" workflow run "*) printf '%s\n' "$STUB_MAIN" >"$STUB_STATE/dispatched" ;;
   # The first $STUB_CHECKS_EMPTY reads of each pull request fail like gh does
   # before any check exists.
   *" pr checks "*)
@@ -211,15 +224,69 @@ reset_state 'completed failure'
 jq '(.jobs[].steps[] | select(.conclusion == "failure").name) = "Another step"' "$FIXTURES/jobs-release.json" >"$STUB_STATE/jobs-1001.json"
 check 'a release run that fails in another step halts' 1 'HALT: release run 1001 failed (verify: Another step)' sh "$release" patch
 
-forbidden=
-# The script stops after each of these calls, and the same command finishes the
-# release: one dispatch and one merge of each pull request in all.
-continue_after() { # LANE STOP...: a lane has its own checkout, calls and state
+enter_lane() { # NAME: a lane has its own checkout, calls and state
   lane="$case_dir/$1"
-  shift
   mkdir "$lane"
   cp -R "$repo" "$lane/repo"
   repo="$lane/repo" release="$lane/repo/scripts/release.sh" STUB_CALLS="$lane/calls" STUB_STATE="$lane/state"
+}
+
+# Each lookup fails once with a server error: the script halts there. N is the
+# number of the matching call that fails. The first lookups run in --preflight.
+failed_lookups() { # LANE FORBIDDEN [--preflight], with "N PATTERN" lines on stdin
+  enter_lane "$1"
+  forbidden=$2
+  while read -r n pattern; do
+    reset_state 'completed failure' shards
+    check "a failed lookup halts: $pattern ($n)" 1 'HALT: .*could not' \
+      env STUB_FAIL="$pattern" STUB_FAIL_AT="$n" sh "$release" patch ${3:+"$3"}
+  done
+  return "$failed"
+}
+(failed_lookups lookups-1 '^(workflow run|pr merge|run rerun)' --preflight) <<'LOOKUPS' &
+1 api */commits/main *
+1 run list * --event workflow_dispatch *.databaseId // empty*
+1 run list * --event workflow_dispatch *.status // empty*
+1 pr list -R 94soon/agent-guard *
+1 release view v3.22.1 *
+1 pr list -R JeongJaeSoon/homebrew-tap *
+1 run list * --event pull_request *
+1 run list * --workflow ci.yml *
+1 release list *
+LOOKUPS
+lookups_1=$!
+(failed_lookups lookups-2 '^pr merge') <<'LOOKUPS' &
+2 run list * --event workflow_dispatch *.databaseId // empty*
+1 run view 1001 * status,conclusion *
+1 api */runs/1001/jobs*
+2 pr list -R 94soon/agent-guard *
+1 run list * --branch release/v3.22.2 *
+1 api */runs/1101/jobs*
+1 run view 1101 * attempt *
+2 run view 1101 * attempt *
+1 api *status=action_required*
+1 api */branches/main *
+1 pr checks 900 *
+1 pr view 900 *
+1 api */commits/headsha *
+2 api */commits/main *
+LOOKUPS
+lookups_2=$!
+# After the release PR is merged, only the tap PR is left to protect.
+(failed_lookups lookups-3 '^pr merge 120') <<'LOOKUPS' || failed=1
+2 run list * --event pull_request *
+2 pr list -R JeongJaeSoon/homebrew-tap *
+LOOKUPS
+(failed_lookups lookups-4 '') <<'LOOKUPS' || failed=1
+1 release view v3.22.2 *
+LOOKUPS
+
+forbidden=
+# The script stops after each of these calls, and the same command finishes the
+# release: one dispatch and one merge of each pull request in all.
+continue_after() { # LANE STOP...
+  enter_lane "$1"
+  shift
   for stop in "$@"; do
     main_at 3.22.1
     reset_state 'completed failure' shards
@@ -237,7 +304,7 @@ continue_after() { # LANE STOP...: a lane has its own checkout, calls and state
 (continue_after lane-1 'workflow run *' 'run view 1001 *' 'run rerun 1101 *' 'run rerun 1001 *') &
 early=$!
 (continue_after lane-2 '*/approve' 'pr checks 900 *' 'pr merge 900 *' 'run view 2001 *' 'pr checks 120 *') || failed=1
-wait "$early" || failed=1
+for lane in "$early" "$lookups_1" "$lookups_2"; do wait "$lane" || failed=1; done
 
 main_at 3.22.2
 reset_state 'completed success'
@@ -258,6 +325,17 @@ reset_state 'completed success'
 check 'checks that never appear halt' 1 'HALT: 94soon/agent-guard#900 never reported: ' env STUB_CHECKS_EMPTY=99 sh "$release" patch
 reset_state 'completed success'
 check 'one required check that never appears halts' 1 'HALT: 94soon/agent-guard#900 never reported: PR ticket$' env STUB_ABSENT='PR ticket' sh "$release" patch
+reset_state 'completed success'
+check 'an empty list of required checks halts' 1 'HALT: main has no required checks' env STUB_REQUIRED='[]' sh "$release" patch
+
+# The release PR is merged only on the main it was made from.
+moved='HALT: main moved from .* close the PR, delete the branch release/v3.22.2'
+reset_state 'completed success'
+check 'main that moves during the run halts' 1 "$moved" env STUB_MOVE=1 sh "$release" patch
+reset_state 'completed success'
+printf '%s\n' "$STUB_MAIN" >"$STUB_STATE/dispatched"
+main_at 3.22.1
+check 'a continued release PR behind main halts' 1 "$moved" sh "$release" patch
 
 forbidden='^(workflow run|pr merge|run rerun)'
 reset_state 'completed success'

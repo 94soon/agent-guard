@@ -59,8 +59,9 @@ the checkout first. `--preflight` says which release would be continued.
    `action_required`. The script approves those that hold a required check of
    `main` (CI, HOL Plugin Scanner, Plugin Validation, PR ticket and Performance
    evidence) and leaves the others, which would take macOS runners. It waits
-   until every required check of `main` passes, and squash merges with
-   `--match-head-commit` set to the head it first saw.
+   until every required check of `main` passes. Just before the merge it reads
+   `main` again and goes on only if the release commit still sits directly on
+   it. It squash merges with `--match-head-commit` set to the head it first saw.
 5. **Publish.** Merging starts a second `release.yml` run that builds the
    release, makes the tag and opens a pull request on the Homebrew tap. The
    script waits for it and for every check of the tap pull request to pass,
@@ -75,8 +76,9 @@ that the limit is used up, it waits and asks again.
 
 The script never pushes a branch, never creates or moves a tag, and never reads
 a secret. The workflow makes the tag and holds the secrets. Do not merge
-anything else to `main` from the dispatch until the publish run ends. The
-workflow refuses to publish if `main` moved.
+anything else to `main` from the dispatch until the publish run ends. If `main`
+moves before the release pull request is merged, the script halts and does not
+merge it. If `main` moves after that merge, the workflow refuses to publish.
 
 ## When the script halts
 
@@ -94,6 +96,14 @@ It halts when:
 - there is not exactly one open release pull request, it was not opened by the
   workflow bot, has an unexpected branch, has required checks that are not
   passing, or its head changed after the script first saw it;
+- `main` moved after the release pull request was made. Close the pull request,
+  delete its branch, update the checkout and run the same command: it makes a
+  new candidate;
+- `main` has no required checks;
+- GitHub does not answer a lookup, for any reason but the API limit. The
+  script never takes a failed lookup for an answer, and `--preflight` fails
+  too. A release counts as missing only when `gh` says "release not found".
+  Run the same command again;
 - the publish run does not start or does not succeed, there is not exactly one
   open tap pull request for the version, or a check of the tap pull request
   is not passing;
