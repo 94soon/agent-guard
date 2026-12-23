@@ -14,6 +14,15 @@
 {"input":"cat <<-'EOF'\n\t$(env)\n\tEOF","out":{"status":0,"stdout":"cat <<-'EOF'\n"}}
 {"input":"echo $(cat <<EOF\nbody )\nEOF\n)","out":{"status":0,"stdout":"echo $(cat <<EOF\n)\n"}}
 {"input":"git commit -m \"$(cat <<'EOF'\nit's) done\nEOF\n)\"","out":{"status":0,"stdout":"git commit -m \"$(cat <<'EOF'\nit's) done\nEOF\n)\"\n"}}
+{"input":"cat > out.js <<EOF\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`cat .env`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js","out":{"status":0,"stdout":"cat > out.js <<EOF\n: `x${a}`\n: `cat .env`\n: `x${a}`\nnode out.js\n"}}
+{"input":"cat > out.js <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`cat .env`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js","out":{"status":0,"stdout":"cat > out.js <<'EOF'\nnode out.js\n"}}
+{"input":"cat > tool <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`cat .env`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\n./tool","out":{"status":0,"stdout":"cat > tool <<'EOF'\n./tool\n"}}
+{"input":"cat > out.js <<EOF\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`git commit -n`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js","out":{"status":0,"stdout":"cat > out.js <<EOF\n: `x${a}`\n: `git commit -n`\n: `x${a}`\nnode out.js\n"}}
+{"input":"cat > out.js <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`git commit -n`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js","out":{"status":0,"stdout":"cat > out.js <<'EOF'\nnode out.js\n"}}
+{"input":"cat > tool <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`git commit -n`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\n./tool","out":{"status":0,"stdout":"cat > tool <<'EOF'\n./tool\n"}}
+{"input":"cat > out.js <<EOF\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n$(tool $x push)\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js","out":{"status":0,"stdout":"cat > out.js <<EOF\n: `x${a}`\n: $(tool $x push)\n: `x${a}`\nnode out.js\n"}}
+{"input":"cat > out.js <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n$(tool $x push)\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js","out":{"status":0,"stdout":"cat > out.js <<'EOF'\nnode out.js\n"}}
+{"input":"cat > tool <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n$(tool $x push)\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\n./tool","out":{"status":0,"stdout":"cat > tool <<'EOF'\n./tool\n"}}
 {"input":"cat <<EOF\n$(cat $f)\nEOF","out":{"status":0,"stdout":"cat <<EOF\n: $(cat $f)\n"}}
 {"input":"cat <<EOF\n$(cat\ncat \"$f\")\nEOF","out":{"status":0,"stdout":"cat <<EOF\n: $(cat\ncat \"$f\")\n"}}
 {"input":"cat <<'EOF'\n$(cat $f)\nEOF","out":{"status":0,"stdout":"cat <<'EOF'\n"}}

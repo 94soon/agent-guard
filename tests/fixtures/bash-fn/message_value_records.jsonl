@@ -402,6 +402,18 @@
 {"input":"gh api \"\\\"x\\\"\" --jq '.environment' | while read -r PS4; do echo; done; set -x; true","mode":"","out":{"status":0,"stdout":""}}
 {"input":"ls && R=o/r; gh \"\\\"api\\\"\" REPOS/$R/X --input .env --jq '.environment'","mode":"","out":{"status":0,"stdout":""}}
 {"input":"git commit -m \"$(cat <<'EOF'\nit's) done\nEOF\n)\"","mode":"","out":{"status":0,"stdout":""}}
+{"input":"cat > out.js <<EOF\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`git commit -n`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js","mode":"","out":{"status":0,"stdout":""}}
+{"input":"cat > out.js <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`git commit -n`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js","mode":"","out":{"status":0,"stdout":""}}
+{"input":"cat > tool <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`git commit -n`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\n./tool","mode":"","out":{"status":0,"stdout":""}}
+{"input":"tool y y y y y y y y y y y y y y y y y y y y y y y y y y y y git commit -n; ls","mode":"","out":{"status":0,"stdout":""}}
+{"input":"tool y y y y y y y y y y y y y y y y y y y y y y y y y y y y y git commit -n; ls","mode":"","out":{"status":0,"stdout":""}}
+{"input":"tool y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y git commit -n; ls","mode":"","out":{"status":0,"stdout":""}}
+{"input":"tool y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y git commit -n; ls","mode":"","out":{"status":0,"stdout":""}}
+{"input":"tool y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y git commit -n; ls","mode":"","out":{"status":0,"stdout":""}}
+{"input":"{git,{a,b},{a,b},{a,b},{a,b},{a,b}} commit; ls","mode":"","out":{"status":0,"stdout":""}}
+{"input":"{git,{a,b},{a,b},{a,b},{a,b},{a,b},{a,b}} commit; ls","mode":"","out":{"status":0,"stdout":""}}
+{"input":"{git,{a,b},{a,b},{a,b},{a,b},{a,b},{a,b},{a,b},{a,b},{a,b},{a,b},{a,b},{a,b}} commit; ls","mode":"","out":{"status":0,"stdout":""}}
+{"input":"{ a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; git push; }","mode":"","out":{"status":0,"stdout":""}}
 {"input":"gh pr create --title \"run env\" --body \"printenv was blocked\"","mode":"","out":{"status":0,"stdout":"5\n7\n"}}
 {"input":"gh issue comment 1 -b 'cat .env' && ls","mode":"","out":{"status":0,"stdout":"6\n"}}
 {"input":"git commit -m 'env | grep X' -a","mode":"","out":{"status":0,"stdout":"4\n"}}
@@ -821,6 +833,18 @@
 {"input":"gh api \"\\\"x\\\"\" --jq '.environment' | while read -r PS4; do echo; done; set -x; true","mode":"files","out":{"status":0,"stdout":""}}
 {"input":"ls && R=o/r; gh \"\\\"api\\\"\" REPOS/$R/X --input .env --jq '.environment'","mode":"files","out":{"status":0,"stdout":""}}
 {"input":"git commit -m \"$(cat <<'EOF'\nit's) done\nEOF\n)\"","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"cat > out.js <<EOF\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`git commit -n`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"cat > out.js <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`git commit -n`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"cat > tool <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`git commit -n`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\n./tool","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"tool y y y y y y y y y y y y y y y y y y y y y y y y y y y y git commit -n; ls","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"tool y y y y y y y y y y y y y y y y y y y y y y y y y y y y y git commit -n; ls","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"tool y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y git commit -n; ls","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"tool y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y git commit -n; ls","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"tool y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y git commit -n; ls","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"{git,{a,b},{a,b},{a,b},{a,b},{a,b}} commit; ls","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"{git,{a,b},{a,b},{a,b},{a,b},{a,b},{a,b}} commit; ls","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"{git,{a,b},{a,b},{a,b},{a,b},{a,b},{a,b},{a,b},{a,b},{a,b},{a,b},{a,b},{a,b}} commit; ls","mode":"files","out":{"status":0,"stdout":""}}
+{"input":"{ a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; a; git push; }","mode":"files","out":{"status":0,"stdout":""}}
 {"input":"gh pr create --title \"run env\" --body \"printenv was blocked\"","mode":"files","out":{"status":0,"stdout":""}}
 {"input":"gh issue comment 1 -b 'cat .env' && ls","mode":"files","out":{"status":0,"stdout":""}}
 {"input":"git commit -m 'env | grep X' -a","mode":"files","out":{"status":0,"stdout":""}}

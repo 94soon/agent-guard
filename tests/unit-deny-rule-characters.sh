@@ -133,7 +133,7 @@ ROWS
   # over its text.
   DENY_READ_PATHS=$RULES
   deny_path_cache_rules_out() { return 1; }
-  GREP_TEXT_FILE= PRODUCER_SIGNAL_FILE= PRODUCER_SIGNAL_STUCK= DENY_PATH_SX_LITERAL_LIST=
+  GREP_TEXT_FILE= PRODUCER_SIGNAL_FILE= PRODUCER_SIGNAL_STUCK= DENY_PATH_SX_LITERAL_LIST= DENY_PATH_CLEAN_MODE= DENY_PATH_CLEAN_TEXT=
   while IFS='|' read -r expected tool value dir hook; do
     case "$expected" in ''|\#*) continue ;; esac
     [ "$dir" != box ] || continue

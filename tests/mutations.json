@@ -5567,7 +5567,7 @@
     "id": "bash-gate-command-braces",
     "rule": "is_git_commit_or_push: a brace expansion where a command starts is scanned as the words it yields",
     "file": "plugins/agent-guard/bin/lib/git-gate.sh",
-    "old": "            if [ \"$git_fb_skip\" -eq 0 ] && git_gate_fallback_braces '' \"$@\"; then\n",
+    "old": "            if [ \"$git_fb_braces\" -eq 0 ]; then\n",
     "new": "            if false; then\n",
     "tests": [
       "tests/unit-gate-git-words.sh",
