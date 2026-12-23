@@ -258,7 +258,9 @@ fn main() {
     let args: Vec<OsString> = std::env::args_os().collect();
     let code = match hook_of(&args).and_then(|hook| run(hook, &args[1])) {
         Ok(verdict) => {
-            answer_trace(verdict.word());
+            let started = *START.get_or_init(std::time::Instant::now);
+            let shadow = bash::tree::shadow::record(started);
+            trace(&format!("{} core-{CORE_BUILD}{shadow}", verdict.word()));
             verdict.exit()
         }
         Err(reason) => {
@@ -535,6 +537,7 @@ fn read_env(host: &str, bash: bool) -> Step<Env> {
                 b"NATIVE_HOOKS"
                 | b"SHELL_INIT_VERSION"
                 | b"HOOK_TIMING"
+                | b"TREE_SHADOW"
                 | b"NATIVE_TRACE"
                 | b"RELEASE_CHECK" => true,
                 // The CLI takes a client path only from the personal settings

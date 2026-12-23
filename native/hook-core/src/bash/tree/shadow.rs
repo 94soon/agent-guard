@@ -5,7 +5,7 @@
 //! words, which name neither the command nor anything in it.
 
 use std::collections::HashMap;
-use std::sync::mpsc;
+use std::sync::{mpsc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::facts::{self, Around, Value};
@@ -14,7 +14,7 @@ use super::*;
 use crate::bash::deny_path::{command_regex, entries, Mode};
 use crate::bash::heredoc::names_interpreter;
 use crate::bash::lines::Matcher;
-use crate::bash::text::{basename, count};
+use crate::bash::text::{basename, find, Shell};
 use crate::bash::{allow, braces, protected::Finding};
 use crate::DENY_READ_PATHS;
 
@@ -26,32 +26,45 @@ const START_BY: Duration = Duration::from_millis(1500);
 const STACK: usize = 16 << 20;
 
 /// What the shadow reads: the command, and what the real check found in it.
-pub(crate) struct Input {
-    pub text: Vec<u8>,
-    pub cwd: Vec<u8>,
-    pub home: Vec<u8>,
-    pub path_is_absolute: bool,
-    pub real: &'static str,
+struct Input {
+    text: Vec<u8>,
+    cwd: Vec<u8>,
+    home: Vec<u8>,
+    path_is_absolute: bool,
+    real: &'static str,
 }
 
-pub(crate) fn wanted() -> bool {
-    std::env::var_os("AGENT_GUARD_TREE_SHADOW").is_some_and(|v| v == "on")
-}
+static SEEN: Mutex<Option<Input>> = Mutex::new(None);
 
-/// The real finding as a word of the record.
-pub(in crate::bash) fn real_code(finding: &Finding, excepted: bool) -> &'static str {
-    match finding {
-        Finding::Text(_) => "text",
-        Finding::Clear if excepted => "exempt",
-        Finding::Clear => "clear",
-        Finding::Unknown(_) => "unknown",
-        Finding::Resolved(_) => "bound",
-        _ => "failed",
+/// Keeps what the real check read and found, for after the answer.
+pub(in crate::bash) fn keep(text: &[u8], cwd: &[u8], shell: Shell, finding: &Finding) {
+    if std::env::var_os("AGENT_GUARD_TREE_SHADOW").is_none_or(|v| v != "on") {
+        return;
+    }
+    if let Ok(mut seen) = SEEN.lock() {
+        *seen = Some(Input {
+            text: text.to_vec(),
+            cwd: cwd.to_vec(),
+            home: shell.home.to_vec(),
+            path_is_absolute: shell.path_entries_absolute(),
+            real: match finding {
+                Finding::Text(_) => "text",
+                Finding::Clear => "clear",
+                Finding::Unknown(_) => "unknown",
+                Finding::Resolved(_) => "bound",
+                _ => "failed",
+            },
+        });
     }
 }
 
-/// The words the trace line gets, called once the answer is out.
-pub(crate) fn record(input: Input, started: Instant) -> String {
+/// The words the trace line gets, called once the answer is out: none when
+/// the call kept nothing.
+pub(crate) fn record(started: Instant) -> String {
+    let seen = SEEN.lock().ok().and_then(|mut seen| seen.take());
+    let Some(input) = seen else {
+        return String::new();
+    };
     if started.elapsed() > START_BY {
         return words(input.real, ["late"; 2]);
     }
@@ -327,7 +340,11 @@ impl Judge<'_> {
             facts::literal(word).is_some_and(|path| {
                 let name = basename(path);
                 path == b"/dev/null"
-                    || self.documents && !name.is_empty() && count(&self.outside, name) == 1
+                    || self.documents
+                        && !name.is_empty()
+                        && find(&self.outside, name).is_some_and(|at| {
+                            find(&self.outside[at + name.len()..], name).is_none()
+                        })
             })
         })
     }
@@ -391,7 +408,7 @@ impl Judge<'_> {
             Role::Pattern => Some(("pattern", true)),
             Role::Printed if facts::literal(word).is_some() => Some(("printed", true)),
             Role::Program(language) if language != "sh" && !opens_files(language, word) => {
-                Some(("program", !(language == "jq" && !self.prints_name(word))))
+                Some(("program", language != "jq" || self.prints_name(word)))
             }
             _ => None,
         };
@@ -775,6 +792,39 @@ mod tests {
         }
     }
 
+    // cargo test --release -- --ignored --nocapture time_of_long_commands
+    #[test]
+    #[ignore = "prints times"]
+    fn time_of_long_commands() {
+        let lines = |line: &str| line.repeat(60_000 / line.len());
+        let prose = lines("Notes: see src/main.rs, `make test` and $HOME for 'quoted' text.\n");
+        for (name, text) in [
+            (
+                "text in a here-document",
+                format!("cat > a <<'EOF'\n{prose}EOF\n"),
+            ),
+            (
+                "text an unknown program reads",
+                format!("x <<'EOF'\n{prose}EOF\n"),
+            ),
+            (
+                "commands",
+                lines("grep -n 'a b' c.ts | head -5; for f in a b; do cat \"$f.t\"; done\n"),
+            ),
+            ("copies", lines("cp a.txt out/b.txt\n")),
+            ("globs", lines("ls *.t[xy]?; x '*.{a,b}'\n")),
+            ("nested code", lines("bash -c 'x \"$(ls | sort)\"' `id`\n")),
+        ] {
+            let start = Instant::now();
+            let codes = judge(&input(&text));
+            println!(
+                "{name}: {} bytes, {:?}, {codes:?}",
+                text.len(),
+                start.elapsed()
+            );
+        }
+    }
+
     #[test]
     fn a_shadow_that_panics_or_runs_on_gives_a_code_in_time() {
         let long = Duration::from_secs(60);
@@ -789,10 +839,10 @@ mod tests {
         });
         assert_eq!(late, " path-clear near-late wide-late");
         assert!(start.elapsed() < Duration::from_secs(10));
+        // One test alone sets SEEN.
+        *SEEN.lock().unwrap() = Some(input("ls"));
         let started = Instant::now().checked_sub(START_BY * 2).unwrap();
-        assert_eq!(
-            record(input("ls"), started),
-            " path-clear near-late wide-late"
-        );
+        assert_eq!(record(started), " path-clear near-late wide-late");
+        assert_eq!(record(started), "", "a call that kept nothing");
     }
 }

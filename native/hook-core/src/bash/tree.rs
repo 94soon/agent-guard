@@ -510,13 +510,15 @@ impl<'a> Reader<'a> {
             return self.command(nodes);
         };
         // The redirections of the whole compound command.
-        while shape != Shape::Function {
-            let before = (self.at, inner.len());
-            self.space(&mut inner, false)?;
-            if !self.redirect(&mut inner)? {
-                self.at = before.0;
-                inner.truncate(before.1);
-                break;
+        if shape != Shape::Function {
+            loop {
+                let before = (self.at, inner.len());
+                self.space(&mut inner, false)?;
+                if !self.redirect(&mut inner)? {
+                    self.at = before.0;
+                    inner.truncate(before.1);
+                    break;
+                }
             }
         }
         nodes.push(node(start..self.at, Kind::Compound(shape, inner)));

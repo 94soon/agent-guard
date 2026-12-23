@@ -29,7 +29,7 @@ fn fact<T>(fact: &Fact<T>, show: impl Fn(&T) -> String) -> String {
     }
 }
 
-fn values(values: &Vec<Value>) -> String {
+fn values(values: &[Value]) -> String {
     let one = |v: &Value| {
         let globs = if v.globs.is_empty() { "" } else { " (glob)" };
         quoted(&v.bytes) + globs
@@ -100,7 +100,7 @@ impl Page {
         if word.from > 0 {
             line += &format!(" from {}", word.from);
         }
-        line += &format!(" = {}", fact(&word.value, values));
+        line += &format!(" = {}", fact(&word.value, |v| values(v)));
         self.line(depth, line);
         self.pieces(&word.pieces, text, depth + 1);
         if let Some(script) = &word.script {

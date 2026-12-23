@@ -2,7 +2,7 @@
 //! and in which directory, and the role of each argument.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::roles::{self, Role};
@@ -56,7 +56,7 @@ struct State<'a> {
     cwd: Fact<Vec<u8>>,
     trusted: bool,
     // The names of the files any command so far may have written.
-    written: Rc<RefCell<Vec<Vec<u8>>>>,
+    written: Rc<RefCell<HashSet<Vec<u8>>>>,
     depth: usize,
     // This read of a loop body only finds what it changes.
     looking: bool,
@@ -433,7 +433,7 @@ impl State<'_> {
                     .filter_map(|w| literal(w))
                     .any(|w| matches!(w, b"alias" | b"extension" | b"config")) =>
             {
-                self.written.borrow_mut().push(name.clone());
+                self.written.borrow_mut().insert(name.clone());
             }
             b"eval" | b"source" | b"." | b"alias" | b"unalias" | b"enable" | b"hash" | b"trap"
             | b"setopt" | b"shopt" | b"emulate" | b"autoload" => self.distrust(),
@@ -705,8 +705,7 @@ fn finds_programs(word: &Word, text: &[u8]) -> bool {
 pub(super) fn printed_body(script: &Script, text: &[u8]) -> Option<Vec<u8>> {
     let text = script.text.as_deref().unwrap_or(text);
     let mut nodes = script.nodes.iter().filter(|n| {
-        !matches!(n.kind, Kind::Blank)
-            && !(n.kind == Kind::Operator && b"\n)".contains(&text[n.span.start]))
+        n.kind != Kind::Blank && (n.kind != Kind::Operator || !b"\n)".contains(&text[n.span.start]))
     });
     let (Some(command), Some(body), None) = (nodes.next(), nodes.next(), nodes.next()) else {
         return None;
