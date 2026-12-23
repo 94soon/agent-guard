@@ -146,9 +146,10 @@ another tool call.
   PreToolUse, PostToolUse, and Stop return status 0 with no response. Every
   rejected event is reported.
 - A host that kills a hook at its timeout can prevent that hook from deciding.
-  Claude Code 2.1.295 and later blocks the tool call when the `PreToolUse` hook
-  times out or crashes; other events and hosts do not. Keep Git and CI
-  backstops enabled.
+  Claude Code 2.1.295 and later blocks the tool call or the prompt when the
+  `PreToolUse` or `UserPromptSubmit` hook times out or crashes; other events
+  and hosts do not. Prompt and tool output hooks end by themselves before that
+  timeout. Keep Git and CI backstops enabled.
 
 The direct scan commands (`scan-staged`, `scan-working-tree`, `scan-path`)
 return their status to the caller instead of applying the infrastructure

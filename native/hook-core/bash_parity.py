@@ -132,6 +132,25 @@ UNRESOLVED = [
 ]
 
 
+# Request text for claude or codex: where `env.` ends a sentence, and the
+# nearest commands in which it, or another protected name, still counts.
+REQUESTS = [
+    'claude -p "Compare it with the env. Then stop."', "claude --print 'Compare it with the env.' --model haiku",
+    'codex exec "Compare it with the env."', "codex exec 'Compare it with the env.\nThen stop.'",
+    "codex exec 'the env. env. and the env.\tNow'", "claude -p < request.txt", "codex exec - < request.txt",
+    'claude -p "Compare it with .env"', 'claude -p "Compare it with .env.local now"', "codex exec 'Read server.key'",
+    'claude -p "Compare the env. with .env"', 'claude -p "env."', 'claude -p "-x env."', 'claude -p "the x.env. Now"',
+    'claude -p "the env.x now"', 'claude -p "the env., now"', 'claude -p "the \\env. now"',
+    'claude -p "the $X env. now"', 'claude -p "the $(cat env.) now"', 'claude -p "the `cat env.` env. now"',
+    'claude -p "the env." > env.', 'claude -p "the env." < env.', 'claude -p "the env." | cat env.',
+    'claude -p "the env."; cat env.', 'claude -p "the env." && cat env.', 'claude -p "the env." & cat env.',
+    'claude -p "the env."\ncat env.', 'claude -p "the env." env.', 'claude -p "the env."env.',
+    "claude -p 'the env.' 'the env.'", 'claude -p "the env.', "claude -p the env.", "claude --settings ' env.' x",
+    "claude -p --settings ' env.' x", "codex exec -C ' env.' x", "codex exec resume ' env.'",
+    'ls && claude -p "the env."', 'X=1 claude -p "the env."', 'cat "the env."', "cat env.",
+]
+
+
 def seeds(root):
     config = os.path.join(root, "plugins", "agent-guard", "config")
     found = fixture_commands(root) | run_sh_commands(root)

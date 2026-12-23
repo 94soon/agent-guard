@@ -88,8 +88,9 @@ checks = [
 ]
 corpus.append({"name": "bash-verdict", "steps": warmup() + [dict(step(c), native=v) for c, v in checks]})
 corpus += [{"name": "bash-long-%03d" % kb, "steps": warmup() + list(long_bodies(kb))} for kb in (15, 30, 60, 120)]
+corpus += cases("bash-request", bash_parity.REQUESTS, "claude")
 corpus += cases("bash-seed", seeds[::stride], "claude")
-corpus += cases("bash-codex", codex_commands()[::stride], "codex")
+corpus += cases("bash-codex", codex_commands()[::stride] + bash_parity.REQUESTS, "codex")
 corpus += cases("bash-generated", bash_parity.generate(seeds, generated), "claude")
 with open(out, "w", encoding="utf-8") as f:
     json.dump(corpus, f, ensure_ascii=False, indent=1)

@@ -94,7 +94,7 @@ hook() { # $1 session kind, $2 command, $3 directory; sets status, stderr in $CA
     {session_id: "container-rows", hook_event_name: "PreToolUse", tool_name: "Bash",
      tool_input: {command: $c}, cwd: $d}
     + (if $a == "" then {} else {agent_id: "agent-1", agent_type: $a} end)' \
-    | env HOME="$POLICY_HOME" AGENT_GUARD_HOOK_HOST=claude \
+    | env HOME="$POLICY_HOME" AGENT_GUARD_HOOK_HOST=claude ${TEXT_LOCALE:+LC_ALL="$TEXT_LOCALE"} \
         ${h_empty:+AGENT_GUARD_SESSION_ROLE=} ${h_role:+AGENT_GUARD_SESSION_ROLE="$h_role"} \
         ${h_project:+COMPOSE_PROJECT_NAME="$h_project"} \
         "$BIN" hook-pre-tool >/dev/null 2>"$CASE/err"
@@ -133,6 +133,7 @@ held() { # $1 session kind, $2 reason, $3 reach, $4 command, [$5 directory]
   n=$((n + 1))
   h_dir=${5:-$W}
   hook "$1" "$4" "$h_dir"
+  cp "$CASE/err" "$CASE/err.held"
   if [ "$status" -eq 2 ] && [ "$(grep -c '' "$CASE/err")" -eq 1 ] \
      && grep -Fq "reason=$2;" "$CASE/err" && ! grep -Fq "$STACK" "$CASE/err"; then
     ok "row $n: a $1 session is held for $2"
@@ -243,6 +244,50 @@ held review-env bash_container_db_client "$last_arg" "grep -c x 'docker exec oth
 # written, quotes around its words included.
 held review-env bash_container_db_client db "grep -c 'x' README.md; docker 'exec' other-db-1 psql -l"
 held review-env bash_container_db_client db "grep -c 'x' README.md; d\"o\"cker 'exec' other-db-1 psql -l"
+# The command text is read as bytes, whatever the locale. Where no locale of
+# another charset is installed, one is made.
+other=$(locale -a 2>/dev/null | grep -i 'euc' | head -1)
+if [ -z "$other" ] && mkdir "$CASE/locales" \
+   && localedef -i ko_KR -f EUC-KR "$CASE/locales/ko_KR.EUC-KR" >/dev/null 2>&1; then
+  other=ko_KR.EUC-KR
+  export LOCPATH="$CASE/locales"
+fi
+[ -n "$other" ] || printf '# no locale of another charset: only the C and UTF-8 rows run\n'
+for TEXT_LOCALE in C en_US.UTF-8 $other; do
+  held review-env bash_container_db_client db "echo 'é 한글'; docker exec other-db-1 psql -l"
+  held review-env bash_container_protected_stack stack "echo 'é 한글' \\${NL}  && docker exec $DB ls /"
+  held review-env bash_container_unresolved_target stack "docker exec \$TARGET ls '한글'"
+  free review-env none "echo 'é 한글'; docker exec other-app-1 ls /app"
+  # The other checks of a Bash call read it the same way.
+  for text in "echo 'é 한글'; printenv" "echo 'é 한글'; cat .env" "echo 'é 한글' && cat 문서.md"; do
+    want=2
+    case $text in *문서*) want=0 ;; esac
+    hook plain "$text" "$W"
+    if [ "$status" -eq "$want" ]; then
+      ok "$TEXT_LOCALE: a command is read as bytes: $text"
+    else
+      bad "$TEXT_LOCALE: a command is read as bytes: $text (status $status)"
+    fi
+  done
+done
+TEXT_LOCALE=
+unset LOCPATH
+# A text that cannot be read holds the command, and the refusal names the
+# likely cause.
+mkdir "$CASE/no-awk"
+cat >"$CASE/no-awk/awk" <<EOF
+#!/bin/sh
+case "\$*" in *cb_next*) exit 2 ;; esac
+exec $(command -v awk) "\$@"
+EOF
+chmod +x "$CASE/no-awk/awk"
+SAVED_PATH=$PATH
+PATH="$CASE/no-awk:$PATH"
+held review-env bash_container_text_unreadable none 'docker ps'
+grep -Fq 'character encoding' "$CASE/err.held" && ok "the refusal names the encoding" \
+  || bad "the refusal should name the encoding"
+free review-env none 'ls -la'
+PATH=$SAVED_PATH
 # The list does not have to exist for this.
 POLICY_HOME=$UNLISTED
 held review-env bash_container_db_client db "docker exec other-db-1 psql -l"

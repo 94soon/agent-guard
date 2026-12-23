@@ -1,0 +1,40 @@
+{"input":"claude -p \"Compare it with the env. Then stop.\"","out":{"status":0,"stdout":"claude -p \"Compare it with the _ Then stop.\""}}
+{"input":"claude --print 'Compare it with the env.' --model haiku","out":{"status":0,"stdout":"claude --print 'Compare it with the _' --model haiku"}}
+{"input":"codex exec \"Compare it with the env.\"","out":{"status":0,"stdout":"codex exec \"Compare it with the _\""}}
+{"input":"codex exec 'Compare it with the env.\nThen stop.'","out":{"status":0,"stdout":"codex exec 'Compare it with the _\nThen stop.'"}}
+{"input":"codex exec 'the env. env. and the env.\tNow'","out":{"status":0,"stdout":"codex exec 'the _ _ and the _\tNow'"}}
+{"input":"claude -p < request.txt","out":{"status":0,"stdout":"claude -p < request.txt"}}
+{"input":"codex exec - < request.txt","out":{"status":0,"stdout":"codex exec - < request.txt"}}
+{"input":"claude -p \"Compare it with .env\"","out":{"status":0,"stdout":"claude -p \"Compare it with .env\""}}
+{"input":"claude -p \"Compare it with .env.local now\"","out":{"status":0,"stdout":"claude -p \"Compare it with .env.local now\""}}
+{"input":"codex exec 'Read server.key'","out":{"status":0,"stdout":"codex exec 'Read server.key'"}}
+{"input":"claude -p \"Compare the env. with .env\"","out":{"status":0,"stdout":"claude -p \"Compare the _ with .env\""}}
+{"input":"claude -p \"env.\"","out":{"status":0,"stdout":"claude -p \"env.\""}}
+{"input":"claude -p \"-x env.\"","out":{"status":0,"stdout":"claude -p \"-x env.\""}}
+{"input":"claude -p \"the x.env. Now\"","out":{"status":0,"stdout":"claude -p \"the x.env. Now\""}}
+{"input":"claude -p \"the env.x now\"","out":{"status":0,"stdout":"claude -p \"the env.x now\""}}
+{"input":"claude -p \"the env., now\"","out":{"status":0,"stdout":"claude -p \"the env., now\""}}
+{"input":"claude -p \"the \\env. now\"","out":{"status":0,"stdout":"claude -p \"the \\env. now\""}}
+{"input":"claude -p \"the $X env. now\"","out":{"status":0,"stdout":"claude -p \"the $X env. now\""}}
+{"input":"claude -p \"the $(cat env.) now\"","out":{"status":0,"stdout":"claude -p \"the $(cat env.) now\""}}
+{"input":"claude -p \"the `cat env.` env. now\"","out":{"status":0,"stdout":"claude -p \"the `cat env.` env. now\""}}
+{"input":"claude -p \"the env.\" > env.","out":{"status":0,"stdout":"claude -p \"the env.\" > env."}}
+{"input":"claude -p \"the env.\" < env.","out":{"status":0,"stdout":"claude -p \"the env.\" < env."}}
+{"input":"claude -p \"the env.\" | cat env.","out":{"status":0,"stdout":"claude -p \"the env.\" | cat env."}}
+{"input":"claude -p \"the env.\"; cat env.","out":{"status":0,"stdout":"claude -p \"the env.\"; cat env."}}
+{"input":"claude -p \"the env.\" && cat env.","out":{"status":0,"stdout":"claude -p \"the env.\" && cat env."}}
+{"input":"claude -p \"the env.\" & cat env.","out":{"status":0,"stdout":"claude -p \"the env.\" & cat env."}}
+{"input":"claude -p \"the env.\"\ncat env.","out":{"status":0,"stdout":"claude -p \"the env.\"\ncat env."}}
+{"input":"claude -p \"the env.\" env.","out":{"status":0,"stdout":"claude -p \"the _\" env."}}
+{"input":"claude -p \"the env.\"env.","out":{"status":0,"stdout":"claude -p \"the env.\"env."}}
+{"input":"claude -p 'the env.' 'the env.'","out":{"status":0,"stdout":"claude -p 'the env.' 'the env.'"}}
+{"input":"claude -p \"the env.","out":{"status":0,"stdout":"claude -p \"the env."}}
+{"input":"claude -p the env.","out":{"status":0,"stdout":"claude -p the env."}}
+{"input":"claude --settings ' env.' x","out":{"status":0,"stdout":"claude --settings ' env.' x"}}
+{"input":"claude -p --settings ' env.' x","out":{"status":0,"stdout":"claude -p --settings ' env.' x"}}
+{"input":"codex exec -C ' env.' x","out":{"status":0,"stdout":"codex exec -C ' env.' x"}}
+{"input":"codex exec resume ' env.'","out":{"status":0,"stdout":"codex exec resume ' env.'"}}
+{"input":"ls && claude -p \"the env.\"","out":{"status":0,"stdout":"ls && claude -p \"the env.\""}}
+{"input":"X=1 claude -p \"the env.\"","out":{"status":0,"stdout":"X=1 claude -p \"the env.\""}}
+{"input":"cat \"the env.\"","out":{"status":0,"stdout":"cat \"the env.\""}}
+{"input":"cat env.","out":{"status":0,"stdout":"cat env."}}

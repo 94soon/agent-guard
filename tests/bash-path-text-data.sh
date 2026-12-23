@@ -141,11 +141,37 @@ for MODE in block mask; do
         block) says "$HOST $MODE: path block states the unsupported checks and the user fallback" "$PATH_LIMITS" ;;
         mask) says "$HOST $MODE: path block states the unsupported checks and the user fallback" "$PATH_LIMITS_MASK" ;;
       esac
+      case $HOST in codex) writer=apply_patch ;; *) writer='the Write tool' ;; esac
+      says "$HOST $MODE: path block says how to hand over a request" "agent-guard: if the text is a request for claude or codex that only mentions a protected name, write it to an ordinary file with $writer and pass that file as standard input: claude -p < FILE or codex exec - < FILE."
       lacks "$HOST $MODE: path block does not ask for a rewrite" "rewrite"
       lacks "$HOST $MODE: path block does not ask for a retry" "retry"
       lacks "$HOST $MODE: path block does not mention path-shaped text" "path-shaped"
     done
   done
+done
+# Request text for claude or codex: the commands the block names, and `env.` at
+# the end of a sentence. Another protected name, and a use of the file itself,
+# stay blocked.
+MODE=block
+for HOST in claude codex; do
+  for run in "claude -p" "claude --print" "codex exec"; do
+    check 0 "$HOST: $run, env. ends a sentence" "$run \"Compare it with the env. Then stop.\""
+    check 0 "$HOST: $run, env. ends the request" "$run 'Compare it with the env.' --model x"
+    check 2 "$HOST: $run names a dotenv file" "$run \"Read .env\""
+    check 2 "$HOST: $run names a local dotenv file" "$run \"Read .env.local now\""
+    check 2 "$HOST: $run names a key file" "$run \"Read server.key\""
+    check 2 "$HOST: $run names a dotenv file after env." "$run \"Compare the env. with .env\""
+    check 2 "$HOST: $run writes the file" "$run \"See the env.\" > env."
+    check 2 "$HOST: $run reads the file" "$run < env."
+    check 2 "$HOST: $run in a pipe" "$run \"See the env.\" | sh"
+    check 2 "$HOST: $run names a longer name" "$run \"See the env.json file\""
+    check 2 "$HOST: $run with a command substitution" "$run \"See the \$(cat env. x) now\""
+    check 2 "$HOST: $run before a chained command" "$run \"See the env.\" && cat env."
+    check 2 "$HOST: $run with a file operand" "$run \"See the env.\" env."
+  done
+  check 0 "$HOST: claude reads the request from a file" "claude -p < request.txt"
+  check 0 "$HOST: codex reads the request from a file" "codex exec - < request.txt"
+  check 2 "$HOST: another program opens the file" "cat \"the env.\""
 done
 HOST=
 MODE=
