@@ -1,6 +1,6 @@
 use super::*;
 use crate::golden::{cases, Outcome};
-use crate::tests::fresh_dir;
+use crate::tests::{fresh_dir, script};
 use crate::RUNDIR_TEST;
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
@@ -356,16 +356,15 @@ fn fake_git() -> (PathBuf, Host) {
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     std::fs::create_dir_all(&dir).unwrap();
-    let git = dir.join("git");
-    std::fs::write(
-        &git,
-        format!(
+    script(
+        &dir.join("git"),
+        &format!(
             "#!/bin/sh\necho \"$*\" >>{0}/calls\n[ ! -e {0}/kill-lists ] || case \"$*\" in --list-cmds=*) kill -9 $$ ;; esac\n[ ! -e {0}/kill-exec ] || case \"$*\" in --exec-path) kill -9 $$ ;; esac\ncase \"$*\" in\n--list-cmds=builtins) echo zzbuiltin ;;\n--exec-path) echo {0}/exec ;;\n*broken*) exit 128 ;;\n*killed*) kill -9 $$ ;;\nesac\n",
             dir.display()
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
+    // The start that script() waits for may have been recorded.
+    let _ = std::fs::remove_file(dir.join("calls"));
     let host = Host {
         cwd: PathBuf::from("/"),
         path: dir.clone().into(),
@@ -598,11 +597,7 @@ fn a_commit_or_push_is_scanned_and_blocked_as_the_cli_does_it() {
         .canonicalize()
         .unwrap();
     let scanner = bin.join("gitleaks");
-    let program = |path: &Path, text: &str, mode: u32| {
-        std::fs::write(path, text).unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
-    };
-    program(
+    script(
         &scanner,
         &format!(
             "#!/bin/sh\n[ ! -e '{0}/fail' ] || [ \"$1\" = version ] || exit 2\nAGENT_GUARD_TEST_SCAN_CAPTURE='{1}' exec sh '{2}' \"$@\"\n",
@@ -610,10 +605,9 @@ fn a_commit_or_push_is_scanned_and_blocked_as_the_cli_does_it() {
             captures.display(),
             mock.display()
         ),
-        0o755,
     );
     // An external command git finds by name, executable or not to `command -v`.
-    program(&bin.join("git-zzext"), "", 0o644);
+    std::fs::write(bin.join("git-zzext"), "").unwrap();
     let jq = crate::path_lookup(std::env::var("PATH").unwrap().as_bytes(), "jq").unwrap();
     let path = format!(
         "{}:/usr/bin:/bin:{}",

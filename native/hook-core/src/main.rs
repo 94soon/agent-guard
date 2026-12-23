@@ -3735,7 +3735,7 @@ pub(crate) mod tests {
     // Writes an executable script once and starts it until it starts: on Linux a
     // child forked by another test thread holds the write descriptor until it
     // execs, and exec of the script fails with ETXTBSY meanwhile.
-    fn script(path: &Path, body: &str) {
+    pub(crate) fn script(path: &Path, body: &str) {
         fs::write(path, body).unwrap();
         fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
         for _ in 0..400 {
