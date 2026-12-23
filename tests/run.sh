@@ -205,6 +205,7 @@ if in_shard 1; then
 run_expect 0 "CI scope keeps reduced checks separate from release evidence" sh "$ROOT/tests/ci-scope.sh"
 run_expect 0 "workflow_dispatch runs never share a cancellable concurrency group" sh "$ROOT/tests/workflow-concurrency.sh"
 run_expect 0 "path-filtered heavy workflows run for the paths they cover, skip otherwise and end in a gate" sh "$ROOT/tests/heavy-scope.sh"
+run_expect 0 "the native hook core parts merge only when they compared every case once and passed" sh "$ROOT/tests/merge-hook-core-parts.sh"
 run_expect 0 "path filters cover every file their jobs read" sh "$ROOT/tests/path-scope-closure.sh"
 run_expect 0 "PR ticket check accepts a 94S ticket or a release/dependabot PR and resolves a manual run to one PR head" sh "$ROOT/tests/pr-ticket.sh"
 run_expect 0 "CI records completed suite timings and warns on job time budget" sh "$ROOT/tests/ci-timing.sh"
@@ -243,8 +244,8 @@ for ci_list in include macos; do
   ci_navigation_hosts="$ci_navigation_hosts$ci_list: $(printf '%s\n' "$ci_include" | jq -r '.[].navigation_host // empty' | sort | tr '\n' ' ')"
 done
 if [ -n "$suite_shards" ] && [ "$suite_shards" = '1 2 3 4 5 6 7 8 9 ' ] \
-  && [ "$ci_shards" = 'include: 1 2 3 4 4 4 5 5 6 7 8 9 macos: 1 2 3 4 5 5 6 7 8 ' ] \
-  && [ "$ci_scanner_parts" = 'include: 1 2 3 macos: full ' ] \
+  && [ "$ci_shards" = 'include: 1 2 3 4 4 4 5 5 6 7 8 9 macos: 1 2 3 4 4 4 5 5 6 7 8 ' ] \
+  && [ "$ci_scanner_parts" = 'include: 1 2 3 macos: 1 2 3 ' ] \
   && [ "$ci_navigation_hosts" = 'include: claude codex macos: claude codex ' ]; then
   ok "every test shard and navigation host runs in the CI matrix"
 else
