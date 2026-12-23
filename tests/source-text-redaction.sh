@@ -265,7 +265,7 @@ hides "DB_CREDENTIAL=\"\${PREFIX}$secret\"" "$secret"
 word=$(printf '%s%s' sched uler)
 keeps "  const wantsToken = $word === \"api\";
   - app.example.test/$word: a"
-keeps "if (x) { wantsToken = $word !== other; }"
+keeps "  wantsToken = $word !== other;"
 keeps "const hasSecret = $word.kind
   && ready"
 keeps "let authToken = $word?.value"
@@ -287,6 +287,52 @@ hides "const token = \"$word\" === other" "$word"
 hides "const token = $secret === other" "$secret"
 hides "const token = $word || \"$secret\"" "$word"
 hides "wantsToken = $word === '$secret'" "$word"
+hides "AssertionError: token = $word === $word" "$word"
+
+# The prompt check blocks or passes the whole text, so there the name keeps
+# its record: a value beside or below it would otherwise reach the model.
+prompt() { # $1 expected status, $2 prompt
+  n=$((n + 1))
+  jq -nc --arg p "$2" '{prompt:$p}' \
+    | AGENT_GUARD_HOOK_HOST=claude "$BIN" hook-user-prompt >"$CASE/out" 2>"$CASE/err"
+  status=$?
+  if [ "$status" -eq "$1" ]; then
+    ok "prompt $n exits $1"
+  else
+    bad "prompt $n exits $status, not $1: $2"
+  fi
+}
+letters=$(rand 6 | tr '0-9' 'g-p')
+prompt 0 "const password = $word;"
+prompt 2 "const token = $word ||
+  \"$secret\";"
+prompt 2 "const token = $word === x ? a :
+  \"$secret\";"
+prompt 2 "const token = $word.value
+  || \"$secret\";"
+prompt 2 "const token = $word.value
+$secret"
+prompt 2 "const token = $word === \"it's\" || \"$secret\""
+prompt 2 "const token = $word || \"\\\"\" + \"$secret\""
+prompt 2 "const token = $word || x // was $secret"
+prompt 2 "const token = $word || x /* don't use \"$secret\" */"
+prompt 2 "token = $word !== x, got $secret"
+prompt 2 "token = $word === $secret"
+prompt 2 "const token = $word || \"$letters\""
+prompt 2 "(($word) => ({ password: $word?.value }))("
+
+# A raw exec probe decides for the whole output in the same way.
+sh "$ROOT/tests/helpers/extract-functions.sh" "$AG_TEST_CLI" "$CASE" secretish_env_values || exit 1
+. "$CASE/secretish_env_values.sh"
+for source in "const token = $word || x // was $secret" "token = $word === $secret"; do
+  n=$((n + 1))
+  if printf '%s\n' "$source" | secretish_env_values probe_raw >"$CASE/out" 2>"$CASE/err" \
+    && [ -s "$CASE/out" ]; then
+    ok "raw probe $n records the name"
+  else
+    bad "raw probe $n recorded nothing: $source"
+  fi
+done
 
 # The Read tool's result goes through the same detector.
 for source in "$arrow_source" "$runtime_source"; do

@@ -312,8 +312,28 @@
     "id": "code-reference-log-comparison",
     "rule": "code_reference: without a declaration only === and !== show code",
     "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "          && (tail ~ /^[ \\t]+[!=]==([ \\t]|$)/ \\\n",
-    "new": "          && (tail ~ /^[ \\t]+[!=]==?([ \\t]|$)/ \\\n",
+    "old": "          && ((tail ~ /^[ \\t]+[!=]==([ \\t]|$)/ \\\n",
+    "new": "          && ((tail ~ /^[ \\t]+[!=]==?([ \\t]|$)/ \\\n",
+    "tests": [
+      "tests/source-text-redaction.sh"
+    ]
+  },
+  {
+    "id": "code-reference-first-word",
+    "rule": "code_reference: without a declaration the assigned name is the first word of the line",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "               && substr(key_line, 1, key_offset) ~ /^[ \\t]*$/) \\\n",
+    "new": "               ) \\\n",
+    "tests": [
+      "tests/source-text-redaction.sh"
+    ]
+  },
+  {
+    "id": "code-reference-probe",
+    "rule": "code_reference: a probe judges the whole text, so it takes only a declaration that ; ends",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "      if (record_mode ~ /^probe/) {\n        if (index(value, \"?\")) return 0",
+    "new": "      if (0) {\n        if (index(value, \"?\")) return 0",
     "tests": [
       "tests/source-text-redaction.sh"
     ]

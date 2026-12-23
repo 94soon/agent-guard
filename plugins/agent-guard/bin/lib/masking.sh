@@ -1863,9 +1863,9 @@ secretish_env_values() {
     }
     # A digit-free identifier or member chain is a variable the code reads,
     # not a literal, when the line shows that it is one:
-    # - `===` or `!==` follows it after ` = ` (`wantsToken = kind === "api"`).
-    #   Only code has these; `==` and `!=` also stand between a value and the
-    #   expected one in a log.
+    # - `===` or `!==` follows it after ` = ` and the assigned name is the first
+    #   word of the line (`wantsToken = kind === "api"`). `==` and `!=` also
+    #   stand between a value and the expected one in a log.
     # - A const, let or var declaration assigns it, and what follows is a `;`
     #   that ends the line (`const password = generated;`), another operator
     #   (`const hasToken = count > 0`), or nothing after a member read
@@ -1875,6 +1875,9 @@ secretish_env_values() {
     #   (`const token = env || "<value>"`) keeps the old reading.
     # - The last arrow function before the key takes its first name as a
     #   parameter (`((same) => ({ password: same }))(`).
+    # The two probe modes decide for the whole text, so one record also covers
+    # a value beside or below the name. Of the first two they take only the
+    # declaration that a `;` ends, and no `?.` chain.
     # The same bare word is a literal in YAML, env and INI text, so without
     # any of these it keeps masking. key_line and key_offset hold the scanned
     # line and the length of the text before the key, which scan_line_once
@@ -1882,11 +1885,15 @@ secretish_env_values() {
     function code_reference(assignment, value, tail, \
                             before, p, q, c, name, n, param, i) {
       if (length(value) > 80 || value !~ /^[A-Za-z_$]+([?]?\.[A-Za-z_$]+)*$/) return 0
-      if (assignment ~ /[ \t]=$/ && length(tail) <= 1024 \
-          && (tail ~ /^[ \t]+[!=]==([ \t]|$)/ \
+      if (record_mode ~ /^probe/) {
+        if (index(value, "?")) return 0
+        if (key_declared && assignment ~ /[ \t]=$/ && tail ~ /^;[ \t\r]*$/) return 1
+      } else if (assignment ~ /[ \t]=$/ && length(tail) <= 1024 \
+          && ((tail ~ /^[ \t]+[!=]==([ \t]|$)/ \
+               && substr(key_line, 1, key_offset) ~ /^[ \t]*$/) \
               || (key_declared \
                   && (tail ~ /^;[ \t\r]*$/ \
-                      || tail ~ /^[ \t]+([!=]=|[<>]=?|&&|[|][|]|[?][?]?|[+])([ \t]|$)/ \
+                      || tail ~ /^[ \t]+([!=]==?|[<>]=?|&&|[|][|]|[?][?]?|[+])([ \t]|$)/ \
                       || (index(value, ".") && tail ~ /^[ \t\r]*$/))))) {
         n = split(tail, param, /["'`]/)
         for (i = 2; i <= n; i += 2) if (prose_words(param[i]) < 0) return 0
