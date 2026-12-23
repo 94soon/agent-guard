@@ -406,6 +406,15 @@
 {"input":"echo $$'a\\'b'","out":{"status":1,"stdout":""}}
 {"input":"echo \"$$'\"; env","out":{"status":1,"stdout":""}}
 {"input":"echo $$$'x'","out":{"status":1,"stdout":""}}
+{"input":"cat > out.js <<EOF\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`cat .env`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js","out":{"status":1,"stdout":""}}
+{"input":"cat > out.js <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`cat .env`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js","out":{"status":1,"stdout":""}}
+{"input":"cat > tool <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`cat .env`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\n./tool","out":{"status":1,"stdout":""}}
+{"input":"cat > out.js <<EOF\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`git commit -n`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js","out":{"status":1,"stdout":""}}
+{"input":"cat > out.js <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`git commit -n`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js","out":{"status":1,"stdout":""}}
+{"input":"cat > tool <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`git commit -n`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\n./tool","out":{"status":1,"stdout":""}}
+{"input":"cat > out.js <<EOF\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n$(tool $x push)\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js","out":{"status":1,"stdout":""}}
+{"input":"cat > out.js <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n$(tool $x push)\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js","out":{"status":1,"stdout":""}}
+{"input":"cat > tool <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n$(tool $x push)\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\n./tool","out":{"status":1,"stdout":""}}
 {"input":"cat \"$f\"","out":{"status":3,"stdout":""}}
 {"input":"cat $f","out":{"status":3,"stdout":""}}
 {"input":"cat \"$f/file\"","out":{"status":1,"stdout":"cat '/file'\n"}}

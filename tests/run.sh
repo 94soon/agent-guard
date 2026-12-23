@@ -3703,6 +3703,8 @@ run_expect 0 "a Codex or review session stays out of listed container stacks and
   sh "$ROOT/tests/container-session-boundary.sh"
 run_expect 0 "cat/tee here-document bodies leave out no protected read" \
   sh "$ROOT/tests/heredoc-body-text.sh"
+run_expect 0 "a long here-document body is read whole, with no process per line and no cost that grows with the square of its length" \
+  sh "$ROOT/tests/long-heredoc.sh"
 run_expect 0 "a gh --jq value is a jq filter and does not stop a later jq rewrite; real reads stay blocked" \
   sh "$ROOT/tests/gh-jq-option.sh"
 run_expect 0 "a quoted word rg, grep or echo only reads is data for the deny patterns; real variable dumps stay blocked" \
