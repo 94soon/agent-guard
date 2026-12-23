@@ -230,8 +230,9 @@ shell_command_words() {
 # between calls and starts as 1. The words gather in $result, which goes out
 # whenever it reaches 1000 characters: a $result that held the whole text would
 # be copied once per word, so its cost would grow with the square of the text.
-# Callers end with shell_words_print. This runs once per word, so it uses case
-# and parameter expansion: a `[` per word cost the Bash pre-tool path 6% (#595).
+# Callers finish with `shell_words_print end`. This runs once per word, so it
+# uses case and parameter expansion: a `[` per word cost the Bash pre-tool path
+# 6% (#595).
 shell_words_append() {
   case $1 in
     "$SHELL_WORD_NL") result=$result$1 shell_words_nl=1 ;;
@@ -245,11 +246,15 @@ shell_words_append() {
   case ${#result} in ????*) shell_words_print ;; esac
 }
 
-# Print $result with its newlines restored, and empty it. Callers run with
-# set -f and IFS unset.
+# Print $result with its newlines restored, and empty it. The last call passes
+# `end`: text that holds a newline then also ends with one. shell_words_end
+# carries that between calls: empty before the first newline, 0 after text that
+# ended with one, 1 after other text. Callers run with set -f and IFS unset.
 shell_words_print() {
+  swp_last=${1-}
   case $result in
     *"$SHELL_WORD_NL"*)
+      shell_words_end=0
       # Each \034 becomes a newline by field splitting, not by tr reading a
       # pipe whose writer could die unseen. The x keeps a marker at the end.
       IFS=$SHELL_WORD_NL
@@ -263,7 +268,18 @@ shell_words_print() {
       ;;
   esac
   printf '%s' "$result"
+  case $shell_words_end in
+    ?*)
+      case $result in
+        '') ;;
+        *'
+') shell_words_end=0 ;;
+        *) shell_words_end=1 ;;
+      esac
+      ;;
+  esac
   result=
+  case $swp_last$shell_words_end in end1) printf '\n' ;; esac
 }
 
 # Tokenize only enough POSIX shell syntax to locate git and its cwd-changing
@@ -554,4 +570,4 @@ git_command_records() {
   '
 }
 
-AG_LIB_VERSION=3.22.3
+AG_LIB_VERSION=3.22.4

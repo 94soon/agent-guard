@@ -127,7 +127,29 @@ else
   [ $? -eq 2 ] || fail 'an unknown workflow exits 2'
 fi
 
-# Every heavy workflow starts on each pull request (a path filter would leave
+# Only the secret scan and PR ticket run for a pull request to a branch other
+# than main. The others filter at the trigger: a job-level condition would
+# leave a skipped check that counts as passed once the base changes to main.
+main_only() { # $1 workflow: no pull_request trigger, or one limited to main
+  awk '/^on:.*pull_request/ { seen = 1 }
+    /^on:$/ { on = 1; next } on && /^[a-z]/ { exit }
+    on && /^  [a-z_]+:/ { pr = /^  pull_request:/; if (pr) seen = 1; next }
+    pr && $0 == "    branches: [main]" { limited = 1 }
+    END { exit seen && !limited }' "$1"
+}
+for wf in "$ROOT"/.github/workflows/*.yml; do
+  case ${wf##*/} in pr-ticket.yml | secret-scan.yml) continue ;; esac
+  main_only "$wf" || fail "${wf##*/} runs on pull requests to a branch other than main"
+done
+grep -Fxq '    branches-ignore: [main]' "$ROOT/.github/workflows/secret-scan.yml" \
+  || fail 'the secret scan runs on every pull request CI does not'
+# Must fail: the same check on a copy without the condition.
+mutant=$(mktemp)
+grep -Fvx '    branches: [main]' "$ROOT/.github/workflows/ci.yml" > "$mutant"
+if main_only "$mutant"; then fail 'control: a missing base condition is not seen'; fi
+rm -f "$mutant"
+
+# Every heavy workflow starts on each pull request to main (a path filter would leave
 # its required check pending) and ends in one gate that runs even when the
 # scope or a heavy job failed.
 for workflow in native-redaction legacy-tools gitleaks-helper native-platforms; do

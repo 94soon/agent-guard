@@ -20,6 +20,18 @@
 //! | `bash_quoting_may_hide_name`          | `words::bash_quoting_may_hide_name` |
 //! | `bash_join_quoted_words`              | `words::bash_join_quoted_words` |
 //! | `bash_pattern_copies`                 | `words::bash_pattern_copies` |
+//! | `deny_path_regex_fragment`, `deny_path_command_regex` | `deny_path::command_regex` |
+//! | `deny_path_cache_store`, `_rules_out` (build) | `deny_path::store_cache`, `deny_path::build_caches` |
+//! | `deny_path_sx_reads_as_literal`       | `deny_path::sx_reads_as_literal` |
+//! | `bash_matches_deny_path_mode`         | `deny_path::matching_entry` |
+//! | `bash_shell_expanded_match_is_pinned` | `deny_path::pinned`   |
+//! | `bash_cwd_change`, `cwd_inert_argument` | `cwd::change`, `cwd::Inert` |
+//! | `bash_command_may_rebase_relative_paths` | `cwd::may_rebase`  |
+//! | `bash_command_rebase_target`          | `cwd::rebase_target`  |
+//! | `candidate_matches_deny` and its `candidate_*` helpers | `allow::matches_deny` |
+//! | `normalize_path`, `resolve_path` with `bash_env_exception_path_is_safe` | `allow::normalize`, `allow::is_safe` |
+//! | `env_exception_literal_shell_token`, `env_exception_pathspec_token` | `allow::literal_token`, `allow::pathspec_token` |
+//! | `bash_strip_allowed_tokens`           | `allow::strip_allowed_tokens` |
 //! | `bash_personal_config_write`          | `guard::writes_personal_config` |
 //! | `container_session_boundary`          | `guard::container_refusal` |
 //! | `bash_reads_as_written`               | `message::reads_as_written` |
@@ -38,7 +50,10 @@
 //! | `bash_network_command_scope`          | `patterns::network_command_holds` |
 //! | `is_git_commit_or_push` and the functions of bin/lib/git-gate.sh it calls | `git_gate` (the same names) |
 //! | `default_word_mark`                   | `git_gate::records::default_word_mark` |
-//! | `check_git_command`, a command with no commit or push | `git_gate::clear` |
+//! | `check_git_command`                   | `git_gate::check` |
+//! | `is_git_hook_bypass`                  | `git_gate::staged::is_git_hook_bypass` |
+//! | `scan_git_command_group`, `scan_commit_candidate`, `scan_untracked_files` | `git_gate::staged::scan_group`, `untracked_blob` (main.rs) |
+//! | `scan_text_direct` on repository content | `scan::repo` |
 //! | `check_bash_command`, the secret variable write check | `env_write::secret_write_block` |
 //! | `bash_shell_program_texts`            | `env_write::bash_shell_program_texts` |
 //! | `bash_file_write_env_names`           | `env_write::bash_file_write_env_names` |
@@ -48,7 +63,10 @@ use std::path::Path;
 
 use serde_json::Value;
 
+pub(crate) mod allow;
 pub(crate) mod code;
+pub(crate) mod cwd;
+pub(crate) mod deny_path;
 pub(crate) mod env_write;
 // Step 7 is not wired into the call yet: the steps between are not all ported.
 #[allow(dead_code)]

@@ -1,6 +1,7 @@
 ---
 name: setup-shell
-description: Install or refresh Agent Guard's plugin-local shell integration. Use when the user explicitly asks to enable or update shell command masking, or when a shell-integration warning directs them to rerun setup-shell.
+description: Install or refresh Agent Guard's plugin-local shell integration. Only the user starts this skill, to enable or update shell command masking or when a shell-integration warning says to rerun setup-shell.
+disable-model-invocation: true
 ---
 
 # Set Up Agent Guard Shell

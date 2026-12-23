@@ -493,11 +493,18 @@ suite's mock. No cache is used: downloading the small
 pinned archive keeps checksum verification at the point of use. Plugin Layout
 runs the validator's `--all` mode; submission validation stays separate.
 
+The checks above are for a pull request to `main`. A pull request to any other
+branch runs only `Secret scan (non-main base)` (`secret-scan.yml`) and `PR
+ticket`; every other workflow limits its `pull_request` trigger to `main`. After
+changing the base of a pull request to `main`, push a commit or close and reopen
+it: the base change alone does not start CI, and the required checks stay
+missing.
+
 ## Path-filtered checks
 
 These workflows are too slow to run on every pull request. Each of the first
-five starts on every pull request (a workflow that a path filter keeps from
-starting leaves its required check pending) and skips its jobs unless the pull
+five starts on every pull request to `main` (a workflow that a path filter keeps
+from starting leaves its required check pending) and skips its jobs unless the pull
 request changes a path it covers (`.github/scripts/heavy-scope.sh`; the
 mutation check picks mutants with `.github/scripts/mutation-select.sh`). A gate job
 that always runs fails if the scope failed or a job the scope selected did not

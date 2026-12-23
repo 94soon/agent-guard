@@ -173,6 +173,191 @@ take_blocked_injection_notice() {
   fi
 }
 
+# Print the files the prompt on stdin mentions with @, once each: the name, a
+# tab and the absolute path. A backslash, tab or line break in the name is a
+# printf %b escape; so it is in a path with a tab or line break, which has a %
+# before it. $1 is the directory of the event. The names are those
+# Claude Code 2.1.355 attaches: after a blank, one of the marks U+3001, U+3002,
+# U+FF01 and U+FF1F, or at the start; a "quoted" name whole, or a run of
+# non-blanks up to its last ASCII word character. The blanks are those of a
+# JavaScript \s, read as UTF-8 bytes. A #fragment is cut off, but some names
+# hold a #, so the whole name is printed too. Like Claude Code, .. is taken by
+# name, before any link. mentioned_paths in native/hook-core/src/main.rs reads
+# the same.
+prompt_mention_paths() {
+  MENTION_DIR=$1 MENTION_HOME=${HOME:-} LC_ALL=C awk '
+    # Where to halve a long text, never inside a character, or 0. In some awks
+    # the time of a gsub grows with the square of the replacements it makes.
+    function half(s,   h, i) {
+      if (length(s) <= 2048) return 0
+      h = int(length(s) / 2)
+      for (i = 0; i < 3 && substr(s, h + 1, 1) ~ /[\200-\277]/; i++) h++
+      return h
+    }
+    function escaped(s,   h) {
+      if ((h = half(s))) return escaped(substr(s, 1, h)) escaped(substr(s, h + 1))
+      gsub(/\\/, "\\0134", s); gsub(/\t/, "\\0011", s); gsub(/\n/, "\\0012", s)
+      return s
+    }
+    function folded(path,   n, i, m, part, out) {
+      n = split(path, part, "/")
+      m = 0
+      for (i = 1; i <= n; i++) {
+        if (part[i] == "" || part[i] == ".") continue
+        if (part[i] != "..") part[++m] = part[i]
+        else if (m > 0) m--
+      }
+      out = ""
+      # An escape is five bytes for one, so the rest of a longer path is not
+      # needed to tell that it cannot be opened.
+      for (i = 1; i <= m && length(out) <= 5 * 4096; i++) out = out "/" part[i]
+      return out == "" ? "/" : out
+    }
+    # Each blank becomes as many spaces as it has bytes.
+    function spaced(s,   h) {
+      if ((h = half(s))) return spaced(substr(s, 1, h)) spaced(substr(s, h + 1))
+      gsub(blank3, "   ", s); gsub(/\302\240/, "  ", s); gsub(/[\011-\015]/, " ", s)
+      return s
+    }
+    function trimmed(n,   s) {
+      s = spaced(n)
+      if (!match(s, /[^ ]/)) return ""
+      n = substr(n, RSTART); s = substr(s, RSTART)
+      match(s, /^.*[^ ]/)
+      return substr(n, 1, RLENGTH)
+    }
+    function file(n,   path, s, i, m, part) {
+      if (n == "") return
+      if (substr(n, 1, 1) == "/") path = n
+      else if (n == "~" || substr(n, 1, 2) == "~/") path = ENVIRON["MENTION_HOME"] substr(n, 2)
+      else path = ENVIRON["MENTION_DIR"] "/" n
+      # Escaped first: a split on "/" also splits at a line break in some awks.
+      path = s = folded(escaped(path))
+      # No system opens a path of more than 4096 bytes.
+      if (length(path) > 5 * 4096 || length(path) - 4 * gsub(/\\/, "", s) > 4096 || seen[path]++) return
+      if (path ~ /\\001[12]/) path = "%" path
+      else if ((m = split(path, part, /\\0134/)) > 1) {
+        path = part[1]
+        for (i = 2; i <= m; i++) path = path "\\" part[i]
+      }
+      print escaped(n) "\t" path
+    }
+    function mention(n,   i) {
+      n = trimmed(n)
+      file(n)
+      if ((i = index(n, "#")) > 1) file(trimmed(substr(n, 1, i - 1)))
+    }
+    BEGIN {
+      blank3 = "(\341\232\200|\342\200[\200-\212\250\251\257]|\342\201\237|\343\200\200|\357\273\277)"
+      blank = "([\011-\015 ]|\302\240|" blank3 ")"
+      mark = "(\343\200[\201\202]|\357\274[\201\237])"
+    }
+    # A quoted name may go on over lines; quoting is 1 while one is open.
+    quoting || index($0, "@\"") {
+      pieces = split($0, piece, "\"")
+      if (pieces == 0) { pieces = 1; piece[1] = "" }
+      for (p = 1; p <= pieces; p++) {
+        if (p > 1) {
+          if (quoting) mention(quote lines)
+          quoting = piece[p - 1] ~ ("(" (p == 2 ? "^|" : "") blank "|" mark ")@$")
+          quote = lines = ""
+        }
+        if (quoting) lines = (p == 1 ? lines "\n" : "") piece[p]
+        # Added to a long quote together: one by one, each line copies it all.
+        if (length(lines) > 1024) { quote = quote lines; lines = "" }
+      }
+    }
+    index($0, "@") {
+      words = split(spaced($0), word, " ")
+      for (w = 1; w <= words; w++) {
+        if (substr(word[w], 1, 1) == "@") at = 1
+        else if (match(word[w], mark "@")) at = RSTART + RLENGTH - 1
+        else continue
+        name = substr(word[w], at + 1)
+        if (match(name, /[A-Za-z0-9_][^A-Za-z0-9_]*$/)) mention(substr(name, 1, RSTART))
+      }
+    }
+    END { if (quoting) mention(quote lines) }'
+}
+
+# $1 is empty or a colon and the names.
+block_unchecked_mentions() {
+  block_injected_prompt "$mention_event" "$mention_prompt" 'names with @ that could not be checked'
+  info "$PROGRAM: blocked user prompt: the files it names with @ could not be checked$1. Remove the @ before their names and send it again."
+  exit 2
+}
+
+# Claude Code adds the content of a file the prompt names with @ to the
+# conversation without a tool call, so the prompt gets the decision a Read of
+# that file would. This is the read policy: AGENT_GUARD_PROMPT_GUARD_MODE does
+# not change it. Codex sends such a name as text.
+check_prompt_mentions() {
+  case $2 in *@*) ;; *) return 0 ;; esac
+  [ "${AGENT_GUARD_HOOK_HOST:-claude}" != codex ] || return 0
+  [ -f "$DENY_READ_PATHS" ] || die "deny read policy not found: $DENY_READ_PATHS"
+  mention_event=$1
+  mention_prompt=$2
+  # An event that does not say where it was sent from places no name.
+  mention_dir=$(json_value '.cwd | strings | select(startswith("/"))' "$1") || mention_dir=
+  mention_paths=$(private_input "$2" prompt_mention_paths "$mention_dir") \
+    || { mention_dir= mention_paths=unread; }
+  [ -n "$mention_paths" ] || return 0
+  [ -n "$mention_dir" ] || block_unchecked_mentions ''
+  # The files that exist, as name and path pairs in $@: any other name
+  # attaches nothing. Each takes time to check, and a hook that runs out of
+  # time lets the prompt pass, so there is a limit (MENTION_LIMIT in
+  # native/hook-core/src/main.rs is the same).
+  set --
+  mention_tab=$(printf '\t')
+  while IFS=$mention_tab read -r mention_name mention_path; do
+    case $mention_path in
+      %*) mention_path=$(printf '%b.' "${mention_path#%}"); mention_path=${mention_path%.} ;;
+    esac
+    [ -e "$mention_path" ] || [ -L "$mention_path" ] || continue
+    if [ $# -ge 100 ]; then
+      block_injected_prompt "$mention_event" "$mention_prompt" 'more than 50 files named with @'
+      info "$PROGRAM: blocked user prompt: it names more than 50 files with @, too many to check in the time a hook has. Name fewer files with @ and send it again."
+      exit 2
+    fi
+    set -- "$@" "$mention_name" "$mention_path"
+  done <<EOF
+$mention_paths
+EOF
+  mention_blocked=
+  mention_unchecked=
+  [ $# -gt 0 ] || return 0
+  # One event of the Read tool serves every path: the exceptions ask whether
+  # the field they are given holds the path, and the field $v is the path.
+  mention_input=$(jq -nc --arg d "$mention_dir" '{cwd: $d, tool_name: "Read", tool_input: {}}') \
+    || block_unchecked_mentions ''
+  personal_exceptions_load "$mention_input" PreToolUse || :
+  while [ $# -gt 0 ]; do
+    mention_name=$1
+    mention_path=$2
+    shift 2
+    # The deny rules are matched line by line, so they cannot tell.
+    case $mention_path in
+      *'
+'*) mention_unchecked=${mention_unchecked:+$mention_unchecked, }$mention_name; continue ;;
+    esac
+    # shellcheck disable=SC2016
+    read_path_blocked "$mention_path" "$mention_input" '$v'
+    case $? in
+      0) mention_blocked=${mention_blocked:+$mention_blocked, }$mention_name ;;
+      1) ;;
+      *) mention_unchecked=${mention_unchecked:+$mention_unchecked, }$mention_name ;;
+    esac
+  done
+  if [ -z "$mention_blocked" ]; then
+    [ -z "$mention_unchecked" ] || block_unchecked_mentions ": $mention_unchecked"
+    return 0
+  fi
+  block_injected_prompt "$mention_event" "$mention_prompt" 'an @ before the name of a protected file'
+  info "$PROGRAM: blocked user prompt: the @ before the name of a protected file adds the content of that file to the prompt: $mention_blocked. Remove the @ and send it again; if Claude needs something from the file, write that part without the secret values."
+  [ "$(deny_read_mode)" != mask ] || deny_read_mode_notice mask
+  exit 2
+}
+
 hook_user_prompt() {
   # Validate the prompt mode in the main shell (die inside $() would only exit
   # the subshell and silently fail-open).
@@ -209,6 +394,7 @@ hook_user_prompt() {
     return 0
   fi
   [ -n "$prompt" ] || { finish_pre_tool_scanner_unavailable; return 0; }
+  check_prompt_mentions "$input" "$prompt"
 
   # The PII input gate is governed by AGENT_GUARD_PII_HOOK_MODE alone and stays
   # active even when the secret guard is off: block mode blocks any PII; mask
@@ -329,4 +515,4 @@ hook_user_prompt() {
   esac
 }
 
-AG_LIB_VERSION=3.22.3
+AG_LIB_VERSION=3.22.4

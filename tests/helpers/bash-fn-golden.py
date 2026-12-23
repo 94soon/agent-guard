@@ -258,6 +258,78 @@ FUNCTIONS = {
     "bash_pattern_copies": {"bodies": ["bash_quoting_may_hide_name", "bash_join_quoted_words"],
                             "call": 'bash_pattern_copies "$text"', "globals": ["pc_text"]},
     "shell_quoting_unmodelled": {"bodies": ["producer_signal_mark"], "call": 'shell_quoting_unmodelled "$text"'},
+    # Its input is a deny list, its output the cache file the store leaves.
+    "deny_path_cache_store": {
+        "bodies": ["deny_path_cache_complete", "producer_signal_seen", "deny_path_command_regex_set",
+                   "deny_path_regex_fragment", "deny_path_shell_expanded_fragment", "deny_entry_chars",
+                   "deny_entry_next_char", "deny_entry_char_is_alnum", "text_is_printable_ascii",
+                   "deny_rules_by_character", "deny_path_spanning_component_alternatives",
+                   "deny_path_pin_char_pattern", "deny_path_sx_concat", "deny_path_sx_prefixes",
+                   "deny_path_sx_suffixes", "deny_path_char_hex_pattern", "deny_path_shell_expansion_char_pattern"],
+        "call": ('{ printf %s "$text" >"$TMPDIR/list"; DENY_READ_PATHS=$TMPDIR/list dpc_file=$TMPDIR/cache AG_STATE_DIR=; '
+                 'rm -f "$dpc_file"; deny_path_cache_store "$mode" && cat "$dpc_file"; }'),
+        "modes": ["literal", "shell-expanded"],
+        "inputs": lambda _: deny_lists(),
+    },
+    # Against the bundled list, with the regex cache a run directory holds.
+    "bash_matches_deny_path_mode": {
+        "bodies": ["deny_path_cache_rules_out", "deny_path_cache_file", "deny_path_cache_store",
+                   "deny_path_cache_complete", "deny_path_sx_reads_as_literal", "deny_path_command_regex",
+                   "bash_shell_expanded_match_is_pinned", "deny_path_entry_pin_regex", "producer_signal_mark",
+                   "producer_signal_seen", "text_pipe", "deny_path_command_regex_set",
+                   "deny_path_regex_fragment", "deny_path_shell_expanded_fragment", "deny_entry_chars",
+                   "deny_entry_next_char", "deny_entry_char_is_alnum", "text_is_printable_ascii",
+                   "deny_rules_by_character", "deny_path_spanning_component_alternatives",
+                   "deny_path_pin_char_pattern", "deny_path_sx_concat", "deny_path_sx_prefixes",
+                   "deny_path_sx_suffixes", "deny_path_char_hex_pattern", "deny_path_shell_expansion_char_pattern"],
+        "setup": ('DENY_READ_PATHS=$BUNDLED AG_STATE_DIR= AGENT_GUARD_RUNDIR=$TMPDIR GREP_TEXT_FILE= '
+                  'DENY_PATH_CACHE_ID= DENY_PATH_RUNDIR_CACHE=on DENY_PATH_SX_LITERAL_LIST= '
+                  'DENY_PATH_CLEAN_MODE= DENY_PATH_CLEAN_TEXT='),
+        "call": 'bash_matches_deny_path_mode "$text" "$mode"',
+        "modes": ["literal", "shell-expanded"],
+        "globals": ["deny_path_report", "deny_path_regex"],
+        "inputs": lambda _: match_texts(),
+    },
+    "bash_command_may_rebase_relative_paths": {
+        "bodies": ["git_command_records", "git_command_records_to", "producer_signal_mark",
+                   "bash_command_sources_script", "cwd_inert_argument", "bash_cwd_change"],
+        "call": 'bash_command_may_rebase_relative_paths "$text" "$mode"',
+        "modes": ["", "echo"],
+        "inputs": lambda _: cwd_texts(),
+    },
+    "bash_command_rebase_target": {
+        "bodies": ["git_command_records", "git_command_records_to", "producer_signal_mark",
+                   "bash_command_sources_script", "cwd_inert_argument", "bash_cwd_change",
+                   "bash_command_may_rebase_relative_paths"],
+        "call": 'bash_command_rebase_target "$text" "$mode"',
+        "modes": ["", "echo"],
+        "inputs": lambda _: cwd_texts(),
+    },
+    # Against the bundled list, in an empty directory.
+    "candidate_matches_deny": {
+        "bodies": ["candidate_deny_verdict", "deny_match_counts_characters", "text_is_printable_ascii",
+                   "deny_wildcard_rules_match", "deny_rules_by_character", "candidate_parent_matches_deny",
+                   "candidate_matches_raw_deny", "candidate_has_default_env_exception", "candidate_is_allowed",
+                   "candidate_is_env_source_module", "deny_pattern_allows_env_exception"],
+        "setup": "DENY_READ_PATHS=$BUNDLED DENY_READ_PATHS_CUSTOM=0 DENY_SCAN_FAILED=0",
+        "call": 'candidate_matches_deny "$text"',
+        "inputs": lambda _: deny_names(),
+    },
+    "bash_strip_allowed_tokens": {
+        "bodies": ["git_command_records", "git_command_records_to", "producer_signal_mark",
+                   "shell_command_words", "shell_command_words_to", "shell_words_marker", "shell_words_append",
+                   "shell_words_print", "bash_command_sources_script", "cwd_inert_argument", "bash_cwd_change",
+                   "bash_command_may_rebase_relative_paths", "bash_command_rebase_target",
+                   "env_exception_literal_shell_token", "env_exception_pathspec_token",
+                   "bash_env_exception_path_is_safe", "normalize_path", "resolve_path", "candidate_matches_deny",
+                   "candidate_deny_verdict", "deny_match_counts_characters", "text_is_printable_ascii",
+                   "deny_wildcard_rules_match", "deny_rules_by_character", "candidate_parent_matches_deny",
+                   "candidate_matches_raw_deny", "candidate_has_default_env_exception", "candidate_is_allowed",
+                   "candidate_is_env_source_module", "deny_pattern_allows_env_exception"],
+        "setup": "DENY_READ_PATHS=$BUNDLED DENY_READ_PATHS_CUSTOM=0 DENY_SCAN_FAILED=0",
+        "call": 'bash_strip_allowed_tokens "$text"',
+        "inputs": lambda _: cwd_texts() + token_texts(),
+    },
     "env_names_include_secretish": {"bodies": ["frame_plaintext_leaf", "secretish_env_values"],
                                     "call": "env_names_include_secretish $text", "inputs": env_names},
     "bash_shell_program_texts": {"bodies": ["shell_words_marker", "shell_command_words", "producer_signal_mark"],
@@ -275,7 +347,9 @@ FUNCTIONS = {
 # bytes; bash /bin/sh reads it by the locale.
 GATE = {"shell": "/bin/dash", "libs":["git-gate.sh", "shell-words.sh", "bash-paths.sh", "data-shell-names.sh"],
         "bodies": ["producer_signal_mark", "producer_signal_seen", "text_pipe"],
-        "assignments": ["AWK_RECORD_SEPARATOR", "DEFAULT_WORD_MARK"]}
+        "assignments": ["AWK_RECORD_SEPARATOR", "DEFAULT_WORD_MARK"],
+        # A git whose command lists do not change with the runner's.
+        "path": os.path.join(here, "golden-git") + ":/usr/bin:/bin"}
 RECORDS = """set -f; r=$(git_gate_records "$text"); IFS='
 '; set -- $r; unset IFS; """
 WRAPPERS = "env sudo doas nice time xargs timeout stdbuf ionice flock chroot nsenter caffeinate exec command"
@@ -308,7 +382,23 @@ shell_cd_home=/h shell_cd_home_known=1 shell_cd_cdpath=0
 o=$(shell_cd_target "$@"); printf 'cd %s %s\\n' "$?" "$o"
 for name in sh eval; do o=$(shell_command_code "$name" "$@"); printf '%s %s %s\\n' "$name" "$?" "$o"; done
 for name in su script watch; do if git_gate_sh_runner_code "$name" "$@"; then printf '%s 0 %s\\n' "$name" "$gsc_code"; else printf '%s 1\\n' "$name"; fi; done"""
+def env_commands(seeds):
+    """Commands the gate reads HOME, CDPATH or GIT_DIR for."""
+    written = ["cd ~ && git commit -m x", "cd ~/repo; git push", "cd repo && git commit -m x", "cd ./repo && git push",
+               "cd /tmp && git commit -m x", "sudo git commit -m x", "doas git push", "env -i git commit -m x",
+               "env -u GIT_DIR git push", "git commit -m x", "D=~/r; git -C $D commit -m x",
+               "D=$HOME/r; git -C $D push", "D=${HOME}/r && $D commit", "HOME=/o; cd ~ && git commit -m x",
+               "(cd sub) && git commit -m x", "cd sub || git push"]
+    return written + [s for s in seeds if re.search(r"\b(cd|pushd|sudo|doas|env)\b|~|HOME", s) and s not in written]
+
+
 GATE_FUNCTIONS = {
+    "is_git_hook_bypass": {"call": 'is_git_hook_bypass "$text"'},
+    # is_git_commit_or_push under the variables of the hook's own environment
+    # that it reads; the table of that name has HOME=/h and no other.
+    "git_gate_env": {"call": 'case $MODE in gitdir) export GIT_DIR=/x ;; cdpath) export CDPATH=/y ;; '
+                             'nohome) unset HOME ;; relhome) HOME=h ;; esac; is_git_commit_or_push "$text" /',
+                     "modes": ["gitdir", "cdpath", "nohome", "relhome"], "inputs": env_commands},
     "git_gate_records": {"call": 'gate_child_code=; git_gate_records "$text"; printf \'child\\n\'; '
                                  'gate_child_code=1; git_gate_records "$text"',
                          "inputs": lambda seeds: list(dict.fromkeys(seeds + STEP_INPUTS))},
@@ -326,6 +416,89 @@ GATE_FUNCTIONS = {
 FUNCTIONS.update({name: {**GATE, **spec} for name, spec in GATE_FUNCTIONS.items()})
 
 
+# Names on both sides of every template, source-module and deny-list rule.
+def deny_names():
+    stems = [".env", "env", ".envrc", "envrc", "app.env", "app.envrc", ".flaskenv", ".dev.vars", "example",
+             ".env.local", "env.d", "config.env", "x", "", "id", ".env.a"]
+    markers = ["example", "sample", "template", "dist", "tpl", "tmpl", "default", "local"]
+    names = [s + j + m for s in stems for j in ".-_" for m in markers]
+    names += [p + s for p in ["example", "sample", "template", ".example", ".sample", ".template", "a"]
+              for s in [".env", ".envrc", ".env.local"]]
+    names += [s + "." + e for s in stems + ["env.server", "a.env.b.c", "env.a.b", ".env.spec"]
+              for e in ["ts", "py", "swift", "kts", "json", "tsx.bak"]]
+    with open(os.path.join(root, "plugins", "agent-guard", "config", "deny-read-paths.txt"), encoding="utf-8") as f:
+        rules = [line for line in f.read().split("\n") if line and not line.startswith("#")]
+    names += [r.replace("*", fill) for r in rules for fill in ["", "a", ".example", "x/y"]]
+    dirs = ["", "/", "a/", "/a/", "a.env/", ".ssh/", "local.env/sub/", "//", "é/"]
+    some = [".env", ".env.example", "sample.env", "env.ts", "config", "credentials", "id_rsa", "é.pem", "a.pem"]
+    return list(dict.fromkeys(names + [d + n for d in dirs for n in some]))
+
+
+# One command for each way a token can, or cannot, be read as a literal name.
+def token_texts():
+    names = [".env.example", "./.env.sample", "~/.env.example", "'~/.env.example'", "~u/.env.example",
+             "a~/.env.example", "'.env.example'", "\".env.example\"", "'.env.ex''ample'", ".env.\"example\"",
+             "\"$d/.env.example\"", "'$d/.env.example'", "\\.env.example", "*.env.example", ".env.exampl?",
+             "[.]env.example", "{a,.env.example}", "$(x).env.example", "file://.env.example",
+             "file:///r/.env.example", "' .env.example'", "'a;.env.example'", "a|.env.example",
+             "':(glob).env.example'", "\":(literal).env.example\"", "':(literal)a/env.ts'", "':(top).env.example'",
+             "':(glob)*.env.example'", ":(glob).env.example", "':!.env.example'", "env.d.ts", ".env",
+             "a.env/.env.example", ".ssh/config.example", "--file=.env.example", "''", "'"]
+    shapes = ["cat %s", "cat %s .env", "cd ./s && cat %s", "cd $d && cat %s", "cat /a/%s && cd s",
+              "git -C /r diff -- %s", "cat\n%s\n", "cat %s\nls", "%s", "cat 'a\nb' %s"]
+    return [shape % name for shape in shapes for name in names]
+
+
+def seeds_and_variations():
+    seeds = bash_parity.seeds(root)
+    known = set(seeds)
+    return seeds + [c for c in bash_parity.generate(seeds, GENERATED) if c not in known]
+
+
+# One text for each way a command names, or hides, a change of directory.
+def cwd_texts():
+    changes = [
+        "cd /a", "cd ./a", "cd a", "cd ..", "cd /a/../b", "cd ./a/..", "cd -P /a", "cd ~", "cd ~/a", "cd =a",
+        "cd +1", "cd a*", "cd {a,b}", "cd >log /a", "cd", "cd ;", "pushd /a", "popd", "chroot /a sh",
+        "/usr/bin/cd /a", "env -C /a ls", "env -C/a ls", "env --chdir=/a ls", "env --chdir /a ls",
+        "tar -C /a -x", "git -C /a log", "git -C/a log", "git commit -C HEAD", "make -C /a",
+        "ninja -C /a", "cmake -C /a", "sudo -D /a ls", "sudo -D/a ls", "sudo -C 3 ls", "ls -C", "grep -C 3 x",
+        "find . -execdir ls ;", "x -execdir=y", "x --directory=/a", "x --directory /a", "git a/-C b",
+        "sudo a/-D b", "env a/--chdir=/a", "a/-execdir", "eval 'cd /a'", "sh -c \"cd /a && ls\"",
+        "echo 'cd /a'", "'a b'", "'cd\r/a'", ". ./s.sh", "source s", "A=1 . s", "command . s",
+        "builtin source s", "eval . s", "time . s", "! . s", "ls . s", "ls; . s", "ls | source s",
+        "1A=1 . s", "(. s)", "echo $HOME", "echo \"$a b\"", "printf %s $x", "echo $(cd /a)",
+        "echo ${x@P}", "echo $[1]", "echo `cd`", "echo a$", "ls $x", "'echo' $x", "ls; echo $x",
+        "ls & echo $x", "echo \\& $x", "echo a/'&' $x", "cat \"$f\"", "cd \"$d\"", "cd $d", "cd /a && cd /b", "cd /a; git -C /b log",
+    ]
+    return seeds_and_variations() + changes + ["ls && " + c for c in changes] + [c + " && cat x" for c in changes]
+
+
+# Every sixteenth seed (each loop over the entries costs a process per entry) and
+# one text for each shape the two modes and the pin check read apart.
+def match_texts():
+    return bash_parity.seeds(root)[::16] + [
+        "ls -la", "cat .env", "cat config/.env.local", "cat .e[n]v", "cat .e?v", "cat .e*", "cat ~/.n*",
+        "cat .*v", "cat $'.e\\x6ev'", "grep '(.*?)' x", "sed 's/\\.[^.]*$//' x", "cat *.p8", "cat key.p?",
+        "cat *", "cat .?*", "cat id_[r]sa", "cat ~/.ssh/i*", "cat .aws/cred*", "ls *.json", "cat a.pem",
+        "cat ?????.pem", "cat .[e]nv", "cat /proc/1/environ", "cat /proc/*/envi*", "cat .npm?c",
+        "cat [.]env", "div[id*=\"x\"]", "cat .env é", "cat .e\u00a0v", "cat é/.env", "echo a\\ b .np*",
+        "cat x\t.env\r", "cat .\\x65nv", "cat .e[n\n]v",
+    ]
+
+
+# The bundled deny list, and lists with the shapes it does not hold.
+def deny_lists():
+    with open(os.path.join(root, "plugins", "agent-guard", "config", "deny-read-paths.txt"), encoding="utf-8") as f:
+        bundled = f.read()
+    entries = [
+        "*", "**", "a", ".a", "a/b", "/a", "a/", "a//b", ".", "..", "-", "_", "0", "9z", "A.B", "~/x",
+        ".?env", "id_[a-z]", "a{1,2}b", "x+y", "a^b$c", "p(q)r", "s|t", "back\\slash", "has space", "j]k[",
+        ".*", "*.", "a*b*c", ".x*/y*.z", "*/*", "/*/", "d/.e/f*", "--/..", "@%,=:", "#kept/out", "...a...",
+        "ab/*.cd", "*ab", "ab*", ".ab/cd.ef/gh", "é.pem", "키*", "tab\tentry",
+    ]
+    return [bundled, "", "# only a comment\n\n", "no-newline", "# c\n\nfirst\n#x\nlast\n",
+            "\n".join(entries) + "\n"] + [e + "\n" for e in entries]
 def extract(source, fn_dir, name, spec):
     libs = spec.get("libs", [])
     for lib in libs:
@@ -353,11 +526,12 @@ def extract(source, fn_dir, name, spec):
 DRIVER = r"""
 for f in "$FN"/*.sh; do . "$f"; done
 PRODUCER_SIGNAL_FILE= PRODUCER_SIGNAL_STUCK=
-mode=$MODE
+%(setup)s
 i=0
 while [ "$i" -lt "$COUNT" ]; do
   text=$(cat "$CASES/$i"; printf x)
   text=${text%%x}
+  mode=$MODE
   %(reset)s
   { %(call)s; } >"$OUT/$i.o" 2>"$OUT/$i.e"
   printf '%%s' "$?" >"$OUT/$i.s"
@@ -391,14 +565,17 @@ def run(spec, mode, locale, inputs, work, fn_dir):
     driver = DRIVER % {
         "reset": "; ".join(n + "=" for n in names) or ":",
         "call": spec["call"],
+        "setup": spec.get("setup", ":"),
         "capture": "; ".join(f'printf \'%s\' "${{{n}-}}" >"$OUT/$i.{n}"' for n in names) or ":",
     }
     # HOME is a fixed name that holds nothing: git reads no user configuration.
-    env = {"PATH": "/usr/bin:/bin", "TMPDIR": base, "FN": fn_dir, "CASES": cases, "OUT": out,
-           "COUNT": str(len(inputs)), "MODE": mode, "HOME": "/h", "PROGRAM": "agent-guard"}
+    env = {"PATH": spec.get("path", "/usr/bin:/bin"), "TMPDIR": base, "FN": fn_dir, "CASES": cases, "OUT": out,
+           "COUNT": str(len(inputs)), "MODE": mode, "HOME": "/h", "PROGRAM": "agent-guard",
+           "BUNDLED": os.path.join(root, "plugins", "agent-guard", "config", "deny-read-paths.txt")}
     if locale != "unset":
         env["LC_ALL"] = locale
-    subprocess.run([spec.get("shell", "/bin/sh"), "-c", driver], env=env, check=True)
+    # An empty directory: a function that looks a relative name up finds none.
+    subprocess.run([spec.get("shell", "/bin/sh"), "-c", driver], env=env, check=True, cwd=base)
     results = []
     for i in range(len(inputs)):
         one = {"status": int(read(os.path.join(out, "%d.s" % i)))}

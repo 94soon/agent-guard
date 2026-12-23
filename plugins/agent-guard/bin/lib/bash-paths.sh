@@ -1574,7 +1574,7 @@ bash_strip_exclusion_operands() {
     # shellcheck disable=SC2086
     set -- $words
     unset IFS
-    result= shell_words_nl=1 command_name= pending_glob= git_state=
+    result= shell_words_end= shell_words_nl=1 command_name= pending_glob= git_state=
     # A literal-pathspec setting makes `:!name` the name of a file.
     case "$* ${GIT_LITERAL_PATHSPECS+GIT_LITERAL_PATHSPECS}" in
       *GIT_LITERAL_PATHSPECS*|*--literal-pathspecs*|*--no-index*) git_state=off ;;
@@ -1712,7 +1712,7 @@ bash_strip_exclusion_operands() {
       shell_words_append "$token"
     done
     [ -n "$pending_glob" ] && shell_words_append "$pending_glob"
-    shell_words_print
+    shell_words_print end
   )
 }
 
@@ -1821,7 +1821,7 @@ bash_strip_allowed_tokens() {
     # shellcheck disable=SC2086
     set -- $words
     unset IFS
-    result= shell_words_nl=1
+    result= shell_words_end= shell_words_nl=1
     # Status 0 when name $1 is safe to read from the event workdir and from
     # the one static directory the command may change to.
     env_token_path_is_safe() {
@@ -1860,7 +1860,7 @@ bash_strip_allowed_tokens() {
       fi
       shell_words_append "$token"
     done
-    shell_words_print
+    shell_words_print end
   )
 }
 
@@ -8108,4 +8108,4 @@ is_noop_wrapper() {
   esac
 }
 
-AG_LIB_VERSION=3.22.3
+AG_LIB_VERSION=3.22.4

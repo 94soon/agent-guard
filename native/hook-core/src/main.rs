@@ -12,6 +12,7 @@
 //! applied, so a path the shell would allow by exception also defers.
 
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::ffi::{CString, OsStr, OsString};
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
@@ -460,6 +461,11 @@ fn run(args: &[OsString]) -> Step<Verdict> {
             // A notice the CLI would print with this prompt, checked before
             // any scan so a deferred prompt starts no helper.
             injection_notices_absent(&env.tmpdir, uid)?;
+            if hook.host != "codex" {
+                for path in mentioned_files(text, &input, &env.home)? {
+                    deny_read_clear(&path, &env.home, &patterns)?;
+                }
+            }
             // scan_text_direct: printf '%s\n'.
             let mut scanned = text.clone();
             scanned.push(b'\n');
@@ -492,7 +498,10 @@ fn run(args: &[OsString]) -> Step<Verdict> {
             }
         }
         Call::Bash { text, .. } => {
+            #[cfg(not(feature = "bash-engine"))]
             deny_path_caches_present(&env, &root)?;
+            #[cfg(feature = "bash-engine")]
+            bash::deny_path::build_caches(&env, &root, text)?;
             let key = clean_cache_key(&env, &root, text, start, uid, &probe, &version)?;
             if !clean_cache_entry_hit(&key) {
                 // Step 6 of check_bash_command: the scan the CLI runs on a miss.
@@ -904,6 +913,88 @@ fn parse_prompt(input: &[u8]) -> Step<Call> {
     Ok(Call::Prompt(text.as_bytes().to_vec()))
 }
 
+// The paths prompt_mention_paths prints for a prompt sent from dir.
+fn mentioned_paths(text: &str, dir: &str, home: &str) -> BTreeSet<String> {
+    let blank = |c: char| {
+        matches!(c, '\t'..='\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}'
+            | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')
+    };
+    let mark = |c: char| matches!(c, '\u{3001}' | '\u{3002}' | '\u{ff01}' | '\u{ff1f}');
+    let mut names: Vec<&str> = text
+        .split(blank)
+        .filter_map(|word| {
+            word.strip_prefix('@').or_else(|| {
+                word.match_indices('@')
+                    .find(|(at, _)| word[..*at].ends_with(mark))
+                    .map(|(at, _)| &word[at + 1..])
+            })
+        })
+        .map(|name| name.trim_end_matches(|c: char| !(c.is_ascii_alphanumeric() || c == '_')))
+        .collect();
+    let mut open = false;
+    for (i, part) in text.split('"').enumerate() {
+        if open {
+            names.push(part);
+        }
+        open = part.strip_suffix('@').is_some_and(|before| {
+            (i == 0 && before.is_empty()) || before.ends_with(|c| blank(c) || mark(c))
+        });
+    }
+    let mut paths = BTreeSet::new();
+    for name in names {
+        let name = name.trim_matches(blank);
+        let head = name.split('#').next().unwrap_or_default();
+        for name in [name, head.trim_matches(blank)] {
+            let path = match name {
+                "" => continue,
+                _ if name.starts_with('/') => name.to_string(),
+                _ if name == "~" || name.starts_with("~/") => format!("{home}{}", &name[1..]),
+                _ => format!("{dir}/{name}"),
+            };
+            let mut parts = Vec::new();
+            for part in path.split('/') {
+                match part {
+                    "" | "." => {}
+                    ".." => {
+                        parts.pop();
+                    }
+                    _ => parts.push(part),
+                }
+            }
+            paths.insert(format!("/{}", parts.join("/")));
+        }
+    }
+    paths
+}
+
+// More files than this block the prompt in check_prompt_mentions.
+const MENTION_LIMIT: usize = 50;
+
+// The files check_prompt_mentions compares with deny-read-paths.
+fn mentioned_files(text: &[u8], input: &[u8], home: &str) -> Step<Vec<String>> {
+    let text = std::str::from_utf8(text).map_err(|_| "prompt-bytes")?;
+    if mentioned_paths(text, "", home).is_empty() {
+        return Ok(Vec::new());
+    }
+    let value: Value = serde_json::from_slice(input).map_err(|_| "json")?;
+    let dir = match value.get("cwd") {
+        Some(Value::String(dir)) if dir.starts_with('/') => dir,
+        _ => return Err("prompt-cwd"),
+    };
+    let mut files = Vec::new();
+    for path in mentioned_paths(text, dir, home) {
+        match fs::symlink_metadata(&path) {
+            Ok(_) => files.push(path),
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {}
+            Err(_) => return Err("mention-stat"),
+        }
+        if files.len() > MENTION_LIMIT {
+            return Err("mention-count");
+        }
+    }
+    Ok(files)
+}
+
 fn parse_call(input: &[u8]) -> Step<Call> {
     let value: Value = serde_json::from_slice(input).map_err(|_| "json")?;
     let obj = value.as_object().ok_or("json-object")?;
@@ -1149,14 +1240,12 @@ fn bash_quoted_subset(command: &[u8], probe: &[u8]) -> Result<&'static str, &'st
 // check_bash_command's case glob for a quoted word a shell reruns as code:
 // *sh|*sh[!A-Za-z0-9_.-]*|*eval*|*trap[[:space:]]*|... , on lowercase text.
 fn code_word_in(readings: &[&[u8]]) -> bool {
-    let name_byte = |b: u8| b.is_ascii_alphanumeric() || b"_.-".contains(&b);
     let followed_by = |text: &[u8], word: &[u8], next: &dyn Fn(u8) -> bool| {
         text.windows(word.len() + 1)
             .any(|w| w.starts_with(word) && next(w[word.len()]))
     };
     readings.iter().any(|text| {
-        text.ends_with(b"sh")
-            || followed_by(text, b"sh", &|b| !name_byte(b))
+        shell_word(text)
             || [&b"trap"[..], b"watch", b"su"]
                 .iter()
                 .any(|word| followed_by(text, word, &|b| b.is_ascii_whitespace()))
@@ -1174,6 +1263,36 @@ fn code_word_in(readings: &[&[u8]]) -> bool {
             .iter()
             .any(|word| holds(text, word))
     })
+}
+
+// A word that may name a shell (*sh, as the case glob above) or eval.
+fn shell_word(text: &[u8]) -> bool {
+    let name_byte = |b: u8| b.is_ascii_alphanumeric() || b"_.-".contains(&b);
+    text.ends_with(b"sh")
+        || text
+            .windows(3)
+            .any(|w| w.starts_with(b"sh") && !name_byte(w[2]))
+        || holds(text, b"eval")
+}
+
+// What the CLI's git gate cannot read in a text, with or without git in it
+// (shell_command_code, the xargs and env -S cases of is_git_commit_or_push):
+// a { among the words of a shell or eval, a shell or eval after xargs, and the
+// string of env -S (a text with env, and --s or a - before an S, quotes and
+// backslashes left out). bash_text_proven leaves such a text to the CLI.
+fn gate_unreadable(readings: &[&[u8]; 3], plain: &[u8]) -> bool {
+    let shell = readings.iter().any(|text| shell_word(text));
+    if shell
+        && readings
+            .iter()
+            .any(|text| holds(text, b"{") || holds(text, b"xargs"))
+    {
+        return true;
+    }
+    // env, and a --s or a - with an S anywhere after it: the text has what
+    // env -S needs, whatever the words, blanks and quotes between.
+    holds(readings[2], b"env")
+        && (holds(plain, b"--s") || plain.iter().skip_while(|b| **b != b'-').any(|b| *b == b'S'))
 }
 
 // Non-ASCII characters that no case folding or canonical decomposition turns
@@ -1515,11 +1634,12 @@ fn bash_text_proven(text: &str, features: &str, segments: &[Option<String>], pro
         .map(|word| word.to_ascii_lowercase().into_bytes())
         .collect();
     let joined = words.join(&b' ');
-    let stripped: Vec<u8> = String::from_utf8_lossy(&lower)
+    let plain: Vec<u8> = String::from_utf8_lossy(raw)
         .replace("\\\n", "")
         .bytes()
         .filter(|b| !matches!(b, b'\'' | b'"' | b'\\'))
         .collect();
+    let stripped = plain.to_ascii_lowercase();
     let readings = [&lower[..], &joined[..], &stripped[..]];
     let found = |word: &[u8]| word.is_empty() || readings.iter().any(|text| holds(text, word));
     let probe = probe.to_ascii_lowercase();
@@ -1531,6 +1651,9 @@ fn bash_text_proven(text: &str, features: &str, segments: &[Option<String>], pro
         return false;
     }
     let code = code_word_in(&readings);
+    if gate_unreadable(&readings, &plain) {
+        return false;
+    }
     if (raw.iter().any(|b| matches!(b, b'\'' | b'"' | b'\\')) || holds(raw, b"<(")) && code {
         return false;
     }
@@ -1781,8 +1904,23 @@ fn bash_joined(env: &Env, text: &str) -> Step<Vec<u8>> {
 
 // deny_path_cache_file: deny-path-regex-<mode>-<DENY_PATH_CACHE_ID>, which a
 // pass in that mode builds when it is missing or empty. Which modes the CLI's
-// passes use depends on the text, so both are required.
+// passes use depends on the text, so both are required. A bash-engine build
+// builds them itself (bash::deny_path::build_caches).
+#[cfg(not(feature = "bash-engine"))]
 fn deny_path_caches_present(env: &Env, root: &Path) -> Step<()> {
+    let id = deny_path_cache_id(root)?;
+    for mode in ["literal", "shell-expanded"] {
+        let file = format!("{}/deny-path-regex-{mode}-{id}", env.state_dir);
+        match fs::symlink_metadata(file) {
+            Ok(m) if m.is_file() && m.len() > 0 => {}
+            _ => return Err("bash-path-cache"),
+        }
+    }
+    Ok(())
+}
+
+// DENY_PATH_CACHE_ID, the key the cache files of a plugin are named by.
+fn deny_path_cache_id(root: &Path) -> Step<String> {
     const R: &str = "bash-path-cache";
     let mut id = CLI_VERSION.to_string();
     for file in [
@@ -1818,14 +1956,7 @@ fn deny_path_caches_present(env: &Env, root: &Path) -> Step<()> {
     {
         return Err(R);
     }
-    for mode in ["literal", "shell-expanded"] {
-        let file = format!("{}/deny-path-regex-{mode}-{id}", env.state_dir);
-        match fs::symlink_metadata(file) {
-            Ok(m) if m.is_file() && m.len() > 0 => {}
-            _ => return Err(R),
-        }
-    }
-    Ok(())
+    Ok(id)
 }
 
 // GITLEAKS_CLEAN_CACHE_EMPTY_SUM, the SHA-256 of /dev/null.
@@ -4384,12 +4515,12 @@ fn commit(state_dir: &str, uid: u32, start: u64, hook: Hook, verdict: &Verdict) 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     // A new private directory only this test created: a shared temporary
     // directory may already hold an entry under a predictable name.
-    fn fresh_dir(tag: &str) -> PathBuf {
+    pub(crate) fn fresh_dir(tag: &str) -> PathBuf {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -5428,6 +5559,15 @@ mod tests {
             "(cd /r && ls) | sort",
             "diff <(ls) b",
             "bash build.sh; python3 -V",
+            "eval echo hi; ls",
+            "ls | xargs ls",
+            "ls | xargs python3 x.py",
+            "xargs -0 rm",
+            "env FOO=1 make",
+            "env -i FOO=1 make",
+            "env -u FOO make",
+            "/usr/bin/env FOO=1 make test",
+            "{ ls; }",
             "ls\nls",
             "echo \\\nok",
             "echo {a} b, c",
@@ -5471,6 +5611,50 @@ mod tests {
             "sh -c 'ls'",
             "ls 'a' | xargs echo",
             "diff <(ls) b.sh",
+            // A { among the words of eval or a shell, whatever follows it.
+            "eval { go BUILD; }",
+            "eval x{y",
+            "eval x { y }",
+            "ls; eval { x; } &",
+            "if eval { x; }; then y; fi",
+            "bash { x; }",
+            "sh -c x { y; }",
+            "sudo eval { x; }",
+            "xargs sh -c { x; }",
+            // A shell or eval after xargs, behind any wrapper.
+            "ls | xargs sh x.sh",
+            "ls | xargs eval x",
+            "xargs -n1 /bin/bash",
+            "ls | xargs sudo sh x.sh",
+            "ls | xargs nice sh x.sh",
+            "ls | xargs timeout 5 sh x.sh",
+            "ls | xargs busybox sh x.sh",
+            "sudo xargs sh x.sh",
+            "busybox xargs sh x.sh",
+            "(xargs sh x.sh)",
+            // The string of env -S, in any spelling of the option.
+            "env -S x!y ls",
+            "env -iS x!y ls",
+            "/usr/bin/env -S x!y ls",
+            "sudo env -S x!y ls",
+            "env --split-string x!y ls",
+            "env --split-string=x!y ls",
+            "env -Sx!y ls",
+            "env -S 'x y' ls",
+            "nice env -iS x y ls",
+            // Whatever touches the words: a brace, a redirection, another word.
+            "env{} -S x!y ls",
+            "x{env -S x!y ls",
+            "env {-S x!y ls",
+            "env {}-S x!y ls",
+            "env -<S x!y ls",
+            "env ->S x!y ls",
+            "xargs -I{}env -S x!y ls",
+            "env} -S x!y ls",
+            "env '-i S' x!y ls",
+            "env -i\\ S x!y ls",
+            "env '- S' x!y ls",
+            "env -u FOO SOME=1 make",
             // The deny-read rules: a literal in a reading, or split across words.
             "cat .env",
             "cat a.txt # .env",
@@ -5669,7 +5853,7 @@ mod tests {
 
     // The name below is the one the CLI gives on macOS, the only platform with
     // a core; GNU stat (Linux) takes another format and the CLI another name.
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", not(feature = "bash-engine")))]
     #[test]
     fn the_deny_path_caches_are_found_under_the_name_the_cli_gives_them() {
         let root = fresh_dir("dpc-root");
@@ -5988,6 +6172,215 @@ mod tests {
         }
         assert_eq!(prompt("[]"), Err("json-object"));
         assert_eq!(prompt("{"), Err("json"));
+    }
+
+    #[test]
+    fn mentions_are_read_as_the_cli_reads_them() {
+        let prompt_sh = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../plugins/agent-guard/bin/lib/prompt.sh"
+        );
+        let shell = |text: &str| {
+            let mut child = std::process::Command::new("sh")
+                .args(["-c", ". \"$0\"; prompt_mention_paths /w/d", prompt_sh])
+                .env("HOME", "/h")
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut stdin = child.stdin.take().unwrap();
+            stdin.write_all(text.as_bytes()).unwrap();
+            drop(stdin);
+            let out = child.wait_with_output().unwrap();
+            assert!(out.status.success());
+            let out = String::from_utf8(out.stdout).unwrap();
+            let paths: Vec<String> = out
+                .lines()
+                .map(|line| line.split_once('\t').unwrap().1)
+                .map(|path| match path.strip_prefix('%') {
+                    Some(path) => path
+                        .replace("\\0012", "\n")
+                        .replace("\\0011", "\t")
+                        .replace("\\0134", "\\"),
+                    None => path.to_string(),
+                })
+                .collect();
+            let set: BTreeSet<String> = paths.iter().cloned().collect();
+            assert_eq!(set.len(), paths.len(), "sh prints a path twice: {text:?}");
+            set
+        };
+        // Every path Claude Code 2.1.355 attached for such a text is here. So
+        // is the other reading of a name with a #, and the first word of a
+        // quoted name with its quote.
+        for (text, expected) in [
+            ("no mention, user@example.com, (@a) `@b` x=@c", &[][..]),
+            ("@a.txt and @sub/b.md.", &["/w/d/a.txt", "/w/d/sub/b.md"]),
+            ("@a.txt#L2-3", &["/w/d/a.txt", "/w/d/a.txt#L2-3"]),
+            ("@#c @x#y#z", &["/w/d/#c", "/w/d/x", "/w/d/x#y#z"]),
+            ("@\"#\" @\"##\"", &["/w/d/#", "/w/d/##"]),
+            (
+                "@a.txt\u{b97c} \u{bd10}@b @\u{d55c}.txt?",
+                &["/w/d/a.txt", "/w/d/\u{d55c}.txt"],
+            ),
+            ("see @\"sp ace\"#L1 now", &["/w/d/\"sp", "/w/d/sp ace"]),
+            ("@\" a.txt\n\" \"@b\"", &["/w/d/a.txt"]),
+            (
+                "@\"\u{a0}a\u{b}\" @\"b\u{200b}\"",
+                &["/w/d/a", "/w/d/\"b", "/w/d/b\u{200b}"],
+            ),
+            ("@\"two\n\\line\"", &["/w/d/\"two", "/w/d/two\n\\line"]),
+            (
+                "@\"a\tb\" @\"c\n\n\"",
+                &["/w/d/\"a", "/w/d/a\tb", "/w/d/\"c", "/w/d/c"],
+            ),
+            ("x@\"a.txt\" (@\"b\") \"@\"c\"", &[]),
+            ("@x@y.txt @@z", &["/w/d/x@y.txt", "/w/d/@z"]),
+            (
+                "1\u{a0}@a\u{3000}@b\u{2003}@c\u{feff}@d\u{b}@e\r\n@f\t@g",
+                &[
+                    "/w/d/a", "/w/d/b", "/w/d/c", "/w/d/d", "/w/d/e", "/w/d/f", "/w/d/g",
+                ],
+            ),
+            ("1\u{85}@a 2\u{200b}@b 3\u{180e}@c", &[]),
+            (
+                "1\u{3002}@a 2\u{3001}@b 3\u{ff1f}@\"c c\" 4\u{ff01}@d 5\u{ff0c}@e \u{ff0c}@\"f\"",
+                &["/w/d/a", "/w/d/b", "/w/d/\"c", "/w/d/c c", "/w/d/d"],
+            ),
+            (
+                "@a\u{3002}@b x@y\u{3002}@c \u{3002}@",
+                &["/w/d/a\u{3002}@b", "/w/d/c"],
+            ),
+            ("@ @. @/ @~ @\"\" @", &[]),
+            (
+                "@~/a @./b @../c @/d @no/../e @\"f/\" @\"g/.\" @//h @~/../i @../../../../j",
+                &[
+                    "/h/a", "/w/d/b", "/w/c", "/d", "/w/d/e", "/w/d/f", "/w/d/g", "/h", "/i", "/j",
+                    "/w/d/\"f", "/w/d/\"g",
+                ],
+            ),
+        ] {
+            let expected: BTreeSet<String> = expected.iter().map(|p| p.to_string()).collect();
+            assert_eq!(shell(text), expected, "sh: {text:?}");
+            assert_eq!(
+                mentioned_paths(text, "/w/d", "/h"),
+                expected,
+                "core: {text:?}"
+            );
+        }
+        // A path of 4096 bytes, counted without the escapes of the shell, is
+        // read; how long the name is says nothing.
+        let longest = "\\".repeat(4096 - "/w/d/k".len()) + "k";
+        for name in [
+            " ".repeat(9000) + "k",
+            "\n".repeat(9000) + "k" + &"\u{3000}".repeat(9000),
+            "./".repeat(9000) + "k",
+            "zz\n/../".repeat(9000) + "k",
+            longest.clone(),
+        ] {
+            let text = format!("@\"{name}\"");
+            let read = shell(&text);
+            assert!(read
+                .iter()
+                .any(|p| p == "/w/d/k" || *p == format!("/w/d/{longest}")));
+            let mut core = mentioned_paths(&text, "/w/d", "/h");
+            core.retain(|p| p.len() <= 4096);
+            assert_eq!(read, core);
+        }
+        assert!(shell(&format!("@\"\\{longest}\"")).is_empty());
+        let pieces = [
+            "@",
+            "@",
+            "@",
+            "\"",
+            "\"",
+            "@\"",
+            "#",
+            "#L1",
+            "/",
+            "..",
+            "/../",
+            ".",
+            "~",
+            "~/",
+            "a",
+            "b_",
+            "k.txt",
+            " ",
+            " ",
+            "\n",
+            "\t",
+            "\u{b}",
+            "\r",
+            "\u{a0}",
+            "\u{3000}",
+            "\u{feff}",
+            "\u{2009}",
+            "\u{200b}",
+            "\u{85}",
+            "\u{3001}",
+            "\u{3002}",
+            "\u{ff01}",
+            "\u{ff1f}",
+            "\u{ff0c}",
+            "\u{d55c}",
+            "\u{e9}",
+            "\\",
+            "'",
+            "\u{1f600}",
+        ];
+        let mut seed: u64 = 20261223;
+        for _ in 0..100 {
+            let mut text = String::new();
+            for _ in 0..24 {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                text.push_str(pieces[(seed % pieces.len() as u64) as usize]);
+            }
+            assert_eq!(
+                mentioned_paths(&text, "/w/d", "/h"),
+                shell(&text),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_files_that_exist_are_checked_and_only_so_many() {
+        let dir = fresh_dir("mentions");
+        let work = dir.to_str().unwrap();
+        let files = |text: &str, cwd: &str| {
+            mentioned_files(
+                text.as_bytes(),
+                format!("{{\"cwd\":{cwd}}}").as_bytes(),
+                work,
+            )
+        };
+        let here = format!("\"{work}\"");
+        for i in 0..=MENTION_LIMIT {
+            fs::write(dir.join(format!("f{i}")), "").unwrap();
+        }
+        assert_eq!(
+            files("@f1 @\"f1\" @~/f1 @gone/../f2 @gone @f1/x", &here),
+            Ok(vec![format!("{work}/f1"), format!("{work}/f2")])
+        );
+        let many = |n: usize| {
+            (0..n)
+                .map(|i| format!("@f{i} @g{i}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        assert_eq!(
+            files(&many(MENTION_LIMIT), &here).unwrap().len(),
+            MENTION_LIMIT
+        );
+        assert_eq!(files(&many(MENTION_LIMIT + 1), &here), Err("mention-count"));
+        for cwd in ["\"w\"", "\"\"", "null", "3", "[]"] {
+            assert_eq!(files("@f1", cwd), Err("prompt-cwd"), "{cwd}");
+            assert_eq!(files("a@b", cwd), Ok(Vec::new()), "{cwd}");
+        }
+        assert_eq!(mentioned_files(b"@f1", b"{}", work), Err("prompt-cwd"));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     const MASKING: &str = concat!(

@@ -128,6 +128,7 @@ printenv-argument-contract.sh	integration	2
 producer-signal-unit.sh	unit	2
 prompt-assignment-failure.sh	integration	15
 prompt-empty-path-placeholder.sh	integration	15
+prompt-file-mentions.sh	integration	60
 prompt-issue-reference.sh	integration	120
 prompt-prose-placeholder.sh	integration	3
 prompt-prose-reference.sh	integration	120
