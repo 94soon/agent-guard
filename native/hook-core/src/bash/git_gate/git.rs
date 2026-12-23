@@ -30,14 +30,15 @@ fn executable(path: &Path) -> bool {
 // line of `dirs`. None when a cd fails, or where a logical cd and the physical
 // one of git -C and env -C resolve `..` apart. `cd -- -` goes to OLDPWD, which
 // is not followed here.
-pub(super) fn enter(from: &Path, start: &[u8], dirs: &[u8]) -> Option<PathBuf> {
+pub(in crate::bash) fn enter(from: &Path, start: &[u8], dirs: &[u8]) -> Option<PathBuf> {
     let path = |bytes: &[u8]| PathBuf::from(std::ffi::OsString::from_vec(bytes.to_vec()));
     let cd = |from: &Path, dir: &[u8]| {
         let dir = path(dir);
         if dir.as_os_str() == "-" {
             return None;
         }
-        physical(&logical(from, &dir)).map(|real| (logical(from, &dir), real))
+        let next = logical(from, &dir);
+        physical(&next).map(|real| (next, real))
     };
     let (mut at, _) = cd(from, start)?;
     for dir in super::words::lines(dirs) {
@@ -66,8 +67,11 @@ fn logical(from: &Path, dir: &Path) -> PathBuf {
     path
 }
 
+// `cd -P -- dir && pwd -P`. macOS realpath takes `file/..` and `closed/..`,
+// which cd does not; the kernel walks `dir/.` as chdir does.
 fn physical(dir: &Path) -> Option<PathBuf> {
-    dir.canonicalize().ok().filter(|p| p.is_dir())
+    dir.join(".").metadata().ok()?;
+    dir.canonicalize().ok()
 }
 
 impl Host {

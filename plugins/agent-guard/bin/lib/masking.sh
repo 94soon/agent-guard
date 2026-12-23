@@ -194,6 +194,7 @@ secretish_env_values() {
       issue_glued = "^(" wide_letter ")(" wide_letter "|[!-~]|" sentence_mark ")*$"
       issue_sentence = "^[0-9]*(" wide_letter "|[A-Za-z])(" wide_letter "|[\t -~]|" sentence_mark ")*$"
       issue_rest = "^(" wide_letter "|[\t -~]|" sentence_mark ")*$"
+      leaf_base = leaf_at = leaf_end = path_lines = 0
       # A generated passphrase is four to seven words of letters, so English
       # text after an exempt token reads as prose from this many words on.
       prose_tail_words = 8
@@ -214,38 +215,41 @@ secretish_env_values() {
       }
       return 0
     }
-    # A gsub replacement that holds a backslash differs between awks:
-    # mawk 1.3.4 20200120 left a quote after a backslash unescaped. So a
-    # value that holds a backslash is escaped one character at a time.
-    function json_escape(value, i, ch, replacement) {
-      if (index(value, "\\"))
-        value = escape_each(escape_each(value, "\\"), "\"")
-      else
-        gsub(/"/, "\\\"", value)
-      for (i = 1; i < 32; i++) {
-        ch = sprintf("%c", i)
-        replacement = sprintf("\\u%04x", i)
-        gsub(ch, replacement, value)
-      }
-      return value
+    # part[from..to] with sep between them. Halves, since appending one part
+    # at a time copies the text once for each part.
+    function join_parts(part, from, to, sep,   mid) {
+      if (from == to) return part[from]
+      mid = int((from + to) / 2)
+      return join_parts(part, from, mid, sep) sep join_parts(part, mid + 1, to, sep)
     }
-    # value with a backslash put before each ch.
-    function escape_each(value, ch,   out, i) {
-      out = ""
-      while ((i = index(value, ch)) > 0) {
-        out = out substr(value, 1, i - 1) "\\" ch
-        value = substr(value, i + 1)
-      }
-      return out value
+    # A value of one line with each ch replaced. Not gsub or a pattern to
+    # split at: the time macOS awk takes for those grows with the square of
+    # the number of matches in one string, and a gsub replacement that holds
+    # a backslash differs between awks (mawk 1.3.4 20200120 left a quote
+    # after a backslash unescaped). One line only, since macOS awk also
+    # splits at a newline when the separator is another character.
+    function replace_each(value, ch, replacement,   part, n) {
+      if (!index(value, ch)) return value
+      n = split(value, part, ch)
+      return join_parts(part, 1, n, replacement)
     }
-    function emit_framed(value, tag, i, ch) {
+    function json_escape(value,   line, n, i, k) {
+      if (value !~ /[\001-\037"\\]/) return value
+      n = split(value, line, "\n")
+      for (i = 1; i <= n; i++) {
+        if (line[i] !~ /[\001-\037"\\]/) continue
+        line[i] = replace_each(replace_each(line[i], "\\", "\\\\"), "\"", "\\\"")
+        for (k = 1; k < 32; k++)
+          line[i] = replace_each(line[i], sprintf("%c", k), sprintf("\\u%04x", k))
+      }
+      return join_parts(line, 1, n, "\\u000a")
+    }
+    function emit_framed(value, tag,   line, n, i) {
       printf "%s", tag
-      for (i = 1; i <= length(value); i++) {
-        ch = substr(value, i, 1)
-        if (ch == escape) printf "%s%s", escape, escape
-        else if (ch == boundary) printf "%s%s", escape, boundary
-        else printf "%s", ch
-      }
+      n = split(value, line, "\n")
+      for (i = 1; i <= n; i++)
+        printf "%s%s", (i > 1 ? "\n" : ""), \
+          replace_each(replace_each(line[i], escape, escape escape), boundary, escape boundary)
       printf "%s", boundary
     }
     function already_redacted(value, marker, tail, i, ch) {
@@ -329,7 +333,7 @@ secretish_env_values() {
     # guard_rescan makes that single-pass: during a re-scan the status path
     # falls back to the old skip instead of opening another capture, so this
     # cannot nest or loop.
-    function guard_rescan_leaf(v, saved_tail, saved_source) {
+    function guard_rescan_leaf(v,   part, n, i, saved_base, saved_at, saved_source) {
       open_quote = ""
       open_value = ""
       open_guard = 0
@@ -338,12 +342,19 @@ secretish_env_values() {
       # The capture began after an opening quote, so its first line does not
       # start a physical line (see key_line_start in scan_line).
       rescan_head = 1
-      # The re-scan is a leaf of its own; the lines below the current one
-      # still follow it once it returns.
-      saved_tail = leaf_tail
+      # The re-scan is a leaf of its own, kept above the lines of the current
+      # one, which still follow it once it returns.
+      saved_base = leaf_base
+      saved_at = leaf_at
       saved_source = key_scan_source
-      scan_leaf(v)
-      leaf_tail = saved_tail
+      leaf_base = leaf_end + 1
+      n = split(v, part, "\n")
+      for (i = 1; i <= n; i++) leaf_line[leaf_base + i] = part[i]
+      leaf_end = leaf_base + n
+      scan_leaf()
+      leaf_end = leaf_base - 1
+      leaf_base = saved_base
+      leaf_at = saved_at
       key_scan_source = saved_source
       rescan_head = 0
       guard_rescan = 0
@@ -560,21 +571,77 @@ secretish_env_values() {
     # anyway and never blocks a line that passed. The value already recorded
     # and a key with the word after it are left out: the scan records those
     # itself when it reaches them.
-    function emit_value_words(text, recorded, n, words, i, owned) {
-      if (text == "") return
+    #
+    # A newline that ends text stands for the lines below it in the leaf.
+    function emit_value_words(text, recorded,   n, words, i, w) {
+      if (text == "" || main_reading) return
+      word_owned = 0
       n = split(text, words, /[ \t\r\n]+/)
-      owned = 0
-      for (i = 1; i <= n; i++) {
-        if (tolower(words[i]) ~ ("^[[(`'\"{<]*" key "[\"'`]?[=:]")) {
-          owned = (tolower(words[i]) ~ /[=:]$/)
-          continue
+      for (i = 1; i <= n; i++)
+        if ((w = free_value_word(words[i])) != "" && w != recorded) emit_secret(w)
+      if (index(text, "\n")) emit_lower_words(recorded)
+    }
+    # The core of w when it is a value word no key owns, else "". word_owned
+    # carries a key that ends its word over to the next one.
+    function free_value_word(w) {
+      if (w == "") return ""
+      if (tolower(w) ~ ("^[[(`'\"{<]*" key "[\"'`]?[=:]")) {
+        word_owned = (tolower(w) ~ /[=:]$/)
+        return ""
+      }
+      if (word_owned) {
+        word_owned = 0
+        return ""
+      }
+      return value_word(w) ? word_core(w) : ""
+    }
+    # emit_value_words for the lines below. They are read once for the leaf,
+    # not once for each key: lower_word lists the words to record,
+    # lower_line their lines, and lower_next the next entry with another
+    # word. Only the first word below depends on the text before it
+    # (word_owned), so it is read apart, and lower_first marks its entry.
+    #
+    # bundle_secret_records masks the whole leaf past 256 records, whatever
+    # they hold, so nothing is repeated from there on.
+    function emit_lower_words(recorded,   i, k, n, w, words, first) {
+      if (record_mode == "json" && record_count > 256) return
+      if (!lower_read[leaf_base]) {
+        lower_read[leaf_base] = 1
+        lower_from[leaf_base] = lower_count + 1
+        first = word_owned
+        word_owned = 0
+        for (i = leaf_at + 1; i <= leaf_end; i++) {
+          n = split(leaf_line[i], words, /[ \t\r]+/)
+          for (k = 1; k <= n; k++) {
+            w = free_value_word(words[k])
+            if (w == "") continue
+            main_reading = 1
+            if (emit_secret(w)) {
+              lower_word[++lower_count] = w
+              lower_line[lower_count] = i
+              lower_first[lower_count] = (k == 1 || (k == 2 && words[1] == ""))
+            }
+            main_reading = 0
+          }
         }
-        if (owned) {
-          owned = 0
-          continue
-        }
-        if (value_word(words[i]) && word_core(words[i]) != recorded)
-          emit_secret(word_core(words[i]))
+        lower_to[leaf_base] = lower_count
+        for (k = lower_count; k >= lower_from[leaf_base]; k--)
+          lower_next[k] = (k < lower_count && lower_word[k + 1] == lower_word[k]) \
+            ? lower_next[k + 1] : k + 1
+        word_owned = first
+      }
+      for (i = leaf_at + 1; i <= leaf_end && leaf_line[i] !~ /[^ \t\r]/; i++) continue
+      if (i > leaf_end) return
+      w = leaf_line[i]
+      sub(/^[ \t\r]+/, "", w)
+      sub(/[ \t\r].*$/, "", w)
+      if ((w = free_value_word(w)) != "" && w != recorded) emit_secret(w)
+      while (lower_from[leaf_base] <= lower_to[leaf_base] \
+             && lower_line[lower_from[leaf_base]] <= leaf_at) lower_from[leaf_base]++
+      for (k = lower_from[leaf_base]; k <= lower_to[leaf_base]; k++) {
+        if (lower_line[k] == i && lower_first[k]) continue
+        if (lower_word[k] == recorded) k = lower_next[k] - 1
+        else emit_secret(lower_word[k])
       }
     }
     # text, and the lines below it in the leaf when a backquote is still open
@@ -587,7 +654,7 @@ secretish_env_values() {
     function open_span_tail(text) {
       if (index(text, "\n") || gsub(/`/, "`", key_scan_source) % 2 == 0)
         return text
-      return text "\n" leaf_tail
+      return text "\n"
     }
     # A value ends where it is closed off from what follows: at the end of
     # the line, before a space or a tab, or after closing punctuation or a
@@ -647,7 +714,35 @@ secretish_env_values() {
       sub(/^[]`'")}>]/, "", glued)
       if (glued ~ /^[]`'")}>]/) return 1
       if (glued ~ /^[^ \t\r]/ && main_value(assignment, glued)) return 1
-      return !prose_tail(glued) || !prose_tail(leaf_tail)
+      return !prose_tail(glued) || !lower_prose()
+    }
+    # prose_tail for the lines of the leaf below this one, without the lines
+    # path_tail leaves out while path_lines is set. The lines are read once
+    # for the leaf, up to the first that fails span_words, and again only
+    # from below that one: a line is all that prose_tail needs at a time,
+    # since no word crosses its end. Of the words of letters, the lines of
+    # the last one and of the one prose_tail_words from the end say how many
+    # follow any line.
+    function lower_prose(   k, i, n, letters) {
+      k = leaf_base SUBSEP path_lines
+      if (tail_bad[k] <= leaf_at) {
+        n = 0
+        tail_korean[k] = 0
+        for (i = leaf_at + 1; i <= leaf_end; i++) {
+          # Only a bare fence: a word after it can be a value.
+          if (path_lines && (leaf_line[i] ~ /^[ \t]*```[ \t\r]*$/ || exempt_line(leaf_line[i])))
+            continue
+          if (span_words(leaf_line[i]) < 0) break
+          letters = prose_letters(leaf_line[i])
+          if (letters < 0) tail_korean[k] = i
+          while (letters-- > 0) letter_line[++n] = i
+        }
+        tail_bad[k] = i
+        tail_last[k] = n ? letter_line[n] : 0
+        tail_enough[k] = n >= prose_tail_words ? letter_line[n - prose_tail_words + 1] : 0
+      }
+      if (tail_bad[k] <= leaf_end) return 0
+      return leaf_at < tail_korean[k] || leaf_at < tail_enough[k] || leaf_at >= tail_last[k]
     }
     # Whether text after an exempt token, on its line or on the lines below,
     # is prose: no word fails span_words, and it holds a Korean word, at
@@ -724,7 +819,7 @@ secretish_env_values() {
         refused_span = after
         # The lines below hold value words of this span only when a quote on
         # this line is still open at its end.
-        if (gsub(quote, quote, after) % 2) refused_span = after "\n" leaf_tail
+        if (gsub(quote, quote, after) % 2) refused_span = after "\n"
         return 0
       }
       return n == 0 || n > 1
@@ -802,7 +897,7 @@ secretish_env_values() {
       if (marked && closed_off(after) && span_words(inner) >= 0 \
           && !exempt_tail(assignment, after))
         return 1
-      refused_span = raw "\n" leaf_tail
+      refused_span = raw "\n"
       return 0
     }
     # A sentence after an unquoted key, a colon and a space
@@ -854,7 +949,7 @@ secretish_env_values() {
       # A sentence but for its value words: those are masked along with the
       # first word the old reading takes.
       if (found || exempt_tail(assignment, "")) {
-        refused_span = raw "\n" leaf_tail
+        refused_span = raw "\n"
         return 0
       }
       return 1
@@ -909,17 +1004,11 @@ secretish_env_values() {
     # exempt_tail for the text after a key-file path or a fill-in placeholder,
     # with the bare fence lines that close a markdown code block left out:
     # such a value is usually quoted in one, and a bare fence holds no value.
-    function path_tail(assignment, tail, saved, n, lines, i, kept, found) {
-      saved = leaf_tail
-      kept = ""
-      n = split(leaf_tail, lines, "\n")
-      for (i = 1; i <= n; i++)
-        # Only a bare fence: a word after it can be a value.
-        if (lines[i] !~ /^[ \t]*```[ \t\r]*$/ && !exempt_line(lines[i]))
-          kept = kept (kept == "" ? "" : "\n") lines[i]
-      leaf_tail = kept
+    function path_tail(assignment, tail, saved, found) {
+      saved = path_lines
+      path_lines = 1
       found = exempt_tail(assignment, tail)
-      leaf_tail = saved
+      path_lines = saved
       return found
     }
     # scan_line judges such a line on its own, not as a value above (#668).
@@ -1199,7 +1288,7 @@ secretish_env_values() {
     # with the backslashes the copy removed, when that spelling is there.
     function line_spelling(value,   escaped) {
       if (!copy_reading || !index(value, "\"")) return value
-      escaped = escape_each(value, "\"")
+      escaped = replace_each(value, "\"", "\\\"")
       return index(copy_source, escaped) ? escaped : value
     }
     # A value made only of letters and joiners (a kebab-case name, a
@@ -1226,6 +1315,7 @@ secretish_env_values() {
         probe_found = 1
         return
       }
+      record_count++
       if (record_mode == "framed") emit_framed(value, "S")
       else if (bounded_literal(value))
         print "{\"literal\":\"" json_escape(value) \
@@ -1772,22 +1862,45 @@ secretish_env_values() {
       return 0
     }
     # A digit-free identifier or member chain is a variable the code reads,
-    # not a literal, when the line shows that it is one: a const, let or var
-    # declaration assigns it and a `;` ends the line (`const password =
-    # generated;`), or the last arrow function before the key takes its first
-    # name as a parameter (`((same) => ({ password: same }))(`). The same bare
-    # word is a literal in YAML, env and INI text, so without either it keeps
-    # masking. key_line and key_offset hold the scanned line and the length
-    # of the text before the key, which scan_line_once sets.
-    # AGENT_GUARD_KEY_NAME_REDACT turns this exemption off.
-    function code_reference(assignment, value, term, tail, \
+    # not a literal, when the line shows that it is one:
+    # - `===` or `!==` follows it after ` = ` and the assigned name is the first
+    #   word of the line (`wantsToken = kind === "api"`). `==` and `!=` also
+    #   stand between a value and the expected one in a log.
+    # - A const, let or var declaration assigns it, and what follows is a `;`
+    #   that ends the line (`const password = generated;`), another operator
+    #   (`const hasToken = count > 0`), or nothing after a member read
+    #   (`const token = session.value`). A bare word that ends the line keeps
+    #   masking.
+    #   In both, a quoted value word later in the expression
+    #   (`const token = env || "<value>"`) keeps the old reading.
+    # - The last arrow function before the key takes its first name as a
+    #   parameter (`((same) => ({ password: same }))(`).
+    # The two probe modes decide for the whole text, so one record also covers
+    # a value beside or below the name. Of the first two they take only the
+    # declaration that a `;` ends, and no `?.` chain.
+    # The same bare word is a literal in YAML, env and INI text, so without
+    # any of these it keeps masking. key_line and key_offset hold the scanned
+    # line and the length of the text before the key, which scan_line_once
+    # sets. AGENT_GUARD_KEY_NAME_REDACT turns this exemption off.
+    function code_reference(assignment, value, tail, \
                             before, p, q, c, name, n, param, i) {
-      if (length(value) > 80 || value !~ /^[A-Za-z_$]+(\.[A-Za-z_$]+)*$/) return 0
-      if (key_declared && assignment ~ /[ \t]=$/ && term == ";" \
-          && substr(tail, 2) ~ /^[ \t\r]*$/)
+      if (length(value) > 80 || value !~ /^[A-Za-z_$]+([?]?\.[A-Za-z_$]+)*$/) return 0
+      if (record_mode ~ /^probe/) {
+        if (index(value, "?")) return 0
+        if (key_declared && assignment ~ /[ \t]=$/ && tail ~ /^;[ \t\r]*$/) return 1
+      } else if (assignment ~ /[ \t]=$/ && length(tail) <= 1024 \
+          && ((tail ~ /^[ \t]+[!=]==([ \t]|$)/ \
+               && substr(key_line, 1, key_offset) ~ /^[ \t]*$/) \
+              || (key_declared \
+                  && (tail ~ /^;[ \t\r]*$/ \
+                      || tail ~ /^[ \t]+([!=]==?|[<>]=?|&&|[|][|]|[?][?]?|[+])([ \t]|$)/ \
+                      || (index(value, ".") && tail ~ /^[ \t\r]*$/))))) {
+        n = split(tail, param, /["'`]/)
+        for (i = 2; i <= n; i += 2) if (prose_words(param[i]) < 0) return 0
         return 1
+      }
       name = value
-      sub(/\..*$/, "", name)
+      sub(/[?]?\..*$/, "", name)
       before = substr(key_line, 1, key_offset)
       # An arrow that binds the value sits close to it; the cap keeps the
       # walks below off a long line.
@@ -1850,6 +1963,7 @@ secretish_env_values() {
           if (require_credential && guard_rescan) return 0
           open_quote = quote
           open_value = raw
+          open_lines = 0
           open_guard =require_credential ? 1 : (span_refused ? 2 : 0)
           return 1
         }
@@ -1892,11 +2006,11 @@ secretish_env_values() {
         if (record_mode != "probe_raw" \
             && (key_file_path(value) || fill_in_placeholder(value))) {
           if (!path_tail(assignment, substr(raw, end + 1))) return 0
-          refused_span = substr(raw, end + 1) "\n" leaf_tail
+          refused_span = substr(raw, end + 1) "\n"
         }
         if (!main_reading && operator_reference(value)) {
           if (!exempt_tail(assignment, substr(raw, end + 1))) return 0
-          refused_span = substr(raw, end + 1) "\n" leaf_tail
+          refused_span = substr(raw, end + 1) "\n"
         }
         if (secret_object_name(assignment, value)) return 0
         if (!key_name_redact && env_name_value(value)) return 0
@@ -1905,12 +2019,12 @@ secretish_env_values() {
         # A spaced angle that is refused still has its value words after it
         # masked, as a refused exemption does.
         if (value ~ /^<[^>]*[ \t][^>]*>$/)
-          refused_span = substr(raw, end + 1) "\n" leaf_tail
+          refused_span = substr(raw, end + 1) "\n"
         if (spaced_angle(value)) {
           # The line below too: the old reading blocked the prompt for a
           # value there as well.
           if (!exempt_tail(assignment, substr(raw, end + 1))) return 0
-          refused_span = substr(raw, end + 1) "\n" leaf_tail
+          refused_span = substr(raw, end + 1) "\n"
         }
       } else {
         if (arrow_parameters(raw)) {
@@ -1958,7 +2072,7 @@ secretish_env_values() {
             if (rest == "" && spaced_angle(extent) \
                 && !exempt_tail(assignment, refused_span))
               return 0
-            refused_span = refused_span "\n" leaf_tail
+            refused_span = refused_span "\n"
           }
         }
         token = value
@@ -2023,7 +2137,7 @@ secretish_env_values() {
         if (wrap > 0) extent = value substr(token, end + 1, wrap)
         if (!key_name_redact && self_named_reference(assignment, value, token, substr(raw, length(token) + 1, 1), substr(raw, length(token) + 1))) return 0
         if (!key_name_redact && !main_reading && !strip_quote \
-            && code_reference(assignment, value, substr(raw, length(token) + 1, 1), substr(raw, length(token) + 1))) return 0
+            && code_reference(assignment, value, substr(raw, length(token) + 1))) return 0
         if (type_annotation(assignment, value, token, substr(raw, length(token) + 1, 1), substr(raw, length(token) + 1))) return 0
         if (member_reference(assignment, value, substr(raw, length(token) + 1, 1), substr(raw, length(token) + 1))) return 0
         if (keyword_expression(assignment, value, substr(raw, length(token) + 1))) return 0
@@ -2048,7 +2162,7 @@ secretish_env_values() {
         if (record_mode != "probe_raw" \
             && (key_file_path(value) || fill_in_placeholder(value))) {
           if (!path_tail(assignment, substr(raw, length(token) + 1))) return 0
-          refused_span = substr(raw, length(token) + 1) "\n" leaf_tail
+          refused_span = substr(raw, length(token) + 1) "\n"
         }
         if (prose_status_word(value)) return 0
         if (masked_placeholder(value)) return 0
@@ -2205,7 +2319,7 @@ secretish_env_values() {
           p += length(parts[j]) + 1
           copy_escaped[p] = 1
         }
-        gsub(/\\"/, "\"", copy)
+        copy = join_parts(parts, 1, k, "\"")
       }
       if (copy == line) return
       copy_line = copy
@@ -2237,10 +2351,10 @@ secretish_env_values() {
       if (open_quote != "") {
         end = quoted_end(rest, open_quote)
         if (end == 0) {
-          open_value = open_value "\n" rest
+          open_line[++open_lines] = rest
           return
         }
-        closed_value = open_value "\n" substr(rest, 1, end - 1)
+        closed_value = open_text() "\n" substr(rest, 1, end - 1)
         # Classify the EDGE-trimmed capture: an indented continuation line
         # carries leading spaces into closed_value, and the whitespace test
         # would reject the credential before emit_captured could trim it.
@@ -2417,29 +2531,30 @@ secretish_env_values() {
         advanced = 1
       }
     }
-    # leaf_tail holds the lines of the leaf below the one scan_line reads,
-    # so emit_value can check what follows an empty value
-    # (closed_key_quote, empty_note).
-    function scan_leaf(value, newline, line) {
+    # The text of the open capture: open_value and the lines after it.
+    function open_text() {
+      if (!open_lines) return open_value
+      return open_value "\n" join_parts(open_line, 1, open_lines, "\n")
+    }
+    # Truncated output can omit a closing quote. Redact the leaf remainder.
+    function close_leaf(   v) {
+      if (open_quote == "") return
+      v = open_text()
+      if (open_guard != 1 || credential_shaped(edge_trim(v))) close_capture(v)
+      else guard_rescan_leaf(v)
+    }
+    # Scan the leaf whose lines are leaf_line[leaf_base + 1 .. leaf_end].
+    # leaf_at is the line scan_line reads, so emit_value can check what
+    # follows an empty value (closed_key_quote, empty_note).
+    function scan_leaf() {
       open_quote = ""
       open_value = ""
       open_guard = 0
-      leaf_tail = value
-      while ((newline = index(leaf_tail, "\n")) > 0) {
-        line = substr(leaf_tail, 1, newline - 1)
-        leaf_tail = substr(leaf_tail, newline + 1)
-        scan_line(line)
-      }
-      line = leaf_tail
-      leaf_tail = ""
-      scan_line(line)
-      # Truncated output can omit a closing quote. Redact the leaf remainder.
-      if (open_quote != "") {
-        if (open_guard != 1 || credential_shaped(edge_trim(open_value)))
-          close_capture(open_value)
-        else
-          guard_rescan_leaf(open_value)
-      }
+      lower_read[leaf_base] = 0
+      tail_bad[leaf_base, 0] = tail_bad[leaf_base, 1] = 0
+      for (leaf_at = leaf_base + 1; leaf_at <= leaf_end; leaf_at++)
+        scan_line(leaf_line[leaf_at])
+      close_leaf()
       open_quote = ""
       open_value = ""
       open_guard = 0
@@ -2477,8 +2592,10 @@ secretish_env_values() {
           escaped = 1
           record_ended_at_boundary = 0
         } else if (ch == boundary) {
-          if (record_mode != "probe" || !probe_found) scan_leaf(leaf)
+          leaf_line[++leaf_end] = leaf
           leaf = ""
+          if (record_mode != "probe" || !probe_found) scan_leaf()
+          leaf_end = 0
           record_ended_at_boundary = 1
           if (record_mode == "probe" && probe_found) exit
         } else {
@@ -2490,10 +2607,13 @@ secretish_env_values() {
           frame_span_end = i + length(frame_spans[frame_span_index])
         }
       }
-      # awk removes physical newlines that came from a JSON leaf, so restore
-      # those as data. A record-ending boundary is followed by a synthetic
-      # transport newline; do not insert that separator into the next leaf.
-      if (!record_ended_at_boundary) leaf = leaf "\n"
+      # awk removes physical newlines that came from a JSON leaf: each ends a
+      # line of it. A record-ending boundary is followed by a synthetic
+      # transport newline; it starts no line of the next leaf.
+      if (!record_ended_at_boundary) {
+        leaf_line[++leaf_end] = leaf
+        leaf = ""
+      }
     }
     END {
       if (record_mode == "probe_raw") {
@@ -2503,17 +2623,15 @@ secretish_env_values() {
         # Same status-label gate as the scan_leaf termination above: without
         # it a >64 KiB invalid-UTF-8 capture ending in an unterminated prose
         # chain was replaced wholesale, contradicting the gate everywhere else.
-        if (!probe_found && open_quote != "") {
-          if (open_guard != 1 || credential_shaped(edge_trim(open_value)))
-            close_capture(open_value)
-          else
-            guard_rescan_leaf(open_value)
-        }
+        if (!probe_found) close_leaf()
         exit
       }
       # Valid framed input always terminates each leaf with RS. Preserve a final
       # partial record conservatively if a producer ever ends without one.
-      if (length(leaf) > 0) scan_leaf(leaf)
+      if (leaf_end > 0) {
+        leaf_line[++leaf_end] = ""
+        scan_leaf()
+      }
     }
 AG_SECRETISH_AWK
 }

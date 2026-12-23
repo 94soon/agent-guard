@@ -79,6 +79,7 @@ known-env-value.sh	integration	9
 lib-files.sh	integration	9
 literal-substitution-text.sh	integration	38
 log-off-state-cache.sh	integration	42
+long-heredoc.sh	integration	60
 long-input.sh	integration	50
 mask-allow-source.sh	unit	5
 mask-file.sh	integration	9
@@ -181,6 +182,7 @@ unit-deny-path.sh	unit	2
 unit-deny-rule-characters.sh	unit	30
 unit-framing.sh	unit	2
 unit-gate-git-words.sh	unit	17
+unit-key-value-lines.sh	unit	10
 unit-masking-decisions.sh	unit	30
 unit-nul-redaction.sh	unit	2
 unit-probe.sh	unit	2

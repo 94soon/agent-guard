@@ -226,6 +226,7 @@ run_expect 0 "deny-path character producer contracts" sh "$ROOT/tests/unit-deny-
 run_expect 0 "probe eligibility contracts" sh "$ROOT/tests/unit-probe.sh"
 run_expect 0 "watchdog timer cleanup contracts" sh "$ROOT/tests/unit-watchdog.sh"
 run_expect 0 "status-label classification contracts" sh "$ROOT/tests/unit-status-label.sh"
+run_expect 0 "the KEY=value scan reads a leaf of many lines in time in proportion to its length" sh "$ROOT/tests/unit-key-value-lines.sh"
 run_expect 0 "output token records: JWT records, then bearer records" sh "$ROOT/tests/unit-token-records.sh"
 run_expect 0 "leftmost assignment is a candidate on every installed awk" sh "$ROOT/tests/assignment-leftmost.sh"
 suite_shards=$(sed -n 's/^if in_shard \([0-9]*\); then$/\1/p' "$ROOT/tests/run.sh" | sort -u | tr '\n' ' ')
@@ -3699,6 +3700,8 @@ run_expect 0 "a Codex or review session stays out of listed container stacks and
   sh "$ROOT/tests/container-session-boundary.sh"
 run_expect 0 "cat/tee here-document bodies leave out no protected read" \
   sh "$ROOT/tests/heredoc-body-text.sh"
+run_expect 0 "a long here-document body is read whole, with no process per line and no cost that grows with the square of its length" \
+  sh "$ROOT/tests/long-heredoc.sh"
 run_expect 0 "a gh --jq value is a jq filter and does not stop a later jq rewrite; real reads stay blocked" \
   sh "$ROOT/tests/gh-jq-option.sh"
 run_expect 0 "a quoted word rg, grep or echo only reads is data for the deny patterns; real variable dumps stay blocked" \

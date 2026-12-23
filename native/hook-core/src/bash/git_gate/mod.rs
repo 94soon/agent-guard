@@ -4,7 +4,7 @@
 //! `check` is check_git_command over them.
 
 mod fallback;
-mod git;
+pub(super) mod git;
 mod records;
 mod staged;
 pub(super) mod words;
@@ -29,6 +29,7 @@ pub(crate) struct Host {
 pub(crate) struct Gate<'a> {
     host: &'a Host,
     cmd: &'a [u8],
+    brace_ends: fallback::BraceEnds,
     // gate_child_code of the walk: a shell or a git alias runs the words.
     child_code: bool,
     command_vars: CommandVars,
@@ -49,19 +50,45 @@ pub(crate) fn check(
     host: &Host,
     text: &[u8],
     workdir: &[u8],
+    notice: &mut Option<String>,
     scan: &mut Scan,
 ) -> Result<Option<String>, &'static str> {
     const DEFER: &str = "bash-git-gate";
-    // default_words_as_names may rewrite such a word; it is not ported.
-    if crate::holds(text, b":-") && default_word_mark(text, &host.env).is_some() {
-        return Err(DEFER);
+    let mut names = Vec::new();
+    if crate::holds(text, b":-") {
+        if let Some(marked) = default_word_mark(text, &host.env) {
+            use std::os::unix::ffi::OsStrExt;
+            let search = super::search::Search {
+                cwd: &host.cwd,
+                dir: &crate::rundir()?,
+                gh_cache: None,
+                shell: super::text::Shell {
+                    home: &(host.env)(b"HOME"),
+                    path: host.path.as_bytes(),
+                },
+            };
+            let mark = records::DEFAULT_WORD_MARK;
+            if search.gate_names(&marked, mark)? {
+                let mut rest = marked.as_slice();
+                while let Some(at) = rest.windows(mark.len()).position(|w| w == mark) {
+                    names.extend_from_slice(&rest[..at]);
+                    rest = &rest[at + mark.len()..];
+                }
+                names.extend_from_slice(rest);
+            }
+        }
     }
-    // is_git_commit_or_push then reads U, which the CLI reports.
+    let cmd = crate::trim_newlines(if names.is_empty() { text } else { &names });
     if shell_quoting_unmodelled(text) {
-        return Err(DEFER);
+        return staged::check(
+            host,
+            cmd,
+            workdir,
+            b"G\nU\nYquoting the scan does not follow\nG",
+            notice,
+            scan,
+        );
     }
-    // The gate reads default_words_as_names's `$( )`.
-    let cmd = crate::trim_newlines(text);
     let mut gate = Gate::new(host, cmd);
     let (matched, records) = gate.is_git_commit_or_push(workdir);
     if gate.signalled || gate.unsure {
@@ -70,7 +97,7 @@ pub(crate) fn check(
     if !matched {
         return Ok(None);
     }
-    staged::check(host, cmd, workdir, &records, scan)
+    staged::check(host, cmd, workdir, &records, notice, scan)
 }
 
 // The walk's cd state, shell_cd_*.
@@ -348,6 +375,7 @@ impl<'a> Gate<'a> {
         Gate {
             host,
             cmd,
+            brace_ends: fallback::BraceEnds::new(cmd),
             child_code: false,
             command_vars: CommandVars::default(),
             args_set: BTreeSet::new(),
@@ -1209,16 +1237,13 @@ impl<'a> Gate<'a> {
                 }
                 if record == b"3{" {
                     // A brace expansion here is the words it yields.
-                    records.pop_front();
-                    if !fallback_skip && fallback::is_brace_expansion(records.make_contiguous()) {
-                        let mut all = vec![record.clone()];
-                        all.extend(records.iter().cloned());
+                    let all = &*records.make_contiguous();
+                    if !fallback_skip && fallback::is_brace_expansion(&all[1..]) {
                         let found = self.fallback_scan(true, all);
                         if found.found {
                             out.fallback(token, found.flag || at.hooks_off);
                         }
                     }
-                    records.push_front(record.clone());
                 } else if record_kind != b'3'
                     && !is_separator_record(&record)
                     && (record_kind != b'0' || !git_gate_inert_head(token))
@@ -1238,8 +1263,7 @@ impl<'a> Gate<'a> {
                         may(&rest) || has_any(&rest, b"\\'\"")
                     });
                     if matches!(record_kind, b'0' | b'4') && !fallback_skip && wanted {
-                        let all = records.iter().cloned().collect();
-                        let found = self.fallback_scan(true, all);
+                        let found = self.fallback_scan(true, records.make_contiguous());
                         if found.found {
                             out.fallback(basename(token), found.flag || at.hooks_off);
                         }

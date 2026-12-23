@@ -3,8 +3,6 @@
 //! what the shell function prints or leaves. They read bytes, as `LC_ALL=C
 //! awk` does and as dash, which the CLI hands over to on macOS, reads a `case`
 //! pattern.
-// The steps that read words are ported after these.
-#![allow(dead_code)]
 
 use crate::holds;
 
@@ -22,7 +20,7 @@ pub(crate) fn shell_words_marker(text: &[u8]) -> u8 {
 }
 
 // The length of the /^[A-Za-z_][A-Za-z0-9_]*/ that starts `text`.
-fn name_len(text: &[u8]) -> usize {
+pub(super) fn name_len(text: &[u8]) -> usize {
     match text.first() {
         Some(b) if b.is_ascii_alphabetic() || *b == b'_' => text
             .iter()

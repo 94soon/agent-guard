@@ -2,9 +2,6 @@
 //! regex of a deny-read entry, the regex cache files and the per-entry grep.
 //! An entry with a character outside printable ASCII is left to the CLI, which
 //! reads it once per locale reading; the bundled list holds none.
-// The step that answers with a match is wired after the other steps are ported.
-#![allow(dead_code)]
-
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{Read, Write};
@@ -13,7 +10,8 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use crate::{printable_ascii, random_suffix, run_limited, Env, Step, DENY_READ_PATHS};
+use super::lines::worth_grepping;
+use crate::{printable_ascii, random_suffix, run_limited, Step, DENY_READ_PATHS};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Mode {
@@ -277,7 +275,7 @@ pub(crate) fn store_cache(list: &[u8], mode: Mode, file: &Path) -> Step<()> {
 /// A `grep` or `tr` to run, as the CLI finds it.
 pub(crate) type Tool<'a> = dyn Fn(&str) -> Step<Command> + 'a;
 
-const SCAN: &str = "bash-path-scan";
+pub(super) const SCAN: &str = "bash-path-scan";
 
 // The status and standard output of `command` reading `text` and a newline,
 // which text_pipe gives it.
@@ -311,7 +309,7 @@ fn piped(mut command: Command, args: &[&OsStr], text: &[u8]) -> Step<(Option<i32
 
 // Whether grep -E finds `regex` in `text`: any status but 0 and 1 is a failed
 // scan, which the CLI blocks on.
-fn finds(tool: &Tool, regex: &[u8], text: &[u8]) -> Step<bool> {
+pub(super) fn finds(tool: &Tool, regex: &[u8], text: &[u8]) -> Step<bool> {
     let args = [OsStr::new("-Eq"), OsStr::from_bytes(regex)];
     match piped(tool("grep")?, &args, text)?.0 {
         Some(0) => Ok(true),
@@ -369,14 +367,20 @@ pub(crate) fn matching_entry(
     } else {
         mode
     };
+    let regexes = entries(list)
+        .map(|entry| Ok((entry, command_regex(entry, mode)?)))
+        .collect::<Step<Vec<_>>>()?;
+    let patterns: Vec<&[u8]> = regexes.iter().map(|(_, regex)| regex.as_slice()).collect();
+    // A word that matches in `pinned` is in a line that matches: what splits
+    // the words can stand on either side of a match.
+    let text = &*worth_grepping(&patterns, text);
     if let Some(file) = cache {
         let args = [OsStr::new("-Eq"), OsStr::new("-f"), file.as_os_str()];
         if piped(tool("grep")?, &args, text)?.0 == Some(1) {
             return Ok(None);
         }
     }
-    for entry in entries(list) {
-        let regex = command_regex(entry, mode)?;
+    for (entry, regex) in regexes {
         if finds(tool, &regex, text)?
             && (mode == Mode::Literal || pinned(tool, text, entry, &regex)?)
         {
@@ -386,28 +390,16 @@ pub(crate) fn matching_entry(
     Ok(None)
 }
 
-// deny_path_cache_rules_out's build half, for the passes over `text`: the
-// literal cache, and the shell-expanded one a pass may not read as literal. A
-// symlink or a directory under the name stays, as the CLI leaves it.
-pub(crate) fn build_caches(env: &Env, root: &Path, text: &str) -> Step<()> {
-    let id = crate::deny_path_cache_id(root)?;
-    // The CLI reads the stamp before the list; a list edited since the early
-    // check must not be stored under the stamp read above.
-    crate::deny_patterns(root)?;
-    let mut modes = vec![Mode::Literal];
-    if !sx_reads_as_literal(DENY_READ_PATHS, text.as_bytes()) {
-        modes.push(Mode::ShellExpanded);
+// Build only when this reading actually reaches the scan. A failed cache
+// write never rules a path out: check each rule instead.
+pub(super) fn cache(state: &Path, id: &str, mode: Mode) -> Option<std::path::PathBuf> {
+    let file = state.join(format!("deny-path-regex-{}-{id}", mode.name()));
+    match fs::symlink_metadata(&file) {
+        Ok(m) if !m.is_file() => return None,
+        Ok(m) if m.len() > 0 => {}
+        _ => store_cache(DENY_READ_PATHS, mode, &file).ok()?,
     }
-    for mode in modes {
-        let file = format!("{}/deny-path-regex-{}-{id}", env.state_dir, mode.name());
-        let file = Path::new(&file);
-        match fs::symlink_metadata(file) {
-            Ok(m) if m.is_dir() || m.is_symlink() => {}
-            Ok(m) if m.is_file() && m.len() > 0 => {}
-            _ => store_cache(DENY_READ_PATHS, mode, file)?,
-        }
-    }
-    Ok(())
+    Some(file)
 }
 
 #[cfg(test)]
@@ -515,23 +507,20 @@ mod tests {
         fs::write(root.join("bin/agent-guard"), "x").unwrap();
         fs::write(root.join("bin/lib/bash-paths.sh"), "x").unwrap();
         let list = root.join("config/deny-read-paths.txt");
-        let env = crate::Env {
-            home: "/h".into(),
-            path: b"/usr/bin:/bin".to_vec(),
-            state_dir: state.to_str().unwrap().into(),
-            tmpdir: state.to_str().unwrap().into(),
-            gitleaks_dir: String::new(),
+        let build = || -> Step<_> {
+            let id = crate::deny_path_cache_id(&root)?;
+            Ok(cache(&state, &id, Mode::Literal))
         };
         let cached = || fs::read_dir(&state).unwrap().count();
 
         let mut changed = crate::DENY_READ_PATHS.to_vec();
         changed.extend_from_slice(b"extra-protected-name\n");
         fs::write(&list, &changed).unwrap();
-        assert_eq!(build_caches(&env, &root, "ls"), Err("deny-file"));
+        assert_eq!(build(), Err("deny-file"));
         assert_eq!(cached(), 0);
 
         fs::write(&list, crate::DENY_READ_PATHS).unwrap();
-        assert_eq!(build_caches(&env, &root, "ls"), Ok(()));
+        assert!(build().unwrap().is_some());
         assert!(cached() > 0);
         fs::remove_dir_all(root).unwrap();
         fs::remove_dir_all(state).unwrap();

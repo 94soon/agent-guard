@@ -1,0 +1,80 @@
+{"input":"jq '.key'","out":{"status":0,"stdout":"jq '.key'"}}
+{"input":"jq '.env.HOME'","out":{"status":0,"stdout":"jq '.env.HOME'"}}
+{"input":"jq '\".env.example\"'","out":{"status":0,"stdout":"jq '\".env.example\"'"}}
+{"input":"jq 'include \".env\"'","out":{"status":0,"stdout":"jq 'include \".env\"'"}}
+{"input":"awk '/\\.key$/ {print}'","out":{"status":0,"stdout":"awk '/\\.key$/ {print}'"}}
+{"input":"awk '/a/ {getline x}'","out":{"status":0,"stdout":"awk '/a/ {getline x}'"}}
+{"input":"sed 's/\\.key$/x/'","out":{"status":0,"stdout":"sed 's/\\.key$/x/'"}}
+{"input":"sed 'r .env'","out":{"status":0,"stdout":"sed 'r .env'"}}
+{"input":"perl -pe 's/\\.p8$//'","out":{"status":0,"stdout":"perl -pe 's/\\.p8$//'"}}
+{"input":"python -c 'print(row.key)'","out":{"status":0,"stdout":"python -c 'print(row.key)'"}}
+{"input":"python -c 'print(x.endswith(\".p8\"))'","out":{"status":0,"stdout":"python -c 'print(x.endswith(\".p8\"))'"}}
+{"input":"python -c 'open(\".env\")'","out":{"status":0,"stdout":"python -c 'open(\".env\")'"}}
+{"input":"node -e 'row.key()'","out":{"status":0,"stdout":"node -e '_()'"}}
+{"input":"node -e 'console.log(process.env)'","out":{"status":0,"stdout":"node -e 'console.log(process.env)'"}}
+{"input":"node -e 'console.log(\"env.ts\")'","out":{"status":0,"stdout":"node -e 'console.log(\"env.ts\")'"}}
+{"input":"rg '.env' input","out":{"status":0,"stdout":"rg '.env' input"}}
+{"input":"echo 'a.key()'","out":{"status":0,"stdout":"echo '_()'"}}
+{"input":"echo 'env.get()'","out":{"status":0,"stdout":"echo 'env.get()'"}}
+{"input":"echo 'x.key() y.key()'","out":{"status":0,"stdout":"echo '_() _()'"}}
+{"input":"echo 'a.env.x()'","out":{"status":0,"stdout":"echo 'a.env.x()'"}}
+{"input":"cd sub && jq '.key'","out":{"status":0,"stdout":"cd sub && jq '.key'"}}
+{"input":"cd sub && jq '.env.HOME'","out":{"status":0,"stdout":"cd sub && jq '.env.HOME'"}}
+{"input":"cd sub && jq '\".env.example\"'","out":{"status":0,"stdout":"cd sub && jq '\".env.example\"'"}}
+{"input":"cd sub && jq 'include \".env\"'","out":{"status":0,"stdout":"cd sub && jq 'include \".env\"'"}}
+{"input":"cd sub && awk '/\\.key$/ {print}'","out":{"status":0,"stdout":"cd sub && awk '/\\.key$/ {print}'"}}
+{"input":"cd sub && awk '/a/ {getline x}'","out":{"status":0,"stdout":"cd sub && awk '/a/ {getline x}'"}}
+{"input":"cd sub && sed 's/\\.key$/x/'","out":{"status":0,"stdout":"cd sub && sed 's/\\.key$/x/'"}}
+{"input":"cd sub && sed 'r .env'","out":{"status":0,"stdout":"cd sub && sed 'r .env'"}}
+{"input":"cd sub && perl -pe 's/\\.p8$//'","out":{"status":0,"stdout":"cd sub && perl -pe 's/\\.p8$//'"}}
+{"input":"cd sub && python -c 'print(row.key)'","out":{"status":0,"stdout":"cd sub && python -c 'print(row.key)'"}}
+{"input":"cd sub && python -c 'print(x.endswith(\".p8\"))'","out":{"status":0,"stdout":"cd sub && python -c 'print(x.endswith(\".p8\"))'"}}
+{"input":"cd sub && python -c 'open(\".env\")'","out":{"status":0,"stdout":"cd sub && python -c 'open(\".env\")'"}}
+{"input":"cd sub && node -e 'row.key()'","out":{"status":0,"stdout":"cd sub && node -e 'row.key()'"}}
+{"input":"cd sub && node -e 'console.log(process.env)'","out":{"status":0,"stdout":"cd sub && node -e 'console.log(process.env)'"}}
+{"input":"cd sub && node -e 'console.log(\"env.ts\")'","out":{"status":0,"stdout":"cd sub && node -e 'console.log(\"env.ts\")'"}}
+{"input":"cd sub && rg '.env' input","out":{"status":0,"stdout":"cd sub && rg '.env' input"}}
+{"input":"cd sub && echo 'a.key()'","out":{"status":0,"stdout":"cd sub && echo 'a.key()'"}}
+{"input":"cd sub && echo 'env.get()'","out":{"status":0,"stdout":"cd sub && echo 'env.get()'"}}
+{"input":"cd sub && echo 'x.key() y.key()'","out":{"status":0,"stdout":"cd sub && echo 'x.key() y.key()'"}}
+{"input":"cd sub && echo 'a.env.x()'","out":{"status":0,"stdout":"cd sub && echo 'a.env.x()'"}}
+{"input":"cd \"$dir\"; jq '.key'","out":{"status":0,"stdout":"cd \"$dir\"; jq '.key'"}}
+{"input":"cd \"$dir\"; jq '.env.HOME'","out":{"status":0,"stdout":"cd \"$dir\"; jq '.env.HOME'"}}
+{"input":"cd \"$dir\"; jq '\".env.example\"'","out":{"status":0,"stdout":"cd \"$dir\"; jq '\".env.example\"'"}}
+{"input":"cd \"$dir\"; jq 'include \".env\"'","out":{"status":0,"stdout":"cd \"$dir\"; jq 'include \".env\"'"}}
+{"input":"cd \"$dir\"; awk '/\\.key$/ {print}'","out":{"status":0,"stdout":"cd \"$dir\"; awk '/\\.key$/ {print}'"}}
+{"input":"cd \"$dir\"; awk '/a/ {getline x}'","out":{"status":0,"stdout":"cd \"$dir\"; awk '/a/ {getline x}'"}}
+{"input":"cd \"$dir\"; sed 's/\\.key$/x/'","out":{"status":0,"stdout":"cd \"$dir\"; sed 's/\\.key$/x/'"}}
+{"input":"cd \"$dir\"; sed 'r .env'","out":{"status":0,"stdout":"cd \"$dir\"; sed 'r .env'"}}
+{"input":"cd \"$dir\"; perl -pe 's/\\.p8$//'","out":{"status":0,"stdout":"cd \"$dir\"; perl -pe 's/\\.p8$//'"}}
+{"input":"cd \"$dir\"; python -c 'print(row.key)'","out":{"status":0,"stdout":"cd \"$dir\"; python -c 'print(row.key)'"}}
+{"input":"cd \"$dir\"; python -c 'print(x.endswith(\".p8\"))'","out":{"status":0,"stdout":"cd \"$dir\"; python -c 'print(x.endswith(\".p8\"))'"}}
+{"input":"cd \"$dir\"; python -c 'open(\".env\")'","out":{"status":0,"stdout":"cd \"$dir\"; python -c 'open(\".env\")'"}}
+{"input":"cd \"$dir\"; node -e 'row.key()'","out":{"status":0,"stdout":"cd \"$dir\"; node -e 'row.key()'"}}
+{"input":"cd \"$dir\"; node -e 'console.log(process.env)'","out":{"status":0,"stdout":"cd \"$dir\"; node -e 'console.log(process.env)'"}}
+{"input":"cd \"$dir\"; node -e 'console.log(\"env.ts\")'","out":{"status":0,"stdout":"cd \"$dir\"; node -e 'console.log(\"env.ts\")'"}}
+{"input":"cd \"$dir\"; rg '.env' input","out":{"status":0,"stdout":"cd \"$dir\"; rg '.env' input"}}
+{"input":"cd \"$dir\"; echo 'a.key()'","out":{"status":0,"stdout":"cd \"$dir\"; echo 'a.key()'"}}
+{"input":"cd \"$dir\"; echo 'env.get()'","out":{"status":0,"stdout":"cd \"$dir\"; echo 'env.get()'"}}
+{"input":"cd \"$dir\"; echo 'x.key() y.key()'","out":{"status":0,"stdout":"cd \"$dir\"; echo 'x.key() y.key()'"}}
+{"input":"cd \"$dir\"; echo 'a.env.x()'","out":{"status":0,"stdout":"cd \"$dir\"; echo 'a.env.x()'"}}
+{"input":"cd ~/sub && jq '.key'","out":{"status":0,"stdout":"cd ~/sub && jq '.key'"}}
+{"input":"cd ~/sub && jq '.env.HOME'","out":{"status":0,"stdout":"cd ~/sub && jq '.env.HOME'"}}
+{"input":"cd ~/sub && jq '\".env.example\"'","out":{"status":0,"stdout":"cd ~/sub && jq '\".env.example\"'"}}
+{"input":"cd ~/sub && jq 'include \".env\"'","out":{"status":0,"stdout":"cd ~/sub && jq 'include \".env\"'"}}
+{"input":"cd ~/sub && awk '/\\.key$/ {print}'","out":{"status":0,"stdout":"cd ~/sub && awk '/\\.key$/ {print}'"}}
+{"input":"cd ~/sub && awk '/a/ {getline x}'","out":{"status":0,"stdout":"cd ~/sub && awk '/a/ {getline x}'"}}
+{"input":"cd ~/sub && sed 's/\\.key$/x/'","out":{"status":0,"stdout":"cd ~/sub && sed 's/\\.key$/x/'"}}
+{"input":"cd ~/sub && sed 'r .env'","out":{"status":0,"stdout":"cd ~/sub && sed 'r .env'"}}
+{"input":"cd ~/sub && perl -pe 's/\\.p8$//'","out":{"status":0,"stdout":"cd ~/sub && perl -pe 's/\\.p8$//'"}}
+{"input":"cd ~/sub && python -c 'print(row.key)'","out":{"status":0,"stdout":"cd ~/sub && python -c 'print(row.key)'"}}
+{"input":"cd ~/sub && python -c 'print(x.endswith(\".p8\"))'","out":{"status":0,"stdout":"cd ~/sub && python -c 'print(x.endswith(\".p8\"))'"}}
+{"input":"cd ~/sub && python -c 'open(\".env\")'","out":{"status":0,"stdout":"cd ~/sub && python -c 'open(\".env\")'"}}
+{"input":"cd ~/sub && node -e 'row.key()'","out":{"status":0,"stdout":"cd ~/sub && node -e 'row.key()'"}}
+{"input":"cd ~/sub && node -e 'console.log(process.env)'","out":{"status":0,"stdout":"cd ~/sub && node -e 'console.log(process.env)'"}}
+{"input":"cd ~/sub && node -e 'console.log(\"env.ts\")'","out":{"status":0,"stdout":"cd ~/sub && node -e 'console.log(\"env.ts\")'"}}
+{"input":"cd ~/sub && rg '.env' input","out":{"status":0,"stdout":"cd ~/sub && rg '.env' input"}}
+{"input":"cd ~/sub && echo 'a.key()'","out":{"status":0,"stdout":"cd ~/sub && echo 'a.key()'"}}
+{"input":"cd ~/sub && echo 'env.get()'","out":{"status":0,"stdout":"cd ~/sub && echo 'env.get()'"}}
+{"input":"cd ~/sub && echo 'x.key() y.key()'","out":{"status":0,"stdout":"cd ~/sub && echo 'x.key() y.key()'"}}
+{"input":"cd ~/sub && echo 'a.env.x()'","out":{"status":0,"stdout":"cd ~/sub && echo 'a.env.x()'"}}

@@ -1,0 +1,150 @@
+{"input":"cat .env","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"cat .env.local","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"cat .env.example","mode":"","out":{"status":1,"stdout":""}}
+{"input":"cat env.ts","mode":"","out":{"status":1,"stdout":""}}
+{"input":"cat env.json","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry 'env.*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"cat .e'n'v","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*'; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word\n"}}
+{"input":"cat .e\\nv","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*'; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word\n"}}
+{"input":"cat .e{n,x}v","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' after brace expansion; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word\n"}}
+{"input":"cat a.key","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '*.key' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"cat .e[n]v","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"cat .e?v","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"cat .e*v","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"cat $'.e\\x6ev'","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"cat README.md","mode":"","out":{"status":1,"stdout":""}}
+{"input":"echo .env","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"echo .env.local","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"echo .env.example","mode":"","out":{"status":1,"stdout":""}}
+{"input":"echo env.ts","mode":"","out":{"status":1,"stdout":""}}
+{"input":"echo env.json","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry 'env.*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"echo .e'n'v","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*'; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word\n"}}
+{"input":"echo .e\\nv","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*'; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word\n"}}
+{"input":"echo .e{n,x}v","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' after brace expansion; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word\n"}}
+{"input":"echo a.key","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '*.key' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"echo .e[n]v","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"echo .e?v","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"echo .e*v","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"echo $'.e\\x6ev'","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"echo README.md","mode":"","out":{"status":1,"stdout":""}}
+{"input":"rg -F .env","mode":"","out":{"status":1,"stdout":""}}
+{"input":"rg -F .env.local","mode":"","out":{"status":1,"stdout":""}}
+{"input":"rg -F .env.example","mode":"","out":{"status":1,"stdout":""}}
+{"input":"rg -F env.ts","mode":"","out":{"status":1,"stdout":""}}
+{"input":"rg -F env.json","mode":"","out":{"status":1,"stdout":""}}
+{"input":"rg -F .e'n'v","mode":"","out":{"status":1,"stdout":""}}
+{"input":"rg -F .e\\nv","mode":"","out":{"status":1,"stdout":""}}
+{"input":"rg -F .e{n,x}v","mode":"","out":{"status":1,"stdout":""}}
+{"input":"rg -F a.key","mode":"","out":{"status":1,"stdout":""}}
+{"input":"rg -F .e[n]v","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 3 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"rg -F .e?v","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 3 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"rg -F .e*v","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 3 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"rg -F $'.e\\x6ev'","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 3 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"rg -F README.md","mode":"","out":{"status":1,"stdout":""}}
+{"input":"ls README && cat .env","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 5 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"ls README && cat .env.local","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 5 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"ls README && cat .env.example","mode":"","out":{"status":1,"stdout":""}}
+{"input":"ls README && cat env.ts","mode":"","out":{"status":1,"stdout":""}}
+{"input":"ls README && cat env.json","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry 'env.*' at word 5 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"ls README && cat .e'n'v","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*'; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word\n"}}
+{"input":"ls README && cat .e\\nv","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*'; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word\n"}}
+{"input":"ls README && cat .e{n,x}v","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' after brace expansion; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word\n"}}
+{"input":"ls README && cat a.key","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '*.key' at word 5 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"ls README && cat .e[n]v","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 5 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"ls README && cat .e?v","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 5 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"ls README && cat .e*v","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 5 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"ls README && cat $'.e\\x6ev'","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 5 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"ls README && cat README.md","mode":"","out":{"status":1,"stdout":""}}
+{"input":"f=.env; cat \"$f\"","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 1 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"f=README; cat \"$f\"","mode":"","out":{"status":1,"stdout":""}}
+{"input":"cat \"$f\"","mode":"","out":{"status":3,"stdout":""}}
+{"input":"cat \"$(echo x)\"","mode":"","out":{"status":3,"stdout":""}}
+{"input":"f=.e; f+=nv; cat \"$f\"","mode":"","out":{"status":4,"stdout":"matched deny-read-paths entry '.env*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"f=.e; cat \"${f}nv\"","mode":"","out":{"status":4,"stdout":"matched deny-read-paths entry '.env*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"f=.e; f+=nv; cat \"$unknown\" \"$f\"","mode":"","out":{"status":4,"stdout":"matched deny-read-paths entry '.env*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"python -c 'print(row.key)'","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '*.key' at word 3 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"node -e 'x.key()'","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '*.key' at word 3 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"node -e 'console.log(\"env.ts\")'","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry 'env.*' at word 3 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"jq '.env' file","mode":"","out":{"status":1,"stdout":""}}
+{"input":"sed 's/\\.key/x/' file","mode":"","out":{"status":1,"stdout":""}}
+{"input":"cat .env .env .env .env","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at words 2, 4 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"sh -c 'cat .e{n,x}v'","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' after brace expansion; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word\n"}}
+{"input":"cat .e{1..9999}v","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' after brace expansion; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word\n"}}
+{"input":"node -e 'console.log(process.env.NAME)'","mode":"","out":{"status":1,"stdout":""}}
+{"input":"cat .e\\\nnv","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*'; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word\n"}}
+{"input":"cat .e''nv","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*'; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word\n"}}
+{"input":"\\sed -e 's/a.key/b/' -e 's/c.e$'\\x41'nv/d/' src/a.ts","mode":"","out":{"status":0,"stdout":"matched deny-read-paths entry '*.key' at word 3 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"cat .env","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"cat .env.local","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"cat .env.example","mode":"here","out":{"status":1,"stdout":""}}
+{"input":"cat env.ts","mode":"here","out":{"status":1,"stdout":""}}
+{"input":"cat env.json","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry 'env.*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"cat .e'n'v","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*'; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word\n"}}
+{"input":"cat .e\\nv","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*'; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word\n"}}
+{"input":"cat .e{n,x}v","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' after brace expansion; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word\n"}}
+{"input":"cat a.key","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '*.key' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"cat .e[n]v","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"cat .e?v","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"cat .e*v","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"cat $'.e\\x6ev'","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"cat README.md","mode":"here","out":{"status":1,"stdout":""}}
+{"input":"echo .env","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"echo .env.local","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"echo .env.example","mode":"here","out":{"status":1,"stdout":""}}
+{"input":"echo env.ts","mode":"here","out":{"status":1,"stdout":""}}
+{"input":"echo env.json","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry 'env.*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"echo .e'n'v","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*'; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word\n"}}
+{"input":"echo .e\\nv","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*'; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word\n"}}
+{"input":"echo .e{n,x}v","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' after brace expansion; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word\n"}}
+{"input":"echo a.key","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '*.key' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"echo .e[n]v","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"echo .e?v","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"echo .e*v","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"echo $'.e\\x6ev'","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"echo README.md","mode":"here","out":{"status":1,"stdout":""}}
+{"input":"rg -F .env","mode":"here","out":{"status":1,"stdout":""}}
+{"input":"rg -F .env.local","mode":"here","out":{"status":1,"stdout":""}}
+{"input":"rg -F .env.example","mode":"here","out":{"status":1,"stdout":""}}
+{"input":"rg -F env.ts","mode":"here","out":{"status":1,"stdout":""}}
+{"input":"rg -F env.json","mode":"here","out":{"status":1,"stdout":""}}
+{"input":"rg -F .e'n'v","mode":"here","out":{"status":1,"stdout":""}}
+{"input":"rg -F .e\\nv","mode":"here","out":{"status":1,"stdout":""}}
+{"input":"rg -F .e{n,x}v","mode":"here","out":{"status":1,"stdout":""}}
+{"input":"rg -F a.key","mode":"here","out":{"status":1,"stdout":""}}
+{"input":"rg -F .e[n]v","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 3 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"rg -F .e?v","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 3 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"rg -F .e*v","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 3 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"rg -F $'.e\\x6ev'","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 3 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"rg -F README.md","mode":"here","out":{"status":1,"stdout":""}}
+{"input":"ls README && cat .env","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 5 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"ls README && cat .env.local","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 5 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"ls README && cat .env.example","mode":"here","out":{"status":1,"stdout":""}}
+{"input":"ls README && cat env.ts","mode":"here","out":{"status":1,"stdout":""}}
+{"input":"ls README && cat env.json","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry 'env.*' at word 5 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"ls README && cat .e'n'v","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*'; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word\n"}}
+{"input":"ls README && cat .e\\nv","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*'; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word\n"}}
+{"input":"ls README && cat .e{n,x}v","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' after brace expansion; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word\n"}}
+{"input":"ls README && cat a.key","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '*.key' at word 5 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"ls README && cat .e[n]v","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 5 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"ls README && cat .e?v","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 5 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"ls README && cat .e*v","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 5 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"ls README && cat $'.e\\x6ev'","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 5 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"ls README && cat README.md","mode":"here","out":{"status":1,"stdout":""}}
+{"input":"f=.env; cat \"$f\"","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at word 1 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"f=README; cat \"$f\"","mode":"here","out":{"status":1,"stdout":""}}
+{"input":"cat \"$f\"","mode":"here","out":{"status":3,"stdout":""}}
+{"input":"cat \"$(echo x)\"","mode":"here","out":{"status":3,"stdout":""}}
+{"input":"f=.e; f+=nv; cat \"$f\"","mode":"here","out":{"status":4,"stdout":"matched deny-read-paths entry '.env*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"f=.e; cat \"${f}nv\"","mode":"here","out":{"status":4,"stdout":"matched deny-read-paths entry '.env*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"f=.e; f+=nv; cat \"$unknown\" \"$f\"","mode":"here","out":{"status":4,"stdout":"matched deny-read-paths entry '.env*' at word 2 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"python -c 'print(row.key)'","mode":"here","out":{"status":1,"stdout":""}}
+{"input":"node -e 'x.key()'","mode":"here","out":{"status":1,"stdout":""}}
+{"input":"node -e 'console.log(\"env.ts\")'","mode":"here","out":{"status":1,"stdout":""}}
+{"input":"jq '.env' file","mode":"here","out":{"status":1,"stdout":""}}
+{"input":"sed 's/\\.key/x/' file","mode":"here","out":{"status":1,"stdout":""}}
+{"input":"cat .env .env .env .env","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' at words 2, 4 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}
+{"input":"sh -c 'cat .e{n,x}v'","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' after brace expansion; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word\n"}}
+{"input":"cat .e{1..9999}v","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*' after brace expansion; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word\n"}}
+{"input":"node -e 'console.log(process.env.NAME)'","mode":"here","out":{"status":1,"stdout":""}}
+{"input":"cat .e\\\nnv","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*'; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word\n"}}
+{"input":"cat .e''nv","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '.env*'; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word\n"}}
+{"input":"\\sed -e 's/a.key/b/' -e 's/c.e$'\\x41'nv/d/' src/a.ts","mode":"here","out":{"status":0,"stdout":"matched deny-read-paths entry '*.key' at word 3 of the command (counted over the full command text; operators such as && and ; count as words)\n"}}

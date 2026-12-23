@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use super::code::{neutralize_search_words, shell_code_texts, strip_safe_env_lookups};
 use super::guard::writes_personal_config;
 use super::heredoc::{consumers_inert, Heredocs};
+use super::lines::worth_grepping;
 use super::message::{reads_as_written, strip_message_values};
 use super::text::*;
 use super::words::{
@@ -109,7 +110,7 @@ impl Step3<'_> {
         for pattern in patterns {
             args.extend([b"-e".as_slice(), pattern]);
         }
-        let input = [text, b"\n"].concat();
+        let input = [&*worth_grepping(patterns, text), b"\n"].concat();
         Ok(self.grep(&args, &input)?.0)
     }
 
@@ -217,12 +218,11 @@ impl Step3<'_> {
         scoped: bool,
     ) -> Step<Refusal> {
         let mut out = vec!["agent-guard: blocked risky shell command by deny pattern".to_string()];
-        let text = [matched, b"\n"].concat();
         for (number, line) in file.split(|b| *b == b'\n').enumerate() {
             if !active(line) || !scoped && line == PER_COMMAND {
                 continue;
             }
-            if self.grep(&[b"-E", b"-q", b"-e", line], &text)?.0 != 0 {
+            if self.grep_any(&[line], matched)? != 0 {
                 continue;
             }
             let number = number + 1;

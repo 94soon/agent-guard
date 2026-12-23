@@ -1,0 +1,60 @@
+{"input":"a.env\nPORT=1234\n","mode":"0","out":{"status":0,"stdout":"PORT=[MASKED]\n"}}
+{"input":"a.env\n# note\nexport NAME=one\n\n","mode":"0","out":{"status":0,"stdout":"# note\nexport NAME=[MASKED]\n\n"}}
+{"input":"a.env\nPORT='one two'\n","mode":"0","out":{"status":0,"stdout":"PORT=[MASKED]\n"}}
+{"input":"a.env\nPORT=one\nPORT=two\n","mode":"0","out":{"status":0,"stdout":"PORT=[MASKED]\nPORT=[MASKED]\n"}}
+{"input":"a.env\nbroken","mode":"0","out":{"status":10,"stdout":""}}
+{"input":"a.env\n","mode":"0","out":{"status":0,"stdout":""}}
+{"input":"a.envrc\nPORT=1234\n","mode":"0","out":{"status":10,"stdout":""}}
+{"input":"a.json\n{}","mode":"0","out":{"status":0,"stdout":"{}\n"}}
+{"input":"a.json\n{\"port\":1234,\"list\":[false,null,\"one\"]}","mode":"0","out":{"status":0,"stdout":"{\n  \"port\": \"[MASKED]\",\n  \"list\": [\n    \"[MASKED]\",\n    \"[MASKED]\",\n    \"[MASKED]\"\n  ]\n}\n"}}
+{"input":"a.json\n{","mode":"0","out":{"status":10,"stdout":""}}
+{"input":"a.yaml\nport: 1234\n","mode":"0","out":{"status":0,"stdout":"port: [MASKED]\n"}}
+{"input":"a.yml\nnested:\n  port: 1234\n","mode":"0","out":{"status":0,"stdout":"nested:\n  port: [MASKED]\n"}}
+{"input":"a.yaml\nname: |\n  one\n","mode":"0","out":{"status":10,"stdout":""}}
+{"input":"a.ini\n[section]\nport=1234\n","mode":"0","out":{"status":0,"stdout":"[section]\nport=[MASKED]\n"}}
+{"input":"a.cfg\n; note\nport=1234\n","mode":"0","out":{"status":0,"stdout":"; note\nport=[MASKED]\n"}}
+{"input":"a.conf\nname = abc","mode":"0","out":{"status":0,"stdout":"name = [MASKED]\n"}}
+{"input":".npmrc\nkey:value\n","mode":"0","out":{"status":10,"stdout":""}}
+{"input":"a.cnf\nport=1234\n","mode":"0","out":{"status":0,"stdout":"port=[MASKED]\n"}}
+{"input":"plain.txt\nPORT=1234\n","mode":"0","out":{"status":10,"stdout":""}}
+{"input":"a.env\n한글=값\n","mode":"0","out":{"status":10,"stdout":""}}
+{"input":"a.env\nPORT=1234\n","mode":"1","out":{"status":12,"stdout":""}}
+{"input":"a.env\n# note\nexport NAME=one\n\n","mode":"1","out":{"status":12,"stdout":""}}
+{"input":"a.env\nPORT='one two'\n","mode":"1","out":{"status":12,"stdout":""}}
+{"input":"a.env\nPORT=one\nPORT=two\n","mode":"1","out":{"status":12,"stdout":""}}
+{"input":"a.env\nbroken","mode":"1","out":{"status":10,"stdout":""}}
+{"input":"a.env\n","mode":"1","out":{"status":0,"stdout":""}}
+{"input":"a.envrc\nPORT=1234\n","mode":"1","out":{"status":10,"stdout":""}}
+{"input":"a.json\n{}","mode":"1","out":{"status":12,"stdout":""}}
+{"input":"a.json\n{\"port\":1234,\"list\":[false,null,\"one\"]}","mode":"1","out":{"status":12,"stdout":""}}
+{"input":"a.json\n{","mode":"1","out":{"status":10,"stdout":""}}
+{"input":"a.yaml\nport: 1234\n","mode":"1","out":{"status":12,"stdout":""}}
+{"input":"a.yml\nnested:\n  port: 1234\n","mode":"1","out":{"status":12,"stdout":""}}
+{"input":"a.yaml\nname: |\n  one\n","mode":"1","out":{"status":10,"stdout":""}}
+{"input":"a.ini\n[section]\nport=1234\n","mode":"1","out":{"status":12,"stdout":""}}
+{"input":"a.cfg\n; note\nport=1234\n","mode":"1","out":{"status":12,"stdout":""}}
+{"input":"a.conf\nname = abc","mode":"1","out":{"status":12,"stdout":""}}
+{"input":".npmrc\nkey:value\n","mode":"1","out":{"status":10,"stdout":""}}
+{"input":"a.cnf\nport=1234\n","mode":"1","out":{"status":12,"stdout":""}}
+{"input":"plain.txt\nPORT=1234\n","mode":"1","out":{"status":10,"stdout":""}}
+{"input":"a.env\n한글=값\n","mode":"1","out":{"status":10,"stdout":""}}
+{"input":"a.env\nPORT=1234\n","mode":"2","out":{"status":13,"stdout":""}}
+{"input":"a.env\n# note\nexport NAME=one\n\n","mode":"2","out":{"status":13,"stdout":""}}
+{"input":"a.env\nPORT='one two'\n","mode":"2","out":{"status":13,"stdout":""}}
+{"input":"a.env\nPORT=one\nPORT=two\n","mode":"2","out":{"status":13,"stdout":""}}
+{"input":"a.env\nbroken","mode":"2","out":{"status":10,"stdout":""}}
+{"input":"a.env\n","mode":"2","out":{"status":0,"stdout":""}}
+{"input":"a.envrc\nPORT=1234\n","mode":"2","out":{"status":10,"stdout":""}}
+{"input":"a.json\n{}","mode":"2","out":{"status":13,"stdout":""}}
+{"input":"a.json\n{\"port\":1234,\"list\":[false,null,\"one\"]}","mode":"2","out":{"status":13,"stdout":""}}
+{"input":"a.json\n{","mode":"2","out":{"status":10,"stdout":""}}
+{"input":"a.yaml\nport: 1234\n","mode":"2","out":{"status":13,"stdout":""}}
+{"input":"a.yml\nnested:\n  port: 1234\n","mode":"2","out":{"status":13,"stdout":""}}
+{"input":"a.yaml\nname: |\n  one\n","mode":"2","out":{"status":10,"stdout":""}}
+{"input":"a.ini\n[section]\nport=1234\n","mode":"2","out":{"status":13,"stdout":""}}
+{"input":"a.cfg\n; note\nport=1234\n","mode":"2","out":{"status":13,"stdout":""}}
+{"input":"a.conf\nname = abc","mode":"2","out":{"status":13,"stdout":""}}
+{"input":".npmrc\nkey:value\n","mode":"2","out":{"status":10,"stdout":""}}
+{"input":"a.cnf\nport=1234\n","mode":"2","out":{"status":13,"stdout":""}}
+{"input":"plain.txt\nPORT=1234\n","mode":"2","out":{"status":10,"stdout":""}}
+{"input":"a.env\n한글=값\n","mode":"2","out":{"status":10,"stdout":""}}
