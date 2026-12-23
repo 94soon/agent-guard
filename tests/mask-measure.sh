@@ -98,7 +98,7 @@ check 'the record format: these fields and nothing else' \
 {\"schema\":1,\"record\":\"value\",\"host\":\"claude\",\"tool\":\"Bash\",\"text\":\"env\",\"family\":\"key-name\",\"length\":\"16-31\",\"classes\":\"lower+upper+digit\",\"look\":\"random\",\"places\":1,\"without_key\":0}" ] \
    && rows .time | grep -Eqx "[0-9]{10}"'
 
-# value TOOL RESPONSE [VAR...]: the value rows of one output, without the
+# values TOOL RESPONSE [VAR...]: the value rows of one output, without the
 # fields that repeat.
 values() {
   rm -f "$LOG"
