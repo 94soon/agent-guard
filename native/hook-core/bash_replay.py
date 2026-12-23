@@ -120,7 +120,7 @@ def worker(index):
             if os.path.exists(trace):
                 os.remove(trace)
             r = subprocess.run(["sh", launcher, "claude", "hook-pre-tool", plugin], input=data, cwd=work,
-                               env=dict(env, AGENT_GUARD_NATIVE_HOOKS="on" if native else "off",
+                               env=dict(env, AGENT_GUARD_NATIVE_HOOKS="ab" if native else "off",
                                         AGENT_GUARD_NATIVE_TRACE=trace),
                                capture_output=True, timeout=60)
             killed(r)

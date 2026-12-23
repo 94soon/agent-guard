@@ -4,11 +4,6 @@
 //!
 //! A call the core cannot answer is not a verdict. It is the `Err(reason)` of
 //! a `Step`, and the launcher hands the call to the CLI.
-//!
-//! Only a `bash-engine` build produces anything but `Allow`, and nothing yet
-//! produces a notice: the Bash engine's later steps do.
-#![allow(dead_code)]
-
 use super::*;
 
 pub(crate) enum Verdict {
@@ -19,6 +14,7 @@ pub(crate) enum Verdict {
     // and as a JSON object on stdout. The notice is embedded unescaped, as
     // the CLI's printf does, so it holds fixed text only.
     AllowWithNotice {
+        marker: &'static str,
         notice: String,
     },
     // Exit 2 with the reason on stderr, as `info` and `exit 2` leave it.
@@ -121,7 +117,7 @@ impl Verdict {
     pub(crate) fn render(&self, hook: Hook, ai_agent: &[u8]) -> (String, String) {
         match self {
             Verdict::Allow => Default::default(),
-            Verdict::AllowWithNotice { notice } => {
+            Verdict::AllowWithNotice { notice, .. } => {
                 let event = event_name(hook);
                 let context = format!(
                     "\"hookSpecificOutput\":{{\"hookEventName\":\"{event}\",\"additionalContext\":\"{notice}\"}}"
@@ -239,6 +235,7 @@ mod tests {
     #[test]
     fn a_notice_is_the_two_outputs_the_cli_prints() {
         let notice = Verdict::AllowWithNotice {
+            marker: "infrastructure",
             notice: "agent-guard: x; continuing.".into(),
         };
         let context = "\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"additionalContext\":\"agent-guard: x; continuing.\"}";

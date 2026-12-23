@@ -1,7 +1,7 @@
 #!/bin/sh
 # bash-differential.sh DEVTOOLS SCANNER JQ OUT STRIDE GENERATED ORACLE_COUNT:
 # with a built native hook core in plugins/agent-guard/libexec, a Bash
-# PreToolUse call through the launcher with AGENT_GUARD_NATIVE_HOOKS=on ends as
+# PreToolUse call through the launcher with AGENT_GUARD_NATIVE_HOOKS=ab ends as
 # the CLI alone ends it: exit status, standard output (the deny JSON too) and
 # error byte for byte, the audit events and the state files the call leaves.
 # The calls are the Bash commands of tests/fixtures and tests/run.sh (every
@@ -24,7 +24,8 @@ oracle=${7:?oracle count required}
 cd "$ROOT"
 sh tests/helpers/native-plugin-copy.sh "$out/plugin"
 python3 -I native/hook-core/bash_corpus.py "$out/bash-corpus.json" "$stride" "$generated"
-"$devtools" cli-differential \
+# The CLI needs over 20 seconds of CPU for a 120 KB body.
+"$devtools" cli-differential --timeout 180 \
   --baseline "$out/plugin/bin/agent-guard" --candidate "$out/plugin/bin/agent-guard" \
   --scanner "$scanner" --entry manifest --candidate-native --native-allow Bash \
   --corpus "$out/bash-corpus.json" --out "$out/bash-differential.json"
@@ -74,6 +75,8 @@ one_byte_control audit-field bin/agent-guard 'started pending null 0 null' 'star
 # The oracle's own controls, each with a stand-in core in a copy of the plugin:
 # one that ends with 2 and output the CLI does not give, whatever it traces,
 # must be a violation on every command; one that defers in silence on none.
+# The first must fail every workdir case, the second each one the core has to
+# answer: all but those it has to leave to the CLI.
 # The oracle's exit status says nothing here: a stand-in answers nothing.
 oracle_control() {
   name=$1 reason=$2 output=$3 status=$4 expected=$5
@@ -81,10 +84,13 @@ oracle_control() {
   printf '#!/bin/sh\n[ -z "${AGENT_GUARD_NATIVE_TRACE:-}" ] || echo "defer %s" >"$AGENT_GUARD_NATIVE_TRACE"\nprintf %%s "%s"\nexit %s\n' \
     "$reason" "$output" "$status" >"$out/$name/libexec/agent-guard-hook"
   python3 -I native/hook-core/bash_oracle.py "$out/$name" "$scanner" "$jq" 8 >"$out/bash-$name.json" || :
-  "$jq" -e ".commands == 8 and (.violations | length) == $expected" "$out/bash-$name.json" >/dev/null \
-    || { echo "::error::the $name control did not report $expected violations"; exit 1; }
+  "$jq" -e --argjson expected "$expected" '.commands == 8 and (.violations | length) == $expected
+    and (.workdirs | .cases > .left_to_cli and .left_to_cli > 0
+      and (.wrong | length) == .cases - (if $expected == 0 then .left_to_cli else 0 end))' \
+    "$out/bash-$name.json" >/dev/null \
+    || { echo "::error::the $name control did not report $expected violations and the workdir cases it gets wrong"; exit 1; }
 }
 oracle_control oracle-must-fail bash-x '{}' 2 8
 oracle_control oracle-must-pass foo '' 3 0
-python3 -I native/hook-core/bash_oracle.py "$out/plugin" "$scanner" "$jq" "$oracle" >"$out/bash-oracle.json"
+python3 -I native/hook-core/bash_oracle.py "$out/plugin" "$scanner" "$jq" "$oracle" "${ORACLE_INDEX:-0}" "${ORACLE_PARTS:-1}" >"$out/bash-oracle.json"
 "$jq" -c 'del(.violations)' "$out/bash-oracle.json"

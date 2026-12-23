@@ -31,6 +31,7 @@ pub(super) fn check(
     cmd: &[u8],
     workdir: &[u8],
     records: &[u8],
+    notice: &mut Option<String>,
     scan: &mut Scan,
 ) -> Step<Option<String>> {
     let lines = super::words::lines(records);
@@ -41,18 +42,33 @@ pub(super) fn check(
     if has(b"S") {
         return Ok(Some(SPLIT_BYPASS.into()));
     }
-    // F, the other record the shell reports, comes only beside U.
-    if has(b"U") {
-        return Err("bash-git-unresolved");
-    }
     let git = host.program("git").ok_or("bash-git-missing")?;
+    if has(b"U") {
+        if has(b"F") || (host.env)(b"AGENT_GUARD_INFRA_FAILURE_MODE") == b"closed" {
+            return Err("bash-git-unresolved");
+        }
+        let why = lines
+            .iter()
+            .find_map(|line| line.strip_prefix(b"Y"))
+            .filter(|v| !v.is_empty())
+            .unwrap_or(b"unresolved");
+        let why = std::str::from_utf8(why).map_err(|_| "bash-git-unresolved")?;
+        *notice = Some(format!("agent-guard: a git commit or push may run in a working directory, or with arguments, a git alias or shell code, that could not be resolved safely ({why}); run that git command as its own Bash call, as git -C <absolute path> with literal arguments;"));
+    }
     let mut found = String::new();
     // Every group is scanned, also past a finding. `G` leads each one.
     for group in lines.split(|line| line == b"G").skip(1) {
-        found.extend(scan_group(host, &git, workdir, group, scan)?);
+        if !group.iter().any(|line| line == b"U") {
+            found.extend(scan_group(host, &git, workdir, group, scan)?);
+        }
     }
     if found.is_empty() {
         return Ok(None);
+    }
+    // A warning followed by a finding needs both outputs and a degraded
+    // audit record. Leave that infrastructure failure to the CLI.
+    if notice.is_some() {
+        return Err("bash-git-unresolved");
     }
     let staged_by_git = lines
         .iter()

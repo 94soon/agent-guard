@@ -1,13 +1,12 @@
 #!/bin/sh
-# native-hook-bash-scan.sh PLUGIN_ROOT: a native hook core built with the
-# bash-engine feature scans a Bash command's text as the CLI does (step 6 of
+# native-hook-bash-scan.sh PLUGIN_ROOT: the ab native hook core scans a Bash command's text as the CLI does (step 6 of
 # check_bash_command) and shares its clean-verdict cache. A secret ends the
 # call with the CLI's status, standard output, standard error and audit event
 # (but for the run id, time and duration); a clean scan leaves the entry and
 # marker the CLI would leave, and each engine hits what the other stored; every
 # state in which the CLI would report a scanner that could not run is left to
 # the CLI, whose answer is then the CLI's own. PLUGIN_ROOT holds the release
-# core in libexec, which must keep deferring a miss. macOS arm64 only.
+# core in libexec, which answers Bash only under ab. macOS arm64 only.
 #
 # The scanner is the native stand-in of bench/process-count: the core takes a
 # gitleaks only when it is a native executable (a script has no probe-cache
@@ -22,7 +21,6 @@ trap 'rm -rf "$work"' EXIT
 work=$(CDPATH= cd -- "$work" && pwd -P) || exit 2
 cp -R "$src" "$work/release"
 cp -R "$src" "$work/engine"
-sh "$ROOT/scripts/build-hook-core.sh" aarch64-apple-darwin "$work/engine/libexec" bash-engine >/dev/null || exit 2
 mkdir -p "$work/home/.agent-guard/bin" "$work/tmp" "$work/repo" "$work/bin"
 chmod 700 "$work/tmp" "$work/home/.agent-guard/bin"
 cc -O2 -o "$work/home/.agent-guard/bin/gitleaks" "$ROOT/bench/process-count/fake-gitleaks.c" || exit 2
@@ -74,7 +72,7 @@ event_of() {
   newest=$(ls -t "$work/$1/agent-guard"/event-* | sed -n 1p)
   jq -c 'del(.run_id, .time, .duration_seconds)' "$newest" | sed -n '$p'
 }
-core_line() { printf '%s\n' "$1" | grep -Eq "^$2 core-[0-9a-z]+-bash\$"; }
+core_line() { printf '%s\n' "$1" | grep -Eq "^$2 core-[0-9a-z]+\$"; }
 # warm STATE: a clean call of the CLI leaves the state directory, probe cache,
 # protected-path caches (the glob is what builds the shell-expanded one) and
 # the config marker the core needs before it answers.
@@ -243,13 +241,13 @@ defers no-scanner path-missing
 hidden=
 check 'no scanner blocks under the closed policy' test "$(cat "$work/status.engine")" = 2
 
-# --- the release core still leaves a miss to the CLI, and answers a hit
+# --- the default launcher leaves Bash to the CLI, including a cache hit
 warm s5 release
 run release off s5 '' 'echo release-hit'
-run release ab s5 '' 'echo release-hit'
-check 'release core: a hit is answered' test "$(cut -d' ' -f1 "$work/trace")" = allow
+run release on s5 '' 'echo release-hit'
+check 'on: a hit stays with the CLI' test ! -e "$work/trace"
 before=$(scans s5)
-run release ab s5 '' 'echo release-miss'
-check 'release core: a miss is left to the CLI' test "$(cut -d' ' -f1-2 "$work/trace")" = 'defer bash-scan-cache'
+run release on s5 '' 'echo release-miss'
+check 'on: a miss stays with the CLI' test ! -e "$work/trace"
 check 'release core: the CLI scanned the miss' test "$(($(scans s5) - before))" = 1
 exit "$fail"

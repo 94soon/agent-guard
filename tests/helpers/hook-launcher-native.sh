@@ -27,17 +27,15 @@ chmod 755 "$NU/uname"
 PATH="$NU:$PATH"
 # The launcher skips the core for a PreToolUse call that cannot name Read,
 # Write or Edit unless it is Bash, so the core must answer no other tool:
-# parse_call takes only those, and run answers a Bash call only once its deny
-# patterns and the caches the CLI would fill are checked. A change there
-# fails here until the launcher's list follows it.
+# parse_call takes only those, and run sends Bash through the engine under
+# ab alone before committing an audit event.
 parse_call=$(sed -n '/^fn parse_call(/,/^}/p' "$ROOT/native/hook-core/src/main.rs")
 core_run=$(sed -n '/^fn run(/,/^}/p' "$ROOT/native/hook-core/src/main.rs")
 pc_label="the core answers a PreToolUse call only for Read, Write, Edit and a checked Bash command, the launcher's list"
 case $parse_call in
   *'if !matches!(tool, Some("Read" | "Write" | "Edit" | "Bash")) {'*'return Err("tool");'*'if tool == Some("Bash") {'*'return bash_call(obj, tool_input);'*)
     case $core_run in
-      *'return Err("bash-proven")'*) bad "$pc_label" ;;
-      *'if let Call::Bash { text, workdir } = &call {'*'bash_patterns_clear('*'state_dir_ok('*'Call::Bash { text, .. } => {'*'deny_path_caches_present('*'clean_cache_entry_hit('*'commit('*)
+      *'if bash && std::env::var_os("AGENT_GUARD_NATIVE_HOOKS").as_deref() != Some(OsStr::new("ab"))'*'return Err("bash-disabled");'*'state_dir_ok('*'Call::Bash {'*'verdict = bash::Check {'*'.run(text, workdir, *workdir_here)?;'*'commit('*)
         ok "$pc_label" ;;
       *) bad "$pc_label" ;;
     esac

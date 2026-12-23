@@ -183,9 +183,9 @@ jobs:
     needs: [scope, platform, installation]
     if: ${{ !cancelled() && needs.scope.outputs.run == 'true' }}
     runs-on: macos-15
-    # The differential alone took 14 minutes for 371 cases (2026-12-06);
-    # runner speed varies up to 2x.
-    timeout-minutes: 35
+    # In addition to the differential, 4,000 cold and warm Bash answers
+    # now need the CLI (~12 minutes locally, up to 2x on runners).
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -238,8 +238,6 @@ jobs:
             "$RUNNER_TEMP/native-bin/gitleaks" "$RUNNER_TEMP/native-bin/jq" "$RUNNER_TEMP/evidence"
           date -u
           cp "$RUNNER_TEMP/evidence"/native-hook-*.json "$RUNNER_TEMP/hook-core/"
-      # A core built with the bash-engine feature, which no release carries,
-      # ends a Bash call as the CLI does.
       - name: The Bash engine ends the calls it answers as the CLI does
         if: steps.build.outputs.built == 'true'
         run: sh tests/native-hook-bash-engine.sh "$PWD/plugins/agent-guard"

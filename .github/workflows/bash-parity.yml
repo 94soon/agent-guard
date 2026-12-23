@@ -10,9 +10,7 @@ name: Bash parity
 # A pull request runs both when it touches the shell code, the core, the
 # fixtures or these tools, with a sample of the calls. Main pushes touching
 # the core or the pinned CLI run the same differential sample. Every day and
-# on request they run with all of the calls. The differential's core is built with the
-# bash-engine feature by default, which no release has;
-# native-platforms.yml holds the release core to the CLI.
+# on request they run with all of the calls, using the release core under ab.
 on:
   pull_request:
     branches: [main]
@@ -51,9 +49,6 @@ on:
       oracle:
         description: Generated commands in the output oracle
         default: '100000'
-      core_features:
-        description: Cargo features of the core under test (a build with them is not a release)
-        default: 'bash-engine'
 permissions:
   contents: read
 concurrency:
@@ -65,7 +60,9 @@ jobs:
     name: Golden tables (aarch64-apple-darwin, ${{ matrix.shard }})
     if: github.event_name != 'push'
     runs-on: macos-15
-    timeout-minutes: 20
+    # With the path and write checks, the other tables take 18 minutes
+    # locally with three workers and exceeded 20 on macos-15 (run 50986791422).
+    timeout-minutes: ${{ matrix.shard == 'other' && 45 || 20 }}
     strategy:
       fail-fast: false
       matrix:
@@ -99,19 +96,29 @@ jobs:
             [ "$shard" != "$SHARD" ] || set -- "$@" "$fn"
           done
           [ "$#" -gt 0 ]
-          [ "$SHARD" != other ] || set -- --controls "$@"
+          if [ "$SHARD" = other ]; then
+            command -v grealpath >/dev/null || brew install coreutils
+            set -- --controls "$@"
+          fi
           sh tests/bash-fn-golden.sh "$@"
   differential:
     name: Bash differential (aarch64-apple-darwin)
     runs-on: macos-15
-    # A sample takes minutes; the 3,000 calls of a full run took about
-    # 35 minutes on a fast Mac, and runner speed varies up to 2x.
+    # The oracle now checks both cold and warm answers against the CLI for
+    # every command (~3 minutes per 1,000 locally). Split the 100,000 calls,
+    # running the end-to-end differential and controls only once.
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        shard: ${{ fromJSON((github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.oracle >= 8000)) && '[0,1,2,3,4,5,6,7]' || '[0]') }}
     timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 45 || 240 }}
     env:
+      ORACLE_INDEX: ${{ matrix.shard }}
+      ORACLE_PARTS: ${{ strategy.job-total }}
       STRIDE: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && '12' || inputs.stride || '1' }}
       GENERATED: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && '40' || inputs.generated || '1000' }}
       ORACLE: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && '2000' || inputs.oracle || '100000' }}
-      CORE_FEATURES: ${{ inputs.core_features || 'bash-engine' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -123,20 +130,30 @@ jobs:
           rustup toolchain install 1.85.1 --profile minimal --target aarch64-apple-darwin
           sh scripts/install-native-test-tools.sh "$RUNNER_TEMP/native-bin"
           echo "$RUNNER_TEMP/native-bin" >> "$GITHUB_PATH"
-      - name: The golden table reader
-        run: cargo +1.85.1 test --manifest-path native/hook-core/Cargo.toml --locked golden
+      - name: The golden table reader, the line filter only macOS uses, and cd past what macOS realpath takes
+        if: matrix.shard == 0
+        run: cargo +1.85.1 test --manifest-path native/hook-core/Cargo.toml --locked -- golden bash::lines enter_goes_only_where_cd_goes
       - name: Build the hook core
         id: build
         run: |
           set -euo pipefail
           status=0
-          sh scripts/build-hook-core.sh aarch64-apple-darwin plugins/agent-guard/libexec "$CORE_FEATURES" || status=$?
+          sh scripts/build-hook-core.sh aarch64-apple-darwin plugins/agent-guard/libexec || status=$?
           sh .github/scripts/bash-parity-build-status.sh "$GITHUB_EVENT_NAME" "$status" >> "$GITHUB_OUTPUT"
+      - name: Additional oracle commands
+        if: matrix.shard != 0 && steps.build.outputs.built == 'true'
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/evidence"
+          bin=$RUNNER_TEMP/native-bin
+          python3 -I native/hook-core/bash_oracle.py "$PWD/plugins/agent-guard" "$bin/gitleaks" "$bin/jq" \
+            "$ORACLE" "$ORACLE_INDEX" "$ORACLE_PARTS" >"$RUNNER_TEMP/evidence/bash-oracle.json"
+          "$bin/jq" -c 'del(.violations)' "$RUNNER_TEMP/evidence/bash-oracle.json"
       - name: Build the differential runner
-        if: steps.build.outputs.built == 'true'
+        if: matrix.shard == 0 && steps.build.outputs.built == 'true'
         run: cargo +1.85.1 build --manifest-path native/devtools/Cargo.toml --release --locked
       - name: Bash calls end as the CLI alone ends them
-        if: steps.build.outputs.built == 'true'
+        if: matrix.shard == 0 && steps.build.outputs.built == 'true'
         run: |
           set -euo pipefail
           mkdir "$RUNNER_TEMP/evidence"
@@ -145,8 +162,21 @@ jobs:
             "$RUNNER_TEMP/native-bin/gitleaks" "$RUNNER_TEMP/native-bin/jq" "$RUNNER_TEMP/evidence" \
             "$STRIDE" "$GENERATED" "$ORACLE"
           date -u
-      - name: The replay of recorded calls, and a kill it must find
+      # By default an unresolved word is only a notice; closed blocks it. This run
+      # always starts with such words (bash_parity.UNRESOLVED), which the
+      # generated commands above can lack.
+      - name: The oracle where what a check cannot resolve is a block
         if: steps.build.outputs.built == 'true'
+        env:
+          AGENT_GUARD_INFRA_FAILURE_MODE: closed
+        run: |
+          set -euo pipefail
+          bin=$RUNNER_TEMP/native-bin
+          python3 -I native/hook-core/bash_oracle.py "$PWD/plugins/agent-guard" "$bin/gitleaks" "$bin/jq" \
+            "$((ORACLE / 4))" "$ORACLE_INDEX" "$ORACLE_PARTS" >"$RUNNER_TEMP/evidence/bash-oracle-closed.json"
+          "$bin/jq" -c 'del(.violations)' "$RUNNER_TEMP/evidence/bash-oracle-closed.json"
+      - name: The replay of recorded calls, and a kill it must find
+        if: matrix.shard == 0 && steps.build.outputs.built == 'true'
         run: |
           set -euo pipefail
           work=$(mktemp -d /tmp/agr.XXXX)
@@ -172,7 +202,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always() && steps.build.outputs.built == 'true'
         with:
-          name: bash-parity-evidence
+          name: bash-parity-evidence-${{ matrix.shard }}
           path: |
             ${{ runner.temp }}/evidence/bash-*.json
             ${{ runner.temp }}/evidence/weakened-*.json

@@ -115,6 +115,23 @@ PLAIN = ["ls -la", "git status --short", "git log --oneline -3", "wc -l README.m
          "cat README.md", "head -5 src/lib.js"]
 
 
+# Words the git gate reads as unresolved whether or not git is named, and their
+# near misses: a shell or eval after xargs, a { after a shell or eval, and the
+# string of env -S, also with a brace, a redirection or a quoted blank beside it.
+UNRESOLVED = [
+    "ls | xargs sh x.sh", "xargs -n1 /bin/bash", "ls | xargs eval x", "ls | xargs sudo sh x.sh", "sudo xargs bash -c x",
+    "ls | xargs ls", "ls | xargs python3 x.py",
+    "eval { go BUILD; }", "eval x{y", "sh -c x { y; }", "bash { x; }",
+    "env -S x!y ls", "env -iS x!y ls", "/usr/bin/env -S x!y ls", "sudo env -S x!y ls", "env --split-string x!y ls",
+    "env -S 'x y' ls", "env FOO=1 make", "env -i FOO=1 make", "env -u FOO SOME=1 make",
+    "env{} -S x!y ls", "env} -S x!y ls", "x{env -S x!y ls", "env {-S x!y ls", "env {}-S x!y ls", "env -S{a,b} ls",
+    "env {-S,x!y} ls", "env -S {git,push}", "xargs -I{}env -S x!y ls", "ls | xargs -I{} env -S 'x!y {}'",
+    "env -<S x!y ls", "env ->S x!y ls", "env >out -S x!y ls", "env -S x!y ls 2>&1", "env -S 'git push' >out",
+    "env '-i S' x!y ls", "env -i\\ S x!y ls", "env '- S' x!y ls", "env '-S x!y' ls", "env \"-S git push\"",
+    "env -S'git commit -m x'", "env --split-string='git push'", "env -S 'git\\_push'", "env -S \"git $X\"",
+]
+
+
 def seeds(root):
     config = os.path.join(root, "plugins", "agent-guard", "config")
     found = fixture_commands(root) | run_sh_commands(root)
@@ -124,13 +141,7 @@ def seeds(root):
               # Quoting that the word readers do not follow.
               "echo $'a\\'b' c", "echo \"${X:-'}\"", "echo \"${X:-\\\"}\"", "echo \"${X:-`:`}\"", "echo \"${X:-${Y}}\"",
               "echo $'x' \"${A}\" ${B}", "cat <<EOF\n$(date)\nEOF", "echo $((1 + 2)) $$ ${#X}"}
-    # Words the git gate reads as unresolved whether or not git is named: a
-    # shell or eval after xargs, the string of env -S, a { after a shell or eval.
-    found |= {"ls | xargs sh x.sh", "xargs -n1 /bin/bash", "ls | xargs eval x", "ls | xargs sudo sh x.sh", "sudo xargs bash -c x",
-              "ls | xargs ls", "ls | xargs python3 x.py",
-              "env -S x!y ls", "env -iS x!y ls", "/usr/bin/env -S x!y ls", "sudo env -S x!y ls", "env --split-string x!y ls",
-              "env -S 'x y' ls", "env FOO=1 make", "env -i FOO=1 make",
-              "eval { go BUILD; }", "eval x{y", "sh -c x { y; }", "bash { x; }"}
+    found |= set(UNRESOLVED)
     # A quoted word after each word that leaves the next one in command position.
     found |= {w + " \"env\" -x" for w in ("sudo", "command", "builtin", "exec", "nohup", "nice", "time", "!", "{", "then", "do", "else", "elif", "FOO=1")}
     return sorted(s for s in found if s and "\0" not in s and "{{" not in s and len(s) < 2000)
@@ -228,6 +239,73 @@ def sandbox(base, scanner, jq):
     for args in (["init", "-q"], ["add", "."], ["commit", "-q", "-m", "init"]):
         subprocess.run(git + args, cwd=work, env=env, check=True)
     return env, work
+
+
+def workdir_cases(base, env):
+    """Make directories under BASE and return (cwd, command, status, to_cli): calls
+    whose answer hangs on where the workdir is and what is in it, with the exit
+    status both sides must give (0 allow, 2 block) and whether the core must leave
+    the call to the CLI. generate() varies only the command."""
+    base = os.path.join(os.path.realpath(base), "d")
+    repo, other, plain, named, folder = (os.path.join(base, d) for d in ("repo", "other", "plain", "named", "folder"))
+    git = ["git", "-c", "user.name=oracle", "-c", "user.email=oracle@example.invalid"]
+
+    def write(directory, name, text="demo\n"):
+        path = os.path.join(directory, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+
+    for directory, names in ((repo, ("a/demo.pem", "changed.pem", "staged.pem", ".ssh/id_demo")),
+                             (other, ("demo.pem", "changed.pem"))):
+        for name in names:
+            write(directory, name)
+        for args in (["init", "-q"], ["add", "."], ["commit", "-q", "-m", "init"]):
+            subprocess.run(git + args, cwd=directory, env=env, check=True)
+        write(directory, "changed.pem", "changed\n")
+        write(directory, "new.pem")
+    write(repo, "staged.pem", "changed\n")
+    subprocess.run(git + ["add", "staged.pem"], cwd=repo, env=env, check=True)
+    write(plain, "demo.pem")
+    for directory in (repo, named, folder):
+        write(directory, "README.md")
+    write(named, ".env")
+    os.makedirs(os.path.join(folder, ".env"))
+    for name, target in (("to-repo", repo), ("to-a", os.path.join(repo, "a")), ("to-other", other), ("to-plain", plain),
+                         ("repo/other", other), ("repo/plain", plain), ("repo/link.pem", "a/demo.pem")):
+        os.symlink(target, os.path.join(base, name))
+    os.mkdir(os.path.join(repo, "closed"), 0)
+    linked, linked_other = os.path.join(base, "to-repo"), os.path.join(base, "to-other")
+    cases = [
+        # A committed, unchanged file of the repository the workdir leads into.
+        (repo, "cat a/demo.pem", 0), (linked, "cat a/demo.pem", 0), (linked, "cat ./a/demo.pem", 0),
+        (linked, "cat %s/a/demo.pem" % repo, 0), (os.path.join(base, "to-a"), "cat demo.pem", 0),
+        (linked_other, "cat demo.pem", 0),
+        # One that is changed, staged or new, a link, or in a protected directory.
+        (linked, "cat changed.pem", 2), (linked, "cat staged.pem", 2), (linked, "cat new.pem", 2),
+        (linked, "cat a/demo.pem new.pem", 2), (linked, "cat link.pem", 2), (linked, "cat .ssh/id_demo", 2),
+        (linked_other, "cat changed.pem", 2),
+        # A link out of the workdir's repository, or a path written through a link.
+        (linked, "cat other/demo.pem", 2), (linked, "cat plain/demo.pem", 2), (linked, "cat %s/demo.pem" % other, 2),
+        (linked, "cd other && cat demo.pem", 2), (linked, "cat %s/a/demo.pem" % linked, 2),
+        (linked_other, "cat %s/a/demo.pem" % repo, 2), (os.path.join(base, "to-plain"), "cat demo.pem", 2),
+        # The repository by name, where cd -P goes elsewhere or fails: past a link
+        # to a directory, a file, a link to a file and a closed directory.
+        (repo + "/plain/..", "cat a/demo.pem", 2), (repo + "/changed.pem/..", "cat a/demo.pem", 2),
+        (repo + "/link.pem/..", "cat a/demo.pem", 2), (linked + "/changed.pem/..", "cat a/demo.pem", 2),
+        (repo + "/closed/..", "cat a/demo.pem", 2),
+        (repo + "/a/..", "cat a/demo.pem", 0), (repo + "/a/..", "cat changed.pem", 2),
+        # /.env/ names nothing beside a file .env; it names a directory .env.
+        (named, "awk '/.env/' README.md", 0), (folder, "awk '/.env/' README.md", 2),
+        (named, "cat .env", 2), (named, "cat .env/", 2), (named, "awk '/.env/' .env", 2),
+        (named, "awk '/.env/' README.md .env", 2),
+    ]
+    # The core leaves a workdir with a `..` part to the CLI. It enters one the
+    # command names as cd does: README.md/.. is unresolved, a notice or, under
+    # closed, a block, which the CLI makes.
+    closed = env.get("AGENT_GUARD_INFRA_FAILURE_MODE") == "closed"
+    return ([(cwd, command, status, ".." in cwd.split("/")) for cwd, command, status in cases]
+            + [(repo, "git -C README.md/.. unknowncmd", 2 if closed else 0, closed)])
 
 
 def make_base():

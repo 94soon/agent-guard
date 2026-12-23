@@ -13,15 +13,33 @@
 # run time knows.
 git_gate_records() (
   set -f
-  gate_records=$(git_gate_code_records "$1") || producer_signal_mark "$?"
-  case "$gate_records" in
+  gate_raw=
+  case "$1" in *'<<'*) gate_raw=$(git_command_records "$1" gate) || gate_raw= ;; esac
+  # Most bodies are text whatever the code in them names, and reading the
+  # code of each substitution in a long one costs processes.
+  case "$gate_raw" in
     *'
-3['*) ;;
-    *)
-      printf '%s\n' "$gate_records"
-      exit 0
+3['*'
+7'*)
+      if gate_records=$(git_gate_body_records "$gate_raw" early); then
+        printf '%s\n' "$gate_records"
+        exit 0
+      fi
       ;;
   esac
+  gate_records=$(git_gate_code_records "$1" ${gate_raw:+"$gate_raw"}) || producer_signal_mark "$?"
+  case "$gate_records" in
+    *'
+3['*) git_gate_body_records "$gate_records" ;;
+    *) printf '%s\n' "$gate_records" ;;
+  esac
+)
+
+# Print records $1 without the here-document bodies that are text, and the
+# others as code. With $2 as early, 7 records are still in $1: fail with 3
+# when one stands outside a body, or when a body may be code by any test,
+# also one that the names in its substitutions decide.
+git_gate_body_records() {
   # A here-document body in `3[` and `3]` is text unless a command of the
   # line may run what it wrote: a shell, a wrapper, a name only run time
   # knows, or a command whose file name another word of the line also names,
@@ -30,7 +48,7 @@ git_gate_records() (
   # of a segment past any reserved word (`do`, `then`, `if`). Code a shell or
   # a git alias runs (gate_child_code) may follow a script the outer line
   # wrote.
-  printf '%s\n' "$gate_records" | LC_ALL=C awk -v runner="${gate_child_code:-0}" "$AWK_RECORD_SEPARATOR"'
+  printf '%s\n' "$1" | LC_ALL=C awk -v runner="${gate_child_code:-0}" -v early="${2-}" "$AWK_RECORD_SEPARATOR"'
     # printf writes a line even for empty records: no line means it died.
     END { if (!NR) exit 200 }
     { rec[++n] = $0 }
@@ -56,6 +74,7 @@ git_gate_records() (
         if (r == "3[") { body++; continue }
         if (r == "3]") { body--; continue }
         if (body) continue
+        if (kind == "7") { runner = 1; continue }
         if (record_separator(r) || kind == "3") { head = 1; continue }
         if (!head || kind ~ /[014]/ && t ~ /^[A-Za-z_][A-Za-z0-9_]*=/) continue
         # A reserved word comes before the command name: `do sh "$f"` runs sh.
@@ -66,10 +85,11 @@ git_gate_records() (
         # what the line wrote.
         # A file system may fold case, and a glob or brace may match it.
         nb = substr(rec[k + 1], 2); sub(/.*\//, "", nb)
-        if (b ~ /^(sh|bash|dash|zsh|ksh|mksh|ash|yash|posh|csh|tcsh|fish)$/ \
+        if (early == "" && b ~ /^(sh|bash|dash|zsh|ksh|mksh|ash|yash|posh|csh|tcsh|fish)$/ \
             && rec[k + 1] ~ /^0[^-;&|<>]/ && nb !~ /[*?[{]/ && named[tolower(nb)] == 1) continue
-        if (kind != "0" || t ~ /\// && (named[tolower(b)] || b ~ /[*?[{]/) || t !~ /\// && written[tolower(b)] || b ~ /^(sh|bash|dash|zsh|ksh|mksh|ash|yash|posh|csh|tcsh|fish|eval|source|\.|exec|coproc|trap|alias|env|command|builtin|sudo|doas|su|nice|nohup|time|timeout|xargs|watch|script|parallel)$/) runner = 1
+        if (kind != "0" || t ~ /\// && (early != "" || named[tolower(b)] || b ~ /[*?[{]/) || t !~ /\// && written[tolower(b)] || b ~ /^(sh|bash|dash|zsh|ksh|mksh|ash|yash|posh|csh|tcsh|fish|eval|source|\.|exec|coproc|trap|alias|env|command|builtin|sudo|doas|su|nice|nohup|time|timeout|xargs|watch|script|parallel)$/) runner = 1
       }
+      if (early != "" && runner) exit 3
       body = 0
       for (k = 1; k <= n; k++) {
         r = rec[k]
@@ -80,14 +100,15 @@ git_gate_records() (
         if (!body) print r
       }
     }'
-)
+}
 
 # git_gate_records without its here-document decision, which needs the whole
-# line.
+# line. $2, when given, is what git_command_records gives for it.
 git_gate_code_records() (
   set -f
   # Code the tokenizer could not read runs as a command only run time knows.
-  gate_records=$(git_command_records "$1" gate) || {
+  gate_records=${2-}
+  [ -n "$gate_records" ] || gate_records=$(git_command_records "$1" gate) || {
     producer_signal_mark "$?"
     printf '3(\n1$\n3)\n'
     exit 0
@@ -107,11 +128,21 @@ git_gate_code_records() (
   set -- $gate_records
   IFS=$gate_ifs
   gate_segment=
+  # The end of the segment, apart so that a long one is not copied for each
+  # of its records.
+  gate_tail=
+  # The 7 records of the segment, one a line: decoded together, since a long
+  # here-document body may hold thousands.
   gate_code=
   gate_prev=
   gate_flush() {
     if [ -n "$gate_code" ]; then
-      gate_sub=$(git_gate_code_records "$gate_code")
+      if gate_code=$(printf '%s' "$gate_code" | LC_ALL=C awk '{ sub(/\034+$/, ""); gsub(/\034/, "\n"); print } END { if (!NR) exit 200; printf "x" }'); then
+        gate_sub=$(git_gate_code_records "${gate_code%x}")
+      else
+        producer_signal_mark "$?"
+        gate_sub=2
+      fi
       if printf '%s\n' "$gate_sub" \
         | LC_ALL=C awk '$0 == "2" { exit 1 } $0 == "3(" { d++ } $0 == "3)" && --d < 0 { exit 1 } END { if (d) exit 1 }'; then
         printf '%s\n' "$gate_sub"
@@ -119,8 +150,9 @@ git_gate_code_records() (
         printf '3(\n1$\n3)\n'
       fi
     fi
-    printf '%s' "$gate_segment"
+    printf '%s' "$gate_segment$gate_tail"
     gate_segment=
+    gate_tail=
     gate_code=
   }
   while [ "$#" -gt 0 ]; do
@@ -129,7 +161,7 @@ git_gate_code_records() (
     gate_end=0
     case "$gate_record" in
       7*)
-        gate_code="$gate_code$(printf '%s' "${gate_record#7}" | tr '\034' '\n')
+        gate_code="$gate_code${gate_record#7}
 "
         continue
         ;;
@@ -146,8 +178,12 @@ git_gate_code_records() (
       gate_flush
       printf '%s\n' "$gate_record"
     else
-      gate_segment="$gate_segment$gate_record
+      gate_tail="$gate_tail$gate_record
 "
+      if [ "${#gate_tail}" -ge 1000 ]; then
+        gate_segment=$gate_segment$gate_tail
+        gate_tail=
+      fi
     fi
     gate_prev=$gate_record
   done
@@ -783,10 +819,13 @@ git_config_sets_hooks() {
 # are text. A word the shell builds is read as what it may yield: the words
 # of a brace expansion (git_gate_fallback_braces), and for a pattern the
 # file it may match. The value of an option written -o=VALUE may be the
-# program that option runs (git_gate_literal_name).
+# program that option runs (git_gate_literal_name). With $1 as 1,
+# git_fb_rest is the number of records behind the end of the command, or 0
+# when no record given ends it.
 git_gate_fallback_scan() {
   gfb_one=$1
   shift
+  git_fb_rest=0
   gfb_head=1
   gfb_skip=0
   gfb_git=0
@@ -811,7 +850,7 @@ git_gate_fallback_scan() {
       0';'|0'&&'|0'||'|0'|'|3'('|3')'|3'&')
         git_record_ends_command "$gfb_prev" "$gfb_kind$gfb_word" "${1-}" || continue
         git_gate_fallback_subst "$gfb_text"
-        [ "$gfb_one" -eq 0 ] || return 0
+        [ "$gfb_one" -eq 0 ] || { git_fb_rest=$#; return 0; }
         gfb_text=
         gfb_head=1
         gfb_skip=0
@@ -1103,10 +1142,11 @@ git_gate_literal_may_be_git() {
 # one character. The records do not tell whether the words around the
 # braces are glued to them: gbr_git is set when a word can be git alone or
 # with either neighbour, and gbr_count takes the word behind where git
-# needs it.
+# needs it. gbr_end is 1 when the records given were enough to tell.
 git_gate_fallback_braces() {
   gbr_left=$1
   shift
+  gbr_end=0
   gbr_count=0
   gbr_depth=1
   gbr_list=0
@@ -1115,6 +1155,7 @@ git_gate_fallback_braces() {
   gbr_right=
   for gbr_record in "$@"; do
     if [ "$gbr_depth" -eq 0 ]; then
+      gbr_end=1
       case "$gbr_record" in
         0';'|0'&&'|0'||'|0'|') ;;
         0*) gbr_right=${gbr_record#?} ;;
@@ -1125,9 +1166,9 @@ git_gate_fallback_braces() {
     case "$gbr_record" in
       '3{') gbr_depth=$((gbr_depth + 1)); gbr_seen=0; continue ;;
       '3}') gbr_depth=$((gbr_depth - 1)); gbr_seen=0; continue ;;
-      0';'|0'&&'|0'||'|0'|'|[!014]*) return 1 ;;
+      0';'|0'&&'|0'||'|0'|'|[!014]*) gbr_end=1; return 1 ;;
     esac
-    [ "$gbr_seen" -eq 0 ] || return 1
+    [ "$gbr_seen" -eq 0 ] || { gbr_end=1; return 1; }
     gbr_seen=1
     gbr_kind=${gbr_record%"${gbr_record#?}"}
     gbr_rest=${gbr_record#?}
@@ -1875,11 +1916,16 @@ git_unresolved() {
 # $1 in backticks when it is a short plain word, else a neutral stand-in: the
 # reason must not echo a long or unusual word that may be a secret.
 git_reason_word() {
+  git_reason_word_to "$1"
+  printf '%s' "$git_reason"
+}
+
+# The same in git_reason, for a caller that may ask once per command.
+git_reason_word_to() {
+  git_reason='a word'
   case "$1" in
-    ''|*[!A-Za-z0-9_.\$\{\}-]*) printf 'a word' ;;
-    *)
-      if [ "${#1}" -le 24 ]; then printf '`%s`' "$1"; else printf 'a word'; fi
-      ;;
+    ''|*[!A-Za-z0-9_.\$\{\}-]*) ;;
+    *) [ "${#1}" -gt 24 ] || git_reason="\`$1\`" ;;
   esac
 }
 
@@ -2111,7 +2157,10 @@ is_git_commit_or_push() {
             shell_cd_untrusted=1
             shell_cd_function=1
           else
-            shell_cd_stack="$shell_cd_stack $shell_cd_count:$shell_cd_unknown:$shell_cd_cond:$shell_cd_pending:$shell_cd_in_list:$shell_cd_braces:$shell_cd_home_known"
+            # Nothing is taken off the stack once a cd cannot be trusted, and a
+            # long body may open thousands: only whether it is empty counts.
+            [ "$shell_cd_untrusted" -eq 1 ] && [ -n "$shell_cd_stack" ] \
+              || shell_cd_stack="$shell_cd_stack $shell_cd_count:$shell_cd_unknown:$shell_cd_cond:$shell_cd_pending:$shell_cd_in_list:$shell_cd_braces:$shell_cd_home_known"
             shell_cd_cond=0
             shell_cd_pending=0
             shell_cd_in_list=0
@@ -2262,6 +2311,12 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
         # `git>/dev/null` and `bash<<<code` are a command name and a
         # redirection; the name alone is matched below.
         head_name=${token%%[<>]*}
+        # The `=` of an arrow (`(a) => b`) names nothing the checks below
+        # read, and a long body of code may hold thousands to split.
+        case "$token" in
+          '=>'*[/\[]*) ;;
+          '=>'*) head_name= ;;
+        esac
         if [ "$record_kind" = 0 ] && [ -n "$head_name" ] && [ "$head_name" != "$token" ]; then
           case "$head_name" in
             *[!0-9]*)
@@ -2366,7 +2421,10 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
                   *) git_unresolved "the command a \${NAME:-default} word runs is only known at run time" ;;
                 esac
                 ;;
-              *) git_unresolved "the command name $(git_reason_word "$token") is only known at run time" ;;
+              *)
+                git_reason_word_to "$token"
+                git_unresolved "the command name $git_reason is only known at run time"
+                ;;
             esac
             # The variable may be resolvable; the resolver itself failed.
             if [ -n "$git_var" ] && [ "$git_vars_failed" -eq 1 ]; then printf 'F\n'; fi
@@ -2884,18 +2942,34 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
           # A brace expansion where a command starts is the words it
           # yields, the first of them the command.
           '3{')
-            shift
-            if [ "$git_fb_skip" -eq 0 ] && git_gate_fallback_braces '' "$@"; then
+            git_fb_braces=1
+            if [ "$git_fb_skip" -eq 0 ]; then
+              gbr_end=0
+              if [ "$#" -gt 32 ]; then
+                # As for the scan below.
+                git_gate_fallback_braces '' "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$9" \
+                  "${10}" "${11}" "${12}" "${13}" "${14}" "${15}" "${16}" "${17}" \
+                  "${18}" "${19}" "${20}" "${21}" "${22}" "${23}" "${24}" "${25}" \
+                  "${26}" "${27}" "${28}" "${29}" "${30}" "${31}" "${32}"
+                git_fb_braces=$?
+              fi
+              if [ "$gbr_end" -eq 0 ]; then
+                shift
+                git_gate_fallback_braces '' "$@"
+                git_fb_braces=$?
+                set -- "$record" "$@"
+              fi
+            fi
+            if [ "$git_fb_braces" -eq 0 ]; then
               git_fb_found=0
               git_fb_flag=0
-              git_gate_fallback_scan 1 "$record" "$@"
+              git_gate_fallback_scan 1 "$@"
               if [ "$git_fb_found" -eq 1 ]; then
                 [ "$git_hooks_off" -eq 0 ] || git_fb_flag=1
                 git_gate_fallback_emit "$token"
                 matched=0
               fi
             fi
-            set -- "$record" "$@"
             ;;
           3*|0';'|0'&&'|0'||'|0'|') ;;
           *)
@@ -2927,7 +3001,19 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
                 [04]01)
                   git_fb_found=0
                   git_fb_flag=0
-                  git_gate_fallback_scan 1 "$@"
+                  git_fb_rest=0
+                  # The first records hold most commands whole: "$@" would
+                  # copy the rest of a long body for each of its commands.
+                  [ "$#" -le 32 ] \
+                    || git_gate_fallback_scan 1 "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$9" \
+                      "${10}" "${11}" "${12}" "${13}" "${14}" "${15}" "${16}" "${17}" \
+                      "${18}" "${19}" "${20}" "${21}" "${22}" "${23}" "${24}" "${25}" \
+                      "${26}" "${27}" "${28}" "${29}" "${30}" "${31}" "${32}"
+                  if [ "$git_fb_rest" -eq 0 ]; then
+                    git_fb_found=0
+                    git_fb_flag=0
+                    git_gate_fallback_scan 1 "$@"
+                  fi
                   if [ "$git_fb_found" -eq 1 ]; then
                     [ "$git_hooks_off" -eq 0 ] || git_fb_flag=1
                     git_gate_fallback_emit "${token##*/}"
@@ -3189,4 +3275,4 @@ GIT_DIR='*|'
   scan_commit_candidate "$group_stage_all" "$group_untracked" "$@"
 )
 
-AG_LIB_VERSION=3.22.4
+AG_LIB_VERSION=3.22.5
