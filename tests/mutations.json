@@ -3489,7 +3489,7 @@
   },
   {
     "id": "bash-container-text-as-bytes",
-    "rule": "container boundary: the command text is read as bytes, whatever the locale",
+    "rule": "Bash check: the command text is read as bytes, whatever the locale",
     "old": "  [ \"$?\" -eq 1 ] || { LC_ALL=C; export LC_ALL; }",
     "new": "  :",
     "tests": [

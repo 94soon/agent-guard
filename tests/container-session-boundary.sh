@@ -258,6 +258,17 @@ for TEXT_LOCALE in C en_US.UTF-8 $other; do
   held review-env bash_container_protected_stack stack "echo 'é 한글' \\${NL}  && docker exec $DB ls /"
   held review-env bash_container_unresolved_target stack "docker exec \$TARGET ls '한글'"
   free review-env none "echo 'é 한글'; docker exec other-app-1 ls /app"
+  # The other checks of a Bash call read it the same way.
+  for text in "echo 'é 한글'; printenv" "echo 'é 한글'; cat .env" "echo 'é 한글' && cat 문서.md"; do
+    want=2
+    case $text in *문서*) want=0 ;; esac
+    hook plain "$text" "$W"
+    if [ "$status" -eq "$want" ]; then
+      ok "$TEXT_LOCALE: a command is read as bytes: $text"
+    else
+      bad "$TEXT_LOCALE: a command is read as bytes: $text (status $status)"
+    fi
+  done
 done
 TEXT_LOCALE=
 unset LOCPATH

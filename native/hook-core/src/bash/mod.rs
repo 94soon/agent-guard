@@ -161,6 +161,9 @@ impl Check<'_> {
         }
         let (env, root, host) = (self.env, self.root, self.host);
         let (cmd, dir) = (text.as_bytes(), workdir.as_bytes());
+        if lines::locale_may_not_read(&[cmd, dir]) {
+            return Err("bash-locale");
+        }
         let step = patterns::Step3 {
             shell: text::Shell {
                 path: &env.path,

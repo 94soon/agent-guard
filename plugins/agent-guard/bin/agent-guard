@@ -6806,7 +6806,6 @@ container_session_boundary() {
   # exec follows the runtime's own options, `container` or `compose`.
   cb_exec="$cb_runtime(-compose)?$cb_q([[:space:]]+($cb_words|$cb_q(container|compose)$cb_q))*[[:space:]]+${cb_q}exec$cb_q"
   cb_held="$PROGRAM: blocked container command from a review session"
-  command_text_as_bytes "$1" "$2"
   # A backslash at a line end continues the command on the next line.
   cb_text=$(printf '%s\n' "$1" \
     | LC_ALL=C awk '{ while (sub(/\\$/, " ") && (getline cb_next) > 0) $0 = $0 cb_next; print }') || {
@@ -6877,6 +6876,7 @@ check_bash_command() {
   unset mv_strip_in mv_strip_out
   json_value_to "$JV_WORKDIR" "$input"
   workdir=$jv_out
+  command_text_as_bytes "$cmd" "$workdir"
 
   # A harmless, deterministic sentinel lets setup prove that the host really
   # dispatched PreToolUse without naming or touching any sensitive file. Keep
