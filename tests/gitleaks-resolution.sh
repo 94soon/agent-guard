@@ -493,14 +493,14 @@ sed \
   >"$SLOW_BIN/gitleaks" <<'STUB'
 #!/bin/sh
 case "${1:-}" in
-  version) exec '@SLEEP@' 6 ;;
+  version) echo probe >>"$0.log"; exec '@SLEEP@' 6 ;;
   stdin|dir) : >'@SCAN_MARKER@'; cat >/dev/null; exit 0 ;;
   *) exit 0 ;;
 esac
 STUB
 chmod +x "$SLOW_BIN/gitleaks"
 for mode in open closed; do
-  rm -f "$SLOW_SCAN_MARKER"
+  rm -f "$SLOW_SCAN_MARKER" "$SLOW_BIN/gitleaks.log"
   slow_start=$(date +%s)
   printf '%s' '{"session_id":"slow-version-'"$mode"'","tool_name":"Write","tool_input":{"content":"ordinary"}}' \
     | env AGENT_GUARD_LOG_MODE=off \
@@ -513,13 +513,14 @@ for mode in open closed; do
   expected_status=0
   [ "$mode" = closed ] && expected_status=2
   # One retry after a timeout: two 2s deadlines, never the stub's two 6s sleeps.
-  if [ "$status" -eq "$expected_status" ] \
+  slow_probes=$(grep -c . "$SLOW_BIN/gitleaks.log")
+  if [ "$status" -eq "$expected_status" ] && [ "$slow_probes" -eq 2 ] \
      && [ "$slow_elapsed" -le 9 ] && [ ! -e "$SLOW_SCAN_MARKER" ] \
      && grep -Fq 'Scanner readiness: timeout.' "$CASE_ROOT/err" \
      && grep -Fq "AGENT_GUARD_INFRA_FAILURE_MODE=$mode" "$CASE_ROOT/err"; then
-    ok "slow version probe follows $mode policy before a scanned route (${slow_elapsed}s)"
+    ok "a version probe that times out twice follows $mode policy before a scanned route (${slow_elapsed}s)"
   else
-    not_ok "slow version probe stays below the hook timeout in $mode mode (status $status, ${slow_elapsed}s)"
+    not_ok "a version probe that times out twice stays below the hook timeout in $mode mode (status $status, $slow_probes probes, ${slow_elapsed}s)"
   fi
 done
 

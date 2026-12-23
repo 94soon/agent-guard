@@ -169,6 +169,14 @@ jobs:
         run: |
           export AGENT_GUARD_RUST_CORE_BIN="$PWD/native/redaction-core/target/release/agent-guard-redact"
           sh tests/native-suite.sh
+      # The only run of the shape probes with the Rust redactor on. It has no
+      # --base: a base work tree would run this same binary, so a comparison
+      # could not show what a change under native/ stopped masking.
+      - name: Secret shapes stay masked with the Rust redactor
+        if: matrix.part == 3
+        run: |
+          AGENT_GUARD_RUST_CORE_BIN="$PWD/native/redaction-core/target/release/agent-guard-redact" \
+            AGENT_GUARD_TEST_REAL_GITLEAKS="$RUNNER_TEMP/gitleaks" sh tests/secret-probes.sh
 
   hook-core-linux-arm:
     # The core's open flags differ by kernel and architecture; ubuntu-latest

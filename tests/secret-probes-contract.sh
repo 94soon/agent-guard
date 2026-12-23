@@ -1,7 +1,7 @@
 #!/bin/sh
 # tests/secret-probes.sh itself: it reports a disabled masking step as a
-# regression, --accept moves that row aside, a missing scanner is "could not
-# run", and nothing it prints can hold a generated value.
+# regression, --accept moves that row aside but never the control row, a missing
+# scanner is "could not run", and nothing it prints can hold a generated value.
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 CASE=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-probe-contract.XXXXXX") || exit 1
@@ -66,5 +66,17 @@ if [ "$status" -eq 0 ] && grep -qx 'A1 mask M>V M>V V>V V>V M>V accepted' "$CASE
   ok '--accept moves the row to accepted'
 else
   not_ok "--accept: exit $status"
+fi
+
+# The mock scanner finds no token, so the control row fails too.
+echo CTL >>"$CASE/accept"
+env AGENT_GUARD_TEST_REAL_GITLEAKS="$ROOT/tests/fixtures/mock-gitleaks" sh "$ROOT/tests/secret-probes.sh" \
+  --accept "$CASE/accept" --only A1 >"$CASE/out" 2>&1
+status=$?
+if [ "$status" -eq 1 ] && grep -qx 'CTL block V V V V V FAIL shown' "$CASE/out" \
+  && grep -qx 'summary: 2 rows, 1 failed, 1 accepted, 0 could not run' "$CASE/out" && report_only; then
+  ok '--accept never accepts the control row'
+else
+  not_ok "--accept with the control row: exit $status"
 fi
 exit "$failed"

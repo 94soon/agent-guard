@@ -5750,6 +5750,9 @@ alias_case codex secret 2 'git inc-ci -m x'
 # The alias is read where the command runs, and in shell code it passes on.
 alias_case claude secret 2 'cd ../b && git bci -m x' b
 alias_case codex secret 2 'git -C ../b bci -m x' b
+alias_case claude secret 2 'git --git-dir=../b/.git --work-tree=../b bci -m x' b
+alias_case codex secret 2 'git --git-dir ../b/.git --work-tree ../b bci -m x' b
+alias_case claude clean 0 'git --git-dir=../b/.git --work-tree=../b bci -m x' b
 alias_case claude secret 2 "bash -c 'git ci -m x'"
 # An alias that adds --no-verify is refused like the flag itself.
 alias_case codex clean N 'git nv -m x'
