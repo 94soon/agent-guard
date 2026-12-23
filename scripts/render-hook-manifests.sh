@@ -3,10 +3,10 @@
 #
 # Every event's matcher, timeout, statusMessage, and hook subcommand must agree
 # across all four manifests; only the command string, the Claude-only
-# PreToolUse onFailure key, and the Claude-only PostToolUseFailure event
-# legitimately differ. Codex titles each hook in `/hooks` with statusMessage
-# ("Unnamed hook" without it); both hosts also show it while the hook runs.
-# Editing them by hand
+# onFailure key of PreToolUse and UserPromptSubmit, and the Claude-only
+# PostToolUseFailure event legitimately differ. Codex titles each hook in
+# `/hooks` with statusMessage ("Unnamed hook" without it); both hosts also show
+# it while the hook runs. Editing them by hand
 # meant twenty copies kept in lockstep, so this script is the single source of
 # truth: edit the tables below, run it, and commit the result.
 #
@@ -92,14 +92,14 @@ render_command() { # $1 = root env var, $2 = host tag, $3 = hook subcommand, $4 
 render_manifest() { # $1 = root env var, $2 = host tag, $3/$4 = pre/post matcher, $5 = style
   # Claude lets a PreToolUse hook that times out, crashes, exits other than
   # 0/2, or prints invalid JSON through unchecked unless onFailure is "block"
-  # (Claude Code 2.1.295+).
+  # (Claude Code 2.1.295+). The prompt hook sets it as well.
   # Codex has no such key, so its manifests leave it out.
   # Claude fires PostToolUseFailure instead of PostToolUse when a tool fails,
   # so the failure output needs its own registration with the same matcher.
   # Codex has no such event.
   case "$2" in
-    claude) pre_on_failure=block; with_failure=1 ;;
-    *) pre_on_failure=; with_failure= ;;
+    claude) on_failure='{"onFailure":"block"}'; with_failure=1 ;;
+    *) on_failure='{}'; with_failure= ;;
   esac
   # Status-checked assignments: a render_command failure inside a jq argument's
   # command substitution would otherwise be discarded while jq still exits 0.
@@ -116,7 +116,7 @@ render_manifest() { # $1 = root env var, $2 = host tag, $3/$4 = pre/post matcher
     --arg pre_matcher "$3" \
     --arg post_matcher "$4" \
     --arg pre "$pre" \
-    --arg pre_on_failure "$pre_on_failure" \
+    --argjson on_failure "$on_failure" \
     --arg post "$post" \
     --arg failure "$failure" \
     --arg stop "$stop" \
@@ -126,8 +126,7 @@ render_manifest() { # $1 = root env var, $2 = host tag, $3/$4 = pre/post matcher
        PreToolUse: [{matcher: $pre_matcher,
                      hooks: [{type: "command", command: $pre, timeout: 60,
                               statusMessage: "agent-guard: checking tool call"}
-                             + (if $pre_on_failure == "" then {}
-                                else {onFailure: $pre_on_failure} end)]}],
+                             + $on_failure]}],
        PostToolUse: [{matcher: $post_matcher,
                       hooks: [{type: "command", command: $post, timeout: 20,
                                statusMessage: "agent-guard: scanning tool output"}]}]}
@@ -145,7 +144,8 @@ render_manifest() { # $1 = root env var, $2 = host tag, $3/$4 = pre/post matcher
                                 statusMessage: "agent-guard: checking setup"}]}],
        UserPromptSubmit: [{matcher: "",
                            hooks: [{type: "command", command: $prompt, timeout: 10,
-                                    statusMessage: "agent-guard: scanning prompt"}]}]
+                                    statusMessage: "agent-guard: scanning prompt"}
+                                   + $on_failure]}]
      })}'
 }
 

@@ -8585,7 +8585,7 @@ emit_secret_free_post_tool_replacement() {
 }
 
 # Why the output was masked whole instead of value by value, for the notices:
-# size, large, raw, records, replace, printenv, pack, pack-error or error.
+# size, large, raw, records, replace, printenv, pack, pack-error, late or error.
 # Empty when only the values found were masked. A whole mask reads as "a
 # secret was found" unless its notice says otherwise.
 WHOLE_MASK_REASON=
@@ -8621,6 +8621,7 @@ whole_mask_cause() {
     printenv) wm_cause='because the command prints an environment variable with a secret-like name' ;;
     pack) wm_cause='because policy pack mask rules matched more than 256 spans or 64 KiB of it' ;;
     pack-error) wm_cause='because policy pack mask rules could not run on it, so no rule necessarily matched' ;;
+    late) wm_cause="because its check did not finish within the hook time limit, so no secret was necessarily found. $wm_narrow" ;;
     *) wm_cause='because a masking step failed on it, so it was not fully checked and no secret was necessarily found' ;;
   esac
 }
@@ -10779,6 +10780,14 @@ hook_post_tool() {
     handle_hook_infrastructure_failure PostToolUse '' "$HOOK_READ_LOST" scan
     return 0
   fi
+  # hooks/launch.sh asks for this answer when the check passed its time limit.
+  if [ "${1:-}" = late ]; then
+    ! policy_packs_present || POLICY_PACK_MASK=1
+    hook_input_to "$JV_TOOL" || jv_out=
+    redact_tool_output "$input" "$jv_out" late
+    POLICY_PACK_MASK_DONE=1
+    return 0
+  fi
   if command -v jq >/dev/null 2>&1 && [ -n "$input" ]; then
     # A primed input is exactly one object; any other input still runs the
     # object check, whose failure selects the validation-recovery path below.
@@ -12699,7 +12708,7 @@ case "$cmd" in
     rundir_stale "$2" remove </dev/null >/dev/null 2>&1
     exit 0
     ;;
-  hook-post-tool) hook_post_tool ;;
+  hook-post-tool) hook_post_tool "${2:-}" ;;
   hook-post-tool-failure) hook_post_tool_failure ;;
   hook-stop) claude_block_capture_begin Stop; hook_stop ;;
   hook-session-start) hook_session_start ;;

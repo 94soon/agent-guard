@@ -74,7 +74,8 @@
             "type": "command",
             "command": "/absolute/path/to/agent-guard/plugins/agent-guard/bin/agent-guard hook-user-prompt",
             "timeout": 10,
-            "statusMessage": "agent-guard: scanning prompt"
+            "statusMessage": "agent-guard: scanning prompt",
+            "onFailure": "block"
           }
         ]
       }

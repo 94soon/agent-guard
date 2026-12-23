@@ -9844,5 +9844,24 @@
     "tests": [
       "tests/token-name-values.sh"
     ]
+  },
+  {
+    "id": "late-answer-whole-mask",
+    "rule": "redact_tool_output_response: the answer at the hook time limit masks the whole output",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "  [ \"$WHOLE_MASK_REASON\" != late ] || rewrite_out_conservatively\n",
+    "new": "",
+    "tests": [
+      "tests/hook-time-limit.sh"
+    ]
+  },
+  {
+    "id": "late-answer-argument",
+    "rule": "hook_post_tool: the launcher's late argument reaches the hook",
+    "old": "hook_post_tool \"${2:-}\" ;;",
+    "new": "hook_post_tool ;;",
+    "tests": [
+      "tests/hook-time-limit.sh"
+    ]
   }
 ]

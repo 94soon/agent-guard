@@ -4427,11 +4427,11 @@ rewrite_out_conservatively() {
 # shape-preserving fallback and emits one host-valid replacement.
 # $2 is the tool name the caller read from $1 with $JV_TOOL; there is no
 # fallback read, because the only caller has it and re-reading costs a jq run
-# on large outputs.
+# on large outputs. $3 = late masks all of it without a scan.
 redact_tool_output() {
   input=$1
   REDACT_OUTPUT_EMITTED=0
-  WHOLE_MASK_REASON= WHOLE_MASK_BYTES=
+  WHOLE_MASK_REASON=${3:-} WHOLE_MASK_BYTES=
   # Validate the skip set here too: the masker reads it inside $( ), where a
   # die would only leave the response unmasked.
   pii_hook_mode
@@ -4544,6 +4544,7 @@ redact_tool_output_response() {
   out=$resp
   did_secret=0; did_pii=0
 
+  [ "$WHOLE_MASK_REASON" != late ] || rewrite_out_conservatively
   [ "$conservative_done" -eq 1 ] && did_secret=1
 
   if [ "$secrets_on" -eq 1 ] && [ "$conservative_done" -eq 0 ]; then

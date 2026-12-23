@@ -71,6 +71,7 @@ hook-launcher.sh	integration	639
 hook-launcher-native.sh	integration	300
 hook-outcome-contract.sh	integration	65
 hook-spawn-reduction.sh	integration	30
+hook-time-limit.sh	integration	40
 jq-env-dump.sh	integration	24
 jq-program-segments.sh	integration	81
 json-string-colon-key.sh	integration	12
