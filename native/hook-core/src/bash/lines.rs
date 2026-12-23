@@ -256,6 +256,12 @@ fn reads_ascii_as_c(locale: &str) -> bool {
         || locale.ends_with("utf8")
 }
 
+/// Whether command_text_as_bytes looks at `texts`: the CLI answers for those.
+pub(super) fn locale_may_not_read(texts: &[&[u8]]) -> bool {
+    !texts.iter().all(|t| t.is_ascii())
+        && !reads_ascii_as_c(&crate::locale("LC_CTYPE").to_string_lossy())
+}
+
 /// `text`, or on macOS the lines of it that `grep -E` could match with one of
 /// `patterns`. GNU grep is quick enough with all of it.
 pub(super) fn worth_grepping<'a>(patterns: &[&[u8]], text: &'a [u8]) -> Cow<'a, [u8]> {

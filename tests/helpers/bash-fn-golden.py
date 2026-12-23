@@ -89,7 +89,8 @@ STEP_BODIES = """git_command_records shell_command_words shell_words_marker shel
     bash_strip_safe_env_lookups heredoc_body_rewrite literal_consumers_inert bash_strip_heredoc_bodies
     heredoc_reused_as_body_file heredoc_files_are_documents heredoc_file_is_document exception_workdir file_stat
     git_gate_records git_gate_code_records bash_neutralize_literal_substitutions bash_neutralize_search_words
-    bash_shell_code_texts bash_match_words bash_network_command_scope container_session_boundary""".split()
+    bash_shell_code_texts bash_match_words bash_network_command_scope container_session_boundary
+    command_text_as_bytes""".split()
 STEP_ASSIGNMENTS = """AWK_INERT_COMMAND AWK_PLAIN_WORD AWK_RECORD_SEPARATOR INERT_SEGMENT_COMMANDS_ERE
     SHELL_BUILTIN_NAMES_ERE HEREDOC_WRITER_MARK MESSAGE_HEREDOC_PLACEHOLDER EXCEPTION_WORKDIR_JQ
     SESSION_ROLE_INVALID""".split()
@@ -97,10 +98,10 @@ STEP_ASSIGNMENTS = """AWK_INERT_COMMAND AWK_PLAIN_WORD AWK_RECORD_SEPARATOR INER
 PLACES = """input='{"cwd":"/nonexistent-agr"}'; HOME=/nonexistent-home; """
 
 
-def step(call, only, **extra):
-    """A step function's row: it takes the STEP_INPUTS and the seed inputs that hold `only`."""
+def step(call, only, more=(), **extra):
+    """A step function's row: it takes the STEP_INPUTS and the seed inputs that hold `only`, and `more`."""
     def inputs(seeds):
-        return [i for i in dict.fromkeys(seeds + STEP_INPUTS) if re.search(only, i)]
+        return [i for i in dict.fromkeys(seeds + STEP_INPUTS) if re.search(only, i)] + list(more)
     return dict(call="PROGRAM=agent-guard; " + call, bodies=STEP_BODIES, assignments=STEP_ASSIGNMENTS,
                 inputs=inputs, **extra)
 
@@ -399,6 +400,8 @@ FUNCTIONS = {
     "bash_network_command_scope": step('bash_network_command_scope "$text"', r"curl|wget"),
     "container_session_boundary": step("HOME=/nonexistent-home; AGENT_GUARD_SESSION_ROLE=$mode; HOOK_INPUT=; "
                                        'container_session_boundary "$text" /r/stack', r"docker|podman|nerdctl",
+                                       ["echo 'é 한글'; docker exec web psql -l", "docker exec 웹 \\\n ls '한글'",
+                                        "docker exec $C ls '한글'"],
                                        modes=["review", "typo"], globals=["cb_message"]),
     "shell_command_words": {"bodies": [], "call": 'shell_command_words "$text"'},
     "git_command_records": {"bodies": [], "call": 'git_command_records "$text" "$mode"', "modes": ["", "gate"]},

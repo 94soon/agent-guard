@@ -6763,6 +6763,18 @@ bash_file_write_env_names() {
   '
 }
 
+# Command text is read as bytes, whatever the locale: from here on the checks
+# run in the C locale when this one does not read all of $@ as text. Hook input
+# is JSON, whose text a UTF-8 or C locale always reads, so there it costs no
+# process.
+command_text_as_bytes() {
+  case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in
+    ''|C|POSIX|*[Uu][Tt][Ff]-8|*[Uu][Tt][Ff]8) return 0 ;;
+  esac
+  printf '%s\n' "$@" | grep -v -q '^.*$'
+  [ "$?" -eq 1 ] || { LC_ALL=C; export LC_ALL; }
+}
+
 # A session started with AGENT_GUARD_SESSION_ROLE=review and a Claude agent
 # whose type names a review do not own the containers on this machine. Any
 # other non-empty role is a typo that fails closed: every container runtime
@@ -6794,9 +6806,13 @@ container_session_boundary() {
   # exec follows the runtime's own options, `container` or `compose`.
   cb_exec="$cb_runtime(-compose)?$cb_q([[:space:]]+($cb_words|$cb_q(container|compose)$cb_q))*[[:space:]]+${cb_q}exec$cb_q"
   cb_held="$PROGRAM: blocked container command from a review session"
+  command_text_as_bytes "$1" "$2"
   # A backslash at a line end continues the command on the next line.
   cb_text=$(printf '%s\n' "$1" \
-    | awk '{ while (sub(/\\$/, " ") && (getline cb_next) > 0) $0 = $0 cb_next; print }')
+    | LC_ALL=C awk '{ while (sub(/\\$/, " ") && (getline cb_next) > 0) $0 = $0 cb_next; print }') || {
+    cb_message="$cb_held: reason=bash_container_text_unreadable; the command text could not be read, which its character encoding can cause, so the command was not checked. Ask the user to run it; do not retry it in another form."
+    return 2
+  }
   printf '%s\n' "$cb_text" | grep -E -q -e "$cb_runtime(-compose)?([^[:alnum:]_.-]|\$)"
   [ "$?" -ne 1 ] || return 0
   if [ "${AGENT_GUARD_SESSION_ROLE-}" != review ] && [ -n "${AGENT_GUARD_SESSION_ROLE-}" ]; then

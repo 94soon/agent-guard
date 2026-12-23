@@ -4,6 +4,7 @@ use std::os::unix::ffi::OsStrExt;
 
 use serde_json::Value;
 
+use super::lines::locale_may_not_read;
 use super::patterns::Step3;
 use super::text::*;
 use crate::Step;
@@ -123,6 +124,9 @@ impl Step3<'_> {
             if !review {
                 return Ok(None);
             }
+        }
+        if locale_may_not_read(&[text, workdir]) {
+            return Err("bash-locale");
         }
         let option = format!("-{PIECE}*([[:space:]]+{PIECE}+)?");
         // A redirection, with the target it may take.

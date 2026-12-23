@@ -3439,6 +3439,24 @@
     ]
   },
   {
+    "id": "bash-container-text-as-bytes",
+    "rule": "container boundary: the command text is read as bytes, whatever the locale",
+    "old": "  [ \"$?\" -eq 1 ] || { LC_ALL=C; export LC_ALL; }",
+    "new": "  :",
+    "tests": [
+      "tests/container-session-boundary.sh"
+    ]
+  },
+  {
+    "id": "bash-container-text-unreadable",
+    "rule": "container boundary: a command text that cannot be read is held",
+    "old": "so the command was not checked. Ask the user to run it; do not retry it in another form.\"\n    return 2",
+    "new": "so the command was not checked. Ask the user to run it; do not retry it in another form.\"\n    return 0",
+    "tests": [
+      "tests/container-session-boundary.sh"
+    ]
+  },
+  {
     "id": "doctor-invalid-session-role",
     "rule": "doctor fails for a session role other than review",
     "old": "    ''|review) ;;",
