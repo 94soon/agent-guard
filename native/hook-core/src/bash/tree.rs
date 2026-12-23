@@ -9,6 +9,8 @@
 use super::text::name_len;
 
 mod facts;
+#[cfg(test)]
+mod lower;
 mod roles;
 #[cfg(test)]
 mod tests;
