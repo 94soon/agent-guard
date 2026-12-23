@@ -779,5 +779,26 @@ else
   ok 'a Bash block records nothing of the command'
 fi
 
+# The status counts blocked calls by reason. It reads the records of older
+# versions beside this one's, and a cut one hides no other.
+grep -h bash_container_protected_stack "$XDG_STATE_HOME"/agent-guard/event-* >"$CASE/blocked"
+new_case
+"$GUARD" logs status >"$CASE/status-none"
+check 'status counts no blocked call without records' grep -Fxq '  none' "$CASE/status-none"
+printf '%s' '{"tool_name":"FutureTool","tool_input":{}}' | "$GUARD" hook-pre-tool >/dev/null 2>&1
+record() { # $1 the end of its run ID, $2 the edit
+  (umask 077; jq -c --arg id "1000000000-$1" '.run_id = $id | '"$2" "$CASE/blocked" \
+    >"$XDG_STATE_HOME/agent-guard/event-1000000000-$1")
+}
+record now001 .
+record old001 '.reason = "personal-config-write"'
+record old002 '.reason = "personal-config-write"'
+record old003 'del(.reason)'
+(umask 077; printf '{"schema":1,"run_id":"10' >"$XDG_STATE_HOME/agent-guard/event-1000000000-cut001")
+"$GUARD" logs status | sed '1,/^Blocked calls on record/d' >"$CASE/counts"
+check 'status counts blocked calls by reason' test "$(cat "$CASE/counts")" = '  2 personal-config-write
+  1 bash_container_protected_stack
+  1 no reason recorded'
+
 printf '%s audit log checks passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -2391,6 +2391,12 @@ audit_logs() {
       case "${AGENT_GUARD_LOG_MODE:-on}" in on|off) ag_mode=${AGENT_GUARD_LOG_MODE:-on} ;; *) ag_mode=invalid ;; esac
       printf 'Local diagnostic logging: %s\nDirectory: ${XDG_STATE_HOME:-~/.local/state}/agent-guard\nRetention target: 7 days, 1000 invocations; bounded cleanup runs at start, so concurrency or externally added files can exceed this.\n' "$ag_mode"
       if audit_directory >/dev/null; then printf 'Storage: private directory ready\n'; else printf 'Storage: not created or unavailable\n'; fi
+      printf 'Blocked calls on record, by reason:\n'
+      audit_export 2>/dev/null | jq -rn '
+        [inputs | select(.phase == "finished" and (.outcome == "blocked" or .reason != null))
+          | .reason // "no reason recorded"]
+        | group_by(.) | sort_by(-length) | map("  \(length) \(.[0])") | .[], if . == [] then "  none" else empty end
+      ' 2>/dev/null || printf '  not available without jq\n'
       ;;
     export)
       shift

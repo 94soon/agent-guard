@@ -77,9 +77,10 @@ Concurrent runs or externally populated storage
 can exceed that target; cleanup remains bounded. No cleanup runs
 on the signal/exit path. Logging is best-effort and never changes a guard decision.
 `agent-guard logs status` reports
-local log state and `agent-guard logs export` writes the safe metadata JSONL to
-standard output. Neither command exports inspected content, file paths,
-environment values, host session identifiers, or arbitrary tool names.
+local log state and how many recorded calls were blocked for each reason, and
+`agent-guard logs export` writes the safe metadata JSONL to standard output.
+Neither command exports inspected content, file paths, environment values, host
+session identifiers, or arbitrary tool names.
 
 Only when a policy pack is installed (see
 [Policy packs](https://github.com/94soon/agent-guard/blob/main/docs/configuration.md#policy-packs)), the same directory also
