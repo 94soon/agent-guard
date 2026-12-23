@@ -183,7 +183,7 @@ JQ_JUDGE='if contains("probe-row-end") | not then "E" elif shows($v) then "V" el
 run() {
   env -i PATH="$PATH" LANG="${LANG:-}" HOME="$T/$side.home" XDG_STATE_HOME="$T/$side.state" \
     AGENT_GUARD_WARNING_DIR="$T/$side.state/warnings" AGENT_GUARD_LOG_MODE=off \
-    AGENT_GUARD_RELEASE_CHECK=off AGENT_GUARD_INFRA_FAILURE_MODE=closed \
+    AGENT_GUARD_SCAN_CACHE=on AGENT_GUARD_RELEASE_CHECK=off AGENT_GUARD_INFRA_FAILURE_MODE=closed \
     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null "$@"
 }
 
@@ -240,6 +240,15 @@ probe() { # $1 path
     awk) exec_path ;;
   esac
 }
+
+# One call alone stores the gitleaks version in the side's scan cache. Without it
+# a row's calls all check it at once, and on a busy machine some pass the
+# product's 2 s limit.
+for side in $sides; do
+  plugin=$HEAD_PLUGIN
+  [ "$side" = head ] || plugin=$T/base/plugins/agent-guard
+  run "$plugin/bin/agent-guard" exec -- true >/dev/null 2>&1
+done
 
 count=$(printf '%s\n' "$cases" | grep -c .)
 n=1
