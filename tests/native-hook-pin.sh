@@ -157,6 +157,48 @@ for bash_case in "0 allow ls -la && wc -l notes.txt" "0 allow git status --short
     fail=1
   fi
 done
+# AGENT_GUARD_TREE_SHADOW=on adds three fixed words to the trace line and
+# nothing else: the host sees the same status and output, the audit event is
+# the same, and no part of the command reaches the trace.
+shadow_run() { # shadow_run NAME VALUE
+  rm -f "$work/trace"
+  shadow_events=$(ls "$work/state/agent-guard" | grep '^event-')
+  printf '%s' "$payload" | (cd "$work/repo" && env -i PATH="$PATH" HOME="$work/home" XDG_STATE_HOME="$work/state" TMPDIR="$work/tmp" \
+    AGENT_GUARD_NATIVE_HOOKS=ab AGENT_GUARD_NATIVE_TRACE="$work/trace" AGENT_GUARD_TREE_SHADOW="$2" \
+    sh "$work/unchanged/hooks/launch.sh" claude hook-pre-tool "$work/unchanged") >"$work/out.$1" 2>"$work/err.$1"
+  echo $? >"$work/status.$1"
+  mv "$work/trace" "$work/trace.$1"
+  for shadow_event in "$work/state/agent-guard"/event-*; do
+    case $shadow_events in
+      *"${shadow_event##*/}"*) ;;
+      *) sed 's/"run_id":"[^"]*"//;s/"time":[0-9]*//;s/"duration_seconds":[0-9]*//' "$shadow_event" ;;
+    esac
+  done >"$work/event.$1"
+}
+# WORDS the trace ends with, a tab, and the command.
+while IFS='	' read -r shadow_words shadow_command; do
+  payload=$(bash_payload "$(printf '%b' "$shadow_command")")
+  shadow_run off off
+  shadow_run shadow on
+  shadow_bad=
+  for part in status out err event; do
+    cmp -s "$work/$part.off" "$work/$part.shadow" || shadow_bad="$shadow_bad $part"
+  done
+  [ -s "$work/event.off" ] || shadow_bad="$shadow_bad no-event"
+  [ "$(cat "$work/trace.shadow")" = "$(cat "$work/trace.off") $shadow_words" ] || shadow_bad="$shadow_bad trace"
+  if [ -z "$shadow_bad" ]; then
+    echo "ok - tree shadow: only the trace changes ($shadow_words)"
+  else
+    echo "not ok - tree shadow: only the trace changes ($shadow_command:$shadow_bad: $(cat "$work/trace.off") / $(cat "$work/trace.shadow"))" >&2
+    fail=1
+  fi
+done <<'EOF'
+path-clear near-clear wide-clear	ls -la && wc -l notes.txt
+path-text near-read wide-read	cat .env
+path-text near-pattern wide-clear	make; grep -n '\\.env' notes.txt
+path-text near-message wide-clear	make; git commit -m 'about .env'
+path-text near-body wide-body	frobnicate <<'X'\ncat .env\nX
+EOF
 # An inherited fd 9 keeps the CLI in bash, whose locale can change the
 # interpretation of a quoted word beside a non-ASCII blank.
 payload=$(bash_payload "x　'y'　z")
