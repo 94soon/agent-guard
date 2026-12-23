@@ -22,6 +22,8 @@ git rm -q tests/old.sh tests/stop.sh && mkdir -p tests
 suite tests/three.sh 'a b c'
 suite tests/four.sh 'a b c d'
 echo ':' >tests/silent.sh
+# The way suites call the CLI through tests/helpers/agent-guard-personal.
+sed 's/AGENT_GUARD_TEST_BINARY/AG_TEST_CLI/' tests/four.sh >tests/personal.sh
 
 ledger() { sh "$ROOT/tests/case-ledger.sh" HEAD "$@" >"$CASE/out" 2>&1; }
 
@@ -31,6 +33,7 @@ ledger tests/old.sh -- tests/three.sh && fail 'a dropped form passes'
 grep '^lost: ' "$CASE/out" >"$CASE/accept"
 ledger tests/old.sh -- tests/three.sh --accept "$CASE/accept" || fail '--accept does not pass'
 ledger tests/old.sh -- tests/four.sh || fail 'the same forms do not pass'
+ledger tests/old.sh -- tests/personal.sh || fail 'a suite that calls AG_TEST_CLI is not recorded'
 ledger tests/stop.sh -- tests/three.sh && fail 'an old suite that stopped early passes'
 grep -qx 'partial: tests/stop.sh exit 1, 3 recorded' "$CASE/out" || fail 'the partial record is not named'
 grep '^partial: ' "$CASE/out" >"$CASE/accept"

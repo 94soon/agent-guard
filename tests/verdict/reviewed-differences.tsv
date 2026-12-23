@@ -1,0 +1,3 @@
+# Differences between two judges that a review accepted, one a line: the code
+# verdict.py prints, a tab, and why it is right. A code whose last word is
+# no_reason is refused: the judge under review must say why.

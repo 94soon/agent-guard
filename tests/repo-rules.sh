@@ -307,7 +307,7 @@ control 'a Bash function of the CLI changed without the golden tables' 'bash-par
 control 'a fixture command changed without the golden tables' 'bash-parity: the Bash check shell code changed' \
   replace_text tests/fixtures/bash-star-stand-in.json 'grep -r --include' 'grep -R --include'
 control 'a run.sh Bash command changed without the golden tables' 'bash-parity: the Bash check shell code changed' \
-  replace_text tests/run.sh '"command":"awk 1 /tmp/.env"}}' '"command":"awk 2 /tmp/.env"}}'
+  replace_text tests/run.sh '"command":"curl https://example.com/a.pem"}}' '"command":"curl https://example.com/b.pem"}}'
 msg=$(printf '%s\n' "$PROMPT_MESSAGES" | sed -n '1s/^[^|]*|[^|]*|//p')
 break_message() { for f in $(grep -rlF -- "$msg" plugins/agent-guard/bin); do replace_text "$f" "$msg" 'message removed'; done; }
 control 'a prompt quoting a message the CLI no longer prints' "prompt-message: plugins/agent-guard/bin no longer has: $msg" break_message
