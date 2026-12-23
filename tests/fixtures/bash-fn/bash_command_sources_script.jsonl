@@ -158,14 +158,14 @@
 {"input":"source <(echo 'export -p')","out":{"status":0,"stdout":""}}
 {"input":"time . ./defs.sh; echo 'true; set | grep TOKEN'","out":{"status":0,"stdout":""}}
 {"input":"{ . ./defs.sh; }; rg 'true; set | grep TOKEN' .","out":{"status":0,"stdout":""}}
-{"input":"{ git status; jq '.key' ./ a.json; }","out":{"status":1,"stdout":""}}
-{"input":"docker logs sched 2>&1 | $$jq . server.key","out":{"status":1,"stdout":""}}
-{"input":"git status && jq -c 'to_entries[] -- |— {k: .key}' a.json","out":{"status":1,"stdout":""}}
-{"input":"gre$${X}{X}p -r --include settings.env nａme .","out":{"status":1,"stdout":""}}
-{"input":"eval cp docs/{notes,rules}.md out/ && git commit -m \"docs: say why secrets.yaml is blocked\"","out":{"status":1,"stdout":""}}
-{"input":"git commit -m \"문서 '\"갱신:\"' 日本語 😀\"","out":{"status":1,"stdout":""}}
-{"input":"`python3 -c 'print(\"\"\"cat e[\"n\"]v.production\"\"\")' > code; . ./code`","out":{"status":0,"stdout":""}}
-{"input":"python3 -c 'print\\(\"\"\"cat E[\"N\"]V.PRODUCTION\"\"\")' > code; . ./codе","out":{"status":0,"stdout":""}}
+{"input":"git ls-files | grep -iE '\\.env\\.' x |\"\" head -5","out":{"status":1,"stdout":""}}
+{"input":"cat <<'EOF' | gh pr comment 7 --body-file - && git push\nThe guard blocks \"\\\"id_rsa\\\"\" reads.\nEOF","out":{"status":1,"stdout":""}}
+{"input":"git grep -n 'p q.env' -A4 -- apps/web | head; git grep -n \"x.key'\"' -- 'apps/*.ts' | head","out":{"status":1,"stdout":""}}
+{"input":". ./tools.ſh; jq -n 'ENV.HOME'","out":{"status":0,"stdout":""}}
+{"input":"'\"rg''\"' 'a set|b' .","out":{"status":1,"stdout":""}}
+{"input":"echo a\nfind . -name '*.p8' -exec cat {} +","out":{"status":1,"stdout":""}}
+{"input":"ls | git grep -n TODO -- ':!*.eոv' ':!docs/secrets.yaml'\nls","out":{"status":1,"stdout":""}}
+{"input":"ls | jq -n -L . 'include \"env.local\"; env.HOME'","out":{"status":1,"stdout":""}}
 {"input":"git commit -m \"$(cat <<'EOF'\nit's) done\nEOF\n)\"","out":{"status":1,"stdout":""}}
 {"input":"git commit -m 'env | grep X' -a","out":{"status":1,"stdout":""}}
 {"input":"git -C /r commit -am 'set'","out":{"status":1,"stdout":""}}

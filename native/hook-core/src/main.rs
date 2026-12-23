@@ -1240,14 +1240,12 @@ fn bash_quoted_subset(command: &[u8], probe: &[u8]) -> Result<&'static str, &'st
 // check_bash_command's case glob for a quoted word a shell reruns as code:
 // *sh|*sh[!A-Za-z0-9_.-]*|*eval*|*trap[[:space:]]*|... , on lowercase text.
 fn code_word_in(readings: &[&[u8]]) -> bool {
-    let name_byte = |b: u8| b.is_ascii_alphanumeric() || b"_.-".contains(&b);
     let followed_by = |text: &[u8], word: &[u8], next: &dyn Fn(u8) -> bool| {
         text.windows(word.len() + 1)
             .any(|w| w.starts_with(word) && next(w[word.len()]))
     };
     readings.iter().any(|text| {
-        text.ends_with(b"sh")
-            || followed_by(text, b"sh", &|b| !name_byte(b))
+        shell_word(text)
             || [&b"trap"[..], b"watch", b"su"]
                 .iter()
                 .any(|word| followed_by(text, word, &|b| b.is_ascii_whitespace()))
@@ -1265,6 +1263,36 @@ fn code_word_in(readings: &[&[u8]]) -> bool {
             .iter()
             .any(|word| holds(text, word))
     })
+}
+
+// A word that may name a shell (*sh, as the case glob above) or eval.
+fn shell_word(text: &[u8]) -> bool {
+    let name_byte = |b: u8| b.is_ascii_alphanumeric() || b"_.-".contains(&b);
+    text.ends_with(b"sh")
+        || text
+            .windows(3)
+            .any(|w| w.starts_with(b"sh") && !name_byte(w[2]))
+        || holds(text, b"eval")
+}
+
+// What the CLI's git gate cannot read in a text, with or without git in it
+// (shell_command_code, the xargs and env -S cases of is_git_commit_or_push):
+// a { among the words of a shell or eval, a shell or eval after xargs, and the
+// string of env -S (a text with env, and --s or a - before an S, quotes and
+// backslashes left out). bash_text_proven leaves such a text to the CLI.
+fn gate_unreadable(readings: &[&[u8]; 3], plain: &[u8]) -> bool {
+    let shell = readings.iter().any(|text| shell_word(text));
+    if shell
+        && readings
+            .iter()
+            .any(|text| holds(text, b"{") || holds(text, b"xargs"))
+    {
+        return true;
+    }
+    // env, and a --s or a - with an S anywhere after it: the text has what
+    // env -S needs, whatever the words, blanks and quotes between.
+    holds(readings[2], b"env")
+        && (holds(plain, b"--s") || plain.iter().skip_while(|b| **b != b'-').any(|b| *b == b'S'))
 }
 
 // Non-ASCII characters that no case folding or canonical decomposition turns
@@ -1606,11 +1634,12 @@ fn bash_text_proven(text: &str, features: &str, segments: &[Option<String>], pro
         .map(|word| word.to_ascii_lowercase().into_bytes())
         .collect();
     let joined = words.join(&b' ');
-    let stripped: Vec<u8> = String::from_utf8_lossy(&lower)
+    let plain: Vec<u8> = String::from_utf8_lossy(raw)
         .replace("\\\n", "")
         .bytes()
         .filter(|b| !matches!(b, b'\'' | b'"' | b'\\'))
         .collect();
+    let stripped = plain.to_ascii_lowercase();
     let readings = [&lower[..], &joined[..], &stripped[..]];
     let found = |word: &[u8]| word.is_empty() || readings.iter().any(|text| holds(text, word));
     let probe = probe.to_ascii_lowercase();
@@ -1622,6 +1651,9 @@ fn bash_text_proven(text: &str, features: &str, segments: &[Option<String>], pro
         return false;
     }
     let code = code_word_in(&readings);
+    if gate_unreadable(&readings, &plain) {
+        return false;
+    }
     if (raw.iter().any(|b| matches!(b, b'\'' | b'"' | b'\\')) || holds(raw, b"<(")) && code {
         return false;
     }
@@ -5527,6 +5559,15 @@ pub(crate) mod tests {
             "(cd /r && ls) | sort",
             "diff <(ls) b",
             "bash build.sh; python3 -V",
+            "eval echo hi; ls",
+            "ls | xargs ls",
+            "ls | xargs python3 x.py",
+            "xargs -0 rm",
+            "env FOO=1 make",
+            "env -i FOO=1 make",
+            "env -u FOO make",
+            "/usr/bin/env FOO=1 make test",
+            "{ ls; }",
             "ls\nls",
             "echo \\\nok",
             "echo {a} b, c",
@@ -5570,6 +5611,50 @@ pub(crate) mod tests {
             "sh -c 'ls'",
             "ls 'a' | xargs echo",
             "diff <(ls) b.sh",
+            // A { among the words of eval or a shell, whatever follows it.
+            "eval { go BUILD; }",
+            "eval x{y",
+            "eval x { y }",
+            "ls; eval { x; } &",
+            "if eval { x; }; then y; fi",
+            "bash { x; }",
+            "sh -c x { y; }",
+            "sudo eval { x; }",
+            "xargs sh -c { x; }",
+            // A shell or eval after xargs, behind any wrapper.
+            "ls | xargs sh x.sh",
+            "ls | xargs eval x",
+            "xargs -n1 /bin/bash",
+            "ls | xargs sudo sh x.sh",
+            "ls | xargs nice sh x.sh",
+            "ls | xargs timeout 5 sh x.sh",
+            "ls | xargs busybox sh x.sh",
+            "sudo xargs sh x.sh",
+            "busybox xargs sh x.sh",
+            "(xargs sh x.sh)",
+            // The string of env -S, in any spelling of the option.
+            "env -S x!y ls",
+            "env -iS x!y ls",
+            "/usr/bin/env -S x!y ls",
+            "sudo env -S x!y ls",
+            "env --split-string x!y ls",
+            "env --split-string=x!y ls",
+            "env -Sx!y ls",
+            "env -S 'x y' ls",
+            "nice env -iS x y ls",
+            // Whatever touches the words: a brace, a redirection, another word.
+            "env{} -S x!y ls",
+            "x{env -S x!y ls",
+            "env {-S x!y ls",
+            "env {}-S x!y ls",
+            "env -<S x!y ls",
+            "env ->S x!y ls",
+            "xargs -I{}env -S x!y ls",
+            "env} -S x!y ls",
+            "env '-i S' x!y ls",
+            "env -i\\ S x!y ls",
+            "env '- S' x!y ls",
+            "env -u FOO SOME=1 make",
             // The deny-read rules: a literal in a reading, or split across words.
             "cat .env",
             "cat a.txt # .env",
