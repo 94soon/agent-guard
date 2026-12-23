@@ -7786,7 +7786,9 @@ bash_deny_path_scan_text() {
   if ! bash_reads_as_written "$deny_cmd"; then
     deny_cmd=$(bash_strip_heredoc_bodies "$deny_cmd") || producer_signal_mark "$?"
     deny_cmd=$(bash_strip_echo_literal_text "$deny_cmd") || producer_signal_mark "$?"
-    deny_cmd=$(bash_strip_request_sentence_end "$deny_cmd") || producer_signal_mark "$?"
+    case "$deny_cmd" in
+      *" env."*) deny_cmd=$(bash_strip_request_sentence_end "$deny_cmd") || producer_signal_mark "$?" ;;
+    esac
     # A plain cp, mv or mkdir before a search or message command stands aside
     # as `true` while the two exemptions below decide what is data, and comes
     # back right after them, so its own operands are scanned as written.

@@ -1,4 +1,4 @@
-8da0979f78198138e10441b625101c5ccc84e67c9dacc979e9cf88c57d2ecbae  bin/lib/bash-paths.sh
+d39fa225a7b50e4ddf1934a26e0bdf4776393726a58f585b0f6a2d1b0b5ec99f  bin/lib/bash-paths.sh
 f3ad790b4aaf2d61d6931aabef806ebd5cf1aabe86df1deb7af0852b91fdd710  bin/lib/data-inert-commands.sh
 e91edf995478da07ea5f70582407c3f61fe7d51432f2c0ac16236f594fe9573a  bin/lib/data-shell-names.sh
 bb40cb9e1e78eed8fbf910de774d52022a7d46d9ae96905a01c9ff4731eb14ac  bin/lib/git-gate.sh
