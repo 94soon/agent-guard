@@ -7,6 +7,7 @@
 //! paths it might allow by exception. Bash checks its own exceptions.
 
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::ffi::{CString, OsStr, OsString};
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
@@ -427,6 +428,11 @@ fn run(hook: Hook, plugin: &OsStr) -> Step<Verdict> {
             // A notice the CLI would print with this prompt, checked before
             // any scan so a deferred prompt starts no helper.
             injection_notices_absent(&env.tmpdir, uid)?;
+            if hook.host != "codex" {
+                for path in mentioned_files(text, &input, &env.home)? {
+                    deny_read_clear(&path, &env.home, &patterns)?;
+                }
+            }
             // scan_text_direct: printf '%s\n'.
             let mut scanned = text.clone();
             scanned.push(b'\n');
@@ -878,6 +884,88 @@ fn parse_prompt(input: &[u8]) -> Step<Call> {
         return Err("prompt-empty");
     }
     Ok(Call::Prompt(text.as_bytes().to_vec()))
+}
+
+// The paths prompt_mention_paths prints for a prompt sent from dir.
+fn mentioned_paths(text: &str, dir: &str, home: &str) -> BTreeSet<String> {
+    let blank = |c: char| {
+        matches!(c, '\t'..='\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}'
+            | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')
+    };
+    let mark = |c: char| matches!(c, '\u{3001}' | '\u{3002}' | '\u{ff01}' | '\u{ff1f}');
+    let mut names: Vec<&str> = text
+        .split(blank)
+        .filter_map(|word| {
+            word.strip_prefix('@').or_else(|| {
+                word.match_indices('@')
+                    .find(|(at, _)| word[..*at].ends_with(mark))
+                    .map(|(at, _)| &word[at + 1..])
+            })
+        })
+        .map(|name| name.trim_end_matches(|c: char| !(c.is_ascii_alphanumeric() || c == '_')))
+        .collect();
+    let mut open = false;
+    for (i, part) in text.split('"').enumerate() {
+        if open {
+            names.push(part);
+        }
+        open = part.strip_suffix('@').is_some_and(|before| {
+            (i == 0 && before.is_empty()) || before.ends_with(|c| blank(c) || mark(c))
+        });
+    }
+    let mut paths = BTreeSet::new();
+    for name in names {
+        let name = name.trim_matches(blank);
+        let head = name.split('#').next().unwrap_or_default();
+        for name in [name, head.trim_matches(blank)] {
+            let path = match name {
+                "" => continue,
+                _ if name.starts_with('/') => name.to_string(),
+                _ if name == "~" || name.starts_with("~/") => format!("{home}{}", &name[1..]),
+                _ => format!("{dir}/{name}"),
+            };
+            let mut parts = Vec::new();
+            for part in path.split('/') {
+                match part {
+                    "" | "." => {}
+                    ".." => {
+                        parts.pop();
+                    }
+                    _ => parts.push(part),
+                }
+            }
+            paths.insert(format!("/{}", parts.join("/")));
+        }
+    }
+    paths
+}
+
+// More files than this block the prompt in check_prompt_mentions.
+const MENTION_LIMIT: usize = 50;
+
+// The files check_prompt_mentions compares with deny-read-paths.
+fn mentioned_files(text: &[u8], input: &[u8], home: &str) -> Step<Vec<String>> {
+    let text = std::str::from_utf8(text).map_err(|_| "prompt-bytes")?;
+    if mentioned_paths(text, "", home).is_empty() {
+        return Ok(Vec::new());
+    }
+    let value: Value = serde_json::from_slice(input).map_err(|_| "json")?;
+    let dir = match value.get("cwd") {
+        Some(Value::String(dir)) if dir.starts_with('/') => dir,
+        _ => return Err("prompt-cwd"),
+    };
+    let mut files = Vec::new();
+    for path in mentioned_paths(text, dir, home) {
+        match fs::symlink_metadata(&path) {
+            Ok(_) => files.push(path),
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {}
+            Err(_) => return Err("mention-stat"),
+        }
+        if files.len() > MENTION_LIMIT {
+            return Err("mention-count");
+        }
+    }
+    Ok(files)
 }
 
 fn parse_call(input: &[u8]) -> Step<Call> {
@@ -4563,6 +4651,215 @@ pub(crate) mod tests {
         }
         assert_eq!(prompt("[]"), Err("json-object"));
         assert_eq!(prompt("{"), Err("json"));
+    }
+
+    #[test]
+    fn mentions_are_read_as_the_cli_reads_them() {
+        let prompt_sh = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../plugins/agent-guard/bin/lib/prompt.sh"
+        );
+        let shell = |text: &str| {
+            let mut child = std::process::Command::new("sh")
+                .args(["-c", ". \"$0\"; prompt_mention_paths /w/d", prompt_sh])
+                .env("HOME", "/h")
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut stdin = child.stdin.take().unwrap();
+            stdin.write_all(text.as_bytes()).unwrap();
+            drop(stdin);
+            let out = child.wait_with_output().unwrap();
+            assert!(out.status.success());
+            let out = String::from_utf8(out.stdout).unwrap();
+            let paths: Vec<String> = out
+                .lines()
+                .map(|line| line.split_once('\t').unwrap().1)
+                .map(|path| match path.strip_prefix('%') {
+                    Some(path) => path
+                        .replace("\\0012", "\n")
+                        .replace("\\0011", "\t")
+                        .replace("\\0134", "\\"),
+                    None => path.to_string(),
+                })
+                .collect();
+            let set: BTreeSet<String> = paths.iter().cloned().collect();
+            assert_eq!(set.len(), paths.len(), "sh prints a path twice: {text:?}");
+            set
+        };
+        // Every path Claude Code 2.1.355 attached for such a text is here. So
+        // is the other reading of a name with a #, and the first word of a
+        // quoted name with its quote.
+        for (text, expected) in [
+            ("no mention, user@example.com, (@a) `@b` x=@c", &[][..]),
+            ("@a.txt and @sub/b.md.", &["/w/d/a.txt", "/w/d/sub/b.md"]),
+            ("@a.txt#L2-3", &["/w/d/a.txt", "/w/d/a.txt#L2-3"]),
+            ("@#c @x#y#z", &["/w/d/#c", "/w/d/x", "/w/d/x#y#z"]),
+            ("@\"#\" @\"##\"", &["/w/d/#", "/w/d/##"]),
+            (
+                "@a.txt\u{b97c} \u{bd10}@b @\u{d55c}.txt?",
+                &["/w/d/a.txt", "/w/d/\u{d55c}.txt"],
+            ),
+            ("see @\"sp ace\"#L1 now", &["/w/d/\"sp", "/w/d/sp ace"]),
+            ("@\" a.txt\n\" \"@b\"", &["/w/d/a.txt"]),
+            (
+                "@\"\u{a0}a\u{b}\" @\"b\u{200b}\"",
+                &["/w/d/a", "/w/d/\"b", "/w/d/b\u{200b}"],
+            ),
+            ("@\"two\n\\line\"", &["/w/d/\"two", "/w/d/two\n\\line"]),
+            (
+                "@\"a\tb\" @\"c\n\n\"",
+                &["/w/d/\"a", "/w/d/a\tb", "/w/d/\"c", "/w/d/c"],
+            ),
+            ("x@\"a.txt\" (@\"b\") \"@\"c\"", &[]),
+            ("@x@y.txt @@z", &["/w/d/x@y.txt", "/w/d/@z"]),
+            (
+                "1\u{a0}@a\u{3000}@b\u{2003}@c\u{feff}@d\u{b}@e\r\n@f\t@g",
+                &[
+                    "/w/d/a", "/w/d/b", "/w/d/c", "/w/d/d", "/w/d/e", "/w/d/f", "/w/d/g",
+                ],
+            ),
+            ("1\u{85}@a 2\u{200b}@b 3\u{180e}@c", &[]),
+            (
+                "1\u{3002}@a 2\u{3001}@b 3\u{ff1f}@\"c c\" 4\u{ff01}@d 5\u{ff0c}@e \u{ff0c}@\"f\"",
+                &["/w/d/a", "/w/d/b", "/w/d/\"c", "/w/d/c c", "/w/d/d"],
+            ),
+            (
+                "@a\u{3002}@b x@y\u{3002}@c \u{3002}@",
+                &["/w/d/a\u{3002}@b", "/w/d/c"],
+            ),
+            ("@ @. @/ @~ @\"\" @", &[]),
+            (
+                "@~/a @./b @../c @/d @no/../e @\"f/\" @\"g/.\" @//h @~/../i @../../../../j",
+                &[
+                    "/h/a", "/w/d/b", "/w/c", "/d", "/w/d/e", "/w/d/f", "/w/d/g", "/h", "/i", "/j",
+                    "/w/d/\"f", "/w/d/\"g",
+                ],
+            ),
+        ] {
+            let expected: BTreeSet<String> = expected.iter().map(|p| p.to_string()).collect();
+            assert_eq!(shell(text), expected, "sh: {text:?}");
+            assert_eq!(
+                mentioned_paths(text, "/w/d", "/h"),
+                expected,
+                "core: {text:?}"
+            );
+        }
+        // A path of 4096 bytes, counted without the escapes of the shell, is
+        // read; how long the name is says nothing.
+        let longest = "\\".repeat(4096 - "/w/d/k".len()) + "k";
+        for name in [
+            " ".repeat(9000) + "k",
+            "\n".repeat(9000) + "k" + &"\u{3000}".repeat(9000),
+            "./".repeat(9000) + "k",
+            "zz\n/../".repeat(9000) + "k",
+            longest.clone(),
+        ] {
+            let text = format!("@\"{name}\"");
+            let read = shell(&text);
+            assert!(read
+                .iter()
+                .any(|p| p == "/w/d/k" || *p == format!("/w/d/{longest}")));
+            let mut core = mentioned_paths(&text, "/w/d", "/h");
+            core.retain(|p| p.len() <= 4096);
+            assert_eq!(read, core);
+        }
+        assert!(shell(&format!("@\"\\{longest}\"")).is_empty());
+        let pieces = [
+            "@",
+            "@",
+            "@",
+            "\"",
+            "\"",
+            "@\"",
+            "#",
+            "#L1",
+            "/",
+            "..",
+            "/../",
+            ".",
+            "~",
+            "~/",
+            "a",
+            "b_",
+            "k.txt",
+            " ",
+            " ",
+            "\n",
+            "\t",
+            "\u{b}",
+            "\r",
+            "\u{a0}",
+            "\u{3000}",
+            "\u{feff}",
+            "\u{2009}",
+            "\u{200b}",
+            "\u{85}",
+            "\u{3001}",
+            "\u{3002}",
+            "\u{ff01}",
+            "\u{ff1f}",
+            "\u{ff0c}",
+            "\u{d55c}",
+            "\u{e9}",
+            "\\",
+            "'",
+            "\u{1f600}",
+        ];
+        let mut seed: u64 = 20261223;
+        for _ in 0..100 {
+            let mut text = String::new();
+            for _ in 0..24 {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                text.push_str(pieces[(seed % pieces.len() as u64) as usize]);
+            }
+            assert_eq!(
+                mentioned_paths(&text, "/w/d", "/h"),
+                shell(&text),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_files_that_exist_are_checked_and_only_so_many() {
+        let dir = fresh_dir("mentions");
+        let work = dir.to_str().unwrap();
+        let files = |text: &str, cwd: &str| {
+            mentioned_files(
+                text.as_bytes(),
+                format!("{{\"cwd\":{cwd}}}").as_bytes(),
+                work,
+            )
+        };
+        let here = format!("\"{work}\"");
+        for i in 0..=MENTION_LIMIT {
+            fs::write(dir.join(format!("f{i}")), "").unwrap();
+        }
+        assert_eq!(
+            files("@f1 @\"f1\" @~/f1 @gone/../f2 @gone @f1/x", &here),
+            Ok(vec![format!("{work}/f1"), format!("{work}/f2")])
+        );
+        let many = |n: usize| {
+            (0..n)
+                .map(|i| format!("@f{i} @g{i}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        assert_eq!(
+            files(&many(MENTION_LIMIT), &here).unwrap().len(),
+            MENTION_LIMIT
+        );
+        assert_eq!(files(&many(MENTION_LIMIT + 1), &here), Err("mention-count"));
+        for cwd in ["\"w\"", "\"\"", "null", "3", "[]"] {
+            assert_eq!(files("@f1", cwd), Err("prompt-cwd"), "{cwd}");
+            assert_eq!(files("a@b", cwd), Ok(Vec::new()), "{cwd}");
+        }
+        assert_eq!(mentioned_files(b"@f1", b"{}", work), Err("prompt-cwd"));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     const MASKING: &str = concat!(

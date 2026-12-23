@@ -2087,6 +2087,7 @@ expect_json_status 0 "WebSearch benign query is allowed" \
   hook-pre-tool
 
 run_expect 0 "prompt assignment errors follow infrastructure policy" sh "$ROOT/tests/prompt-assignment-failure.sh"
+run_expect 0 "files a prompt names with @ get the decision of a Read" sh "$ROOT/tests/prompt-file-mentions.sh"
 
 # --- Prompt guard (hook-user-prompt) ---------------------------------------
 # Ground truth: default mode must block a secret-bearing prompt on BOTH hosts

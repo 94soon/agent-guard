@@ -23,7 +23,8 @@ checkout. They are rendered from the same source as the plugin manifests.
 The plugin hooks inspect supported reads, writes, shell commands, web/MCP input,
 and tool output. `PostToolUse` and `Stop` scan working-tree additions and
 untracked files; a named write target also receives a direct post-write scan.
-`UserPromptSubmit` scans prompts before they enter the model transcript.
+`UserPromptSubmit` scans prompts before they enter the model transcript and
+applies the read policy to files they name with `@`.
 
 The optional shell integration protects common `!` command-output cases by
 running them through `agent-guard exec`. It needs an explicit shell-rc update.

@@ -280,6 +280,52 @@ for host in ("claude", "codex"):
         if helper:
             c["helper"] = helper[0]
         cases.append(c)
+# Files a prompt names with @: name, prompt, files, and the Claude answer. The
+# core defers each file a deny rule matches; Codex attaches none of them.
+many = {"many/f%d" % i: "plain\n" for i in range(51)}
+slashes = ("\\" * 205 + "/") * 4
+mention_cases = [
+    ("prompt-mention-clean", "compare @src/lib.js, @./README.md and @\"src/lib.js\"#L1-2", {}, "allow"),
+    ("prompt-mention-words", "@types/node, @octocat, dev@example.com and (@.env)", {}, "allow"),
+    ("prompt-mention-korean", "@README.md" + korean + " " + korean, {}, "allow"),
+    ("prompt-mention-protected", "see @app.pem.", {"app.pem": "plain\n"}, "defer read-deny"),
+    ("prompt-mention-quoted", "see @\"my app.pem\"#L2", {"my app.pem": "plain\n"}, "defer read-deny"),
+    ("prompt-mention-directory", "see @certs.pem/readme.txt", {"certs.pem/readme.txt": "plain\n"}, "defer read-deny"),
+    ("prompt-mention-missing", "should I add @app.pem or @../app.pem?", {}, "allow"),
+    ("prompt-mention-template", "copy @.env.example", {".env.example": "MODE=\n"}, "defer read-deny"),
+    ("prompt-mention-after-mark", chr(0x3002) + "@app.pem", {"app.pem": "plain\n"}, "defer read-deny"),
+    ("prompt-mention-quoted-after-mark", korean + chr(0xFF1F) + "@\"app.pem\"", {"app.pem": "plain\n"}, "defer read-deny"),
+    ("prompt-mention-after-comma", chr(0xFF0C) + "@app.pem " + chr(0xFF0C) + "@\"app.pem\"", {"app.pem": "plain\n"}, "allow"),
+    ("prompt-mention-trimmed-nbsp", "see @\"app.pem" + chr(0xA0) + "\"", {"app.pem": "plain\n"}, "defer read-deny"),
+    ("prompt-mention-hash-first", "see @#app.pem", {"#app.pem": "plain\n"}, "defer read-deny"),
+    ("prompt-mention-hash-twice", "see @\"a#b#c.pem\"", {"a#b#c.pem": "plain\n"}, "defer read-deny"),
+    ("prompt-mention-line-break", "see @\"my\napp.pem\"", {"my\napp.pem": "plain\n"}, "defer read-bytes"),
+    ("prompt-mention-line-break-prose", "say \"hi @\"\nand \"\nbye\" @\"x\ny\"", {}, "allow"),
+    ("prompt-mention-dotdot", "see @none/../app.pem and @\"app.pem/\"", {"app.pem": "plain\n"}, "defer read-deny"),
+    ("prompt-mention-long-blank", "see @\"" + " " * 9000 + "\napp.pem\"", {"app.pem": "plain\n"}, "defer read-deny"),
+    ("prompt-mention-backslashes", "see @" + slashes + "app.pem", {slashes + "app.pem": "plain\n"}, "defer read-deny"),
+    ("prompt-mention-backslashes-clean", "see @" + slashes + "a.txt", {slashes + "a.txt": "plain\n"}, "allow"),
+    ("prompt-mention-50-files", " ".join("@many/f%d @many/g%d" % (i, i) for i in range(50)), many, "allow"),
+    ("prompt-mention-51-files", " ".join("@many/f%d" % i for i in range(51)), many, "defer mention-count"),
+]
+mention_cases = [(name, pr(text), files, native) for name, text, files, native in mention_cases]
+# An event that does not say where the names are read from.
+for name, cwd in (("null", None), ("number", 3), ("relative", "src"), ("empty", "")):
+    mention_cases.append(("prompt-mention-cwd-" + name, dict(pr("see @src/lib.js"), cwd=cwd), {}, "defer prompt-cwd"))
+    mention_cases.append(("prompt-no-mention-cwd-" + name, dict(pr("mail dev@example.com"), cwd=cwd), {}, "allow"))
+no_cwd = pr("see @src/lib.js")
+del no_cwd["cwd"]
+mention_cases.append(("prompt-mention-cwd-missing", no_cwd, {}, "defer prompt-cwd"))
+for host in ("claude", "codex"):
+    for name, step_input, files, native in mention_cases:
+        c = {"name": ("codex-" if host == "codex" else "") + name,
+             "steps": [warm, {"args": ["hook-user-prompt"], "input": step_input,
+                              "native": "allow" if host == "codex" else native}]}
+        if host == "codex":
+            c["host"] = "codex"
+        if files:
+            c["files"] = files
+        cases.append(c)
 # A blocked injected message queues a notice that the CLI prints with the next
 # prompt that passes, so the core leaves that prompt to it; the one after it
 # finds the queue empty again.
