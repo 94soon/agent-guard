@@ -556,8 +556,12 @@ fn read_env(host: &str, bash: bool) -> Step<Env> {
             _ if k.starts_with(b"UNAME_") => return Err("env-uname"),
             // bash 3.2, which the CLI can stay in, takes a relative PWD that
             // names the working directory as its own and passes it on as
-            // OLDPWD; dash does not.
-            b"PWD" if !v.starts_with(b"/") => return Err("env-pwd"),
+            // OLDPWD; dash does not. With a `..` part the shell's cd goes on
+            // from the name, which past a link is another directory than the
+            // one on disk.
+            b"PWD" if !v.starts_with(b"/") || v.split(|b| *b == b'/').any(|part| part == b"..") => {
+                return Err("env-pwd")
+            }
             b"HOME" => home = Some(v.to_vec()),
             b"PATH" => path = Some(v.to_vec()),
             b"XDG_STATE_HOME" => xdg = Some(v.to_vec()),

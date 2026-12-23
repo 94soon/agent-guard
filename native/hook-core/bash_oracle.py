@@ -17,7 +17,7 @@ cannot resolve is a block, not a notice, and the run starts with
 bash_parity.UNRESOLVED.
 Shard 0 also runs bash_parity.workdir_cases, each from its own directory: there
 the core must answer, as the CLI does and with the status the case names, or,
-where the directory has a `..` part, leave the call to the CLI both times. The
+where the case says so, leave the call to the CLI both times. The
 launcher with the core must end the same way.
 
 Each worker has its own HOME, state directory and TMPDIR under /tmp (the
@@ -106,13 +106,12 @@ def worker(batch, with_workdirs):
 
         # A glob command builds both deny-path regex files.
         ask_launcher(payload("ls *.md", work), work, "off")
-        for cwd, command, status in bash_parity.workdir_cases(base, env) if with_workdirs else []:
+        for cwd, command, status, to_cli in bash_parity.workdir_cases(base, env) if with_workdirs else []:
             # No process can start in file/..; the hook enters the event's directory itself.
             data, start = payload(command, cwd), os.path.normpath(cwd)
             first, cli, second = ask_both(data, start)
             final = ask_launcher(data, start, "ab")
             answers = [r[1] in ANSWER for r in (first, second)]
-            to_cli = ".." in cwd.split("/")
             workdirs["cases"] += 1
             workdirs["left_to_cli"] += to_cli
             if (cli[0] != status or final != cli or (any(answers) if to_cli else not any(answers))

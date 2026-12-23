@@ -242,9 +242,10 @@ def sandbox(base, scanner, jq):
 
 
 def workdir_cases(base, env):
-    """Make directories under BASE and return (cwd, command, status): calls whose
-    answer hangs on where the workdir is and what is in it, with the exit status
-    both sides must give (0 allow, 2 block). generate() varies only the command."""
+    """Make directories under BASE and return (cwd, command, status, to_cli): calls
+    whose answer hangs on where the workdir is and what is in it, with the exit
+    status both sides must give (0 allow, 2 block) and whether the core must leave
+    the call to the CLI. generate() varies only the command."""
     base = os.path.join(os.path.realpath(base), "d")
     repo, other, plain, named, folder = (os.path.join(base, d) for d in ("repo", "other", "plain", "named", "folder"))
     git = ["git", "-c", "user.name=oracle", "-c", "user.email=oracle@example.invalid"]
@@ -266,7 +267,7 @@ def workdir_cases(base, env):
     write(repo, "staged.pem", "changed\n")
     subprocess.run(git + ["add", "staged.pem"], cwd=repo, env=env, check=True)
     write(plain, "demo.pem")
-    for directory in (named, folder):
+    for directory in (repo, named, folder):
         write(directory, "README.md")
     write(named, ".env")
     os.makedirs(os.path.join(folder, ".env"))
@@ -275,7 +276,7 @@ def workdir_cases(base, env):
         os.symlink(target, os.path.join(base, name))
     os.mkdir(os.path.join(repo, "closed"), 0)
     linked, linked_other = os.path.join(base, "to-repo"), os.path.join(base, "to-other")
-    return [
+    cases = [
         # A committed, unchanged file of the repository the workdir leads into.
         (repo, "cat a/demo.pem", 0), (linked, "cat a/demo.pem", 0), (linked, "cat ./a/demo.pem", 0),
         (linked, "cat %s/a/demo.pem" % repo, 0), (os.path.join(base, "to-a"), "cat demo.pem", 0),
@@ -299,6 +300,12 @@ def workdir_cases(base, env):
         (named, "cat .env", 2), (named, "cat .env/", 2), (named, "awk '/.env/' .env", 2),
         (named, "awk '/.env/' README.md .env", 2),
     ]
+    # The core leaves a workdir with a `..` part to the CLI. It enters one the
+    # command names as cd does: README.md/.. is unresolved, a notice or, under
+    # closed, a block, which the CLI makes.
+    closed = env.get("AGENT_GUARD_INFRA_FAILURE_MODE") == "closed"
+    return ([(cwd, command, status, ".." in cwd.split("/")) for cwd, command, status in cases]
+            + [(repo, "git -C README.md/.. unknowncmd", 2 if closed else 0, closed)])
 
 
 def make_base():

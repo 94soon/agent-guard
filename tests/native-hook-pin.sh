@@ -118,6 +118,7 @@ else
   fail=1
 fi
 check unchanged env-pwd PWD=.
+check unchanged env-pwd "PWD=$work/state/../repo"
 # A setting the core does not know defers; the marker the shell integration
 # exports into every hook, which only SessionStart reads, does not.
 check unchanged env-setting AGENT_GUARD_UNKNOWN_SETTING=1
