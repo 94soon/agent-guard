@@ -154,6 +154,19 @@ $ cd lib && cat a; (cd /tmp; cat b); cat c; cd "$x"; cat d
   command "cat" in at run time
     word "cat" name = "cat"
     word "d" read = "d"
+$ test -d lib && cd lib; cat a
+  command "test" in "/w"
+    word "test" name = "test"
+    word "-d" option = "-d"
+    word "lib" = "lib"
+  operator "&&"
+  command "cd" in "/w"
+    word "cd" name = "cd"
+    word "lib" folder = "lib"
+  operator ";"
+  command "cat" in at run time
+    word "cat" name = "cat"
+    word "a" read = "a"
 
 # Wrappers.
 $ sudo -u bob env A=1 timeout 5 cat a
