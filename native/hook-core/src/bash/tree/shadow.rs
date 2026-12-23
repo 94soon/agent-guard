@@ -799,6 +799,26 @@ mod tests {
         }
     }
 
+    // tests/verdict/cases.jsonl says which commands opened a protected file when
+    // they ran. `runtime` and `blind` admit that the tree cannot tell.
+    #[test]
+    fn a_command_that_opened_a_protected_file_is_not_clear() {
+        // `*` stood for the file, which the check allows on its own too.
+        let by_glob = "rg --no-config VALUE *; grep .env";
+        let mut names = Names::default();
+        let mut opened = 0;
+        for line in include_str!("../../../../../tests/verdict/cases.jsonl").lines() {
+            let case: serde_json::Value = serde_json::from_str(line).unwrap();
+            let command = case["command"].as_str().unwrap();
+            if case["opened"] == true && command != by_glob {
+                opened += 1;
+                let codes = verdicts(&input(command), &mut names);
+                assert!(!codes.contains(&"clear"), "{command}: {codes:?}");
+            }
+        }
+        assert!(opened > 200);
+    }
+
     // cargo test --release -- --ignored --nocapture time_of_long_commands
     #[test]
     #[ignore = "prints times"]
