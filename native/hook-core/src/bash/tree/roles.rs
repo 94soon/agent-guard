@@ -168,7 +168,10 @@ pub(super) fn assign(name: &[u8], words: &[Option<&[u8]>]) -> Vec<(Role, usize)>
             }
             match option(&under, word) {
                 Opt::Flag => out.push((Role::Option, 0)),
-                Opt::Value(None, row) if out.len() + 1 < words.len() => {
+                // `git -c` can change what the subcommand runs.
+                Opt::Value(None, row)
+                    if out.len() + 1 < words.len() && row.role != Some(Role::Unknown) =>
+                {
                     out.extend([(Role::Option, 0), (row.role.unwrap_or(Role::Unknown), 0)]);
                 }
                 _ => return unknown(words),

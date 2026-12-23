@@ -84,7 +84,7 @@ jq,gojq	-	1	program:jq	-f --from-file
 jq,gojq	-	*	read	-
 perl	-	-[lnpwai0]	flag	-
 perl	-	-e -E	program:perl	-
-perl	-	*	read	-
+perl	-	*	unknown	-
 python,python3	-	-[bBdEIOqsSuvx]	flag	-
 python,python3	-	-c	program:python	-
 python,python3	-	stdin	program:python	-

@@ -402,10 +402,15 @@ impl State<'_> {
     // What a command does to the ones after it.
     fn effects(&mut self, command: &Command, text: &[u8]) {
         self.writes(command, text);
+        let words: Vec<&Word> = words_of(command).collect();
+        // `$_` is the last word of the command before.
+        match words.last().map(|w| &w.value) {
+            Some(Fact::Known(values)) => self.vars.insert(b"_".to_vec(), values.clone()),
+            _ => self.vars.remove(&b"_"[..]),
+        };
         let Fact::Known(name) = &command.name else {
             return;
         };
-        let words: Vec<&Word> = words_of(command).collect();
         match name.as_slice() {
             b"cd" | b"pushd" => {
                 let target = words.iter().find(|w| w.role == Role::Folder);
@@ -522,6 +527,12 @@ impl State<'_> {
 
     fn pieces(&mut self, pieces: &mut [Piece], text: &[u8]) {
         for piece in pieces {
+            // `${a:=b}` and `$((a = 1))` give a variable another value.
+            if matches!(piece.part, Part::Param(None, _) | Part::Arithmetic(_))
+                && text[piece.span.clone()].iter().any(|b| b"=+-".contains(b))
+            {
+                self.vars.clear();
+            }
             match &mut piece.part {
                 Part::Code(script) => {
                     let mut inner = self.clone();
@@ -698,7 +709,12 @@ pub(super) fn assigns(word: &Word, text: &[u8]) -> bool {
 fn finds_programs(word: &Word, text: &[u8]) -> bool {
     let raw = &text[word.span.clone()];
     let name = &raw[..name_len(raw)];
-    matches!(name, b"IFS" | b"ENV" | b"BASH_ENV" | b"ZDOTDIR") || name.eq_ignore_ascii_case(b"path")
+    matches!(
+        name,
+        b"IFS" | b"ENV" | b"BASH_ENV" | b"ZDOTDIR"
+        // The zsh arrays that define what a name runs.
+        | b"functions" | b"aliases" | b"galiases" | b"saliases" | b"commands"
+    ) || name.eq_ignore_ascii_case(b"path")
 }
 
 /// `$(cat <<'EOF' ...)`: the lines it prints are its value.

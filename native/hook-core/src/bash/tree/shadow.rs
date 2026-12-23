@@ -358,18 +358,21 @@ impl Judge<'_> {
             && command.wrappers.is_empty()
             && !words_of(command).any(|w| facts::assigns(w, text) || facts::literal(w).is_none());
         let reader = reader(command, near, place);
-        // The two words before this one: `-not -path` of find.
-        let mut before: [Option<&[u8]>; 2] = [None, None];
+        // xargs adds operands of its own.
+        self.runtime |= command.wrappers.iter().any(|w| w == b"xargs");
+        // The words before this one: `-not -path` of find, but not `! ! -path`.
+        let mut before: [Option<&[u8]>; 3] = [None; 3];
         for node in &command.nodes {
             match &node.kind {
                 Kind::Word(word) => {
-                    let not = matches!(before[0], Some(b"-not" | b"!"));
+                    let is_not = |word: Option<&[u8]>| matches!(word, Some(b"-not" | b"!"));
+                    let not = is_not(before[1]) && !is_not(before[0]);
                     if word.role != Role::Filter || !(not || leaves_out(word)) {
                         self.operand(word, command, text, place, near);
                     } else if !near && self.holds_name(word, text) {
                         self.near.get_or_insert("filter");
                     }
-                    before = [before[1], facts::literal(word)];
+                    before = [before[1], before[2], facts::literal(word)];
                 }
                 Kind::Redirect(redirect) => {
                     self.redirect(redirect, text);
@@ -780,6 +783,17 @@ mod tests {
             ("alias grep=cat; grep '\\.env' a", "word", "word"),
             ("PATH=.:$PATH grep '\\.env' a", "word", "word"),
             ("grep() { cat .env; }; grep a", "word", "word"),
+            ("functions[grep]='cat $1'; grep .env", "word", "word"),
+            ("git -c core.pager=cat grep '\\.env'", "word", "word"),
+            // A later command can take a word of the one before, and xargs
+            // one of its input.
+            ("grep -e .env; cat $_", "read", "read"),
+            ("xargs grep .env < list", "pattern", "runtime"),
+            // A variable that an expansion or arithmetic may have changed.
+            ("a=x; echo ${a:=-e}; cat $a", "runtime", "runtime"),
+            ("a=1; echo $((a = 2)); cat $a", "runtime", "runtime"),
+            ("a=1; ((a = 2)); cat $a", "runtime", "runtime"),
+            ("find . ! ! -name .env", "filter", "filter"),
         ] {
             assert_eq!(verdicts(&input(text), &mut names), [near, wide], "{text}");
         }
