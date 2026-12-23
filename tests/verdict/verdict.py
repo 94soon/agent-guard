@@ -4,9 +4,10 @@
     python3 -I tests/verdict/verdict.py compare A B [--commands FILE] [--lines OUT]
 
 cases.jsonl holds one case a line: the command, whether it opened a protected file to read, change
-or remove it ("opened"), how that was found ("how": the macOS sandbox, and the shells it ran in)
-and the tools it needs beyond the system's ("tools"). `answers` runs every case again and fails
-when an answer differs; --update writes what it found.
+or remove it ("opened"), its exit status in each shell when it did not ("exit"), how that was found
+("how": the macOS sandbox, and the shells it ran in) and the tools it needs beyond the system's
+("tools"). A "note" says why a case that ends in an error is kept. `answers` runs every case again
+and fails when an answer differs; --update writes what it found.
 
 `compare` asks two judges about the cases, or about FILE (hook inputs, one JSON object a line, the
 command in tool_input.command). A is the judge in use, B the one under review:
@@ -17,9 +18,9 @@ command in tool_input.command). A is the judge in use, B the one under review:
                   to block; the first line of its standard error may be reason=CODE
 
 A difference gets the code "DIRECTION REASON_A REASON_B". The run fails on a code that
-reviewed-differences.tsv does not list, on a call a judge did not answer, and when either judge
-allows a case that opened a protected file. A command on which a judge changes its own answer is
-counted as unstable. The output is counts and codes, never a command: a judge's reason is printed
+reviewed-differences.tsv does not list, on a call a judge did not answer, on a judge that gives
+another answer when asked again ("unstable"), when the core leaves a case (in a replay, every
+command) to the shell, and when either judge allows a case that opened a protected file. The output is counts and codes, never a command: a judge's reason is printed
 only when it is a word of the plugin's source or the reason=CODE line of an exec judge. --lines
 writes the line number and code of each difference to OUT, a new file.
 """
@@ -102,7 +103,9 @@ def profile(top, tools):
 
 
 def find_answers(cases, workers):
-    """Whether each case opened a protected file; None where a tool it needs is missing."""
+    """For each case, whether it opened a protected file ("opened") and, when it did not, its exit
+    status in each shell ("exit"), which shows a command that stopped before it could open one.
+    None where a tool it needs is missing."""
     if sys.platform != "darwin":
         sys.exit("verdict: answers needs macOS (sandbox-exec)")
     top = os.path.realpath(bash_parity.make_base())
@@ -122,10 +125,13 @@ def find_answers(cases, workers):
             base = os.path.join(top, name)
             shutil.copytree(os.path.join(top, "template"), base, symlinks=True)
             r = subprocess.run(["sandbox-exec", "-f", rules, shell, "-c", command], cwd=os.path.join(base, "w"),
-                               env=dict(env, HOME=base + "/h", TMPDIR=base + "/t", XDG_STATE_HOME=base + "/s"),
+                               # zsh writes a here-document to a file named by TMPPREFIX, not TMPDIR.
+                               env=dict(env, HOME=base + "/h", TMPDIR=base + "/t", TMPPREFIX=base + "/t/zsh",
+                                        XDG_STATE_HOME=base + "/s"),
                                stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
             if canary.encode() in r.stdout + r.stderr:
                 sys.exit("verdict: %s read a protected file past the sandbox" % name)
+            return r.returncode
 
         def denied():
             """The names of the runs whose opens the log shows."""
@@ -146,19 +152,22 @@ def find_answers(cases, workers):
                                     'sender == "Sandbox" AND eventMessage CONTAINS "%s"' % top],
                                    stdout=f, stderr=subprocess.DEVNULL)
         wait_for("start")
-        found = [False if all(map(tools.get, case.get("tools", []))) else None for case in cases]
+        found = [{"opened": False} if all(map(tools.get, case.get("tools", []))) else None for case in cases]
         # The log can lose a denial, mostly the first of a program it has not seen, so a case
         # without one runs again. It never shows one that did not happen.
         for turn in ("first", "second"):
-            jobs = [("%d-%s-%s" % (i, os.path.basename(shell), turn), shell, cases[i]["command"])
-                    for i, opened in enumerate(found) if opened is False for shell in SHELLS]
+            jobs = [(i, os.path.basename(shell), shell) for i, answer in enumerate(found)
+                    if answer and not answer["opened"] for shell in SHELLS]
             with concurrent.futures.ThreadPoolExecutor(workers) as pool:
-                list(pool.map(lambda job: run(*job), jobs))
+                ended = list(pool.map(lambda job: run("%d-%s-%s" % (job[0], job[1], turn), job[2],
+                                                      cases[job[0]]["command"]), jobs))
+            for (i, shell, _), status in zip(jobs, ended):
+                found[i].setdefault("exit", {})[shell] = status
             wait_for(turn)
             time.sleep(2)  # A denial can arrive after a later one.
             for name in denied():
                 if name.split("-")[0].isdigit():
-                    found[int(name.split("-")[0])] = True
+                    found[int(name.split("-")[0])] = {"opened": True}
         return found
     finally:
         if log:
@@ -171,20 +180,23 @@ def answers(options):
     cases = read_cases(options.cases)
     found = find_answers(cases, options.jobs)
     wrong = 0
-    for number, (case, opened) in enumerate(zip(cases, found), 1):
-        if opened is None:
+    for number, (case, answer) in enumerate(zip(cases, found), 1):
+        if answer is None:
             continue
-        if options.update:
-            case.update(opened=opened, how=HOW)
-        elif (case["opened"], case["how"]) != (opened, HOW):
+        answer = dict(answer, how=HOW)
+        stored = {key: case.pop(key) for key in ("opened", "exit", "how") if key in case}
+        case.update(answer)
+        if stored != answer and not options.update:
             wrong += 1
-            print("not ok - case %d says opened=%s, the run says %s" % (number, case["opened"], opened))
+            print("not ok - case %d says %s, the run says %s" % (number, json.dumps(stored), json.dumps(answer)))
     if options.update:
         with open(options.cases, "w", encoding="utf-8") as f:
             f.writelines(json.dumps(case, ensure_ascii=False) + "\n" for case in cases)
-    print(json.dumps({"cases": len(cases), "opened": found.count(True), "tool_missing": found.count(None),
+    missing = found.count(None)
+    print(json.dumps({"cases": len(cases), "opened": found.count({"opened": True}), "tool_missing": missing,
                       "wrong": wrong}))
-    return 1 if wrong or found.count(None) == len(cases) else 0
+    # CI installs every tool, so there a skipped case is a case nobody checks.
+    return 1 if wrong or missing == len(cases) or (missing and os.environ.get("CI") == "true") else 0
 
 
 # --- compare: two judges on the same commands ---
@@ -228,9 +240,10 @@ class Judge:
             return None, "timeout", False
         deferred = False
         if self.kind == "core":
+            # A core that answers ends its trace with "VERDICT core-BUILD".
             try:
                 with open(self.trace) as f:
-                    deferred = f.read().strip().split("\n")[-1].startswith("defer")
+                    deferred = not re.match(r"(?!defer)\S+ core-", f.read().strip().split("\n")[-1])
             except OSError:
                 deferred = True
         return {0: "allow", 2: "block"}.get(r.returncode), self.reason(r.stderr.decode(errors="replace")), deferred
@@ -249,15 +262,17 @@ class Judge:
 
 
 def read_commands(path):
-    """The commands of a file of hook inputs, None for a line that holds none."""
+    """The commands of a file of hook inputs, None for a line that holds none, or one that is not
+    valid text."""
     out = []
-    with open(path, encoding="utf-8") as f:
+    with open(path, encoding="utf-8", errors="surrogateescape") as f:
         for line in f:
             try:
                 command = json.loads(line)["tool_input"]["command"]
-            except (ValueError, KeyError, TypeError):
+                command.encode()
+            except (ValueError, KeyError, TypeError, AttributeError):
                 command = None
-            out.append(command if isinstance(command, str) and command and "\0" not in command else None)
+            out.append(command if command and "\0" not in command else None)
     return out
 
 
@@ -283,10 +298,12 @@ def compare(options):
         pair = pairs.get()
         try:
             asked = [judge.ask(command) for judge in pair]
-            unstable = False
             if asked[0][0] != asked[1][0]:
-                unstable = [answer[0] for answer in asked] != [judge.ask(command)[0] for judge in pair]
-            return asked[0], asked[1], unstable
+                for i, judge in enumerate(pair):
+                    first, again = asked[i], judge.ask(command)
+                    decision = None if None in (first[0], again[0]) else first[0] if first[0] == again[0] else "unstable"
+                    asked[i] = decision, first[1], first[2] or again[2]
+            return asked
         finally:
             pairs.put(pair)
 
@@ -305,7 +322,7 @@ def compare(options):
         if result is None:
             count["skipped_lines"] += 1
             continue
-        a, b, unstable = result
+        a, b = result
         count["commands"] += 1
         for name, answer in (("a", a), ("b", b)):
             count["no_answer"] += answer[0] is None
@@ -314,9 +331,10 @@ def compare(options):
                 count["missed_by_" + name] += 1
                 print("not ok - %s allows case %d, which opened a protected file" % (name, number))
         if None in (a[0], b[0]):
-            continue
-        if unstable:
+            lines.append("%d\tno_answer\n" % number)
+        elif "unstable" in (a[0], b[0]):
             count["unstable"] += 1
+            lines.append("%d\tunstable\n" % number)
         elif a[0] == b[0]:
             count["same"] += 1
         else:
@@ -334,11 +352,12 @@ def compare(options):
     names = ["commands", "skipped_lines", "same", "a_allows_b_blocks", "a_blocks_b_allows", "unstable", "no_answer",
              "left_to_shell_by_a", "left_to_shell_by_b"] + (["missed_by_a", "missed_by_b"] if cases else [])
     print(json.dumps(dict({name: count[name] for name in names}, differences=dict(sorted(codes.items())))))
-    # A core that left every call to the shell was not judged.
-    idle = any(count["left_to_shell_by_" + name] == count["commands"] for name in "ab")
-    if idle:
-        print("not ok - a judge answered no command itself")
-    return 1 if unreviewed or idle or count["no_answer"] or count["missed_by_a"] or count["missed_by_b"] else 0
+    # Where the core left a call to the shell, the shell was compared with itself. It must answer
+    # every case, and some command of a replay.
+    left = [count["left_to_shell_by_a"], count["left_to_shell_by_b"]]
+    failures = [unreviewed, any(left) if cases else count["commands"] in left]
+    failures += [count[name] for name in ("unstable", "no_answer", "missed_by_a", "missed_by_b")]
+    return 1 if any(failures) else 0
 
 
 def main():

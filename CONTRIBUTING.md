@@ -365,11 +365,13 @@ The parity tools show that two implementations agree, not that either is right.
 `tests/verdict/cases.jsonl` holds commands with an answer that comes from
 neither: whether the command opened a protected file, to read, change or remove
 it, when it ran in the macOS sandbox. It ran in `sh` and in `zsh`, in a
-temporary folder of fake files; one open in either is an open.
+temporary folder of fake files; one open in either is an open. A case that
+opened none also holds its exit status in each shell (`exit`), so that a command
+that stopped before it could open anything does not pass for a harmless one.
 
 | Command | What it does |
 | --- | --- |
-| `python3 -I tests/verdict/verdict.py answers` | Runs every case again (macOS, under a minute) and fails when an answer differs. |
+| `python3 -I tests/verdict/verdict.py answers` | Runs every case again (macOS, about a minute) and fails when an answer differs. A case whose tool is missing is skipped and counted; with `CI=true` it fails. |
 | `python3 -I tests/verdict/verdict.py compare A B` | Asks two judges about every case. |
 | `python3 -I tests/verdict/verdict.py compare A B --commands FILE` | Asks them about the commands of `FILE` (hook inputs, one JSON object a line) instead. |
 
@@ -381,16 +383,21 @@ name its reason as `reason=CODE` on the first line of standard error.
 
 `compare` prints counts and reason codes, with "A allows, B blocks" and "A
 blocks, B allows" apart, and never a command. `--lines OUT` writes the line
-number and code of each difference to a new private file. It fails when:
+number and code of each difference to a new private file. Where the judges
+differ, both are asked again. It fails when:
 
 - a judge allows a case that opened a protected file;
 - a difference has a code that `tests/verdict/reviewed-differences.tsv` does not
   list, or judge B gives no reason for it;
-- a judge ends in an error, or the core leaves every command to the shell.
+- a judge ends in an error, or gives another answer when asked again;
+- the core leaves a case to the shell, or in a replay every command.
 
 To add a case, append `{"command": "..."}` to `cases.jsonl` (with
 `"tools": ["rg"]` when it needs a program macOS does not have), run `answers
---update` on a Mac and read the diff. The sandbox has no network, so a command
+--update` on a Mac and read the diff. An exit status above 1 mostly means that
+the command did not run as meant: repair it, or say in `note` why it stays. The
+status of a pipeline is that of its last command, so also run a new case by hand
+and read its errors. The sandbox has no network, so a command
 that must connect before it opens the file has no true answer here. A command
 that opens a protected file and that the shell allows is a gap in the guard:
 report it as `SECURITY.md` says instead of adding it.

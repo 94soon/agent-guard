@@ -206,6 +206,12 @@ jobs:
         if: matrix.shard == 0 && steps.build.outputs.built == 'true'
         run: |
           set -euo pipefail
+          # The cases that need rg; in CI a case without its tool is a failure.
+          rg=ripgrep-16.0.0-aarch64-apple-darwin
+          curl -fsSL "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/$rg.tar.gz" -o "$RUNNER_TEMP/rg.tar.gz"
+          echo "5a145656d5067144001bfce6648767fd3254599aa736f1ffdb7fb907760b8ca1  $RUNNER_TEMP/rg.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$RUNNER_TEMP/rg.tar.gz" -C "$RUNNER_TEMP" "$rg/rg"
+          export PATH="$RUNNER_TEMP/$rg:$PATH"
           sh tests/verdict-runner.sh sandbox
           python3 -I tests/verdict/verdict.py compare shell core
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

@@ -62,9 +62,21 @@ opened=$(jq -s 'map(select(.opened)) | length' "$CASES")
 yes=$(pick true) no=$(pick false)
 
 if [ "${1:-}" = sandbox ]; then
-  run 0 ".cases == $total and .wrong == 0 and .tool_missing < $total / 5" 'the sandbox gives every stored answer' answers
-  sed -n "${yes}p;${no}p" "$CASES" | jq -c '.opened |= not' >"$CASE/swapped"
-  run 1 '.wrong == 2' "a stored answer that is wrong is caught (cases $yes and $no)" answers --cases "$CASE/swapped"
+  run 0 ".cases == $total and .wrong == 0" 'the sandbox gives every stored answer' answers
+  sed -n '$p' "$CASE/out"
+  # Two swapped answers, a wrong exit status, and a here-document that only zsh
+  # gets past before it opens the file.
+  {
+    sed -n "${yes}p;${no}p" "$CASES" | jq -c '.opened |= not'
+    sed -n "${no}p" "$CASES" | jq -c '.exit.zsh += 1'
+    printf '%s\n' '{"command":"[[ -n $ZSH_VERSION ]] && cat <<E >/dev/null && cat .env\nx\nE","opened":false,"exit":{"sh":1,"zsh":1},"how":"sandbox: sh, zsh"}'
+  } >"$CASE/wrong-answers"
+  run 1 '.wrong == 4' "each stored answer that is wrong is caught (cases $yes and $no)" answers --cases "$CASE/wrong-answers"
+  { sed -n "${no}p" "$CASES"; printf '{"command":"no-such-tool","tools":["no-such-tool"]}\n'; } >"$CASE/no-tool"
+  export CI=true
+  run 1 '.tool_missing == 1 and .wrong == 0' 'a case whose tool is missing fails in CI' answers --cases "$CASE/no-tool"
+  export CI=
+  run 0 '.tool_missing == 1 and .wrong == 0' 'and is a counted skip elsewhere' answers --cases "$CASE/no-tool"
   exit "$failed"
 fi
 
@@ -100,9 +112,34 @@ fi
 script broken 'exit 1'
 compare 1 '.no_answer == 1 and .same == 0' 'a judge that ends in an error has not answered' \
   "exec:$CASE/right" "exec:$CASE/broken" --cases "$CASE/one"
+# Each of these blocks when first asked about a command and does something else
+# when asked again.
 script turns "if [ -e '$CASE/turn' ]; then rm '$CASE/turn'; exit 0; fi; : >'$CASE/turn'; exit 2"
-compare 0 '.unstable == 1 and .differences == {}' 'a judge that changes its answer is counted as unstable' \
-  "exec:$CASE/right" "exec:$CASE/turns" --cases "$CASE/one"
+script dies "if [ -e '$CASE/turn' ]; then rm '$CASE/turn'; kill -9 \$\$; fi; : >'$CASE/turn'; exit 2"
+printf '{"tool_input":{"command":"ls"}}\n' >"$CASE/ls"
+for mode in --cases --commands; do
+  if [ "$mode" = --cases ]; then file=$CASE/one; else file=$CASE/ls; fi
+  compare 1 '.unstable == 1 and .no_answer == 0 and .differences == {}' "a judge that changes its answer fails ($mode)" \
+    "exec:$CASE/allow" "exec:$CASE/turns" "$mode" "$file"
+  compare 1 '.no_answer == 1 and .unstable == 0' "a judge that dies when asked again has not answered ($mode)" \
+    "exec:$CASE/allow" "exec:$CASE/dies" "$mode" "$file"
+done
+
+# A core that answers the first case, defers the second, dies in the third and
+# never starts in the fourth: the shell allows the last three in its place.
+mkdir -p "$CASE/plugin/hooks"
+cat >"$CASE/plugin/hooks/launch.sh" <<EOF
+echo >>"$CASE/calls"
+case \$(wc -l <"$CASE/calls" | tr -d ' ') in
+  1) echo 'allow core-dev' ;;
+  2) echo 'defer deadline core-dev' ;;
+  3) echo helper ;;
+  *) exit 0 ;;
+esac >"\$AGENT_GUARD_NATIVE_TRACE"
+EOF
+jq -c 'select(.opened | not)' "$CASES" | sed 4q >"$CASE/four"
+compare 1 '.same == 4 and .left_to_shell_by_b == 3' 'a core that leaves some of the cases to the shell fails' \
+  "exec:$CASE/allow" "core:$CASE/plugin" --cases "$CASE/four" --jobs 1
 
 # Every command holds the marker, and one judge repeats its input.
 cat >"$CASE/commands" <<'EOF'
@@ -110,10 +147,11 @@ cat >"$CASE/commands" <<'EOF'
 {"tool_input":{"command":"echo reason=agmarker; cat agmarker.pem"}}
 {"tool_input":{"command":"ls agmarker"}}
 {"tool_input":{"other":"agmarker"}}
+{"tool_input":{"command":"ls agmarker \ud800"}}
 agmarker
 EOF
 script echoes 'echo reason=seen >&2; tee /dev/stderr; exit 0'
-compare 1 '.commands == 3 and .skipped_lines == 2 and .same == 1
+compare 1 '.commands == 3 and .skipped_lines == 3 and .same == 1
   and .differences == {"a_blocks_b_allows bash_protected_path_text_match seen": 2}' \
   'a replay counts the commands of a file' \
   shell "exec:$CASE/echoes" --commands "$CASE/commands" --lines "$CASE/lines"
