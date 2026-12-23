@@ -194,6 +194,7 @@ unit-token-records.sh	unit	2
 unit-watchdog.sh	unit	2
 unresolved-read-operand.sh	integration	291
 update-command-wrapping.sh	e2e	6
+verdict-runner.sh	integration	180
 whole-mask-reason.sh	integration	3
 workflow-concurrency.sh	meta	2
 write-content-object-id.sh	integration	120
