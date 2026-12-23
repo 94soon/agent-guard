@@ -309,6 +309,36 @@
     ]
   },
   {
+    "id": "code-reference-log-comparison",
+    "rule": "code_reference: without a declaration only === and !== show code",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "          && (tail ~ /^[ \\t]+[!=]==([ \\t]|$)/ \\\n",
+    "new": "          && (tail ~ /^[ \\t]+[!=]==?([ \\t]|$)/ \\\n",
+    "tests": [
+      "tests/source-text-redaction.sh"
+    ]
+  },
+  {
+    "id": "code-reference-bare-line-end",
+    "rule": "code_reference: a declared bare word that ends the line keeps masking",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "                      || (index(value, \".\") && tail ~ /^[ \\t\\r]*$/))))) {",
+    "new": "                      || tail ~ /^[ \\t\\r]*$/)))) {",
+    "tests": [
+      "tests/source-text-redaction.sh"
+    ]
+  },
+  {
+    "id": "code-reference-quoted-value",
+    "rule": "code_reference: a quoted value word later in the expression keeps the old reading",
+    "file": "plugins/agent-guard/bin/lib/masking.sh",
+    "old": "        for (i = 2; i <= n; i += 2) if (prose_words(param[i]) < 0) return 0\n",
+    "new": "",
+    "tests": [
+      "tests/source-text-redaction.sh"
+    ]
+  },
+  {
     "id": "lower-prose-read-once",
     "rule": "lower_prose: the lines below are read once for the leaf, not once for each key",
     "file": "plugins/agent-guard/bin/lib/masking.sh",

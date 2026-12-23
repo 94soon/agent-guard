@@ -259,6 +259,35 @@ hides "      ((same) => ({ password: $secret }))(" "$secret"
 hides "const password = \`\${prefix}$secret\${suffix}\`;" "$secret"
 hides "DB_CREDENTIAL=\"\${PREFIX}$secret\"" "$secret"
 
+# A variable whose name holds a credential word takes another variable or an
+# expression: the name on the right is no value, here and on the other lines
+# of the output that hold the same word.
+word=$(printf '%s%s' sched uler)
+keeps "  const wantsToken = $word === \"api\";
+  - app.example.test/$word: a"
+keeps "if (x) { wantsToken = $word !== other; }"
+keeps "const hasSecret = $word.kind
+  && ready"
+keeps "let authToken = $word?.value"
+keeps "export const hasToken = $word > 0 ? a : b"
+keeps "src/a.ts:12:  var apiKey = $word ?? fallback"
+keeps "const token = $word || other"
+keeps "const token = $word(input)"
+# Controls: the same word where nothing shows code, a literal beside the same
+# operators, and a value with a digit.
+hides "wantsToken=$word" "$word"
+hides "API_KEY=$word && run === x" "$word"
+hides "  $kw: $word === x" "$word"
+hides "token = $word" "$word"
+hides "const token = $word" "$word"
+hides "token = $word != expected" "$word"
+hides "$kw = $word || x" "$word"
+hides "$kw = $word.other" "$word"
+hides "const token = \"$word\" === other" "$word"
+hides "const token = $secret === other" "$secret"
+hides "const token = $word || \"$secret\"" "$word"
+hides "wantsToken = $word === '$secret'" "$word"
+
 # The Read tool's result goes through the same detector.
 for source in "$arrow_source" "$runtime_source"; do
   n=$((n + 1))

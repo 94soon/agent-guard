@@ -236,6 +236,12 @@ return status 0 with no response. See [Output masking coverage](integrations.md#
   the field takes its first name as a parameter
   (`((same) => ({ password: same }))(`). Without either, as in a YAML flow
   mapping (`{ password: same }`) or an env line, the bare word stays masked.
+  The name on the right also stays readable where only code can continue it:
+  before ` === ` or ` !== ` (`wantsToken = kind === "api"`), and in such a
+  declaration before another comparison, logical, ternary or `+` operator, or
+  as a member read that ends the line (`const token = session.value`). A
+  quoted value in the same expression that is itself shaped like a credential
+  keeps the name masked.
   A quoted value made only of `${name}` interpolations
   (`` `${prefix}${suffix}` ``) holds no literal and stays readable whatever
   this setting is.

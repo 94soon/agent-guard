@@ -1862,22 +1862,38 @@ secretish_env_values() {
       return 0
     }
     # A digit-free identifier or member chain is a variable the code reads,
-    # not a literal, when the line shows that it is one: a const, let or var
-    # declaration assigns it and a `;` ends the line (`const password =
-    # generated;`), or the last arrow function before the key takes its first
-    # name as a parameter (`((same) => ({ password: same }))(`). The same bare
-    # word is a literal in YAML, env and INI text, so without either it keeps
-    # masking. key_line and key_offset hold the scanned line and the length
-    # of the text before the key, which scan_line_once sets.
-    # AGENT_GUARD_KEY_NAME_REDACT turns this exemption off.
-    function code_reference(assignment, value, term, tail, \
+    # not a literal, when the line shows that it is one:
+    # - `===` or `!==` follows it after ` = ` (`wantsToken = kind === "api"`).
+    #   Only code has these; `==` and `!=` also stand between a value and the
+    #   expected one in a log.
+    # - A const, let or var declaration assigns it, and what follows is a `;`
+    #   that ends the line (`const password = generated;`), another operator
+    #   (`const hasToken = count > 0`), or nothing after a member read
+    #   (`const token = session.value`). A bare word that ends the line keeps
+    #   masking.
+    #   In both, a quoted value word later in the expression
+    #   (`const token = env || "<value>"`) keeps the old reading.
+    # - The last arrow function before the key takes its first name as a
+    #   parameter (`((same) => ({ password: same }))(`).
+    # The same bare word is a literal in YAML, env and INI text, so without
+    # any of these it keeps masking. key_line and key_offset hold the scanned
+    # line and the length of the text before the key, which scan_line_once
+    # sets. AGENT_GUARD_KEY_NAME_REDACT turns this exemption off.
+    function code_reference(assignment, value, tail, \
                             before, p, q, c, name, n, param, i) {
-      if (length(value) > 80 || value !~ /^[A-Za-z_$]+(\.[A-Za-z_$]+)*$/) return 0
-      if (key_declared && assignment ~ /[ \t]=$/ && term == ";" \
-          && substr(tail, 2) ~ /^[ \t\r]*$/)
+      if (length(value) > 80 || value !~ /^[A-Za-z_$]+([?]?\.[A-Za-z_$]+)*$/) return 0
+      if (assignment ~ /[ \t]=$/ && length(tail) <= 1024 \
+          && (tail ~ /^[ \t]+[!=]==([ \t]|$)/ \
+              || (key_declared \
+                  && (tail ~ /^;[ \t\r]*$/ \
+                      || tail ~ /^[ \t]+([!=]=|[<>]=?|&&|[|][|]|[?][?]?|[+])([ \t]|$)/ \
+                      || (index(value, ".") && tail ~ /^[ \t\r]*$/))))) {
+        n = split(tail, param, /["'`]/)
+        for (i = 2; i <= n; i += 2) if (prose_words(param[i]) < 0) return 0
         return 1
+      }
       name = value
-      sub(/\..*$/, "", name)
+      sub(/[?]?\..*$/, "", name)
       before = substr(key_line, 1, key_offset)
       # An arrow that binds the value sits close to it; the cap keeps the
       # walks below off a long line.
@@ -2114,7 +2130,7 @@ secretish_env_values() {
         if (wrap > 0) extent = value substr(token, end + 1, wrap)
         if (!key_name_redact && self_named_reference(assignment, value, token, substr(raw, length(token) + 1, 1), substr(raw, length(token) + 1))) return 0
         if (!key_name_redact && !main_reading && !strip_quote \
-            && code_reference(assignment, value, substr(raw, length(token) + 1, 1), substr(raw, length(token) + 1))) return 0
+            && code_reference(assignment, value, substr(raw, length(token) + 1))) return 0
         if (type_annotation(assignment, value, token, substr(raw, length(token) + 1, 1), substr(raw, length(token) + 1))) return 0
         if (member_reference(assignment, value, substr(raw, length(token) + 1, 1), substr(raw, length(token) + 1))) return 0
         if (keyword_expression(assignment, value, substr(raw, length(token) + 1))) return 0
