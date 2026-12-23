@@ -405,14 +405,7 @@ impl State<'_> {
         let Fact::Known(name) = &command.name else {
             return;
         };
-        let words: Vec<&Word> = command
-            .nodes
-            .iter()
-            .filter_map(|n| match &n.kind {
-                Kind::Word(word) => Some(word),
-                _ => None,
-            })
-            .collect();
+        let words: Vec<&Word> = words_of(command).collect();
         match name.as_slice() {
             b"cd" | b"pushd" => {
                 let target = words.iter().find(|w| w.role == Role::Folder);
@@ -673,6 +666,13 @@ fn plain(bytes: Vec<u8>) -> Value {
         bytes,
         globs: Vec::new(),
     }
+}
+
+pub(super) fn words_of(command: &Command) -> impl Iterator<Item = &Word> {
+    command.nodes.iter().filter_map(|n| match &n.kind {
+        Kind::Word(word) => Some(word),
+        _ => None,
+    })
 }
 
 /// The one value of a word that expands to nothing else.

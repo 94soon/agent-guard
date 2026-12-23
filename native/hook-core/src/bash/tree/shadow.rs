@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::{mpsc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::facts::{self, Around, Value};
+use super::facts::{self, words_of, Around, Value};
 use super::roles::{self, Role};
 use super::*;
 use crate::bash::deny_path::{command_regex, entries, Mode};
@@ -328,7 +328,7 @@ impl Judge<'_> {
     // Whether no other part of the command could run or read a file these
     // nodes write: nothing else names it.
     fn writes_apart(&self, nodes: &[Node], text: &[u8]) -> bool {
-        let written = nodes.iter().filter_map(|n| match &n.kind {
+        let mut written = nodes.iter().filter_map(|n| match &n.kind {
             Kind::Word(w) if w.role == Role::Write => Some(w),
             Kind::Redirect(r) => {
                 let op = &text[r.op.clone()];
@@ -336,7 +336,7 @@ impl Judge<'_> {
             }
             _ => None,
         });
-        written.into_iter().all(|word| {
+        written.all(|word| {
             facts::literal(word).is_some_and(|path| {
                 let name = basename(path);
                 path == b"/dev/null"
@@ -646,13 +646,6 @@ fn leaves_out(word: &Word) -> bool {
         [&b"!"[..], b":!", b":^", b":(exclude)"]
             .iter()
             .any(|mark| value[word.from..].starts_with(mark))
-    })
-}
-
-fn words_of(command: &Command) -> impl Iterator<Item = &Word> {
-    command.nodes.iter().filter_map(|n| match &n.kind {
-        Kind::Word(word) => Some(word),
-        _ => None,
     })
 }
 
