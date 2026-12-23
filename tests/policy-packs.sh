@@ -183,18 +183,42 @@ filler() {
   chmod 600 "$AUDIT"
 }
 # Earlier versions made the locks as directories (mkdir), this one as files
-# (touch). The mkdir on the hook's PATH succeeds on a directory that is there,
-# as the one in uutils coreutils does for several callers at once.
+# (touch); a FIFO of the name (mkfifo) blocks a shell that opens it. The mkdir
+# on the hook's PATH succeeds on a directory that is there, as the one in
+# uutils coreutils does for several callers at once.
+# soon HOST JSON [VAR=VALUE...] is hook with status=hung when the hook has not
+# ended after 20 seconds; opening the FIFOs then lets it go.
+soon() {
+  n=$((n + 1))
+  rm -f "$CASE/soon"
+  (hook "$@"; echo "$status" >"$CASE/soon") &
+  tries=0
+  until [ -s "$CASE/soon" ] || [ "$tries" -ge 200 ]; do
+    sleep 0.1
+    tries=$((tries + 1))
+  done
+  status=$(cat "$CASE/soon" 2>/dev/null) || status=hung
+  for lock in "$STATE/policy-audit.lock" "$STATE/policy-audit.lock.break"; do
+    [ "$status" != hung ] || [ ! -p "$lock" ] || : <>"$lock"
+  done
+  wait "$!"
+}
 mkdir "$CASE/lax-bin"
 printf '#!/bin/sh\n%s "$@" 2>/dev/null && exit 0\nfor d; do :; done\n[ -d "$d" ]\n' "$(command -v mkdir)" >"$CASE/lax-bin/mkdir"
 chmod +x "$CASE/lax-bin/mkdir"
-for make in mkdir touch; do
+for make in mkdir touch mkfifo; do
   filler
   "$make" "$STATE/policy-audit.lock"
-  hook claude "$PUBLISH" "$AI" PATH="$CASE/lax-bin:$PATH"
-  check "audit: with the rotation lock taken ($make) the log does not move and the record is still written" \
-    '[ ! -e "$AUDIT.1" ] && [ -e "$STATE/policy-audit.lock" ] && tail -n 1 "$AUDIT" | jq -e ".rule == \"publish-audit\"" >/dev/null'
+  soon claude "$PUBLISH_SUB" PATH="$CASE/lax-bin:$PATH"
+  check "audit: with the rotation lock taken ($make) the call is still denied, the log does not move and the record is written" \
+    '[ "$status" = 2 ] && [ ! -e "$AUDIT.1" ] && [ -e "$STATE/policy-audit.lock" ] && grep -q no-subagent-publish "$AUDIT"'
   touch -t 202001010000 "$STATE/policy-audit.lock"
+  "$make" "$STATE/policy-audit.lock.break"
+  filler
+  soon claude "$PUBLISH_SUB"
+  check "audit: with the breaking lock taken ($make) the call is still denied and an old lock stays" \
+    '[ "$status" = 2 ] && [ ! -e "$AUDIT.1" ] && [ -e "$STATE/policy-audit.lock" ] && [ -e "$STATE/policy-audit.lock.break" ]'
+  rm -rf "$STATE/policy-audit.lock.break"
   filler
   hook claude "$PUBLISH" "$AI"
   check "audit: a lock left by a killed hook ($make) is broken and the log moves" \

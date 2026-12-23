@@ -7425,7 +7425,7 @@
   {
     "id": "policy-pack-audit-rotation-unlocked",
     "rule": "policy packs: the audit log moves to .1 only under the rotation lock",
-    "old": "      if (set -C; : >\"$ag_sl_lock\") 2>/dev/null; then\n",
+    "old": "      if [ ! -e \"$ag_sl_lock\" ] && [ ! -L \"$ag_sl_lock\" ] \\\n          && (set -C; : >\"$ag_sl_lock\") 2>/dev/null; then\n",
     "new": "      if :; then\n",
     "tests": [
       "tests/policy-packs.sh"

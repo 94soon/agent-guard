@@ -824,6 +824,31 @@ for shell in $shells; do
     bad "$shell: timing writers take turns and break a lock left over a minute (held $held, broken $broken)"
   fi
 
+  # A shell that opens a FIFO waits for a reader. One with a lock's name
+  # counts as a taken lock, and the writer still ends.
+  rm -f "$F" "$CASE/fifo-status"
+  mkfifo "$G/hook-timing.lock" "$G/hook-timing.break"
+  (
+    printf '{}' | timed env AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$S" \
+      "$PERSONAL" --run "$shell" "$TL" claude hook-pre-tool "$TC/3.0.9"
+    echo "$?" >"$CASE/fifo-status"
+  ) &
+  tries=0
+  until [ -s "$CASE/fifo-status" ] || [ "$tries" -ge 300 ]; do
+    sleep 0.1
+    tries=$((tries + 1))
+  done
+  fifo_status=$(cat "$CASE/fifo-status" 2>/dev/null) || fifo_status=hung
+  # Lets a stuck writer go.
+  : <>"$G/hook-timing.lock"
+  wait "$!"
+  if [ "$fifo_status" = 0 ] && [ "$(lines_of "$F")" -eq 0 ]; then
+    ok "$shell: a timing writer ends when a FIFO has the lock's name"
+  else
+    bad "$shell: a timing writer ends when a FIFO has the lock's name ($fifo_status)"
+  fi
+  rm -f "$G/hook-timing.lock" "$G/hook-timing.break"
+
   # When a day starts, day files older than the 13 days before it go and
   # the W line keeps the start of the oldest day that remains. Files from
   # earlier versions, a directory and a symlink with a day name stay.

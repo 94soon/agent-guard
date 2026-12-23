@@ -158,12 +158,10 @@ timing_write() {
     esac
     # One writer at a time: the lock covers the file checks, the retention and
     # the append. A writer waits about three seconds for it, then drops its
-    # record. A lock older than a minute was left by a killed writer. The shell
-    # creates the lock file itself: with the mkdir of uutils coreutils (Ubuntu
-    # 26.04) several writers at once can all succeed. Earlier versions made a
-    # directory of the same name; it holds this lock too.
+    # record. A lock older than a minute was left by a killed writer. Earlier
+    # versions made a directory of the same name; it holds this lock too.
     tn=0
-    until (set -C; : >hook-timing.lock); do
+    until timing_take hook-timing.lock; do
       tn=$((tn + 1))
       if [ "$tn" -ge 60 ]; then
         # Breaking takes a second lock and looks at the age again inside it,
@@ -172,12 +170,12 @@ timing_write() {
         if [ -n "$(find hook-timing.break -prune -mmin +1 2>/dev/null)" ]; then
           rmdir hook-timing.break || rm -f hook-timing.break
         fi
-        (set -C; : >hook-timing.break) || exit 0
+        timing_take hook-timing.break || exit 0
         if [ -n "$(find hook-timing.lock -prune -mmin +1 2>/dev/null)" ]; then
           rmdir hook-timing.lock || rm -f hook-timing.lock
         fi
         rm -f hook-timing.break
-        (set -C; : >hook-timing.lock) && break
+        timing_take hook-timing.lock && break
         exit 0
       fi
       sleep 0.05 || sleep 1
@@ -203,6 +201,13 @@ timing_write() {
       esac
     fi
   ) 2>/dev/null || :
+}
+# timing_take NAME: creates the lock file NAME, for one caller only. The shell
+# does it: with the mkdir of uutils coreutils (Ubuntu 26.04) several callers at
+# once can all succeed. noclobber opens an existing non-regular file (a FIFO
+# would block the writer) without O_EXCL, so any entry already there is taken.
+timing_take() {
+  [ ! -e "$1" ] && [ ! -L "$1" ] && (set -C; : >"$1")
 }
 # timing_day DAYS: sets tdate (YYYY-MM-DD) and tymd (YYYYMMDD) for a count of
 # days since 1970-01-01, in shell arithmetic so a record starts no process

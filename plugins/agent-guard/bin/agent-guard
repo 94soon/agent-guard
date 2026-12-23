@@ -9552,6 +9552,8 @@ state_log_append() {
     # The shell creates both locks itself: with the mkdir of uutils coreutils
     # (Ubuntu 26.04) several processes at once can all succeed. Earlier
     # versions made directories of the same names; they hold the locks too.
+    # noclobber opens an existing non-regular file (a FIFO would block the
+    # hook) without O_EXCL, so any entry already at a name holds that lock.
     if [ "$ag_sl_size" -gt "$AG_STATE_LOG_MAX_BYTES" ] \
         && { [ ! -e "$1.1" ] || [ -f "$1.1" ]; }; then
       ag_sl_lock="${1%.jsonl}.lock"
@@ -9561,12 +9563,14 @@ state_log_append() {
           || rmdir "$ag_sl_lock.break" 2>/dev/null || rm -f "$ag_sl_lock.break" 2>/dev/null
       fi
       if [ -n "$(find "$ag_sl_lock" -prune -mmin +1 2>/dev/null)" ] \
+          && [ ! -e "$ag_sl_lock.break" ] && [ ! -L "$ag_sl_lock.break" ] \
           && (set -C; : >"$ag_sl_lock.break") 2>/dev/null; then
         [ -z "$(find "$ag_sl_lock" -prune -mmin +1 2>/dev/null)" ] \
           || rmdir "$ag_sl_lock" 2>/dev/null || rm -f "$ag_sl_lock" 2>/dev/null
         rm -f "$ag_sl_lock.break" 2>/dev/null
       fi
-      if (set -C; : >"$ag_sl_lock") 2>/dev/null; then
+      if [ ! -e "$ag_sl_lock" ] && [ ! -L "$ag_sl_lock" ] \
+          && (set -C; : >"$ag_sl_lock") 2>/dev/null; then
         # Another process may have moved it since the size above was read.
         ag_sl_size=$(wc -c <"$1" 2>/dev/null | tr -d ' ')
         case $ag_sl_size in ''|*[!0-9]*) ag_sl_size=0 ;; esac
