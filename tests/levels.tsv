@@ -84,6 +84,7 @@ long-heredoc.sh	integration	60
 long-input.sh	integration	50
 mask-allow-source.sh	unit	5
 mask-file.sh	integration	9
+mask-measure.sh	integration	60
 merge-commit-candidate.sh	integration	26
 merge-hook-core-parts.sh	meta	3
 message-value-prose.sh	integration	626

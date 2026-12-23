@@ -285,6 +285,8 @@ for file in \
   "$ROOT/tests/homebrew-tap.sh" \
   "$ROOT/githooks/pre-commit" \
   "$PLUGIN_ROOT/scripts/gitleaks-checksum.sh" \
+  "$PLUGIN_ROOT/scripts/mask-measure.sh" \
+  "$ROOT/tests/mask-measure.sh" \
   "$ROOT/tests/hook-outcome-contract.sh" \
   "$ROOT/tests/hook-launcher.sh" \
   "$ROOT/tests/hook-launcher-native.sh" \
@@ -7775,6 +7777,8 @@ run_expect 0 "personal file checks read each node with one ls and give the earli
 # 1 is the heaviest macOS job (see CONTRIBUTING.md#test-partitions).
 run_expect 0 "policy pack mask rules hide matched output text after the built-in masking on both hosts, keep checked fields, mask everything past the limits, and never pass an output they could not check" \
   "$REAL_SH" "$ROOT/tests/policy-pack-mask.sh"
+run_expect 0 "AGENT_GUARD_MASK_MEASURE records only fixed words, ranges and counts, only from the personal settings file, and never changes a hook's answer" \
+  "$REAL_SH" "$ROOT/tests/mask-measure.sh"
 run_expect 0 "completed scanner probes retain their status after parent scheduling delay" \
   "$REAL_SH" "$ROOT/tests/gitleaks-probe-completion.sh"
 run_expect 0 "unreaped completed scanner probes retain their exit status" \
