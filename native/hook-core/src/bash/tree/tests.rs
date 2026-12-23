@@ -252,7 +252,7 @@ fn check(text: &str) {
     covers(&full(text.as_bytes()).nodes, &(0..text.len()));
 }
 
-const PARTS: [&str; 64] = [
+const PARTS: [&str; 70] = [
     "cat",
     "a.txt",
     " ",
@@ -317,6 +317,12 @@ const PARTS: [&str; 64] = [
     "*",
     "~",
     "é",
+    "git ",
+    "commit",
+    " -m ",
+    "gh pr create",
+    "sed -e ",
+    "jq --arg ",
 ];
 
 // xorshift: the same commands in every run.

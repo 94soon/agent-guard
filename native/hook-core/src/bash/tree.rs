@@ -12,6 +12,7 @@ mod facts;
 #[cfg(test)]
 mod lower;
 mod roles;
+pub(crate) mod shadow;
 #[cfg(test)]
 mod tests;
 

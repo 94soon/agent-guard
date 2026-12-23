@@ -220,7 +220,7 @@ fn command_is(s: &[u8], names: &str, may_end: bool) -> bool {
     })
 }
 
-fn names_interpreter(text: &[u8]) -> bool {
+pub(super) fn names_interpreter(text: &[u8]) -> bool {
     let ends = |at: usize| {
         text.get(at)
             .is_none_or(|b| !(is_name_byte(*b) || *b == b'-'))

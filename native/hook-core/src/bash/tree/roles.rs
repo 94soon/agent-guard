@@ -174,16 +174,12 @@ pub(super) fn assign(name: &[u8], words: &[Option<&[u8]>]) -> Vec<(Role, usize)>
                 _ => return unknown(words),
             }
         }
-        let sub: Vec<u8> = match words[out.len()..] {
-            [Some(one), Some(two), ..] => [one, b" ", two].concat(),
-            [Some(one), ..] => one.to_vec(),
-            _ => return unknown(words),
-        };
-        let one = sub.split(|b| *b == b' ').next().unwrap_or_default();
-        for (sub, len) in [(sub.as_slice(), 2), (one, 1)] {
+        for len in [2, 1] {
+            let sub: Option<Vec<&[u8]>> = words[out.len()..].iter().take(len).copied().collect();
+            let sub = sub.filter(|sub| sub.len() == len).unwrap_or_default();
             let found: Vec<&Row> = all
                 .iter()
-                .filter(|r| listed(r.under, ',', sub))
+                .filter(|r| listed(r.under, ',', &sub.join(&b' ')))
                 .copied()
                 .collect();
             if !found.is_empty() {

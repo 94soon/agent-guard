@@ -65,7 +65,7 @@ find	-	-maxdepth -mindepth -type -mtime -mmin -size -newer -perm -user -group	va
 find	-	-name -iname -path -ipath	filter	-
 find	-	*	folder	-
 
-sed,gsed	-	-[nErsuz] --quiet --silent --regexp-extended --separate --unbuffered --null-data --posix --in-place	flag	-
+sed,gsed	-	-[nErsuzi] --quiet --silent --regexp-extended --separate --unbuffered --null-data --posix --in-place	flag	-
 sed,gsed	-	-e --expression	program:sed	-
 sed,gsed	-	-f --file	read	-
 sed,gsed	-	1	program:sed	-e --expression -f --file
@@ -74,7 +74,7 @@ awk,gawk,mawk	-	-F -v	value	-
 awk,gawk,mawk	-	-f	read	-
 awk,gawk,mawk	-	1	program:awk	-f
 awk,gawk,mawk	-	*	read	-
-jq,gojq	-	-[nRscrjaSCMe] --null-input --raw-input --slurp --compact-output --raw-output --raw-output0 --join-output --ascii-output --sort-keys --color-output --monochrome-output --tab --unbuffered --exit-status --stream --seq	flag	-
+jq,gojq	-	-[nRscrjaSCMe] --null-input --raw-input --slurp --compact-output --raw-output --raw-output0 --join-output --ascii-output --sort-keys --color-output --monochrome-output --tab --unbuffered --exit-status --stream --seq --yaml-input	flag	-
 jq,gojq	-	--indent	value	-
 jq,gojq	-	--arg/2 --argjson/2	value	-
 jq,gojq	-	--slurpfile/2 --rawfile/2	read	-
@@ -109,6 +109,7 @@ ssh	-	1	url	-
 ssh	-	*	program:sh	-
 ssh	-	stdin	program:sh	-
 source,.	-	1	read	-
+source,.	-	stdin	program:sh	-
 
 command,builtin,exec,nohup,noglob,nocorrect,setsid	-	1	command	-
 command	-	-[p]	flag	-
@@ -190,9 +191,10 @@ gh	pr create,issue create,pr comment,issue comment,pr edit,issue edit,pr review	
 gh	pr create,issue create,pr comment,issue comment,pr edit,issue edit,pr review	-[dfc] --draft --fill --approve --comment --request-changes	flag	-
 gh	pr create,issue create,pr comment,issue comment,pr edit,issue edit,pr review	*	value	-
 gh	api,run view,run list,pr view,pr list,pr checks,pr status,issue view,issue list,issue status,release view,release list,repo view,repo list,cache list	-q --jq	program:jq	-
-gh	api,run view,run list,pr view,pr list,pr checks,pr status,issue view,issue list,issue status,release view,release list,repo view,repo list	-t --template	program:template	-
+gh	api,run view,run list,pr view,pr list,pr checks,pr status,issue view,issue list,issue status,release view,release list,repo view,repo list,cache list	-t --template	program:template	-
 gh	api,run view,run list,pr view,pr list,pr checks,pr status,issue view,issue list,issue status,release view,release list,repo view,repo list,cache list	-R --repo -L --limit --json -X --method -s --state -w --workflow -b --branch	value	-
 gh	api,run view,run list,pr view,pr list,pr checks,pr status,issue view,issue list,issue status,release view,release list,repo view,repo list,cache list	--paginate --slurp --include --silent --verbose --log --log-failed --comments --required	flag	-
+gh	cache list	-k --key	value	-
 gh	api	-f -F --field --raw-field --input -H --header	unknown	-
 gh	issue list,pr list	-S --search	pattern	-
 gh	search code,search commits,search issues,search prs,search repos	*	pattern	-

@@ -1,10 +1,13 @@
 //! What the words of a tree mean: their values, the program each command runs
 //! and in which directory, and the role of each argument.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use super::roles::{self, Role};
 use super::*;
+use crate::bash::allow::glob;
 use crate::bash::braces;
 use crate::bash::text::{basename, captured, is_one_of};
 
@@ -38,6 +41,7 @@ pub(crate) fn add(script: &mut Script, text: &[u8], around: &Around<'_>) {
             .nodes
             .iter()
             .any(|n| matches!(n.kind, Kind::Unread(_))),
+        written: Rc::default(),
         depth: 0,
         looking: false,
     };
@@ -51,6 +55,8 @@ struct State<'a> {
     vars: HashMap<Vec<u8>, Vec<Value>>,
     cwd: Fact<Vec<u8>>,
     trusted: bool,
+    // The names of the files any command so far may have written.
+    written: Rc<RefCell<Vec<Vec<u8>>>>,
     depth: usize,
     // This read of a loop body only finds what it changes.
     looking: bool,
@@ -209,10 +215,16 @@ impl State<'_> {
         }
         let mut words: Vec<&mut Word> = Vec::new();
         let mut heredocs = Vec::new();
+        let mut strings = Vec::new();
         for node in &mut command.nodes {
             match &mut node.kind {
                 Kind::Word(word) => words.push(word),
-                Kind::Redirect(redirect) => heredocs.extend(redirect.body),
+                Kind::Redirect(redirect) => {
+                    heredocs.extend(redirect.body);
+                    if &text[redirect.op.clone()] == b"<<<" {
+                        strings.push(&mut redirect.target);
+                    }
+                }
                 _ => {}
             }
         }
@@ -228,7 +240,7 @@ impl State<'_> {
             }
         }
         command.cwd = self.cwd.clone();
-        command.trusted = self.trusted;
+        command.trusted = self.trusted && !words[..at].iter().any(|w| finds_programs(w, text));
         // One pass for each program: a wrapper hands over to the next one.
         while at < words.len() {
             let name = words[at].value.clone();
@@ -249,15 +261,29 @@ impl State<'_> {
                 || STANDARD_DIRS
                     .iter()
                     .any(|dir| full.strip_prefix(*dir) == Some(&name));
+            let lower = name.to_ascii_lowercase();
+            command.trusted &= !self.written.borrow().iter().any(|w| glob(w, &lower));
             if name == b"env" {
                 while words.get(at + 1).is_some_and(|w| assigns(w, text)) {
                     at += 1;
+                    command.trusted &= !finds_programs(words[at], text);
                     words[at].role = Role::Name;
                 }
             }
             command.name = Fact::Known(name.clone());
-            let args: Vec<Option<&[u8]>> = words[at + 1..].iter().map(|w| literal(w)).collect();
-            let assigned = if command.trusted {
+            let args: Vec<Option<&[u8]>> = words[at + 1..]
+                .iter()
+                .map(|w| match &w.value {
+                    Fact::Known(values) if values.len() == 1 => Some(&values[0].bytes[..]),
+                    _ => None,
+                })
+                .collect();
+            // One of several values may be an option that gives the others a role.
+            let may_be_option = |w: &&mut Word| {
+                matches!(&w.value, Fact::Known(values) if values.len() > 1
+                    && values.iter().any(|v| v.bytes.starts_with(b"-")))
+            };
+            let assigned = if command.trusted && !words[at + 1..].iter().any(may_be_option) {
                 roles::assign(&name, &args)
             } else {
                 roles::assign(b"", &args)
@@ -265,6 +291,9 @@ impl State<'_> {
             let stdin = roles::stdin(&name, &args).filter(|_| command.trusted);
             for id in &heredocs {
                 readers.insert(*id, stdin);
+            }
+            for word in &mut strings {
+                word.role = stdin.unwrap_or(Role::Unknown);
             }
             let mut next = words.len();
             for (i, (role, from)) in assigned.into_iter().enumerate() {
@@ -285,6 +314,7 @@ impl State<'_> {
             at = next;
         }
         self.scripts(&mut words[at..], &command.name);
+        self.scripts(&mut strings, &Fact::Unread);
         self.effects(command, text);
     }
 
@@ -330,8 +360,48 @@ impl State<'_> {
         Some(script)
     }
 
+    // The files a command may write: all it names, once one of them is written
+    // or of an unknown role, for a copy keeps the name of its source.
+    fn writes(&self, command: &Command, text: &[u8]) {
+        let mut named = Vec::new();
+        let mut writes = false;
+        for node in &command.nodes {
+            match &node.kind {
+                Kind::Word(word) => {
+                    writes |= matches!(word.role, Role::Write | Role::Unknown);
+                    if matches!(word.role, Role::Write | Role::Unknown | Role::Read) {
+                        named.push(word);
+                    }
+                }
+                Kind::Redirect(r) if text[r.op.clone()].contains(&b'>') => {
+                    writes = true;
+                    named.push(&r.target);
+                }
+                _ => {}
+            }
+        }
+        for word in named.into_iter().filter(|_| writes) {
+            let Fact::Known(values) = &word.value else {
+                continue;
+            };
+            let names = values.iter().filter_map(|v| {
+                let name = v.bytes.rsplit(|b| b"/=:".contains(b)).next()?;
+                // A bare `*` says nothing about a name.
+                let says = name.iter().any(u8::is_ascii_alphanumeric);
+                let mut name = name.to_ascii_lowercase();
+                if let Some(at) = name.iter().position(|b| b"?[".contains(b)) {
+                    name.truncate(at);
+                    name.push(b'*');
+                }
+                says.then_some(name)
+            });
+            self.written.borrow_mut().extend(names);
+        }
+    }
+
     // What a command does to the ones after it.
     fn effects(&mut self, command: &Command, text: &[u8]) {
+        self.writes(command, text);
         let Fact::Known(name) = &command.name else {
             return;
         };
@@ -356,6 +426,15 @@ impl State<'_> {
                 }
             }
             b"popd" => self.cwd = Fact::Runtime,
+            // An alias or an extension can stand for any command of theirs.
+            b"gh" | b"git"
+                if words
+                    .iter()
+                    .filter_map(|w| literal(w))
+                    .any(|w| matches!(w, b"alias" | b"extension" | b"config")) =>
+            {
+                self.written.borrow_mut().push(name.clone());
+            }
             b"eval" | b"source" | b"." | b"alias" | b"unalias" | b"enable" | b"hash" | b"trap"
             | b"setopt" | b"shopt" | b"emulate" | b"autoload" => self.distrust(),
             b"export" | b"declare" | b"typeset" | b"local" | b"readonly" | b"read" | b"unset"
@@ -377,24 +456,37 @@ impl State<'_> {
     fn assignment(&mut self, word: &Word, text: &[u8]) {
         let raw = &text[word.span.clone()];
         let name = &raw[..name_len(raw)];
-        if name == b"IFS" || name.eq_ignore_ascii_case(b"path") || name.ends_with(b"ENV") {
+        if finds_programs(word, text) {
             return self.distrust();
         }
         let plain = raw.get(name.len()) == Some(&b'=');
+        let appends = raw.get(name.len()) == Some(&b'+');
+        let before = match self.vars.get(name).map(Vec::as_slice) {
+            Some([one]) if appends => Some(one),
+            _ => None,
+        };
         let value = match &word.value {
-            Fact::Known(values) if plain => Some(values),
+            Fact::Known(values) if plain || before.is_some() => Some(values),
             _ => None,
         };
         let Some(values) = value else {
             self.vars.remove(name);
             return;
         };
-        let skip = name.len() + 1;
-        let values = values.iter().map(|v| Value {
-            bytes: v.bytes[skip..].to_vec(),
-            globs: v.globs.iter().map(|at| at - skip).collect(),
+        let skip = name.len() + 1 + usize::from(appends);
+        let values = values.iter().map(|v| {
+            let mut value = match before {
+                Some(before) => before.clone(),
+                None => Value::default(),
+            };
+            value.push(&Value {
+                bytes: v.bytes[skip..].to_vec(),
+                globs: v.globs.iter().map(|at| at - skip).collect(),
+            });
+            value
         });
-        self.vars.insert(name.to_vec(), values.collect());
+        let values = values.collect();
+        self.vars.insert(name.to_vec(), values);
     }
 
     fn moved(&self, word: &Word) -> Fact<Vec<u8>> {
@@ -600,6 +692,13 @@ pub(super) fn assigns(word: &Word, text: &[u8]) -> bool {
     let rest = &raw[name..];
     let subscript = rest.starts_with(b"[") && crate::holds(rest, b"]=");
     name > 0 && (rest.starts_with(b"=") || rest.starts_with(b"+=") || subscript)
+}
+
+// An assignment that changes how a shell splits words, finds programs or starts.
+fn finds_programs(word: &Word, text: &[u8]) -> bool {
+    let raw = &text[word.span.clone()];
+    let name = &raw[..name_len(raw)];
+    matches!(name, b"IFS" | b"ENV" | b"BASH_ENV" | b"ZDOTDIR") || name.eq_ignore_ascii_case(b"path")
 }
 
 /// `$(cat <<'EOF' ...)`: the lines it prints are its value.
