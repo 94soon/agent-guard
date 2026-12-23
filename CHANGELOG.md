@@ -1,3 +1,12 @@
+## v3.22.5 - 2026-12-23
+
+- ci(native-redaction): macOS Developer tools 상한을 35분에서 45분으로 올립니다 (94S-3671) (#984)
+- Bash core S10: git gate의 commit 스캔과 push 검사를 Rust core로 옮깁니다 (94S-3317) (#954)
+- UserPromptSubmit 검사를 파일 읽기 정책과 맞춥니다 (94S-3662) (#982)
+- ci: PR CI time 중복 run을 없애고 main이 아닌 base의 PR은 비밀값 검사만 돌립니다 (94S-3610, 94S-3624) (#978)
+- core Bash 엔진: 보호 경로 글자 맞춤, 정규식 캐시, 템플릿 토큰 처리 이식 (94S-3314) (#946)
+- fix: checksum·verify 명령과 setup-shell 스킬의 실행 권한을 좁힙니다 (94S-3598) (#974)
+
 ## v3.22.4 - 2026-12-22
 
 - 버전만 올린 트리가 bash-fn SOURCES 검사를 통과하게 합니다 (94S-3595) (#973)
