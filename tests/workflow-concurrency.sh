@@ -65,11 +65,16 @@ job_block() { awk -v job="  $2:" '$0 == job { on = 1; next } on && /^  [a-z][a-z
 job_block mutation-check.yml mutation-check | grep -Fxq '      max-parallel: 6' || fail 'mutation groups run six at a time'
 job_block ci.yml test-shard-macos | grep -Fxq '      max-parallel: 4' || fail 'macOS legs run four at a time'
 job_block ci.yml test-shard | grep -Fxq '        os: [ubuntu-latest]' || fail 'the uncapped shard job is Linux only'
-# Native platform artifacts runs its macOS jobs one after another: the hook
-# core waits for the platform and installation matrices, and still runs when
-# they were skipped on a reused release tree.
-hook=$(job_block native-platforms.yml hook-core)
+# Native platform artifacts runs its macOS jobs one after another, except the
+# three hook core parts: the hook core build waits for the platform and
+# installation matrices, and still runs when they were skipped on a reused
+# release tree; the parts wait for the build.
+hook=$(job_block native-platforms.yml hook-core-build)
 printf '%s\n' "$hook" | grep -Fxq '    needs: [scope, platform, installation]' \
   && printf '%s\n' "$hook" | grep -Fxq '    if: ${{ !cancelled() && needs.scope.outputs.run == '"'true'"' }}' \
   || fail 'the native hook core waits for the other macOS jobs and is never skipped by them'
+parts=$(job_block native-platforms.yml hook-core-part)
+printf '%s\n' "$parts" | grep -Fxq '    needs: [scope, hook-core-build]' \
+  && printf '%s\n' "$parts" | grep -Fxq '        part: [1, 2, 3]' \
+  || fail 'only the three hook core parts run beside each other'
 printf 'ok - long matrices hold a bounded share of the shared runners\n'

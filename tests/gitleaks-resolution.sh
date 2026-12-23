@@ -1136,23 +1136,37 @@ fi
 rm -f "$signal_unrelated"
 
 FALLBACK_SIGNAL_TMP="$CASE_ROOT/fallback-probe-signal-tmp"
-mkdir -p "$FALLBACK_SIGNAL_TMP"
+# The signal lands while the fallback mkdir still runs, after it has made the
+# directory: the trap runs before the CLI sees mkdir's status.
+FALLBACK_SIGNAL_BIN="$CASE_ROOT/fallback-signal-bin"
+mkdir -p "$FALLBACK_SIGNAL_TMP" "$FALLBACK_SIGNAL_BIN"
+printf '#!/bin/sh\n%s "$@" || exit\ncase "$*" in *agent-guard-version-*) %s 2 ;; esac\n' \
+  "$(command -v mkdir)" "$REAL_SLEEP" >"$FALLBACK_SIGNAL_BIN/mkdir"
+cp "$FAIL_MKTEMP_BIN/mktemp" "$FALLBACK_SIGNAL_BIN/mktemp"
+chmod +x "$FALLBACK_SIGNAL_BIN/mkdir"
 printf '%s' '{"session_id":"fallback-version-signal","tool_name":"Write","tool_input":{"content":"ordinary"}}' \
   | env TMPDIR="$FALLBACK_SIGNAL_TMP" AGENT_GUARD_LOG_MODE=off \
       AGENT_GUARD_GITLEAKS_BIN="$SLOW_BIN/gitleaks" \
       AGENT_GUARD_WARNING_DIR="$CASE_ROOT/fallback-signal-warning" \
-      PATH="$FAIL_MKTEMP_BIN:$ORIGINAL_PATH" \
+      PATH="$FALLBACK_SIGNAL_BIN:$ORIGINAL_PATH" \
       "$GUARD" hook-pre-tool >"$CASE_ROOT/out" 2>"$CASE_ROOT/err" &
 fallback_signal_pid=$!
 signal_i=0
 while ! find "$FALLBACK_SIGNAL_TMP" -maxdepth 1 -name 'agent-guard-version-*' 2>/dev/null | grep -q . \
-      && [ "$signal_i" -lt 30 ]; do
+      && [ "$signal_i" -lt 100 ]; do
   signal_i=$((signal_i + 1))
   sleep 0.1
 done
+# A signal sent before the fallback mkdir leaves nothing to clean, so the row
+# counts only when the directory was there when the signal went.
+fallback_signal_seen=
+if find "$FALLBACK_SIGNAL_TMP" -maxdepth 1 -name 'agent-guard-version-*' 2>/dev/null | grep -q .; then
+  fallback_signal_seen=1
+fi
 kill -TERM "$fallback_signal_pid" 2>/dev/null || :
 wait "$fallback_signal_pid" 2>/dev/null || :
-if ! find "$FALLBACK_SIGNAL_TMP" -maxdepth 1 -name 'agent-guard-version-*' 2>/dev/null | grep -q . \
+if [ -n "$fallback_signal_seen" ] \
+   && ! find "$FALLBACK_SIGNAL_TMP" -maxdepth 1 -name 'agent-guard-version-*' 2>/dev/null | grep -q . \
    && [ ! -e "$SLOW_SCAN_MARKER" ]; then
   ok "interrupting a fallback version probe removes its bounded output files"
 else
