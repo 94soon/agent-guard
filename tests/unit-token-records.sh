@@ -41,6 +41,8 @@ gitleaks_hook_scan_dir() { GITLEAKS_HOOK_CWD=$CASE/scan GITLEAKS_HOOK_CONFIG=$GI
 gitleaks_hook_scan_refusal() { :; }
 gitleaks_helper_selected() { return 1; }
 known_value_redact_enabled() { return 1; }
+AG_MASK_TAGS=
+mask_measure_stage() { :; }
 
 pass=0 fail=0
 # $1 name, $2 expected status; the response is in input, the records in

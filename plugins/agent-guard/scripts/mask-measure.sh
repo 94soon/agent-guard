@@ -25,7 +25,7 @@ def after_key:
   | "([_-](id|ids|value|val|hash|b64|base64|hex|enc|encrypted|encoded|raw|str|string|pem|cert|json|prod|production|dev|development|staging|stage|test|local|old|new|current|primary|secondary|backup|main|default|[0-9]+))*" as $qualifier
   | test("(" + $core + "|[_-](pat|pwd))" + $qualifier
          + "[\"\u0027`\\\\\\])]*[ \t]*[:=]+>?[ \t]*([^ \t,;]{1,40}[ \t]+)?(=[ \t]*)?(\\[REDACTED\\][ \t]*)*[^ \t,;]{0,40}$"; "i");
-def line_tail: .[-300:] | split("\n") | last // "";
+def line_tail: .[-160:] | split("\n") | last // "";
 # Each marker of the string: which secret, and whether a key stands before it.
 def marked_places:
   split("[\uE000") as $parts
@@ -170,7 +170,7 @@ mask_measure_record() {
   if [ "$did_pack" -eq 1 ]; then mm_pack_out=$out; else mm_pack_in=null; fi
   mm_changed=0
   [ "$out" = "$resp" ] || mm_changed=1
-  mm_lines=$(printf '%s\n' "$resp" "$mm_marked" "$secrets" "${mm_pii_in:-null}" "${mm_pii_out:-null}" \
+  mm_lines=$(printf '%s\n' "$resp" "$mm_marked" "$secrets" "$mm_pii_in" "$mm_pii_out" \
       "$mm_pack_in" "$mm_pack_out" "$mm_records" \
     | jq -ncr --arg tool "$mm_tool" --arg host "${AGENT_GUARD_HOOK_HOST:-claude}" \
         --arg why "${WHOLE_MASK_REASON:-}" --arg whole "$conservative_done" --arg changed "$mm_changed" \

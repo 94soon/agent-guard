@@ -75,6 +75,19 @@ settings AGENT_GUARD_MASK_MEASURE=off
 post "$(event Bash "$(bash_out "$ENVS")")"
 check 'off: so does the value off' '[ ! -e "$LOG" ]'
 
+# The detector notes its records in the file its variable AG_MASK_TAGS names. A
+# value of that name from a repository's settings must not choose the file.
+printf 'API_TOKEN=%s\n' "$RANDOM_VALUE" >"$W/note"
+detect() { (cd "$W" && env -i PATH="$PATH" HOME="$H" TMPDIR="$CASE" XDG_STATE_HOME="$CASE/state" AG_MASK_TAGS="$CASE/chosen" "$1" exec -- cat note) >"$CASE/out" 2>"$CASE/err"; }
+detect "$CLI"
+check 'off: the environment cannot name a file for found values' \
+  'grep -Fq "[REDACTED]" "$CASE/out" && [ ! -e "$CASE/chosen" ]'
+cp -R "$PLUGIN" "$CASE/unset"
+sed '/^AG_MASK_TAGS=/d' "$PLUGIN/bin/lib/masking.sh" >"$CASE/unset/bin/lib/masking.sh"
+detect "$CASE/unset/bin/agent-guard"
+check 'control: without its empty start the detector writes there' '[ -s "$CASE/chosen" ]'
+rm "$W/note" "$CASE/chosen"
+
 # --- On: one line per output and per value -------------------------------------
 settings "$ON"
 post "$(event Bash "$(bash_out "$ENVS")")"
@@ -228,14 +241,13 @@ rm "$CASE/plugin/scripts/mask-measure.sh"
 post "$MASKED"
 check 'nor does a missing script' '[ "$(answer)" = "$want" ] && [ ! -e "$LOG" ]'
 # A writer that takes 20 seconds. Only the hook's own descriptors are waited
-# for here, as a host reads them: 9 is closed.
-printf 'sleep 20\n' >"$CASE/plugin/scripts/mask-measure.sh"
-began=$(date +%s)
+# for here, as a host reads them through the launcher.
+printf 'echo started >"%s"\nsleep 20\necho ended >"%s"\n' "$CASE/writer" "$CASE/writer" >"$CASE/plugin/scripts/mask-measure.sh"
 got=$(printf '%s' "$MASKED" | env -i PATH="$PATH" HOME="$H" TMPDIR="$CASE" XDG_STATE_HOME="$CASE/state" \
-  AGENT_GUARD_RELEASE_CHECK=off "$CLI" hook-post-tool 2>&1)
-took=$(($(date +%s) - began))
+  AGENT_GUARD_RELEASE_CHECK=off CLAUDE_PLUGIN_ROOT="$CASE/plugin" \
+  sh "$CASE/plugin/hooks/launch.sh" claude hook-post-tool "$CASE/plugin" 2>&1)
 check 'a writer that hangs does not hold the hook or its output' \
-  '[ "$took" -lt 15 ] && case $got in *"[REDACTED]"*) ;; *) false ;; esac'
+  '[ "$(cat "$CASE/writer")" = started ] && case $got in *"[REDACTED]"*) ;; *) false ;; esac'
 CLI=$SAVED
 
 # --- Rotation, and hooks that write at once -----------------------------------------

@@ -62,6 +62,8 @@ gitleaks_hook_scan_dir() { GITLEAKS_HOOK_CWD=$CASE/scan.$PART GITLEAKS_HOOK_CONF
 gitleaks_hook_scan_refusal() { :; }
 gitleaks_helper_selected() { return 1; }
 known_value_redact_enabled() { return 1; }
+AG_MASK_TAGS=
+mask_measure_stage() { :; }
 unset AGENT_GUARD_KEY_NAME_REDACT
 
 # gen CLASS LENGTH SEED: the same string every run.
