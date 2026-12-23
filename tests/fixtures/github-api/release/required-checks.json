@@ -1,0 +1,72 @@
+[
+  {
+    "bucket": "pass",
+    "name": "Shell instruction count against the latest release",
+    "workflow": "Performance evidence"
+  },
+  {
+    "bucket": "pass",
+    "name": "CLI, scanner and output (ubuntu-latest)",
+    "workflow": "CI"
+  },
+  {
+    "bucket": "pass",
+    "name": "Large hook inputs (busybox)",
+    "workflow": "CI"
+  },
+  {
+    "bucket": "pass",
+    "name": "Large hook inputs (mawk)",
+    "workflow": "CI"
+  },
+  {
+    "bucket": "pass",
+    "name": "Large hook inputs (gawk)",
+    "workflow": "CI"
+  },
+  {
+    "bucket": "pass",
+    "name": "Shell navigation (Claude) (ubuntu-latest)",
+    "workflow": "CI"
+  },
+  {
+    "bucket": "pass",
+    "name": "Core, host adapters and Git (ubuntu-latest)",
+    "workflow": "CI"
+  },
+  {
+    "bucket": "pass",
+    "name": "Command policies (ubuntu-latest)",
+    "workflow": "CI"
+  },
+  {
+    "bucket": "pass",
+    "name": "Shell navigation (Codex) (ubuntu-latest)",
+    "workflow": "CI"
+  },
+  {
+    "bucket": "pass",
+    "name": "Plugin Layout",
+    "workflow": "Plugin Validation"
+  },
+  {
+    "bucket": "pass",
+    "name": "Lint",
+    "workflow": "CI"
+  },
+  {
+    "bucket": "pass",
+    "name": "PR ticket",
+    "workflow": "PR ticket"
+  },
+  {
+    "bucket": "pass",
+    "name": "Agent Guard",
+    "workflow": "CI"
+  },
+  {
+    "bucket": "pass",
+    "name": "HOL Plugin Scanner",
+    "workflow": "HOL Plugin Scanner"
+  }
+]

@@ -54,7 +54,8 @@
     "old": "sx_char=\"($sx_char_literal|\\\\\\\\x$sx_hex|\\\\?|\\\\*|$sx_bracket)\"",
     "new": "sx_char=\"($sx_char_literal|\\\\\\\\x$sx_hex|$sx_bracket)\"",
     "tests": [
-      "tests/unit-deny-path.sh"
+      "tests/unit-deny-path.sh",
+      "tests/protected-path-rows.sh"
     ]
   },
   {

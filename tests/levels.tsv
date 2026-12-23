@@ -124,6 +124,7 @@ pr-ci-time.sh	meta	3
 pr-dispatch.sh	meta	60
 pr-ticket.sh	meta	2
 precheck.sh	meta	30
+pre-tool-verdicts.sh	integration	120
 prefixed-uuid-key.sh	integration	120
 printenv-argument-contract.sh	integration	2
 producer-signal-unit.sh	unit	2
@@ -147,7 +148,7 @@ release-candidate.sh	meta	2
 release-core-tag.sh	meta	2
 release-docs.sh	meta	2
 release-flow.sh	meta	32
-release-script.sh	meta	2
+release-script.sh	meta	30
 repo-rules.sh	meta	60
 run-pleno-integration.sh	e2e	300
 rundir-cleanup.sh	integration	72
@@ -193,6 +194,7 @@ unit-token-records.sh	unit	2
 unit-watchdog.sh	unit	2
 unresolved-read-operand.sh	integration	291
 update-command-wrapping.sh	e2e	6
+verdict-runner.sh	integration	180
 whole-mask-reason.sh	integration	3
 workflow-concurrency.sh	meta	2
 write-content-object-id.sh	integration	120

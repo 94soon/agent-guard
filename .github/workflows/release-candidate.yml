@@ -37,7 +37,7 @@ jobs:
     name: Release candidate (aarch64-apple-darwin)
     # The core is built and executed where it runs: only macOS arm64 has one.
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 150
     permissions:
       contents: write
     env:

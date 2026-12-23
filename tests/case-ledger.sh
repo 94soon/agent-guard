@@ -18,7 +18,13 @@
 #   grep -E "^lost: " report >FILE
 #   and add any partial line by hand.
 #
+# A suite may take CASE_LEDGER_SECONDS (default 120). For one partition of
+# tests/run.sh, set AGENT_GUARD_TEST_SHARD and a longer limit; the suites that
+# partition runs are recorded with it.
+#
 # Limits:
+# - A suite that names its own CLI (a copy of the plugin, or the one of its
+#   tree) records nothing for those calls.
 # - A command or prompt text counts as kept when it is a substring of anything
 #   under tests/, so a loss that differs only in argv or host is not caught.
 # - Rows built in loops (in a unit suite, say) stay reported as lost.
@@ -63,8 +69,9 @@ record() { # $1 ledger, $2 tree, $3 suite
   n=$((n + 1))
   run=$work/$n
   mkdir "$run" "$run/tmp" && cp "$helper" "$run/record-hook" || exit 2
-  (cd "$2" && TMPDIR=$run/tmp AGENT_GUARD_TEST_BINARY=$run/record-hook \
-    perl -e 'alarm 120; exec @ARGV' sh "$3") </dev/null >"$run/log" 2>&1
+  # AG_TEST_CLI is the CLI tests/helpers/agent-guard-personal runs.
+  (cd "$2" && TMPDIR=$run/tmp AGENT_GUARD_TEST_BINARY=$run/record-hook AG_TEST_CLI=$run/record-hook \
+    perl -e 'alarm shift; exec @ARGV' "${CASE_LEDGER_SECONDS:-120}" sh "$3") </dev/null >"$run/log" 2>&1
   status=$? count=0
   [ ! -f "$run/record-hook.ledger" ] || count=$(wc -l <"$run/record-hook.ledger" | tr -d ' ')
   echo "case-ledger: $3: exit $status, $count recorded" >&2
