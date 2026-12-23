@@ -68,7 +68,7 @@ else
 fi
 
 PROGRAM=agent-guard
-VERSION=3.22.4
+VERSION=3.22.5
 AG_LIB_FILES='data-lockfiles.sh data-doctor-settings.sh data-inert-commands.sh data-shell-names.sh bash-paths.sh shell-words.sh git-gate.sh setup.sh prompt.sh gitleaks.sh masking.sh'
 # The files of bin/lib that this script sources, in this order, and no other.
 # hooks/launch.sh and plugin_cache_root_usable read the line right after
@@ -5575,6 +5575,18 @@ EXCEPTION_WORKDIR_JQ='
      else "" end) as $dir
   | . as $in | if ($dir | test("\n")) then "" else $dir end'
 
+# Status 0 when a read of path $1 is refused, 1 when it is not, 2 when the
+# match did not run: nothing then showed the file to be protected, so no
+# exception applies. $2 is the hook input and $3 the jq path of the field that
+# holds $1, empty for a path the exceptions do not cover.
+read_path_blocked() {
+  DENY_SCAN_FAILED=0
+  matches_deny_path "$1" || return 1
+  [ "$DENY_SCAN_FAILED" -eq 0 ] || return 2
+  [ -n "$3" ] || return 0
+  ! tool_path_tracked_exception "$1" "$2" "$3" && ! personal_read_exception "$1" "$2" "$3"
+}
+
 check_sensitive_reads() {
   input=$1
   # POSIX sh has no locals: do not reuse the caller's `tool` here, it is still
@@ -5613,31 +5625,24 @@ check_sensitive_reads() {
   # work after the loop.
   tmp=$(mktemp_file) || die "failed to create temp file"
   printf '%s\n' "$values" >"$tmp"
-  DENY_SCAN_FAILED=0
+  # A file tool reads the one path it is given from the event workdir, so
+  # a file under the tracked-file exception is not blocked by its name.
+  case "$reads_tool" in
+    Read) tool_path_field='.tool_input.file_path' ;;
+    NotebookRead) tool_path_field='.tool_input.notebook_path' ;;
+    Grep) tool_path_field='.tool_input.path' ;;
+    *) tool_path_field= ;;
+  esac
   while IFS= read -r value; do
     [ -n "$value" ] || continue
-    if matches_deny_path "$value"; then
-      # A hit from a character match that did not run (candidate_matches_deny)
-      # is a failed scan: nothing showed the file to be protected, so no
-      # exception and no masked view applies to it.
-      if [ "$DENY_SCAN_FAILED" -eq 1 ]; then
-        rm -f "$tmp"
-        info "$PROGRAM: deny-read-paths scan failed; refusing to allow the read"
-        exit 2
-      fi
-      # A file tool reads the one path it is given from the event workdir, so
-      # a file under the tracked-file exception is not blocked by its name.
-      case "$reads_tool" in
-        Read) tool_path_field='.tool_input.file_path' ;;
-        NotebookRead) tool_path_field='.tool_input.notebook_path' ;;
-        Grep) tool_path_field='.tool_input.path' ;;
-        *) tool_path_field= ;;
-      esac
-      if [ -n "$tool_path_field" ] \
-        && { tool_path_tracked_exception "$value" "$input" "$tool_path_field" \
-             || personal_read_exception "$value" "$input" "$tool_path_field"; }; then
-        continue
-      fi
+    read_path_blocked "$value" "$input" "$tool_path_field"
+    read_verdict=$?
+    if [ "$read_verdict" -eq 2 ]; then
+      rm -f "$tmp"
+      info "$PROGRAM: deny-read-paths scan failed; refusing to allow the read"
+      exit 2
+    fi
+    if [ "$read_verdict" -eq 0 ]; then
       rm -f "$tmp"
       dr_mode=$(deny_read_mode) || dr_mode=invalid
       if [ "$dr_mode" = mask ] && dr_target=$(read_mask_target "$input" "$reads_tool"); then
@@ -5725,6 +5730,9 @@ deny_path_cache_file() {
 # which costs most of a plain Bash hook to build and to compile in grep.
 # A deny list with any other character keeps every shell-expanded pass.
 DENY_PATH_SX_LITERAL_LIST=
+# The mode and text the combined regex last ruled out: a shell-expanded pass
+# that reads as literal is often the pass before it again.
+DENY_PATH_CLEAN_MODE= DENY_PATH_CLEAN_TEXT=
 
 # INERT_SEGMENT_COMMANDS_ERE: bin/lib/data-inert-commands.sh.
 AWK_INERT_COMMAND='
@@ -5899,16 +5907,29 @@ AWK_READ_OPERAND_RECORDS='
       if (c == "`") {
         j = tick(w, i)
         if (!j) { print "U"; return }
-        tabrec(); print "S" substr(w, i + 1, j - i - 1); i = j; continue
+        nested(substr(w, i + 1, j - i - 1)); i = j; continue
       }
       # Inside double quotes only $( starts code; "<(...)" is text.
       if (c ~ /[$<>]/ && (c == "$" || !dq) && substr(w, i + 1, 1) == "(") {
         if (c == "$" && substr(w, i + 2, 1) == "(") continue
         j = closer(w, i + 1)
         if (!j) { print "U"; return }
-        tabrec(); print "S" substr(w, i + 2, j - i - 2); i = j
+        nested(substr(w, i + 2, j - i - 2)); i = j
       }
     }
+  }
+  # An S record for the code of a substitution, unless it is one simple
+  # command with no word that could read a file or run code: that has no
+  # record of its own, and a long here-document body may hold thousands. Only
+  # at the top (shallow), since deeper code may be too deep to read at all.
+  function nested(s,   t, n, a, k) {
+    t = s; gsub(/\$\{[A-Za-z0-9_.]*\}/, "$", t)
+    if (shallow && t !~ /[\001-\010\012-\037"\047\\`<>(){};&|#]/) {
+      n = split(t, a, /[ \t]+/)
+      for (k = 1; k <= n; k++) if (name_of(a[k]) in reader || name_of(a[k]) in runner) break
+      if (k > n) return
+    }
+    tabrec(); print "S" s
   }
   # w with each resolvable parameter replaced; \002 marks a part only known
   # at run time. Sets subst when a parameter was replaced.
@@ -6150,6 +6171,8 @@ AWK_READ_OPERAND_RECORDS='
     for (k in a) reader[a[k]] = 1
     split("grep egrep fgrep rg sed awk gawk mawk nawk jq", a, " ")
     for (k in a) patfirst[a[k]] = 1
+    split("env eval sh bash zsh dash ksh ash mksh posh", a, " ")
+    for (k in a) runner[a[k]] = 1
     wvopt["nice"] = " -n "; wvopt["timeout"] = " -s -k --signal --kill-after "
     wvopt["sudo"] = wvopt["doas"] = " -u -g -C -D -h -p -r -t -U -T "
     wvopt["env"] = " -u -C --unset --chdir "; wvopt["stdbuf"] = " -i -o -e "; wvopt["exec"] = " -a "

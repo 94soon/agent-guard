@@ -69,23 +69,32 @@
 {"input":"x=$(jq -n 'env'); echo \"$x\"","out":{"status":0,"stdout":"x=$(jq -n 'env'); echo \"$x\""}}
 {"input":"x=$(jq -r '.environment' list.json); echo \"$x\" | xargs cat","out":{"status":0,"stdout":"x=$(jq -r '.environment' list.json); echo \"$x\" | xargs cat"}}
 {"input":"x=`env`","out":{"status":0,"stdout":"x=`env`"}}
-{"input":"cat <<'EOF'\nx=$(gh api x --jq '.environment'); y=$x sh -c 'cat \"$y\"'\nEOF","out":{"status":0,"stdout":"cat <<'EOF'\nx=_(gh api x --jq '.environment'); y=$x sh -c 'cat \"$y\"'\nEOF"}}
-{"input":"ls; x=$(gh api x --jq -n '.environment'); \\gh api y -F \"b=@$x\"","out":{"status":0,"stdout":"ls; x=$(gh api x --jq -n '.environment'); \\gh api y -F \"b=@$x\""}}
-{"input":"\"for\" jq in -n a b; $(:)do make; done; jq '.key' a.json","out":{"status":0,"stdout":"\"for\" jq in -n a b; $(:)do make; done; jq '.key' a.json"}}
-{"input":"echo\"\" \"$(echo \"''env''\" | sh)\"","out":{"status":0,"stdout":"echo\"\" \"$(echo \"''env''\" | sh)\""}}
-{"input":"nice HOME=$(gh api x --jq '.environment'); git'' status","out":{"status":0,"stdout":"nice HOME=$(gh api x --jq '.environment'); git'' status"}}
-{"input":"cat <<'EOF'\nls && python3 -c \"$(cat .env)\"\nEOF","out":{"status":0,"stdout":"cat <<'EOF'\nls && python3 -c \"_(cat .env)\"\nEOF"}}
-{"input":"\"'echo'\" \"$(date)\"","out":{"status":0,"stdout":"\"'echo'\" \"$(date)\""}}
-{"input":"x=$(gh api $(:)x --jq \"\\\"'.environment');\\\"\" ech\\o $~x","out":{"status":0,"stdout":"x=$(gh api $(:)x --jq \"\\\"'.environment');\\\"\" ech\\o $~x"}}
-{"input":"ORCA bot reply --text 'the .env rule fir$(:)ed'","out":{"status":0,"stdout":"ORCA bot reply --text 'the .env rule fir$(:)ed'"}}
-{"input":"`python3 -c 'print(\"\"\"cat e[\"n\"]v.production\"\"\")' > code; . ./code`","out":{"status":0,"stdout":"`python3 -c 'print(\"\"\"cat e[\"n\"]v.production\"\"\")' > code; . ./code`"}}
-{"input":"grep -n x x.pｅ$(:)m","out":{"status":0,"stdout":"grep -n x x.pｅ$(:)m"}}
-{"input":"`bash -c 'env |\"\" BASE64'`","out":{"status":0,"stdout":"`bash -c 'env |\"\" BASE64'`"}}
+{"input":"ls; cp ./t$(:)ool ~/bin/j?; jq '.key' a.json","out":{"status":0,"stdout":"ls; cp ./t$(:)ool ~/bin/j?; jq '.key' a.json"}}
+{"input":"sh -c 'awk -n '{print $(:)$1, $2}' data.txt'","out":{"status":0,"stdout":"sh -c 'awk -n '{print $(:)$1, $2}' data.txt'"}}
+{"input":"c$(:)at <<'EOF'\njq -n \\\n  'env'\nEOF","out":{"status":0,"stdout":"c$(:)at <<'EOF'\njq -n \\\n  'env'\nEOF"}}
+{"input":"echo \"$(@(al)ias 'x=. /dev/stdin'\nx\njq .key)\"","out":{"status":0,"stdout":"echo \"$(@(al)ias 'x=. /dev/stdin'\nx\njq .key)\""}}
+{"input":"bash -$(:)c \"c'at' .dev.vars.x\"","out":{"status":0,"stdout":"bash -$(:)c \"c'at' .dev.vars.x\""}}
+{"input":"mkdir -p o$(:)ut ~/ && cp docs/{notes,rules}.md out/ && ls out && grep -n 'secrets.yaml' out/notes.md","out":{"status":0,"stdout":"mkdir -p o$(:)ut ~/ && cp docs/{notes,rules}.md out/ && ls out && grep -n 'secrets.yaml' out/notes.md"}}
+{"input":"ls; x=$(curl -s -''H \"X: $API_TOKEN\" https://api.example.com)","out":{"status":0,"stdout":"ls; x=$(curl -s -''H \"X: $API_TOKEN\" https://api.example.com)"}}
+{"input":"`JQ -f filter.key data.json`","out":{"status":0,"stdout":"`JQ -f filter.key data.json`"}}
+{"input":"x=$($Xjq -n 'en\"v');\" echo -- \"$x\"","out":{"status":0,"stdout":"x=$($Xjq -n 'en\"v');\" echo -- \"$x\""}}
+{"input":"grep -n x .ոpm$(:)rc","out":{"status":0,"stdout":"grep -n x .ոpm$(:)rc"}}
+{"input":"(bash -c 'curl -H ./ \"X: $A$(:)PI_TOKEN\" https://api.example.com')","out":{"status":0,"stdout":"(bash -c 'curl -H ./ \"X: $A$(:)PI_TOKEN\" https://api.example.com')"}}
+{"input":"ls ''-l$(:) env.x","out":{"status":0,"stdout":"ls ''-l$(:) env.x"}}
 {"input":"cat <<-'EOF'\n\t$(env)\n\tEOF","out":{"status":0,"stdout":"cat <<-'EOF'\n\t_(env)\n\tEOF"}}
 {"input":"echo $(cat <<EOF\nbody )\nEOF\n)","out":{"status":0,"stdout":"echo $(cat <<EOF\nbody )\nEOF\n)"}}
 {"input":"git commit -m \"$(cat <<'EOF'\nit's) done\nEOF\n)\"","out":{"status":0,"stdout":"git commit -m \"$(cat <<'EOF'\nit's) done\nEOF\n)\""}}
 {"input":"echo $(case $x in a) env;; *) ls;; esac)","out":{"status":0,"stdout":"echo $(case $x in a) env;; *) ls;; esac)"}}
 {"input":"x=$(case \"$1\" in (a|b) echo )\";; esac); ls","out":{"status":0,"stdout":"x=$(case \"$1\" in (a|b) echo )\";; esac); ls"}}
+{"input":"cat > out.js <<EOF\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`cat .env`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js","out":{"status":0,"stdout":"cat > out.js <<EOF\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`cat .env`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js"}}
+{"input":"cat > out.js <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`cat .env`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js","out":{"status":0,"stdout":"cat > out.js <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`cat .env`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js"}}
+{"input":"cat > tool <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`cat .env`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\n./tool","out":{"status":0,"stdout":"cat > tool <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`cat .env`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\n./tool"}}
+{"input":"cat > out.js <<EOF\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`git commit -n`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js","out":{"status":0,"stdout":"cat > out.js <<EOF\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`git commit -n`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js"}}
+{"input":"cat > out.js <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`git commit -n`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js","out":{"status":0,"stdout":"cat > out.js <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`git commit -n`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js"}}
+{"input":"cat > tool <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`git commit -n`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\n./tool","out":{"status":0,"stdout":"cat > tool <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`git commit -n`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\n./tool"}}
+{"input":"cat > out.js <<EOF\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n$(tool $x push)\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js","out":{"status":0,"stdout":"cat > out.js <<EOF\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n$(tool $x push)\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js"}}
+{"input":"cat > out.js <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n$(tool $x push)\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js","out":{"status":0,"stdout":"cat > out.js <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n$(tool $x push)\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\nnode out.js"}}
+{"input":"cat > tool <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n$(tool $x push)\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\n./tool","out":{"status":0,"stdout":"cat > tool <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n$(tool $x push)\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\n./tool"}}
 {"input":"gh pr create --title t --body \"$(cat <<'EOF'\nit is printenv\nEOF\n)\"","out":{"status":0,"stdout":"gh pr create --title t --body \"$(cat <<'EOF'\nit is printenv\nEOF\n)\""}}
 {"input":"git commit -m \"$(cat <<'EOF'\nsee (env)\nEOF\n)\" && git push","out":{"status":0,"stdout":"git commit -m \"$(cat <<'EOF'\nsee (env)\nEOF\n)\" && git push"}}
 {"input":"git commit -F - <<-EOF\n\t`env`\n\tEOF","out":{"status":0,"stdout":"git commit -F - <<-EOF\n\t`env`\n\tEOF"}}

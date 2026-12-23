@@ -70,6 +70,8 @@ jobs:
           persist-credentials: false
       - name: Build and check pinned compiler
         run: |
+          sudo localedef -i ko_KR -f UTF-8 ko_KR.UTF-8
+          LC_ALL=ko_KR.UTF-8 locale charmap | grep -qx UTF-8
           rustup toolchain install 1.85.1 --profile minimal --component rustfmt --component clippy
           cargo +1.85.1 fmt --manifest-path native/redaction-core/Cargo.toml --check
           cargo +1.85.1 clippy --manifest-path native/redaction-core/Cargo.toml --locked -- -D warnings
@@ -81,8 +83,6 @@ jobs:
           cargo +1.85.1 fmt --manifest-path native/hook-core/Cargo.toml --check
           cargo +1.85.1 clippy --manifest-path native/hook-core/Cargo.toml --locked --all-targets -- -D warnings
           cargo +1.85.1 test --manifest-path native/hook-core/Cargo.toml --locked
-          cargo +1.85.1 clippy --manifest-path native/hook-core/Cargo.toml --locked --all-targets --features bash-engine -- -D warnings
-          cargo +1.85.1 test --manifest-path native/hook-core/Cargo.toml --locked --features bash-engine
       - name: Pin reference jq
         run: |
           curl -fL https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-amd64 -o "$RUNNER_TEMP/jq"
@@ -185,7 +185,10 @@ jobs:
       - name: Pinned compiler
         run: rustup toolchain install 1.85.1 --profile minimal
       - name: Unit tests
-        run: cargo +1.85.1 test --manifest-path native/hook-core/Cargo.toml --locked
+        run: |
+          sudo localedef -i ko_KR -f UTF-8 ko_KR.UTF-8
+          LC_ALL=ko_KR.UTF-8 locale charmap | grep -qx UTF-8
+          cargo +1.85.1 test --manifest-path native/hook-core/Cargo.toml --locked
       # The core embeds bin/agent-guard and bin/lib, which every release bump
       # edits; release verification does not run these tests.
       - name: Unit tests after a release bump
@@ -199,9 +202,11 @@ jobs:
     needs: scope
     if: needs.scope.outputs.run == 'true'
     runs-on: ${{ matrix.os }}
-    # The macOS native hook differential alone took 14 minutes for 371 cases
-    # (2026-12-06); runner speed varies up to 2x.
-    timeout-minutes: 35
+    # The job took 30 to 34 minutes on 2026-12-22, 25 to 28 of them the macOS
+    # native hook differential; a slower runner exceeded the earlier limit of 35.
+    # The differential now also checks 4,000 cold and warm Bash answers
+    # against the CLI (~12 minutes locally, up to 2x on runners).
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:

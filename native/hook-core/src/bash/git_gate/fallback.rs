@@ -147,9 +147,62 @@ pub(crate) fn is_brace_expansion(records: &[Record]) -> bool {
 
 // A word the scan reads the code of: a blank, operator or nothing may end a
 // `${...}` there.
-fn glued(cmd: &[u8], after: &[u8]) -> bool {
-    cmd.windows(after.len() + 1)
-        .any(|w| w.starts_with(after) && !b" \t;&|)<>".contains(&w[after.len()]))
+fn glues(after: Option<&u8>) -> bool {
+    after.is_some_and(|b| !b" \t;&|)<>".contains(b))
+}
+
+/// Where the command's braces open, and whether any that closes is glued to
+/// what follows. A long command holds many, so it is read for them once.
+pub(super) struct BraceEnds {
+    opens: Vec<usize>,
+    any_glued: bool,
+}
+
+impl BraceEnds {
+    pub(super) fn new(cmd: &[u8]) -> Self {
+        BraceEnds {
+            opens: (0..cmd.len()).filter(|&at| cmd[at] == b'{').collect(),
+            any_glued: cmd.windows(2).any(|w| w[0] == b'}' && glues(w.get(1))),
+        }
+    }
+
+    // Whether `braces` is glued where `cmd` holds it, or any is if it does not.
+    fn glued(&self, cmd: &[u8], braces: &[u8]) -> bool {
+        let mut ends = self
+            .opens
+            .iter()
+            .filter_map(|&at| cmd[at..].strip_prefix(braces))
+            .peekable();
+        if ends.peek().is_none() {
+            return self.any_glued;
+        }
+        ends.any(|rest| glues(rest.first()))
+    }
+}
+
+// The records still to read: the ones put back, then the others. The gate
+// scans one command of many, so only what is read is copied.
+struct Queue<'a> {
+    back: VecDeque<Record>,
+    rest: &'a [Record],
+}
+
+impl Queue<'_> {
+    fn pop_front(&mut self) -> Option<Record> {
+        self.back.pop_front().or_else(|| {
+            let (first, rest) = self.rest.split_first()?;
+            self.rest = rest;
+            Some(first.clone())
+        })
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &Record> {
+        self.back.iter().chain(self.rest)
+    }
+
+    fn front(&self) -> Option<&Record> {
+        self.iter().next()
+    }
 }
 
 impl Gate<'_> {
@@ -183,7 +236,7 @@ impl Gate<'_> {
         } else {
             lines(&git_command_records(code, false))
         };
-        let inner = self.fallback_scan(false, records);
+        let inner = self.fallback_scan(false, &records);
         self.fallback_depth -= 1;
         self.skip_state = skip_state;
         match u8::from(inner.found) + u8::from(inner.flag) {
@@ -197,9 +250,12 @@ impl Gate<'_> {
     }
 
     // git_gate_fallback_scan; `one` stops at the end of the first command.
-    pub(crate) fn fallback_scan(&mut self, one: bool, records: Vec<Record>) -> Found {
+    pub(crate) fn fallback_scan(&mut self, one: bool, records: &[Record]) -> Found {
         let mut found = Found::default();
-        let mut records: VecDeque<Record> = records.into();
+        let mut records = Queue {
+            back: VecDeque::new(),
+            rest: records,
+        };
         let mut at = Command {
             head: true,
             ..Command::default()
@@ -239,12 +295,14 @@ impl Gate<'_> {
                 let Some(mut expansion) = braces(&left, records.iter()) else {
                     continue;
                 };
-                records.drain(..expansion.count.min(records.len()));
+                for _ in 0..expansion.count {
+                    records.pop_front();
+                }
                 if expansion.git {
                     expansion.words.push(b"3!".to_vec());
                 }
                 for record in expansion.words.into_iter().rev() {
-                    records.push_front(record);
+                    records.back.push_front(record);
                 }
                 continue;
             }
@@ -308,8 +366,7 @@ impl Gate<'_> {
                     self.fallback_code(&code, true, &mut found);
                 }
                 let close = [b"{", spelled.as_slice(), b"}"].concat();
-                at.brace = glued(self.cmd, &close)
-                    || !crate::holds(self.cmd, &close) && glued(self.cmd, b"}");
+                at.brace = self.brace_ends.glued(self.cmd, &close);
             }
             if record_kind == b'0'
                 && is_assignment_token(&record_word)
@@ -328,16 +385,16 @@ impl Gate<'_> {
                 }
                 let runner = basename(&record_word);
                 if git_gate_code_runner(runner) {
-                    let shell = git_gate_sh_runner_code(runner, records.make_contiguous());
-                    let sure = shell.is_some();
-                    let mut code = shell.unwrap_or_default();
+                    let mut words = Vec::new();
                     while records.front().is_some_and(|r| !ends_words(r)) {
-                        let record = records.pop_front().unwrap_or_default();
-                        if !sure {
-                            code.push(b' ');
-                            code.extend_from_slice(word(&record));
-                        }
+                        words.extend(records.pop_front());
                     }
+                    let code = git_gate_sh_runner_code(runner, &words).unwrap_or_else(|| {
+                        words
+                            .iter()
+                            .flat_map(|r| [b" ", word(r)].concat())
+                            .collect()
+                    });
                     self.fallback_code(&code, false, &mut found);
                     continue;
                 }

@@ -1,18 +1,19 @@
 //! Step 7 of check_bash_command (bin/lib/git-gate.sh): whether a command runs
-//! git commit or push, and where. `is_git_commit_or_push` gives the records
-//! the shell function prints; `clear` answers for a command that runs
-//! neither, and leaves every other one to the CLI, whose commit and push
-//! checks are not ported.
+//! git commit or push, where, and what it would record.
+//! `is_git_commit_or_push` gives the records the shell function prints;
+//! `check` is check_git_command over them.
 
 mod fallback;
-mod git;
+pub(super) mod git;
 mod records;
+mod staged;
 pub(super) mod words;
 
 use crate::bash::words::shell_quoting_unmodelled;
 use git::Alias;
 pub(super) use records::git_gate_records;
 use records::{default_word_mark, git_gate_command_vars, CommandVars};
+pub(crate) use staged::Scan;
 use std::collections::{BTreeSet, VecDeque};
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -28,6 +29,7 @@ pub(crate) struct Host {
 pub(crate) struct Gate<'a> {
     host: &'a Host,
     cmd: &'a [u8],
+    brace_ends: fallback::BraceEnds,
     // gate_child_code of the walk: a shell or a git alias runs the words.
     child_code: bool,
     command_vars: CommandVars,
@@ -42,23 +44,60 @@ pub(crate) struct Gate<'a> {
     unsure: bool,
 }
 
-/// Whether the gate lets the command run: it finds no git commit or push.
-/// Every other command defers to the CLI.
-pub(crate) fn clear(host: &Host, text: &[u8], workdir: &[u8]) -> Result<(), &'static str> {
+/// check_git_command: the block of a commit or push that disables hooks or
+/// records a secret, none for a command to let run, or a defer to the CLI.
+pub(crate) fn check(
+    host: &Host,
+    text: &[u8],
+    workdir: &[u8],
+    notice: &mut Option<String>,
+    scan: &mut Scan,
+) -> Result<Option<String>, &'static str> {
     const DEFER: &str = "bash-git-gate";
-    // default_words_as_names may rewrite such a word; it is not ported.
-    if crate::holds(text, b":-") && default_word_mark(text, &host.env).is_some() {
-        return Err(DEFER);
+    let mut names = Vec::new();
+    if crate::holds(text, b":-") {
+        if let Some(marked) = default_word_mark(text, &host.env) {
+            use std::os::unix::ffi::OsStrExt;
+            let search = super::search::Search {
+                cwd: &host.cwd,
+                dir: &crate::rundir()?,
+                gh_cache: None,
+                shell: super::text::Shell {
+                    home: &(host.env)(b"HOME"),
+                    path: host.path.as_bytes(),
+                },
+            };
+            let mark = records::DEFAULT_WORD_MARK;
+            if search.gate_names(&marked, mark)? {
+                let mut rest = marked.as_slice();
+                while let Some(at) = rest.windows(mark.len()).position(|w| w == mark) {
+                    names.extend_from_slice(&rest[..at]);
+                    rest = &rest[at + mark.len()..];
+                }
+                names.extend_from_slice(rest);
+            }
+        }
     }
+    let cmd = crate::trim_newlines(if names.is_empty() { text } else { &names });
     if shell_quoting_unmodelled(text) {
+        return staged::check(
+            host,
+            cmd,
+            workdir,
+            b"G\nU\nYquoting the scan does not follow\nG",
+            notice,
+            scan,
+        );
+    }
+    let mut gate = Gate::new(host, cmd);
+    let (matched, records) = gate.is_git_commit_or_push(workdir);
+    if gate.signalled || gate.unsure {
         return Err(DEFER);
     }
-    let mut gate = Gate::new(host, text);
-    let (matched, _) = gate.is_git_commit_or_push(workdir);
-    if matched || gate.signalled || gate.unsure {
-        return Err(DEFER);
+    if !matched {
+        return Ok(None);
     }
-    Ok(())
+    staged::check(host, cmd, workdir, &records, notice, scan)
 }
 
 // The walk's cd state, shell_cd_*.
@@ -336,6 +375,7 @@ impl<'a> Gate<'a> {
         Gate {
             host,
             cmd,
+            brace_ends: fallback::BraceEnds::new(cmd),
             child_code: false,
             command_vars: CommandVars::default(),
             args_set: BTreeSet::new(),
@@ -1197,16 +1237,13 @@ impl<'a> Gate<'a> {
                 }
                 if record == b"3{" {
                     // A brace expansion here is the words it yields.
-                    records.pop_front();
-                    if !fallback_skip && fallback::is_brace_expansion(records.make_contiguous()) {
-                        let mut all = vec![record.clone()];
-                        all.extend(records.iter().cloned());
+                    let all = &*records.make_contiguous();
+                    if !fallback_skip && fallback::is_brace_expansion(&all[1..]) {
                         let found = self.fallback_scan(true, all);
                         if found.found {
                             out.fallback(token, found.flag || at.hooks_off);
                         }
                     }
-                    records.push_front(record.clone());
                 } else if record_kind != b'3'
                     && !is_separator_record(&record)
                     && (record_kind != b'0' || !git_gate_inert_head(token))
@@ -1226,8 +1263,7 @@ impl<'a> Gate<'a> {
                         may(&rest) || has_any(&rest, b"\\'\"")
                     });
                     if matches!(record_kind, b'0' | b'4') && !fallback_skip && wanted {
-                        let all = records.iter().cloned().collect();
-                        let found = self.fallback_scan(true, all);
+                        let found = self.fallback_scan(true, records.make_contiguous());
                         if found.found {
                             out.fallback(basename(token), found.flag || at.hooks_off);
                         }

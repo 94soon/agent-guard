@@ -244,7 +244,9 @@ jobs:
     runs-on: macos-15
     # The whole comparison took 27 minutes in one job (run 50824706120), so a
     # part should take about 9 plus setup; runner speed varies up to 2x.
-    timeout-minutes: 25
+    # Part 1 also compares 4,000 cold and warm Bash answers with the CLI
+    # (~12 minutes locally, up to 2x on runners).
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -284,8 +286,6 @@ jobs:
           sh tests/native-hook-differential.sh "$PWD/native/devtools/target/release/agent-guard-devtools" \
             "$RUNNER_TEMP/native-bin/gitleaks" "$RUNNER_TEMP/native-bin/jq" "$RUNNER_TEMP/evidence"
           date -u
-      # A core built with the bash-engine feature, which no release carries,
-      # ends a Bash call as the CLI does.
       - name: The Bash engine ends the calls it answers as the CLI does
         if: matrix.part == 1
         run: sh tests/native-hook-bash-engine.sh "$PWD/plugins/agent-guard"

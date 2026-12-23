@@ -809,9 +809,15 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
     let native = args.flag("--candidate-native");
     let trace_dir = tempfile::tempdir()?;
     if native {
+        // Untimed ab offers Bash to the core deterministically.
+        let mode = if args.all("--native-allow").iter().any(|t| t == "Bash") {
+            "ab"
+        } else {
+            "on"
+        };
         sides[1]
             .env
-            .push(("AGENT_GUARD_NATIVE_HOOKS".into(), "on".into()));
+            .push(("AGENT_GUARD_NATIVE_HOOKS".into(), mode.into()));
         sides[1].env.push((
             "AGENT_GUARD_NATIVE_TRACE".into(),
             trace_dir.path().join("trace").display().to_string(),
@@ -963,7 +969,7 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                         !line.is_empty() && line.bytes().all(|b| b.is_ascii_graphic() || b == b' ')
                     })
                 }),
-                invalid("native is the line the native core traces: allow or defer REASON"),
+                invalid("native is the line the native core traces: allow, block, notice or defer REASON"),
             )?;
         }
         for (field, key_ok) in [("env", true), ("settings", true), ("files", false)] {
@@ -1163,6 +1169,8 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
     let mut different = Vec::new();
     // Steps the candidate's native core answered, and the reasons it deferred.
     let mut native_allow = 0;
+    let mut native_block = 0;
+    let mut native_notice = 0;
     let mut native_defer: BTreeMap<String, usize> = BTreeMap::new();
     // Steps the baseline blocked on a deny-read-paths match, and what the
     // candidate's native core did with each: every one must be deferred.
@@ -1300,6 +1308,8 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 match line.strip_prefix("defer ") {
                     Some(reason) => *native_defer.entry(reason.to_owned()).or_insert(0) += 1,
                     None if line == "allow" => native_allow += 1,
+                    None if line == "block" => native_block += 1,
+                    None if line == "notice" => native_notice += 1,
                     None => *native_defer.entry(format!("unknown: {line}")).or_insert(0) += 1,
                 }
             }
@@ -1418,7 +1428,7 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
         "aborted": aborted,
         "differences": different.len(),
         "different_cases": different,
-        "native": {"allow": native_allow, "allow_by_tool": allow_by_tool, "allowed_unclean": allowed_unclean, "defer": native_defer},
+        "native": {"allow": native_allow, "block": native_block, "notice": native_notice, "allow_by_tool": allow_by_tool, "allowed_unclean": allowed_unclean, "defer": native_defer},
         "native_expected": {"steps": native_expected, "unexpected": native_unexpected},
         "native_late": {"steps": native_late, "cases": late_cases},
         "native_slow": {"steps": native_slow, "cases": slow_cases},

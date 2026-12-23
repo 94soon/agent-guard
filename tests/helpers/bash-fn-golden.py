@@ -42,6 +42,21 @@ EDGES = [
     "echo a\x01b\x02'\x03'\x1b[0m\x1d\x1e\x1f; ls", "printenv\x08", "cat \x7f.env",
     "echo\u00a0env", "printenv\u3000HOME", "echo 'a\u3000b'\u00a0|\u00a0env",
 ]
+# A quoted here-document body longer than the 512 characters the tokenizers
+# read at a time and the 1000 the word joiner holds, with a protected name at
+# its start, middle and end, and one body that is a single word.
+BODY = ['k: "alpha", m: \'beta\', n: "gamma",'] * 32
+EDGES += ["cat > out.js <<'EOF'\n%s\nEOF\nnode check.js" % "\n".join(BODY[:at] + ["cat .env"] + BODY[at:])
+          for at in (0, 16, 32)]
+EDGES += ["cat > out.js <<'EOF'\n%s\nEOF\nnode check.js" % ('{"k":"alpha",' * 90)]
+# Code in the body, which only an unquoted delimiter lets the shell run, and
+# commands of more than the 32 records the git gate reads first.
+CODE = 'const f = (a) => a[0] ? `x${a}` : "\\n"; /* v * 2 */\n'
+EDGES += [head % (CODE + line + CODE) for line in ("`cat .env`\n", "`git commit -n`\n", "$(tool $x push)\n")
+          for head in ("cat > out.js <<EOF\n%sEOF\nnode out.js", "cat > out.js <<'EOF'\n%sEOF\nnode out.js",
+                       "cat > tool <<'EOF'\n%sEOF\n./tool")]
+EDGES += ["tool " + "y " * n + "git commit -n; ls" for n in (28, 29, 30, 31, 60)]
+EDGES += ["{git" + ",{a,b}" * n + "} commit; ls" for n in (5, 6, 12)] + ["{ " + "a; " * 40 + "git push; }"]
 
 # Inputs of the deny-pattern step's functions, beside the ones above.
 STEP_INPUTS = [
@@ -88,7 +103,7 @@ STEP_BODIES = """git_command_records shell_command_words shell_words_marker shel
     bash_command_sources_script git_command_records_to producer_signal_mark path_entries_absolute home_is_plain_path
     bash_strip_safe_env_lookups heredoc_body_rewrite literal_consumers_inert bash_strip_heredoc_bodies
     heredoc_reused_as_body_file heredoc_files_are_documents heredoc_file_is_document exception_workdir file_stat
-    git_gate_records git_gate_code_records bash_neutralize_literal_substitutions bash_neutralize_search_words
+    git_gate_records git_gate_body_records git_gate_code_records bash_neutralize_literal_substitutions bash_neutralize_search_words
     bash_shell_code_texts bash_match_words bash_network_command_scope container_session_boundary""".split()
 STEP_ASSIGNMENTS = """AWK_INERT_COMMAND AWK_PLAIN_WORD AWK_RECORD_SEPARATOR INERT_SEGMENT_COMMANDS_ERE
     SHELL_BUILTIN_NAMES_ERE HEREDOC_WRITER_MARK MESSAGE_HEREDOC_PLACEHOLDER EXCEPTION_WORKDIR_JQ
@@ -203,6 +218,148 @@ def writes(seeds):
     return list(dict.fromkeys(seeds + out))
 
 
+def exception_inputs(seeds):
+    words = ["!*.env", "'!a.env'", "'!a b'", "!{a,b}", "'!{a,b}'", "!a\\b", "!$x", "!.env;cat",
+             ":!*.env", ":^.env", "':(exclude)*.env'", "'!x\ny'", "env.ts", "src/env.js", "'foo env.ts'"]
+    return list(dict.fromkeys([s for s in seeds if s.startswith(("echo ", "printf ", "rg ", "git "))] +
+                              [p + w for p in ("rg -g ", "rg --iglob=", "sudo rg --glob ", "git diff -- ",
+                               "git log -- ", "git --literal-pathspecs diff -- ", "cat ", "echo ", "printf %s ",
+                               "git commit -m ") for w in words] +
+                              ["echo 'use env.ts now'", "echo 'go > now' > f", "echo 'go' >> f", "echo 'go' | cat",
+                               "git commit -m 'edit src/env.js, again'", "printf '%s' 'x env.ts'"]))
+
+
+def cat_inputs(_):
+    paths = [".env", "./.env", "x/../.env", "~/.env", "~other/.env", "-x.env", "-", "a.env b.env",
+             "a.env\n", "'x.env'", "$f.env", "x+.env", "x@y.env", "x~.env", "일.env", "ordinary", ""]
+    return [prefix + path for prefix in ("cat ", "  cat\t", "cat -- ", "cat -n ", "/bin/cat ", "cat")
+            for path in paths]
+
+
+def masked_inputs(_):
+    return [
+        "a.env\nPORT=1234\n", "a.env\n# note\nexport NAME=one\n\n", "a.env\nPORT='one two'\n",
+        "a.env\nPORT=one\nPORT=two\n", "a.env\nbroken", "a.env\n", "a.envrc\nPORT=1234\n",
+        "a.json\n{}", 'a.json\n{"port":1234,"list":[false,null,"one"]}', "a.json\n{",
+        "a.yaml\nport: 1234\n", "a.yml\nnested:\n  port: 1234\n", "a.yaml\nname: |\n  one\n",
+        "a.ini\n[section]\nport=1234\n", "a.cfg\n; note\nport=1234\n", "a.conf\nname = abc",
+        ".npmrc\nkey:value\n", "a.cnf\nport=1234\n", "plain.txt\nPORT=1234\n", "a.env\n한글=값\n",
+    ]
+
+
+def path_outcomes(_):
+    rows = ["%s %s %s %s" % (status, mode, report, view)
+            for status in (0, 1, 2, 3, 4) for mode in ("block", "mask", "bad")
+            for report in ("none", "matched") for view in ("none", "0")]
+    return rows + ["0 mask matched %s" % n for n in range(10, 16)]
+
+
+def read_inputs(seeds):
+    prefixes = ["", "f=a; ", "f=a; f+=b; ", "f=a; cd x; ", "f=a; export f=b | true; ", "f=a b=$f; ",
+                "f=a; f=x ", "f=a; unset f; ", "IFS=x; f=a; ", "f='a b'; ", "f=a; read f; "]
+    reads = ['cat "$f"', "cat $f", 'cat "$f/file"', "cat $PWD", "cat $(pwd)", 'cat "$x" "$f"',
+             'grep -ef -f"$f" x', "rg -g $f x $f", "sed -i '' -e x $f", 'jq --arg a "$f" . "$f"',
+             "cp $f x", "cp x $f", "cp -t d $f", "xxd a $f", "echo 2<$f", "cat<$f", "cat <(cat $f)",
+             "echo $(cat $f)", "env -S 'cat $f'", "timeout -s x 1 cat $f", "sh -c 'cat $f'", 'eval "cat $f"',
+             "for i in a b; do cat $i $f; done", "for i in *.x; do cat $i; done", 'cat <<EOF\n$(cat $f)\nEOF',
+             'cat <<EOF\n$(cat\ncat "$f")\nEOF', "cat <<'EOF'\n$(cat $f)\nEOF", 'cat <<-EOF\n$F\n\tEOF']
+    more = ["x=a; cat $x; cat $unknown", "cat " + "$(" * 9 + "cat $x" + ")" * 9, "cat $f\x1c",
+            "f=HIT; cat $unknown $f", "f=ERROR; echo $(cat $f)", "f=HIT; echo $(cat $f)", "cat $a\\\nb"]
+    rng = random.Random(3315)
+    bindings = ["f=one", "export f=two", "f+=x", "f=(a b)", "read f", 'printf -v f x', "f[1]=x",
+                "unset $name", "local f", "f=$x", "f=a x=$f", "x=$f", "f='a b'", "cd .", "g() { :; }"]
+    wrappers = ["{}", "({})", "if true; then {}; fi", "for f in a b; do {}; done",
+                "for f in a -f; do {}; done", "sudo -u x {}", 'echo "$({})"', "bash -ec '{}'"]
+    options = ['rg -ef --file="$f"', "grep -f$f a", 'jq --slurpfile name "$f" .',
+               'sed -i.bak -e s/x/y/ "$f"', "source x $f", "awk -F: x $f", "cat $f/$x", "cat $x/$f",
+               "cat $f 2>&1", "cp x $f -t dir", 'cat "$f" <"$x"', 'cat "$f" >"$x"']
+    for _ in range(400):
+        prefix = "".join(rng.choice(bindings) + rng.choice(["; ", "; ", " && ", " | ", " & ", " "])
+                         for _ in range(rng.randrange(1, 5)))
+        more.append("f=init; " + prefix + rng.choice(wrappers).format(rng.choice(reads + options)))
+    return list(dict.fromkeys([s for s in seeds if "$" in s or "\x60" in s] +
+                              [p + r for p in prefixes for r in reads] + more))
+
+
+def search_inputs(seeds):
+    words = ["rg -g .env .", "rg -f .env", "grep -e .env input", "grep -r .env dir", "git grep .env",
+             "gh cache list --key .env", "cat .env", "cp file .env", "tee .env", "touch .env", "mv a .env",
+             "find . -name .env", "cat >.env", "rg '한글' .env", "rg .env >out", "cat -n .env .env.local"]
+    return [prefix + w for prefix in ["", "cd sub && ", "echo hi | ", "exec ", 'cd "$dir"; '] for w in words]
+
+
+def program_inputs(seeds):
+    programs = ["jq '.key'", "jq '.env.HOME'", "jq '\".env.example\"'", "jq 'include \".env\"'",
+                "awk '/\\.key$/ {print}'", "awk '/a/ {getline x}'", "sed 's/\\.key$/x/'", "sed 'r .env'",
+                "perl -pe 's/\\.p8$//'", "python -c 'print(row.key)'", "python -c 'print(x.endswith(\".p8\"))'",
+                "python -c 'open(\".env\")'", "node -e 'row.key()'", "node -e 'console.log(process.env)'",
+                "node -e 'console.log(\"env.ts\")'", "rg '.env' input", "echo 'a.key()'", "echo 'env.get()'",
+                "echo 'x.key() y.key()'", "echo 'a.env.x()'"]
+    return [p + w for p in ["", "cd sub && ", 'cd "$dir"; ', "cd ~/sub && "] for w in programs]
+
+
+def path_inputs(seeds):
+    paths = [".env", ".env.local", ".env.example", "env.ts", "env.json", ".e'n'v",
+             r".e\nv", ".e{n,x}v", "a.key", ".e[n]v", ".e?v", ".e*v", r"$'.e\x6ev'", "README.md"]
+    return [p + w for p in ["cat ", "echo ", "rg -F ", "ls README && cat "] for w in paths] + [
+        'f=.env; cat "$f"', 'f=README; cat "$f"', 'cat "$f"', 'cat "$(echo x)"',
+        'f=.e; f+=nv; cat "$f"', 'f=.e; cat "${f}nv"', 'f=.e; f+=nv; cat "$unknown" "$f"',
+        'python -c \'print(row.key)\'', 'node -e \'x.key()\'', 'node -e \'console.log("env.ts")\'',
+        "jq '.env' file", "sed 's/\\.key/x/' file", "cat .env .env .env .env", "sh -c 'cat .e{n,x}v'",
+        "cat .e{1..9999}v", "node -e 'console.log(process.env.NAME)'", "cat .e\\\nnv", "cat .e''nv",
+        r"\sed -e 's/a.key/b/' -e 's/c.e$'\x41'nv/d/' src/a.ts"]
+
+
+def mover_inputs(seeds):
+    moves = ["cp a b", "mv -f x out", "mkdir -p tmp", "cp a ./grep", "mv a ../file", "cp x /dir",
+             "mkdir -p {one,two}", "cp -r a .env", "mv \"$name\" out", "cp x f; mv a b"]
+    return [m + tail for m in moves for tail in ["; grep .key file", " && rg .env", "; cd dir",
+                                                  " | cat", " && gh issue list", " && printf x\n"]]
+
+
+def pipeline_inputs(seeds):
+    parts = ["jq '.key'", "jq -r '.env.X' input", "jq -f .key", "jq --arg a \"$f\" '.key'",
+             "jq '.env | .key' | cat", "jq '.env' | xargs jq", "jq '.env' | sh", "jq '.key' >file",
+             "sed -n 's/\\.key$//p'", "sed -e 's/x/.env/'", "jq '.env\n| .key'", "gojq .key",
+             "gh api repos/{owner}/{repo} --jq '.key'", "gh pr view 1 -q '.key' | cat", "gh pr list --jq=.key",
+             "gh pr list --template '{{.key}}'", "gh api x --jq '.key' | sh", "gh run list -q '.key' >x",
+             "gh cac\\he lis''t --json key -q '.[].key' | head",
+             "gh cache list -q '.key'", "gh issue list -q '.env' | while read x; do echo \"$x\"; done"]
+    return list(dict.fromkeys([s for s in seeds if "jq" in s or "gh " in s and " -q " in s] +
+                              [p + w for p in ["", "echo x | ", "echo hi; ", "source file; ", "cd sub && "] for w in parts] +
+                              ["for f in a b; do jq '.key' \"$f\"; done", "jq '.key' | jq '.env'", "jq() { cat; }; jq '.key'",
+                               "sed -e 's/a.key/b/' -e 's/c/d/'", "sed --expression 's/a.key/b/' -f file"]))
+
+
+def member_inputs(seeds):
+    words = ["jq 'env.NAME'", "jq '.env.NAME'", "jq --arg v x 'env.NAME'", "jq -f 'env.NAME'",
+             'jq "env.NAME"', "eval jq 'env.NAME'", "jq 'env.NAME' | cat", "echo $(jq 'env.NAME')",
+             "node -e 'process.env.NAME'", "node -e 'import.meta.env.HOME'", "echo 'Bun.env.TEST'",
+             "node -e 'Deno.env.get(\"k\")'", "cat process.env.NAME", "node -e 'Deno.env.toObject()'",
+             "python -c 'row[\"key\"]'", "python -c 'open(a[\"secret\"])'", "jq '.[\"x\"]'",
+             "awk 'a[\"s\"]'", "echo '${a[\"s\"]}'", "sh -c 'a[\"s\"]'"]
+    return [p + w for p in ["", "cd sub; ", 'cd "$d" && ', "echo ok | "] for w in words]
+
+
+def brace_inputs(seeds):
+    words = ["{n,x}", "{a,b}{1,2}", "{,x,}", "{a,{b,c}}", "{{a,b}}", "{a,{b,c}", "{a,{b,c}}{d,e}",
+             "{n..p}", "{Z..a}", "{z..A..-3}", "{+1..03}", "{-02..02}", "{7..0..0}", "{1..64}", "{1..65}",
+             "{0..10000..2}", "{1..2..}", "{a..2}", "{1..'2'}", "{a\\,b}", "{'a,b',x}", "{a,$(echo {x,y})}",
+             '"{a,b}"', r"\{a,b}", "${f:-{n,x}}", "$'{a,b}'", "{a,한}", "{a,b}" * 13, "x" * 4096 + "{1..64}"]
+    wraps = ["cat .e%sv", 'echo "$(cat %s)"', "cat <(cat %s)", "cat %s; # {x,y}", "echo `cat %s`",
+             "cat <<-'EOF'\n\t%s\n\tEOF\ncat {a,b}", "cat <<%s\n{1,2}\n", "echo '%s'"]
+    return list(dict.fromkeys([s for s in seeds if "{" in s] + [w % t for w in wraps for t in words]))
+
+
+def quote_inputs(seeds):
+    parts = [r"\[", r"\[x\]", r"\[x | ]", r"\[; echo \[x]", "a # ]", "a\nb", "a\\\nb", "\\'", '"a b"',
+             "$(a b)", "£한", "<(a b)", "`a b`", "${x y}", "a\tb", "a\\", "\\\\", "$$'a b'"]
+    escapes = ["x6e", "x0", "x", "u006e", "Uffffffff", "156", "200", "000", "777", "cA", "c", "n", "?", "q"]
+    return list(dict.fromkeys([s for s in seeds if "\\" in s or "$'" in s] +
+                              [w % p for w in ["cat %s", "'%s'", '"%s"', "$'%s'", 'echo "$(cat %s)"'] for p in parts] +
+                              ["cat .e$'\\" + e + "v' tail" for e in escapes]))
+
+
 # function: the bodies to cut out beside it, the call (with $text and $mode),
 # the modes it takes as $mode and the globals the call leaves. "assignments"
 # are top-level variables to cut out too, "inputs" replaces the seed inputs (it
@@ -211,12 +368,34 @@ def writes(seeds):
 SECRET_WRITE_BODIES = ["bash_shell_program_texts", "bash_file_write_env_names", "env_names_include_secretish",
                        "frame_plaintext_leaf", "secretish_env_values", "shell_words_marker", "shell_command_words",
                        "producer_signal_mark", "info"]
+SEARCH = {
+    "shell": "/bin/dash", "libs": ["bash-paths.sh", "shell-words.sh", "git-gate.sh",
+                                   "data-inert-commands.sh", "data-shell-names.sh"],
+    "bodies": ["producer_signal_mark", "gh_cache_builtin"], "assignments": ["AWK_INERT_COMMAND"],
+    "inputs": search_inputs,
+}
 FUNCTIONS = {
+    "bash_strip_non_read_operands": {**SEARCH, "call": 'bash_strip_non_read_operands "$text"'},
+    "bash_strip_tracked_file_operands": {**SEARCH, "call": 'bash_strip_tracked_file_operands "$text"'},
+    "bash_strip_program_text": {
+        **SEARCH, "inputs": program_inputs, "call": 'bash_strip_program_text "$text"',
+        "bodies": SEARCH["bodies"] + ["normalize_path", "resolve_path"],
+        "setup": "DENY_READ_PATHS=$BUNDLED DENY_READ_PATHS_CUSTOM=0 DENY_SCAN_FAILED=0",
+    },
+    "bash_strip_empty_calls": {**SEARCH, "inputs": program_inputs, "call": 'bash_strip_empty_calls "$text"'},
+    "bash_file_mover_segments": {**SEARCH, "inputs": mover_inputs, "call": 'bash_file_mover_segments "$text"'},
+    "bash_neutralize_jq_field_names": {**SEARCH, "inputs": pipeline_inputs,
+                                       "call": 'bash_neutralize_jq_field_names "$text"'},
+    "bash_neutralize_jq_env_members": {**SEARCH, "inputs": member_inputs,
+                                       "call": 'bash_neutralize_jq_env_members "$text"'},
+    "bash_neutralize_runtime_globals": {**SEARCH, "inputs": member_inputs,
+                                       "call": 'bash_neutralize_runtime_globals "$text"'},
+    "shell_neutralize_quoted_brackets_for_policy": {**SEARCH, "inputs": member_inputs,
+                                                   "call": 'shell_neutralize_quoted_brackets_for_policy "$text"'},
     "bash_personal_config_write": step('(audit_note() { :; }; audit_reason() { :; }; bash_personal_config_write "$text")',
                                        r"(?i)agent-guard"),
     "bash_reads_as_written": step('bash_reads_as_written "$text"', r"\$_|\$\{|gh |git "),
     "message_command_has_glob": step('message_command_has_glob "$text"', r"\b(gh|git)\b"),
-    "bash_command_sources_script": step('bash_command_sources_script "$text"', r"(^|\s)(\.|source)(\s|$)|git "),
     "message_value_records": step('message_value_records "$(git_command_records "$text")" "$mode"',
                                   r"\b(gh|git)\b", modes=["", "files"]),
     "message_heredoc_placeholders": step('message_heredoc_placeholders "$text"', r"<<|agent_guard_heredoc"),
@@ -243,6 +422,100 @@ FUNCTIONS = {
     "bash_pattern_copies": {"bodies": ["bash_quoting_may_hide_name", "bash_join_quoted_words"],
                             "call": 'bash_pattern_copies "$text"', "globals": ["pc_text"]},
     "shell_quoting_unmodelled": {"bodies": ["producer_signal_mark"], "call": 'shell_quoting_unmodelled "$text"'},
+    "bash_strip_echo_literal_text": {"bodies": [], "inputs": exception_inputs,
+                                     "call": 'bash_strip_echo_literal_text "$text"'},
+    "bash_strip_exclusion_operands": {
+        "shell": "/bin/dash", "libs": ["bash-paths.sh", "shell-words.sh", "git-gate.sh"],
+        "bodies": ["producer_signal_mark"], "inputs": exception_inputs,
+        "call": 'bash_strip_exclusion_operands "$text"',
+    },
+    "bash_strip_source_module_prose": {
+        "shell": "/bin/dash", "libs": ["bash-paths.sh", "shell-words.sh", "git-gate.sh"],
+        "bodies": ["producer_signal_mark", "normalize_path", "resolve_path"], "inputs": exception_inputs,
+        "setup": "DENY_READ_PATHS=$BUNDLED DENY_READ_PATHS_CUSTOM=0 DENY_SCAN_FAILED=0",
+        "call": 'bash_strip_source_module_prose "$text"',
+    },
+    "cat_mask_target": {
+        "shell": "/bin/dash",
+        "bodies": ["normalize_path", "deny_path_match_is_confirmed", "matches_deny_path", "candidate_matches_deny",
+                   "candidate_deny_verdict", "deny_match_counts_characters", "text_is_printable_ascii",
+                   "deny_wildcard_rules_match", "deny_rules_by_character", "candidate_parent_matches_deny",
+                   "candidate_matches_raw_deny", "candidate_has_default_env_exception", "candidate_is_allowed",
+                   "candidate_is_env_source_module", "deny_pattern_allows_env_exception"],
+        "assignments": ["CAT_MASK_PATH_CHARS"],
+        "setup": """DENY_READ_PATHS=$BUNDLED DENY_READ_PATHS_CUSTOM=0
+pwd() { printf /fixture; }
+resolve_path() { printf %s "$1"; }""",
+        "call": 'cat_mask_target "$text" ""', "inputs": cat_inputs,
+    },
+    "masked_view": {
+        "shell": "/bin/dash", "inputs": masked_inputs, "modes": ["0", "1", "2"],
+        "bodies": ["info", "need_cmd", "die_with_status", "resolve_path", "mask_file_format", "mask_file_render",
+                   "mask_file", "capture_keep_newlines", "masked_view_fits", "mask_deny_values", "mask_deny_rules",
+                   "mask_rules_collect", "mask_allow_keys", "masked_view_scan", "scan_text_direct"],
+        "assignments": ["JQ_WALK", "MASK_FILE_AWK_LIB", "MASK_FILE_AWK_DOTENV", "MASK_FILE_AWK_INI",
+                        "MASK_FILE_AWK_YAML", "MASK_FILE_JQ", "MASK_FILE_MAX_BYTES", "MASKED_VIEW_MAX_BYTES"],
+        "setup": 'HOME=$TMPDIR; scan_command_output() { return "$mode"; }',
+        "call": """(
+          file=$TMPDIR/${text%%'
+'*}
+          printf '%s' "${text#*'
+'}" >"$file" && masked_view "$file" "$TMPDIR"
+        )""",
+    },
+    "bash_path_outcome": {
+        "cut": ('  if [ "$bash_path_status" -eq 3 ]', '  scan_shell_command_text "$raw_cmd"'),
+        "bodies": ["info", "deny_read_mode", "deny_read_mode_notice", "deny_read_masked_block",
+                   "capture_keep_newlines", "begin_infrastructure_failure", "infrastructure_failure_mode"],
+        "shell": "/bin/dash",
+        "setup": r"""audit_note() { :; }
+hook_warning_due() { return 0; }
+cat_mask_target() { [ "$view" != none ] && printf /fixture/test.ini; }
+masked_view() {
+  case $view in 0) printf 'PORT=[MASKED]\n\n' ;; 14) printf 'rule error' ;; esac
+  return "$view"
+}""",
+        "call": r"""(
+          set -- $text
+          bash_path_status=$1 AGENT_GUARD_DENY_READ_MODE=$2 deny_report=$3 view=$4
+          [ "$deny_report" != none ] || deny_report=
+          AGENT_GUARD_HOOK_HOST=${mode%/*} AGENT_GUARD_INFRA_FAILURE_MODE=${mode#*/}
+          bash_path_outcome
+          if [ -n "$PRE_TOOL_UNRESOLVED_READ" ]; then
+            begin_infrastructure_failure '' "$PRE_TOOL_UNRESOLVED_READ" '' unresolved-operand
+          fi
+        )""",
+        "modes": [h + "/" + m for h in ("claude", "codex") for m in ("", "open", "closed")],
+        "inputs": path_outcomes,
+    },
+    # Record every path check in order, including the ones after an unknown.
+    # Markers exercise both early returns without reading any candidate file.
+    "bash_unresolved_read_operand": {
+        "shell": "/bin/dash", "libs": ["bash-paths.sh", "shell-words.sh"],
+        "bodies": ["sh_squote"], "assignments": ["AWK_READ_OPERAND_RECORDS"],
+        "setup": """DENY_READ_PATHS=$BUNDLED
+bash_matches_deny_path() {
+  printf '%s\\n' "$1"
+  case "$1" in *HIT*) return 0 ;; *ERROR*) exit 2 ;; *) return 1 ;; esac
+}""",
+        "call": '(bash_unresolved_read_operand "$text")', "inputs": read_inputs,
+    },
+    "bash_read_operand_heredoc_view": {
+        "bodies": [], "call": """printf '%s\\n' "$text" | bash_read_operand_heredoc_view""",
+        "inputs": lambda seeds: [s for s in read_inputs(seeds) if "<<" in s] +
+        ["cat <<%s\n%s\nEOF" % (d, b) for d in ("EOF", "'EOF'", "-EOF", "\\EOF", "other")
+         for b in ("$(cat $x)", "\x60cat $x\x60", "$x", "$(echo $(cat $x))", "\\$(cat $x)", "$(cat '$x')")],
+    },
+    "shell_expand_braces_for_policy": {"bodies": [], "call": 'shell_expand_braces_for_policy "$text"',
+                                       "inputs": brace_inputs},
+    "shell_join_line_continuations": {"bodies": [], "call": 'shell_join_line_continuations "$text"',
+                                      "inputs": quote_inputs},
+    "shell_decode_ansi_c_for_policy": {"bodies": [], "call": 'shell_decode_ansi_c_for_policy "$text"',
+                                       "inputs": quote_inputs},
+    "shell_dequote_for_policy": {"bodies": [], "call": 'shell_dequote_for_policy "$text" "$mode"',
+                                 "inputs": quote_inputs, "modes": ["", "words"]},
+    "shell_dequote_escaped_globs_for_policy": {"bodies": [], "call": 'shell_dequote_escaped_globs_for_policy "$text" "$mode"',
+                                               "inputs": quote_inputs, "modes": ["", "words"]},
     # Its input is a deny list, its output the cache file the store leaves.
     "deny_path_cache_store": {
         "bodies": ["deny_path_cache_complete", "producer_signal_seen", "deny_path_command_regex_set",
@@ -268,11 +541,17 @@ FUNCTIONS = {
                    "deny_path_pin_char_pattern", "deny_path_sx_concat", "deny_path_sx_prefixes",
                    "deny_path_sx_suffixes", "deny_path_char_hex_pattern", "deny_path_shell_expansion_char_pattern"],
         "setup": ('DENY_READ_PATHS=$BUNDLED AG_STATE_DIR= AGENT_GUARD_RUNDIR=$TMPDIR GREP_TEXT_FILE= '
-                  'DENY_PATH_CACHE_ID= DENY_PATH_RUNDIR_CACHE=on DENY_PATH_SX_LITERAL_LIST='),
+                  'DENY_PATH_CACHE_ID= DENY_PATH_RUNDIR_CACHE=on DENY_PATH_SX_LITERAL_LIST= '
+                  'DENY_PATH_CLEAN_MODE= DENY_PATH_CLEAN_TEXT='),
         "call": 'bash_matches_deny_path_mode "$text" "$mode"',
         "modes": ["literal", "shell-expanded"],
         "globals": ["deny_path_report", "deny_path_regex"],
         "inputs": lambda _: match_texts(),
+    },
+    "bash_command_sources_script": {
+        "bodies": ["git_command_records", "git_command_records_to", "producer_signal_mark"],
+        "call": 'bash_command_sources_script "$text"',
+        "inputs": lambda _: cwd_texts() + EDGES + STEP_INPUTS,
     },
     "bash_command_may_rebase_relative_paths": {
         "bodies": ["git_command_records", "git_command_records_to", "producer_signal_mark",
@@ -325,13 +604,61 @@ FUNCTIONS = {
                           "modes": ["claude", "codex"], "inputs": writes},
 }
 
+FUNCTIONS["bash_strip_allowed_tokens_fs"] = {
+    **FUNCTIONS["bash_strip_allowed_tokens"],
+    "function": "bash_strip_allowed_tokens", "shell": "/bin/dash",
+    "setup": FUNCTIONS["bash_strip_allowed_tokens"]["setup"] + r"""
+mkdir home
+touch home/.env home/plain home/.env.tpl
+ln -s .env home/.env.example
+ln -s plain home/.env.sample
+ln -s .env.local home/.env.template
+case "$MODE" in
+  empty) HOME= ;;
+  *) HOME=$TMPDIR/home ;;
+esac
+""",
+    "modes": ["empty", "home", "gnu"],
+    "inputs": lambda _: [
+        "cat\u00a0home/.env.sample", "cat home/.env.sample\u00a0x", "cat\u3000home/.env.tpl",
+        "cat home/.env.tpl", "cat home/.env.sample", "cat home/.env.example", "cat home/.env.template",
+        "cat ~/.env.example", "cat ~/.env.sample", "cat ~/.env.template", "cd home && cat .env.example",
+        "cat home/.env.sample home/.env.example",
+    ],
+}
+
+FUNCTIONS["bash_path_scan"] = {
+    **SEARCH, "inputs": path_inputs,
+    "bodies": SEARCH["bodies"] + ["info", "text_pipe", "producer_signal_seen", "normalize_path",
+                                  "resolve_path", "sh_squote", "deny_path_cache_file"],
+    "assignments": SEARCH["assignments"] + ["AWK_PLAIN_WORD", "AWK_RECORD_SEPARATOR", "AWK_READ_OPERAND_RECORDS",
+                                             "DEFAULT_WORD_MARK", "HEREDOC_WRITER_MARK"],
+    "setup": FUNCTIONS["bash_matches_deny_path_mode"]["setup"] +
+             " DENY_READ_PATHS_CUSTOM=0 DENY_SCAN_FAILED=0\nexception_workdir() { pwd -P; }",
+    "modes": ["", "here"],
+    "call": """(
+        input=$mode
+        bash_matches_deny_path "$text" "$input" && exit 0
+        [ "$?" = 1 ] || exit 2
+        bash_unresolved_read_operand "$text" && exit 4
+        exit "$?"
+    )""",
+}
+
+FUNCTIONS["bash_fixture_paths"] = {
+    **FUNCTIONS["bash_path_scan"], "modes": ["here"],
+    "inputs": lambda _: sorted(bash_parity.fixture_commands(root)),
+}
+
 # The git gate's functions call each other, so they take the whole libraries.
 # RECORDS splits the gate records of $text into "$@", one field a record.
 # The CLI runs them under dash on macOS, which reads a `case` pattern as
 # bytes; bash /bin/sh reads it by the locale.
 GATE = {"shell": "/bin/dash", "libs":["git-gate.sh", "shell-words.sh", "bash-paths.sh", "data-shell-names.sh"],
         "bodies": ["producer_signal_mark", "producer_signal_seen", "text_pipe"],
-        "assignments": ["AWK_RECORD_SEPARATOR", "DEFAULT_WORD_MARK"]}
+        "assignments": ["AWK_RECORD_SEPARATOR", "DEFAULT_WORD_MARK"],
+        # A git whose command lists do not change with the runner's.
+        "path": os.path.join(here, "golden-git") + ":/usr/bin:/bin"}
 RECORDS = """set -f; r=$(git_gate_records "$text"); IFS='
 '; set -- $r; unset IFS; """
 WRAPPERS = "env sudo doas nice time xargs timeout stdbuf ionice flock chroot nsenter caffeinate exec command"
@@ -364,7 +691,23 @@ shell_cd_home=/h shell_cd_home_known=1 shell_cd_cdpath=0
 o=$(shell_cd_target "$@"); printf 'cd %s %s\\n' "$?" "$o"
 for name in sh eval; do o=$(shell_command_code "$name" "$@"); printf '%s %s %s\\n' "$name" "$?" "$o"; done
 for name in su script watch; do if git_gate_sh_runner_code "$name" "$@"; then printf '%s 0 %s\\n' "$name" "$gsc_code"; else printf '%s 1\\n' "$name"; fi; done"""
+def env_commands(seeds):
+    """Commands the gate reads HOME, CDPATH or GIT_DIR for."""
+    written = ["cd ~ && git commit -m x", "cd ~/repo; git push", "cd repo && git commit -m x", "cd ./repo && git push",
+               "cd /tmp && git commit -m x", "sudo git commit -m x", "doas git push", "env -i git commit -m x",
+               "env -u GIT_DIR git push", "git commit -m x", "D=~/r; git -C $D commit -m x",
+               "D=$HOME/r; git -C $D push", "D=${HOME}/r && $D commit", "HOME=/o; cd ~ && git commit -m x",
+               "(cd sub) && git commit -m x", "cd sub || git push"]
+    return written + [s for s in seeds if re.search(r"\b(cd|pushd|sudo|doas|env)\b|~|HOME", s) and s not in written]
+
+
 GATE_FUNCTIONS = {
+    "is_git_hook_bypass": {"call": 'is_git_hook_bypass "$text"'},
+    # is_git_commit_or_push under the variables of the hook's own environment
+    # that it reads; the table of that name has HOME=/h and no other.
+    "git_gate_env": {"call": 'case $MODE in gitdir) export GIT_DIR=/x ;; cdpath) export CDPATH=/y ;; '
+                             'nohome) unset HOME ;; relhome) HOME=h ;; esac; is_git_commit_or_push "$text" /',
+                     "modes": ["gitdir", "cdpath", "nohome", "relhome"], "inputs": env_commands},
     "git_gate_records": {"call": 'gate_child_code=; git_gate_records "$text"; printf \'child\\n\'; '
                                  'gate_child_code=1; git_gate_records "$text"',
                          "inputs": lambda seeds: list(dict.fromkeys(seeds + STEP_INPUTS))},
@@ -449,6 +792,7 @@ def match_texts():
         "cat *", "cat .?*", "cat id_[r]sa", "cat ~/.ssh/i*", "cat .aws/cred*", "ls *.json", "cat a.pem",
         "cat ?????.pem", "cat .[e]nv", "cat /proc/1/environ", "cat /proc/*/envi*", "cat .npm?c",
         "cat [.]env", "div[id*=\"x\"]", "cat .env é", "cat .e\u00a0v", "cat é/.env", "echo a\\ b .np*",
+        "cat \u00e9.env", "cat .env\u00e9", "cat \ud55cid_rsa", "cat id_rsa\ud55c",
         "cat x\t.env\r", "cat .\\x65nv", "cat .e[n\n]v",
     ]
 
@@ -470,7 +814,7 @@ def extract(source, fn_dir, name, spec):
     for lib in libs:
         shutil.copy(os.path.join(os.path.dirname(source), "lib", lib), fn_dir)
     # A function of a library comes with it.
-    own = [] if libs else ["check_bash_command" if "cut" in spec else name]
+    own = [] if libs else ["check_bash_command" if "cut" in spec else spec.get("function", name)]
     names = dict.fromkeys([*own, *spec["bodies"]])
     helpers = os.path.join(root, "tests", "helpers")
     subprocess.run(["sh", os.path.join(helpers, "extract-functions.sh"), source, fn_dir, *names], check=True)
@@ -535,12 +879,17 @@ def run(spec, mode, locale, inputs, work, fn_dir):
         "capture": "; ".join(f'printf \'%s\' "${{{n}-}}" >"$OUT/$i.{n}"' for n in names) or ":",
     }
     # HOME is a fixed name that holds nothing: git reads no user configuration.
-    env = {"PATH": "/usr/bin:/bin", "TMPDIR": base, "FN": fn_dir, "CASES": cases, "OUT": out,
+    env = {"PATH": spec.get("path", "/usr/bin:/bin"), "TMPDIR": base, "FN": fn_dir, "CASES": cases, "OUT": out,
            "COUNT": str(len(inputs)), "MODE": mode, "HOME": "/h", "PROGRAM": "agent-guard",
            "BUNDLED": os.path.join(root, "plugins", "agent-guard", "config", "deny-read-paths.txt")}
     if locale != "unset":
         env["LC_ALL"] = locale
-    # An empty directory: a function that looks a relative name up finds none.
+    if mode == "gnu":
+        gnu = shutil.which("grealpath")
+        if not gnu:
+            sys.exit("bash_strip_allowed_tokens_fs needs grealpath (brew install coreutils)")
+        os.symlink(gnu, os.path.join(base, "realpath"))
+        env["PATH"] = base + ":" + env["PATH"]
     subprocess.run([spec.get("shell", "/bin/sh"), "-c", driver], env=env, check=True, cwd=base)
     results = []
     for i in range(len(inputs)):

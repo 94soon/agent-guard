@@ -236,6 +236,14 @@ return status 0 with no response. See [Output masking coverage](integrations.md#
   the field takes its first name as a parameter
   (`((same) => ({ password: same }))(`). Without either, as in a YAML flow
   mapping (`{ password: same }`) or an env line, the bare word stays masked.
+  In tool output, the name on the right also stays readable where only code
+  can continue it: before ` === ` or ` !== ` when the assigned name is the
+  first word of the line (`wantsToken = kind === "api"`), and in such a
+  declaration before any comparison, logical, ternary or `+` operator, or
+  as a member read that ends the line (`const token = session.value`). The
+  prompt check does not use this and blocks such a line as before. A
+  quoted value in the same expression that is itself shaped like a credential
+  keeps the name masked.
   A quoted value made only of `${name}` interpolations
   (`` `${prefix}${suffix}` ``) holds no literal and stays readable whatever
   this setting is.
@@ -295,6 +303,21 @@ return status 0 with no response. See [Output masking coverage](integrations.md#
 - `AGENT_GUARD_PROMPT_GUARD_MODE=block` is the default. `warn` passes a prompt
   with a notice and `off` disables secret prompt scanning. Hosts currently do
   not provide safe prompt rewriting, so `mask` degrades to block.
+- In Claude Code, a prompt that names a file with `@` gets the decision a `Read`
+  of that file gets: a file in `deny-read-paths.txt` blocks the prompt, with the
+  same exceptions for templates, unchanged tracked files and personal
+  exceptions, and any other file is attached as before. The message names the
+  file; remove the `@` to send the name alone. This follows the read policy, so
+  `AGENT_GUARD_PROMPT_GUARD_MODE` does not change it. A prompt that names more
+  than 50 existing files with `@` is blocked, because the hook has no time to
+  check more. Codex sends such a name as text, and the prompt passes.
+- That check covers the prompt as you type it or pass it to `claude`, with the
+  arguments of a command. To turn off attaching files with `@` altogether, in
+  the text of commands and skills too, set `CLAUDE_CODE_DISABLE_FILE_MENTIONS=1`
+  in your shell or in the `env` block of your user settings (Claude Code
+  2.1.299 or later); Claude then opens the files with its tools, which the read
+  policy covers. `CLAUDE.md` imports and an IDE selection are not part of the
+  hook input.
 - Claude Code also submits messages nobody typed through the same hook: a
   background task notification, a subagent hand-back, or another session's
   message. These are blocked like any other prompt. The block message names the

@@ -1,17 +1,13 @@
-//! Experimental native fast path for agent-guard hooks (AGENT_GUARD_NATIVE_HOOKS=on).
+//! Native hook fast path. Only AGENT_GUARD_NATIVE_HOOKS=ab offers Bash
+//! PreToolUse calls to the seven checks in bash/. Other calls are answered
+//! only on a silent allow. On exit 3 the launcher replays the input through
+//! the CLI. The core never runs the shell itself.
 //!
-//! It answers only when it can prove the shell CLI would allow the call with
-//! no output and the same state change: one finished audit event. Anything
-//! else exits 3 before any state changes, and the launcher runs the shell CLI
-//! on a second copy of the same input. It never runs the shell itself, and a
-//! release build never blocks: only a `bash-engine` build (the port of the
-//! CLI's Bash check, see `bash/`) answers with another verdict than allow.
-//!
-//! Soundness rule for the deny-read match: every approximation errs towards
-//! "matches", which defers. Exceptions (tracked files, env templates) are not
-//! applied, so a path the shell would allow by exception also defers.
+//! For the Read tool, a possible deny-read match defers to the CLI, including
+//! paths it might allow by exception. Bash checks its own exceptions.
 
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::ffi::{CString, OsStr, OsString};
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
@@ -24,7 +20,6 @@ use std::process::exit;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-#[cfg(feature = "bash-engine")]
 mod bash;
 #[cfg(test)]
 mod golden;
@@ -234,14 +229,8 @@ compile_error!("no O_NOFOLLOW and O_NONBLOCK values for this platform");
 static COMMIT: Mutex<bool> = Mutex::new(false);
 static RUNDIR: Mutex<Option<PathBuf>> = Mutex::new(None);
 static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-// A Bash command's bash_features, for the defer line.
-static BASH_FEATURES: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 // The scanner while it runs, so the deadline stops it before deferring.
 static CHILD: Mutex<Option<c_int>> = Mutex::new(None);
-// Tests run on many threads that share CHILD: one that reads it holds this
-// for writing, so no other test's child is recorded at that moment.
-#[cfg(test)]
-static CHILD_IN_USE: std::sync::RwLock<()> = std::sync::RwLock::new(());
 // RUNDIR and CHILD are the process's: one test at a time sets them, and every
 // test that starts a child through run_limited holds this.
 #[cfg(test)]
@@ -267,17 +256,14 @@ fn main() {
         }
     });
     let args: Vec<OsString> = std::env::args_os().collect();
-    let code = match run(&args) {
+    let code = match hook_of(&args).and_then(|hook| run(hook, &args[1])) {
         Ok(verdict) => {
             answer_trace(verdict.word());
             verdict.exit()
         }
         Err(reason) => {
             cleanup();
-            match BASH_FEATURES.get() {
-                Some(features) => answer_trace(&format!("defer {reason} feat-{features}")),
-                None => answer_trace(&format!("defer {reason}")),
-            }
+            answer_trace(&format!("defer {reason}"));
             EXIT_DEFER
         }
     };
@@ -296,7 +282,7 @@ fn cleanup() {
 }
 
 // The core that wrote a trace line: the short commit scripts/build-hook-core.sh
-// builds from ("dev" for another build), and "-bash" for a bash-engine build.
+// builds from ("dev" for another build).
 // A timing record keeps the line, so a measurement can tell the cores apart.
 const CORE_BUILD: &str = match option_env!("AGENT_GUARD_CORE_ID") {
     Some(id) => id,
@@ -305,12 +291,7 @@ const CORE_BUILD: &str = match option_env!("AGENT_GUARD_CORE_ID") {
 
 // The line that ends a call: its answer, then the core. The command is never in it.
 fn answer_trace(line: &str) {
-    let bash = if cfg!(feature = "bash-engine") {
-        "-bash"
-    } else {
-        ""
-    };
-    trace(&format!("{line} core-{CORE_BUILD}{bash}"));
+    trace(&format!("{line} core-{CORE_BUILD}"));
 }
 
 // AGENT_GUARD_NATIVE_TRACE names an absolute file that receives one line per
@@ -376,13 +357,11 @@ fn hook_of(args: &[OsString]) -> Step<Hook> {
     Ok(Hook { host, command })
 }
 
-fn run(args: &[OsString]) -> Step<Verdict> {
-    let hook = hook_of(args)?;
+fn run(hook: Hook, plugin: &OsStr) -> Step<Verdict> {
     if !cfg!(target_os = "macos") {
         // The stat formats and probe-cache identity below are the BSD ones.
         return Err("platform");
     }
-    let env = read_env(hook.host)?;
     let start = now()?;
 
     let mut input = Vec::new();
@@ -393,30 +372,19 @@ fn run(args: &[OsString]) -> Step<Verdict> {
     if input.is_empty() || input.len() > INPUT_LIMIT {
         return Err("input-size");
     }
-    // A command the engine's steps refuse needs no proof that the rest of the
-    // check would pass it.
-    #[cfg(feature = "bash-engine")]
-    let refused = match hook.command {
-        "hook-pre-tool" => bash::refusal(
-            &plugin_root(&args[1])?,
-            (env.home.as_bytes(), &env.path),
-            hook.host,
-            &input,
-        )?,
-        _ => None,
-    };
-    #[cfg(not(feature = "bash-engine"))]
-    let refused: Option<Call> = None;
-    let call = match (refused, hook.command) {
-        (Some(call), _) => call,
-        (None, "hook-pre-tool") => parse_call(&input)?,
-        (None, "hook-post-tool") => {
+    let call = match hook.command {
+        "hook-pre-tool" => parse_call(&input)?,
+        "hook-post-tool" => {
             parse_output(&input, live_probe_in(CLI_BIN, b"\nLIVE_POST_TOOL_PROBE=")?)?
         }
         _ => parse_prompt(&input)?,
     };
-
-    let root = plugin_root(&args[1])?;
+    let bash = matches!(call, Call::Bash { .. });
+    if bash && std::env::var_os("AGENT_GUARD_NATIVE_HOOKS").as_deref() != Some(OsStr::new("ab")) {
+        return Err("bash-disabled");
+    }
+    let env = read_env(hook.host, bash)?;
+    let root = plugin_root(plugin)?;
     personal_settings_absent(&env.home)?;
     // The CLI applies a policy pack to PreToolUse, and after a tool its mask
     // rules and the packs it could refuse.
@@ -436,9 +404,6 @@ fn run(args: &[OsString]) -> Step<Verdict> {
     if path_lookup(&env.path, "stat")? != Path::new("/usr/bin/stat") {
         return Err("stat-not-bsd");
     }
-    if let Call::Bash { text, workdir } = &call {
-        bash_patterns_clear(&env, &root, text, workdir)?;
-    }
     let uid = unsafe { geteuid() };
     state_dir_ok(&env.state_dir, uid)?;
     audit_prune_idle(&env.state_dir, start)?;
@@ -446,7 +411,6 @@ fn run(args: &[OsString]) -> Step<Verdict> {
     rundir_reap_idle(&env.state_dir, &key, start)?;
     let gitleaks = resolve_gitleaks(&env)?;
     let (probe, version) = probe_cache_fresh(&env.state_dir, &gitleaks, start)?;
-    #[cfg_attr(not(feature = "bash-engine"), allow(unused_mut))]
     let mut verdict = Verdict::Allow;
     match &call {
         Call::Read(leaves) => {
@@ -464,6 +428,11 @@ fn run(args: &[OsString]) -> Step<Verdict> {
             // A notice the CLI would print with this prompt, checked before
             // any scan so a deferred prompt starts no helper.
             injection_notices_absent(&env.tmpdir, uid)?;
+            if hook.host != "codex" {
+                for path in mentioned_files(text, &input, &env.home)? {
+                    deny_read_clear(&path, &env.home, &patterns)?;
+                }
+            }
             // scan_text_direct: printf '%s\n'.
             let mut scanned = text.clone();
             scanned.push(b'\n');
@@ -495,37 +464,39 @@ fn run(args: &[OsString]) -> Step<Verdict> {
                 scan_output_clean(&env, &root, &gitleaks, &version, &output.strings)?;
             }
         }
-        Call::Bash { text, .. } => {
-            #[cfg(not(feature = "bash-engine"))]
-            deny_path_caches_present(&env, &root)?;
-            #[cfg(feature = "bash-engine")]
-            bash::deny_path::build_caches(&env, &root, text)?;
-            let key = clean_cache_key(&env, &root, text, start, uid, &probe, &version)?;
-            if !clean_cache_entry_hit(&key) {
-                // Step 6 of check_bash_command: the scan the CLI runs on a miss.
-                #[cfg(feature = "bash-engine")]
-                if let Some(stderr) =
-                    bash::scan::miss(&env, &root, &gitleaks, &version, text, &key)?
-                {
-                    verdict = Verdict::Block {
-                        stderr,
-                        reason: None,
-                    };
-                }
-                #[cfg(not(feature = "bash-engine"))]
-                return Err("bash-scan-cache");
+        Call::Bash {
+            text,
+            workdir,
+            workdir_here,
+        } => {
+            verdict = bash::Check {
+                env: &env,
+                root: &root,
+                input: &input,
+                host: hook.host,
+                gitleaks: &gitleaks,
+                version: &version,
+                probe: &probe,
+                start,
+                uid,
             }
-        }
-        #[cfg(feature = "bash-engine")]
-        Call::Block(refusal) => {
-            verdict = Verdict::Block {
-                stderr: refusal.stderr.clone(),
-                reason: refusal.reason,
-            };
+            .run(text, workdir, *workdir_here)?;
         }
     }
     commit(&env.state_dir, uid, start, hook, &verdict)?;
     cleanup();
+    if let Verdict::AllowWithNotice { marker, .. } = &verdict {
+        if !bash::warning::notice_due(
+            marker,
+            &env.tmpdir,
+            hook.host,
+            &serde_json::from_slice(&input).unwrap_or_default(),
+            uid,
+            start,
+        ) {
+            return Ok(verdict);
+        }
+    }
     verdict.emit(hook);
     Ok(verdict)
 }
@@ -545,7 +516,7 @@ fn printable_ascii(s: &[u8]) -> bool {
     s.iter().all(|b| (0x20..0x7f).contains(b))
 }
 
-fn read_env(host: &str) -> Step<Env> {
+fn read_env(host: &str, bash: bool) -> Step<Env> {
     let mut home = None;
     let mut path = None;
     let mut xdg = None;
@@ -569,10 +540,14 @@ fn read_env(host: &str) -> Step<Env> {
                 // The CLI takes a client path only from the personal settings
                 // file, which this core leaves to it; any other value is off.
                 b"GITLEAKS_HELPER" => !v.starts_with(b"/"),
-                // Read by the engine's container boundary check alone.
-                b"SESSION_ROLE" => cfg!(feature = "bash-engine"),
+                b"SESSION_ROLE"
+                | b"SESSION_ID"
+                | b"WARNING_DIR"
+                | b"DENY_READ_MODE"
+                | b"TRACKED_FILE_EXCEPTION"
+                | b"MASK_DENY_VALUES" => bash,
                 b"LOG_MODE" => v.is_empty() || v == b"on",
-                b"INFRA_FAILURE_MODE" => v.is_empty() || v == b"closed",
+                b"INFRA_FAILURE_MODE" => v.is_empty() || v == b"closed" || (bash && v == b"open"),
                 _ => false,
             };
             if !ok {
@@ -587,8 +562,12 @@ fn read_env(host: &str) -> Step<Env> {
             _ if k.starts_with(b"UNAME_") => return Err("env-uname"),
             // bash 3.2, which the CLI can stay in, takes a relative PWD that
             // names the working directory as its own and passes it on as
-            // OLDPWD; dash does not.
-            b"PWD" if !v.starts_with(b"/") => return Err("env-pwd"),
+            // OLDPWD; dash does not. With a `..` part the shell's cd goes on
+            // from the name, which past a link is another directory than the
+            // one on disk.
+            b"PWD" if !v.starts_with(b"/") || v.split(|b| *b == b'/').any(|part| part == b"..") => {
+                return Err("env-pwd")
+            }
             b"HOME" => home = Some(v.to_vec()),
             b"PATH" => path = Some(v.to_vec()),
             b"XDG_STATE_HOME" => xdg = Some(v.to_vec()),
@@ -648,15 +627,11 @@ enum Call {
     // detect_output_secret_records reads of the tool's output, or None when
     // redact_tool_output finds no output to check.
     Post(Option<Backstop>, Option<Output>),
-    // A Bash command bash_call passed: the text check_bash_command reads (the
-    // command less its trailing newlines) and JV_WORKDIR, which it enters.
     Bash {
         text: String,
         workdir: String,
+        workdir_here: bool,
     },
-    // A Bash command the engine blocks.
-    #[cfg(feature = "bash-engine")]
-    Block(bash::patterns::Refusal),
 }
 
 #[derive(Debug, PartialEq)]
@@ -911,6 +886,88 @@ fn parse_prompt(input: &[u8]) -> Step<Call> {
     Ok(Call::Prompt(text.as_bytes().to_vec()))
 }
 
+// The paths prompt_mention_paths prints for a prompt sent from dir.
+fn mentioned_paths(text: &str, dir: &str, home: &str) -> BTreeSet<String> {
+    let blank = |c: char| {
+        matches!(c, '\t'..='\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}'
+            | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')
+    };
+    let mark = |c: char| matches!(c, '\u{3001}' | '\u{3002}' | '\u{ff01}' | '\u{ff1f}');
+    let mut names: Vec<&str> = text
+        .split(blank)
+        .filter_map(|word| {
+            word.strip_prefix('@').or_else(|| {
+                word.match_indices('@')
+                    .find(|(at, _)| word[..*at].ends_with(mark))
+                    .map(|(at, _)| &word[at + 1..])
+            })
+        })
+        .map(|name| name.trim_end_matches(|c: char| !(c.is_ascii_alphanumeric() || c == '_')))
+        .collect();
+    let mut open = false;
+    for (i, part) in text.split('"').enumerate() {
+        if open {
+            names.push(part);
+        }
+        open = part.strip_suffix('@').is_some_and(|before| {
+            (i == 0 && before.is_empty()) || before.ends_with(|c| blank(c) || mark(c))
+        });
+    }
+    let mut paths = BTreeSet::new();
+    for name in names {
+        let name = name.trim_matches(blank);
+        let head = name.split('#').next().unwrap_or_default();
+        for name in [name, head.trim_matches(blank)] {
+            let path = match name {
+                "" => continue,
+                _ if name.starts_with('/') => name.to_string(),
+                _ if name == "~" || name.starts_with("~/") => format!("{home}{}", &name[1..]),
+                _ => format!("{dir}/{name}"),
+            };
+            let mut parts = Vec::new();
+            for part in path.split('/') {
+                match part {
+                    "" | "." => {}
+                    ".." => {
+                        parts.pop();
+                    }
+                    _ => parts.push(part),
+                }
+            }
+            paths.insert(format!("/{}", parts.join("/")));
+        }
+    }
+    paths
+}
+
+// More files than this block the prompt in check_prompt_mentions.
+const MENTION_LIMIT: usize = 50;
+
+// The files check_prompt_mentions compares with deny-read-paths.
+fn mentioned_files(text: &[u8], input: &[u8], home: &str) -> Step<Vec<String>> {
+    let text = std::str::from_utf8(text).map_err(|_| "prompt-bytes")?;
+    if mentioned_paths(text, "", home).is_empty() {
+        return Ok(Vec::new());
+    }
+    let value: Value = serde_json::from_slice(input).map_err(|_| "json")?;
+    let dir = match value.get("cwd") {
+        Some(Value::String(dir)) if dir.starts_with('/') => dir,
+        _ => return Err("prompt-cwd"),
+    };
+    let mut files = Vec::new();
+    for path in mentioned_paths(text, dir, home) {
+        match fs::symlink_metadata(&path) {
+            Ok(_) => files.push(path),
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {}
+            Err(_) => return Err("mention-stat"),
+        }
+        if files.len() > MENTION_LIMIT {
+            return Err("mention-count");
+        }
+    }
+    Ok(files)
+}
+
 fn parse_call(input: &[u8]) -> Step<Call> {
     let value: Value = serde_json::from_slice(input).map_err(|_| "json")?;
     let obj = value.as_object().ok_or("json-object")?;
@@ -944,78 +1001,44 @@ fn parse_call(input: &[u8]) -> Step<Call> {
     })
 }
 
-// Scope S of design review-bash-arch §1.5: a Bash command is a call when
-// bash_text_proven passes its text and JV_WORKDIR is a directory name
-// `CDPATH= cd --` enters as written; run checks its deny patterns and the
-// caches the CLI would fill. Every other command defers here with
-// bash_defer_reason's code, and one of another type, or an empty one, with
-// "bash-command".
+// JV_COMMAND and JV_WORKDIR as jq -r substitutions. An exception needs
+// EXCEPTION_WORKDIR_JQ to name this same absolute directory, without a newline.
 fn bash_call(obj: &serde_json::Map<String, Value>, tool_input: &Value) -> Step<Call> {
-    let command = match tool_input.get("command") {
-        Some(Value::String(command)) if !command.is_empty() => command,
-        _ => return Err("bash-command"),
+    let text = tool_input
+        .get("command")
+        .and_then(Value::as_str)
+        .ok_or("bash-command")?
+        .trim_end_matches('\n');
+    let inner = jq_first([tool_input.get("workdir"), tool_input.get("cwd")]);
+    let event = jq_first([obj.get("cwd")]);
+    let dir = match inner.or(event) {
+        Some(Value::String(dir)) => dir.as_str(),
+        None => "",
+        _ => return Err("bash-workdir"),
     };
-    let (features, words) = bash_read(command);
-    let _ = BASH_FEATURES.set(features.clone());
-    let reason = bash_defer_reason(command)?;
-    // JV_COMMAND, read with jq -r into a substitution: trailing newlines go.
-    let text = command.trim_end_matches('\n');
-    let probe = live_probe_in(CLI_BIN, b"\nLIVE_PRE_TOOL_PROBE=")?;
-    #[cfg(feature = "bash-engine")]
-    if let Some(refusal) = bash::live_probe_block(text, probe) {
-        return Ok(Call::Block(refusal));
+    if text.contains('\0') || dir.contains('\0') {
+        return Err("bash-bytes");
     }
-    if text.is_empty() || !bash_text_proven(text, &features, &words, probe) {
-        return Err(reason);
+    // With fd 9 occupied the CLI cannot hand off to dash. In a UTF-8 locale
+    // Bash treats non-ASCII blanks as space even in unquoted template names.
+    if text.chars().any(|c| !c.is_ascii() && c.is_whitespace())
+        && (Path::new("/dev/fd/9").exists()
+            || !executable(Path::new("/bin/dash")) && !executable(Path::new("/usr/bin/dash")))
+    {
+        return Err("env-shell");
     }
-    let workdir = match jq_first([
-        tool_input.get("workdir"),
-        tool_input.get("cwd"),
-        obj.get("cwd"),
-    ]) {
-        Some(Value::String(dir)) if logical_dir(dir) => dir.clone(),
-        _ => return Err(reason),
-    };
+    let workdir = dir.trim_end_matches('\n');
+    // Where `..` leads, and whether `cd` enters it, hangs on each part before
+    // it: a link, a file, a closed directory. The shell answers those.
+    if workdir.split('/').any(|part| part == "..") {
+        return Err("bash-workdir");
+    }
+    let workdir_here =
+        dir.starts_with('/') && !dir.contains('\n') && event.is_none_or(|v| v == "" || v == dir);
     Ok(Call::Bash {
-        text: text.to_string(),
-        workdir,
-    })
-}
-
-// The code names the first feature, in this order, of a Bash command that
-// check_bash_command can block on without a deny pattern matching the
-// command as written; "bash-c" is a command with none of them.
-// A byte outside printable ASCII and newline is "bash-bytes-ctl" (another
-// control byte or DEL), else "bash-bytes-tab", else UTF-8 only:
-// "bash-bytes-utf8-c" or "-utf8-q" when the command would be bash-c or bash-q*
-// with each such character as one byte that no rule or word holds, and
-// "-utf8-x" otherwise.
-fn bash_defer_reason(command: &str) -> Step<&'static str> {
-    if command
-        .bytes()
-        .all(|b| b == b'\n' || (0x20..0x7f).contains(&b))
-    {
-        return bash_ascii_reason(command.as_bytes());
-    }
-    if command
-        .bytes()
-        .any(|b| (b < 0x20 && !matches!(b, b'\t' | b'\n')) || b == 0x7f)
-    {
-        return Ok("bash-bytes-ctl");
-    }
-    if command.contains('\t') {
-        return Ok("bash-bytes-tab");
-    }
-    // '#' is neither a word boundary nor a name byte, so a character joined to
-    // a quote splices and one after "sh" reads as code.
-    let ascii: Vec<u8> = command
-        .chars()
-        .map(|c| if c.is_ascii() { c as u8 } else { b'#' })
-        .collect();
-    Ok(match bash_ascii_reason(&ascii)? {
-        "bash-c" => "bash-bytes-utf8-c",
-        "bash-q1" | "bash-q2" => "bash-bytes-utf8-q",
-        _ => "bash-bytes-utf8-x",
+        text: text.to_owned(),
+        workdir: workdir.to_owned(),
+        workdir_here,
     })
 }
 
@@ -1023,784 +1046,13 @@ fn holds(text: &[u8], word: &[u8]) -> bool {
     text.windows(word.len()).any(|w| w == word)
 }
 
-// A printable ASCII command (newlines allowed). One with a quote or backslash
-// is bash-q* or bash-quote-*, from bash_quoted_subset.
-fn bash_ascii_reason(command: &[u8]) -> Step<&'static str> {
-    if command.iter().any(|b| b"'\"\\".contains(b)) {
-        let probe = live_probe_in(CLI_BIN, b"\nLIVE_PRE_TOOL_PROBE=")?;
-        let (Ok(code) | Err(code)) = bash_quoted_subset(command, probe);
-        return Ok(code);
-    }
-    const CHARACTERS: [(&[u8], &str); 8] = [
-        (b"\n", "bash-newline"),
-        (b"`", "bash-backquote"),
-        (b"$", "bash-dollar"),
-        (b"()", "bash-paren"),
-        (b"*?[]", "bash-glob"),
-        (b"{}", "bash-brace"),
-        (b"~", "bash-tilde"),
-        (b"<", "bash-redirect-in"),
-    ];
-    for (set, code) in CHARACTERS {
-        if command.iter().any(|b| set.contains(b)) {
-            return Ok(code);
-        }
-    }
-    // Names a case-insensitive file system still runs, and the words
-    // bash_personal_config_write, the live probe and the container boundary
-    // read.
-    let lower = command.to_ascii_lowercase();
-    let probe = live_probe_in(CLI_BIN, b"\nLIVE_PRE_TOOL_PROBE=")?;
-    if holds(command, probe) || BLOCKED_WORDS.iter().any(|word| holds(&lower, word)) {
-        return Ok("bash-word");
-    }
-    if holds(&lower, b"git") {
-        return Ok("bash-git");
-    }
-    if holds(&lower, b"gh") {
-        return Ok("bash-gh");
-    }
-    Ok("bash-c")
-}
-
-const BLOCKED_WORDS: [&[u8]; 4] = [b"agent-guard", b"docker", b"podman", b"nerdctl"];
-
-// The quoted subset Q (design B1 §1.2): printable ASCII whose quotes each wrap
-// a whole word, with no word a shell reads as code and, inside quotes or out,
-// nothing class C defers on. Ok is "bash-q1" (single quotes only) or "bash-q2"
-// (a double quote); Err names the first rule failed, in this order:
-// - splice: a quote not at a word boundary (start or end, space, newline, ;
-//   | & >), so it joins text the shell reads as one word (c'u'rl, --x="v");
-// - nest: a quote of the other kind inside one; open: an unclosed quote;
-// - code: what check_bash_command's guard reruns as a command line of its own
-//   (sh -c, ssh, su, eval, ...), in either reading below;
-// - backslash, dollar, backquote, paren, glob, brace, tilde, redirect-in,
-//   newline: that character anywhere, a quoted one included;
-// - word, git, gh: as bash_ascii_reason, in either reading below.
-// Words are found ignoring case in the command and in it with every ' and "
-// removed (shell_dequote_for_policy's copy), each stricter than the shell.
-// A byte outside printable ASCII and newline is "bash-bytes", before all.
-fn bash_quoted_subset(command: &[u8], probe: &[u8]) -> Result<&'static str, &'static str> {
-    if command
+// ${LC_ALL:-${NAME:-${LANG:-}}}
+fn locale(name: &str) -> OsString {
+    ["LC_ALL", name, "LANG"]
         .iter()
-        .any(|b| *b != b'\n' && !(0x20..0x7f).contains(b))
-    {
-        return Err("bash-bytes");
-    }
-    let boundary = |b: Option<&u8>| b.is_none_or(|b| b" \n;|&>".contains(b));
-    let mut open = None;
-    for (at, &b) in command.iter().enumerate() {
-        match (open, b) {
-            (None, b'\'' | b'"') => {
-                if !boundary(at.checked_sub(1).and_then(|before| command.get(before))) {
-                    return Err("bash-quote-splice");
-                }
-                open = Some(b);
-            }
-            (Some(quote), _) if b == quote => {
-                if !boundary(command.get(at + 1)) {
-                    return Err("bash-quote-splice");
-                }
-                open = None;
-            }
-            (Some(_), b'\'' | b'"') => return Err("bash-quote-nest"),
-            _ => {}
-        }
-    }
-    if open.is_some() {
-        return Err("bash-quote-open");
-    }
-    let lower = command.to_ascii_lowercase();
-    let dequoted: Vec<u8> = lower
-        .iter()
-        .copied()
-        .filter(|b| !matches!(b, b'\'' | b'"'))
-        .collect();
-    let readings = [&lower[..], &dequoted[..]];
-    let found = |word: &[u8]| readings.iter().any(|text| holds(text, word));
-    if code_word_in(&readings) {
-        return Err("bash-quote-code");
-    }
-    const CHARACTERS: [(&[u8], &str); 9] = [
-        (b"\\", "bash-quote-backslash"),
-        (b"$", "bash-quote-dollar"),
-        (b"`", "bash-quote-backquote"),
-        (b"()", "bash-quote-paren"),
-        (b"*?[]", "bash-quote-glob"),
-        (b"{}", "bash-quote-brace"),
-        (b"~", "bash-quote-tilde"),
-        (b"<", "bash-quote-redirect-in"),
-        (b"\n", "bash-quote-newline"),
-    ];
-    for (set, code) in CHARACTERS {
-        if command.iter().any(|b| set.contains(b)) {
-            return Err(code);
-        }
-    }
-    if found(&probe.to_ascii_lowercase()) || BLOCKED_WORDS.iter().any(|word| found(word)) {
-        return Err("bash-quote-word");
-    }
-    if found(b"git") {
-        return Err("bash-quote-git");
-    }
-    if found(b"gh") {
-        return Err("bash-quote-gh");
-    }
-    Ok(if command.contains(&b'"') {
-        "bash-q2"
-    } else {
-        "bash-q1"
-    })
-}
-
-// check_bash_command's case glob for a quoted word a shell reruns as code:
-// *sh|*sh[!A-Za-z0-9_.-]*|*eval*|*trap[[:space:]]*|... , on lowercase text.
-fn code_word_in(readings: &[&[u8]]) -> bool {
-    let name_byte = |b: u8| b.is_ascii_alphanumeric() || b"_.-".contains(&b);
-    let followed_by = |text: &[u8], word: &[u8], next: &dyn Fn(u8) -> bool| {
-        text.windows(word.len() + 1)
-            .any(|w| w.starts_with(word) && next(w[word.len()]))
-    };
-    readings.iter().any(|text| {
-        text.ends_with(b"sh")
-            || followed_by(text, b"sh", &|b| !name_byte(b))
-            || [&b"trap"[..], b"watch", b"su"]
-                .iter()
-                .any(|word| followed_by(text, word, &|b| b.is_ascii_whitespace()))
-            || [
-                &b"eval"[..],
-                b"source",
-                b". ",
-                b"xargs",
-                b"python",
-                b"perl",
-                b"ruby",
-                b"node",
-                b"php",
-            ]
-            .iter()
-            .any(|word| holds(text, word))
-    })
-}
-
-// Non-ASCII characters that no case folding or canonical decomposition turns
-// into ASCII (not even in part, as = < > with a combining overlay) and that
-// no locale reads as a space: Hangul, CJK, kana, and common punctuation,
-// arrows, math, box drawing, symbols and emoji.
-const BASH_UTF8_OK: [(char, char); 22] = [
-    ('\u{b7}', '\u{b7}'),
-    ('\u{d7}', '\u{d7}'),
-    ('\u{f7}', '\u{f7}'),
-    ('\u{1100}', '\u{11ff}'),
-    ('\u{2010}', '\u{2027}'),
-    ('\u{2190}', '\u{21ff}'),
-    ('\u{2200}', '\u{225f}'),
-    ('\u{2261}', '\u{226d}'),
-    ('\u{2270}', '\u{22ff}'),
-    ('\u{2500}', '\u{25ff}'),
-    ('\u{2600}', '\u{27bf}'),
-    ('\u{3001}', '\u{303f}'),
-    ('\u{3040}', '\u{309f}'),
-    ('\u{30a0}', '\u{30ff}'),
-    ('\u{3130}', '\u{318f}'),
-    ('\u{3400}', '\u{4dbf}'),
-    ('\u{4e00}', '\u{9fff}'),
-    ('\u{ac00}', '\u{d7a3}'),
-    ('\u{1f300}', '\u{1f5ff}'),
-    ('\u{1f600}', '\u{1f64f}'),
-    ('\u{1f680}', '\u{1f6ff}'),
-    ('\u{1f900}', '\u{1f9ff}'),
-];
-
-// Subcommands that only read, with no option before them but these.
-const GIT_READ_ONLY: [&str; 16] = [
-    "status",
-    "diff",
-    "log",
-    "show",
-    "rev-parse",
-    "ls-files",
-    "ls-tree",
-    "cat-file",
-    "blame",
-    "describe",
-    "shortlog",
-    "rev-list",
-    "merge-base",
-    "grep",
-    "show-ref",
-    "for-each-ref",
-];
-// A group with no actions takes any.
-const GH_READ_ONLY: [(&str, &[&str]); 9] = [
-    ("pr", &["view", "list", "diff", "checks", "status"]),
-    ("issue", &["view", "list", "status"]),
-    ("run", &["view", "list", "watch"]),
-    ("repo", &["view"]),
-    ("release", &["view", "list"]),
-    ("workflow", &["view", "list"]),
-    ("search", &[]),
-    ("status", &[]),
-    ("auth", &["status"]),
-];
-
-// Design review-bash-arch S0: every feature of a Bash command that decides
-// whether scope S could answer it, one character each in FEATURE_CHARS
-// order, for the defer line ("defer bash-c feat-jn"), so the ab timing record
-// measures the share S would answer. No verdict reads them. Outside quotes
-// unless said:
-//   a backslash outside single quotes    n newline, anywhere
-//   b backquote outside single quotes    o an unclosed quote
-//   c control byte but tab and newline,  p a deny-read rule's longest literal,
-//     or DEL, anywhere                     ignoring case, quotes and \newline
-//   d $ outside single quotes            q the same for its last component
-//   e << (here-document, here-string)    r { with a comma or .. before its }
-//   f ( or )                             s $ or backquote in single quotes
-//   g *, ? or [                          t tab, anywhere
-//   h gh, every use read-only            u non-ASCII outside BASH_UTF8_OK
-//   i gh, a use not read-only            v non-ASCII inside it
-//   j git, every use read-only           w bash_ascii_reason's word or probe
-//   k git, a use not read-only           x code_word_in, with a quote or \
-//   l splice, m nest: bash_quoted_subset y ~
-//   z < not followed by <                1 *, ? or [ quoted or after \
-//   2 \x or \X, anywhere (the deny-read check reads a \xHH escape as a
-//     character, and a quoted glob character as a wildcard)
-// A word named git or gh (or a path ending in one) is a use; read-only is
-// GIT_READ_ONLY or GH_READ_ONLY up to the next ; | & ( ) or newline.
-const FEATURE_CHARS: &[u8; 28] = b"abcdefghijklmnopqrstuvwxyz12";
-#[cfg(test)]
-fn bash_features(command: &str) -> String {
-    bash_read(command).0
-}
-
-// bash_features, and each word with its quotes and backslashes removed (None
-// between commands).
-fn bash_read(command: &str) -> (String, Vec<Option<String>>) {
-    let mut on = [false; FEATURE_CHARS.len()];
-    let mut mark = |feature: u8| {
-        if let Some(at) = FEATURE_CHARS.iter().position(|f| *f == feature) {
-            on[at] = true;
-        }
-    };
-    let chars: Vec<char> = command.chars().collect();
-    let boundary = |c: Option<&char>| c.is_none_or(|c| " \n;|&>".contains(*c));
-    let mut words: Vec<Option<String>> = Vec::new();
-    let mut word = String::new();
-    let end = |word: &mut String, words: &mut Vec<Option<String>>| {
-        if !word.is_empty() {
-            words.push(Some(std::mem::take(word)));
-        }
-    };
-    let (mut quote, mut brace, mut escaped) = (None, false, false);
-    let (mut at, mut dot) = (0, false);
-    while let Some(&c) = chars.get(at) {
-        let next = chars.get(at + 1);
-        at += 1;
-        let after_dot = std::mem::replace(&mut dot, false);
-        match c {
-            '\t' => mark(b't'),
-            '\n' => mark(b'n'),
-            _ if c < ' ' || c == '\u{7f}' => mark(b'c'),
-            _ if !c.is_ascii() => {
-                let ok = BASH_UTF8_OK.iter().any(|(lo, hi)| (*lo..=*hi).contains(&c));
-                mark(if ok { b'v' } else { b'u' })
-            }
-            _ => {}
-        }
-        if escaped {
-            escaped = false;
-            if matches!(c, '*' | '?' | '[') {
-                mark(b'1');
-            }
-            // A backslash-newline joins the lines.
-            if c != '\n' {
-                word.push(c);
-            }
-            continue;
-        }
-        match (quote, c) {
-            (Some(q), _) if c == q => {
-                if !boundary(next) {
-                    mark(b'l');
-                }
-                quote = None;
-                continue;
-            }
-            (Some('\''), '$' | '`') => mark(b's'),
-            (Some(_), '\'' | '"') => mark(b'm'),
-            (Some('"'), '$') => mark(b'd'),
-            (Some('"'), '`') => mark(b'b'),
-            (Some(_), '*' | '?' | '[') => mark(b'1'),
-            (Some('"') | None, '\\') => {
-                mark(b'a');
-                escaped = true;
-                continue;
-            }
-            (Some(_), _) => {}
-            (None, '\'' | '"') => {
-                if !boundary(at.checked_sub(2).and_then(|before| chars.get(before))) {
-                    mark(b'l');
-                }
-                quote = Some(c);
-                continue;
-            }
-            (None, '$') => mark(b'd'),
-            (None, '`') => mark(b'b'),
-            (None, '*' | '?' | '[') => mark(b'g'),
-            (None, '{') => brace = true,
-            (None, ',') if brace => mark(b'r'),
-            (None, '.') => {
-                if brace && after_dot {
-                    mark(b'r');
-                }
-                dot = true;
-            }
-            (None, '}') => brace = false,
-            (None, '~') => mark(b'y'),
-            (None, '<') => {
-                if next == Some(&'<') {
-                    mark(b'e');
-                    while chars.get(at) == Some(&'<') {
-                        at += 1;
-                    }
-                } else {
-                    mark(b'z');
-                }
-            }
-            (None, '(' | ')') => mark(b'f'),
-            _ => {}
-        }
-        if quote.is_some() {
-            word.push(c);
-        } else if matches!(c, ' ' | '\t' | '<' | '>') {
-            end(&mut word, &mut words);
-        } else if matches!(c, ';' | '|' | '&' | '(' | ')' | '\n') {
-            end(&mut word, &mut words);
-            words.push(None);
-        } else {
-            word.push(c);
-        }
-    }
-    end(&mut word, &mut words);
-    if quote.is_some() {
-        mark(b'o');
-    }
-
-    let lower = command.to_ascii_lowercase();
-    let dequoted = words.iter().flatten().fold(String::new(), |text, word| {
-        text + " " + &word.to_ascii_lowercase()
-    });
-    let readings = [lower.as_bytes(), dequoted.as_bytes()];
-    let found = |word: &[u8]| word.is_empty() || readings.iter().any(|text| holds(text, word));
-    for (whole, last) in deny_literals() {
-        if found(&whole) {
-            mark(b'p');
-        }
-        if found(&last) {
-            mark(b'q');
-        }
-    }
-    let probe = match live_probe_in(CLI_BIN, b"\nLIVE_PRE_TOOL_PROBE=") {
-        Ok(probe) => found(&probe.to_ascii_lowercase()),
-        Err(_) => true,
-    };
-    if probe || BLOCKED_WORDS.iter().any(|word| found(word)) {
-        mark(b'w');
-    }
-    if command.contains(['\'', '"', '\\']) && code_word_in(&readings) {
-        mark(b'x');
-    }
-    let (mut git, mut gh) = (None, None);
-    for (at, word) in words.iter().enumerate() {
-        let Some(word) = word else { continue };
-        let mut args = words[at + 1..].iter().map_while(|w| w.as_deref());
-        match word
-            .rsplit('/')
-            .next()
-            .map(str::to_ascii_lowercase)
-            .as_deref()
-        {
-            Some("git") => {
-                let read_only = loop {
-                    match args.next() {
-                        Some("-C") if args.next().is_some() => {}
-                        Some("--no-pager" | "-P" | "--no-optional-locks") => {}
-                        sub => break sub.is_some_and(|sub| GIT_READ_ONLY.contains(&sub)),
-                    }
-                };
-                git = Some(git.unwrap_or(true) && read_only);
-            }
-            Some("gh") => {
-                let (group, action) = (args.next(), args.next());
-                let read_only = GH_READ_ONLY.iter().any(|(name, actions)| {
-                    group == Some(*name)
-                        && (actions.is_empty() || action.is_some_and(|a| actions.contains(&a)))
-                });
-                gh = Some(gh.unwrap_or(true) && read_only);
-            }
-            _ => {}
-        }
-    }
-    for (state, read_only, other) in [(gh, b'h', b'i'), (git, b'j', b'k')] {
-        if let Some(all) = state {
-            mark(if all { read_only } else { other });
-        }
-    }
-    if command.contains("\\x") || command.contains("\\X") {
-        mark(b'2');
-    }
-    let features = FEATURE_CHARS
-        .iter()
-        .zip(on)
-        .filter(|(_, on)| *on)
-        .map(|(feature, _)| char::from(*feature))
-        .collect();
-    (features, words)
-}
-
-// Each deny-read rule's longest run without *, ? or [ ], and the same for its
-// last component, in lowercase: a text that matches the rule holds both.
-fn deny_literals() -> Vec<(Vec<u8>, Vec<u8>)> {
-    let longest = |part: &[u8]| {
-        let runs = part.split(|b| b"*?[]".contains(b));
-        runs.max_by_key(|run| run.len())
-            .unwrap_or_default()
-            .to_vec()
-    };
-    DENY_READ_PATHS
-        .split(|b| *b == b'\n')
-        .map(|rule| rule.trim_ascii().to_ascii_lowercase())
-        .filter(|rule| !rule.is_empty() && !rule.starts_with(b"#"))
-        .map(|rule| {
-            let last = rule.rsplit(|b| *b == b'/').next().unwrap_or_default();
-            (longest(&rule), longest(last))
-        })
-        .collect()
-}
-
-// The text proof of stages S1 and S2: check_bash_command, given this text, can block or
-// print only through its deny patterns (bash_patterns_clear). Each of its
-// other checks needs something this refuses, in the command as written (raw),
-// or in lowercase in any of its readings: raw, its words with their quotes and
-// backslashes removed, and raw with every backslash-newline, quote and
-// backslash removed (stripped):
-// - the live probe, bash_personal_config_write, the container boundary: the
-//   probe or a BLOCKED_WORDS word;
-// - a word a shell reruns as code (bash_shell_code_texts,
-//   bash_shell_program_texts): code_word_in, with a quote, a backslash or <(;
-// - a secret variable written to a file, an unresolved read operand, the
-//   rewrites of literal substitutions and here-document bodies: $, backquote
-//   or << in raw;
-// - the deny-read paths, read as written or shell-expanded: a rule literal
-//   (deny_literals) in any reading or split across two words an exemption
-//   could bring together, a glob character, \x, or { with a comma or ..
-//   before its } in raw;
-// - the git gate and the message-value exemption: git or gh, but in the
-//   read-only uses git_gh_read_only takes, with no code word anywhere;
-// - the CLAUDE_JOB_DIR lookup exemption: its name.
-// The features each refused here are listed in BASH_REFUSED; the rest
-// (a l m n v y z, f outside <(, and h j as above) are read as above.
-fn bash_text_proven(text: &str, features: &str, segments: &[Option<String>], probe: &[u8]) -> bool {
-    if features.bytes().any(|f| BASH_REFUSED.contains(&f)) {
-        return false;
-    }
-    let raw = text.as_bytes();
-    if raw
-        .iter()
-        .any(|b| matches!(b, b'$' | b'`' | b'*' | b'?' | b'[') || *b < 0x20 && *b != b'\n')
-        || holds(raw, b"<<")
-        || holds(raw, b"\\x")
-        || holds(raw, b"\\X")
-        || brace_list_in(raw)
-    {
-        return false;
-    }
-    let lower = raw.to_ascii_lowercase();
-    let words: Vec<Vec<u8>> = segments
-        .iter()
-        .flatten()
-        .map(|word| word.to_ascii_lowercase().into_bytes())
-        .collect();
-    let joined = words.join(&b' ');
-    let stripped: Vec<u8> = String::from_utf8_lossy(&lower)
-        .replace("\\\n", "")
-        .bytes()
-        .filter(|b| !matches!(b, b'\'' | b'"' | b'\\'))
-        .collect();
-    let readings = [&lower[..], &joined[..], &stripped[..]];
-    let found = |word: &[u8]| word.is_empty() || readings.iter().any(|text| holds(text, word));
-    let probe = probe.to_ascii_lowercase();
-    if [&probe[..], b"claude_job_dir"]
-        .iter()
-        .chain(BLOCKED_WORDS.iter())
-        .any(|word| found(word))
-    {
-        return false;
-    }
-    let code = code_word_in(&readings);
-    if (raw.iter().any(|b| matches!(b, b'\'' | b'"' | b'\\')) || holds(raw, b"<(")) && code {
-        return false;
-    }
-    if (found(b"git") || found(b"gh")) && (code || !git_gh_read_only(&readings, segments)) {
-        return false;
-    }
-    deny_literals().iter().all(|(whole, last)| {
-        [whole, last].iter().all(|literal| {
-            !found(literal)
-                && (1..literal.len()).all(|k| {
-                    let (head, tail) = literal.split_at(k);
-                    let first = words.iter().position(|word| word.ends_with(head));
-                    first
-                        .is_none_or(|at| !words[at + 1..].iter().any(|word| word.starts_with(tail)))
-                })
-        })
-    })
-}
-
-// The features bash_text_proven refuses: every one but a f h j l m n v y z.
-const BASH_REFUSED: &[u8] = b"bcdegikopqrstuwx12";
-
-// Stage S2: git and gh only as uses bash_read finds read-only (h, j), which
-// the git gate passes without a record and bash_strip_message_values leaves
-// as written. Every word that holds git or gh is either such a use, named by
-// its last path component, or a plain word of path and URL bytes that names
-// no git- command; each reading holds git and gh as often as the words do, so
-// no quote or escape makes one no word shows; and nothing can run git by
-// another name or with other words: no runner, wrapper or reserved word and
-// no assignment where a command starts (code words are refused before), and
-// no word a commit, a push or a message value needs.
-fn git_gh_read_only(readings: &[&[u8]; 3], segments: &[Option<String>]) -> bool {
-    let count = |text: &[u8], name: &[u8]| text.windows(name.len()).filter(|w| *w == name).count();
-    let words: Vec<Vec<u8>> = segments
-        .iter()
-        .flatten()
-        .map(|word| word.to_ascii_lowercase().into_bytes())
-        .collect();
-    for name in [&b"git"[..], b"gh"] {
-        let in_words: usize = words.iter().map(|word| count(word, name)).sum();
-        if readings.iter().any(|text| count(text, name) != in_words) {
-            return false;
-        }
-    }
-    let plain = |word: &[u8]| {
-        word.iter()
-            .all(|b| b.is_ascii_alphanumeric() || b"._/:@+=,%-".contains(b))
-    };
-    for word in &words {
-        let base = word.rsplit(|b| *b == b'/').next().unwrap_or_default();
-        if base.starts_with(b"git-")
-            || [
-                &b"commit"[..],
-                b"push",
-                b"create",
-                b"comment",
-                b"edit",
-                b"review",
-            ]
-            .contains(&&word[..])
-            || (holds(word, b"git") || holds(word, b"gh"))
-                && !matches!(base, b"git" | b"gh")
-                && !plain(word)
-        {
-            return false;
-        }
-    }
-    let mut start = true;
-    for word in segments {
-        let Some(word) = word else {
-            start = true;
-            continue;
-        };
-        if std::mem::replace(&mut start, false) {
-            let lower = word.to_ascii_lowercase();
-            let base = lower.rsplit('/').next().unwrap_or_default();
-            let assignment = word.split_once('=').is_some_and(|(name, _)| {
-                name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-                    && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-            });
-            if assignment || GIT_GATE_RUNNERS.contains(&base) {
-                return false;
-            }
-        }
-    }
-    true
-}
-
-// What git_gate_records reads as running the words after it, and the reserved
-// words that start a command of their own, as a command name.
-const GIT_GATE_RUNNERS: [&str; 40] = [
-    "sh", "bash", "dash", "zsh", "ksh", "mksh", "ash", "yash", "posh", "csh", "tcsh", "fish",
-    "eval", "source", ".", "exec", "coproc", "trap", "alias", "env", "command", "builtin", "sudo",
-    "doas", "su", "nice", "nohup", "time", "timeout", "xargs", "watch", "script", "parallel",
-    "flock", "if", "then", "do", "while", "until", "!",
-];
-
-// A {, later a comma or .., and later a }, quoted or not: every text brace
-// expansion, or the deny-path check's reading of it, can expand (nested
-// braces included).
-fn brace_list_in(text: &[u8]) -> bool {
-    let (mut open, mut list) = (None, false);
-    for (at, &b) in text.iter().enumerate() {
-        match (open, b) {
-            (None, b'{') => open = Some(at),
-            (Some(_), b',') => list = true,
-            (Some(start), b'.') if at > start + 1 && text[at - 1] == b'.' => list = true,
-            (Some(_), b'}') if list => return true,
-            _ => {}
-        }
-    }
-    false
-}
-
-// check_bash_command for a text bash_text_proven passed: its workdir, then
-// its deny patterns, which must not match. The CLI's grep -E -q -f reads the
-// text, the copy bash_join_quoted_words makes and, for a text with a newline
-// that may run jq or gh, the text on one line (bash_pattern_copies); this
-// reads all three always, a superset, with the same grep, environment and
-// patterns. An exemption the CLI takes after a match is never needed.
-fn bash_patterns_clear(env: &Env, root: &Path, text: &str, workdir: &str) -> Step<()> {
-    // `CDPATH= cd -- "$workdir" || die`, which needs search permission.
-    if !fs::metadata(workdir).is_ok_and(|m| m.is_dir()) || !executable(Path::new(workdir)) {
-        return Err("bash-workdir");
-    }
-    let file = fs::read(root.join("config/deny-bash-patterns.txt")).map_err(|_| "bash-patterns")?;
-    let mut patterns = Vec::new();
-    for line in file.split(|b| *b == b'\n') {
-        // grep -Ev '^[[:space:]]*(#|$)': ASCII alone reads alike in every locale.
-        let start = line
-            .iter()
-            .position(|b| !matches!(b, b' ' | b'\t' | b'\r' | 0x0b | 0x0c));
-        match start.map(|at| line[at]) {
-            None | Some(b'#') => continue,
-            Some(_) if !line.is_ascii() => return Err("bash-patterns"),
-            Some(_) => patterns.push(line),
-        }
-    }
-    // [ -s "$patterns" ]: an empty list skips the check.
-    if patterns.is_empty() {
-        return Ok(());
-    }
-    let mut lines = text.as_bytes().to_vec();
-    lines.push(b'\n');
-    let mut joined = bash_joined(env, text)?;
-    while joined.last() == Some(&b'\n') {
-        joined.pop();
-    }
-    lines.extend_from_slice(&joined);
-    lines.push(b'\n');
-    if text.contains('\n') {
-        lines.extend_from_slice(text.replace("\\\n", "").replace('\n', " ").as_bytes());
-        lines.push(b'\n');
-    }
-    let grep = path_lookup(&env.path, "grep")?;
-    let mut command = std::process::Command::new(grep);
-    command.args(["-E", "-q"]);
-    for pattern in patterns {
-        command.arg("-e").arg(OsStr::from_bytes(pattern));
-    }
-    command
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    let status = run_limited(
-        &mut command,
-        ["bash-grep-start", "bash-grep-timeout"],
-        |child| {
-            if let Some(mut stdin) = child.stdin.take() {
-                // A grep that quits early closes the pipe; SIGPIPE is ignored.
-                std::thread::spawn(move || stdin.write_all(&lines));
-            }
-        },
-    )?;
-    match status.code() {
-        Some(1) => Ok(()),
-        Some(0) => Err("bash-pattern"),
-        _ => Err("bash-grep-status"),
-    }
-}
-
-// bash_join_quoted_words, ported.
-#[cfg(feature = "bash-engine")]
-fn bash_joined(_env: &Env, text: &str) -> Step<Vec<u8>> {
-    Ok(bash::words::bash_join_quoted_words(text.as_bytes()))
-}
-
-// bash_join_quoted_words: its awk program, from the embedded bash-paths.sh,
-// run on the text as the CLI runs it (QJ_TEXT, LC_ALL=C, stdin /dev/null).
-#[cfg(not(feature = "bash-engine"))]
-fn bash_joined(env: &Env, text: &str) -> Step<Vec<u8>> {
-    const OPEN: &[u8] = b"\nbash_join_quoted_words() {\n  QJ_TEXT=$1 LC_ALL=C awk '";
-    const CLOSE: &[u8] = b"' </dev/null\n}\n";
-    let lib = CLI_LIB
-        .iter()
-        .find(|(name, _)| *name == "bash-paths.sh")
-        .map(|(_, bytes)| *bytes)
-        .ok_or("bash-join")?;
-    let at = unique_at(lib, OPEN).ok_or("bash-join")? + OPEN.len();
-    let end = at
-        + lib[at..]
-            .iter()
-            .position(|b| *b == b'\'')
-            .ok_or("bash-join")?;
-    if !lib[end..].starts_with(CLOSE) {
-        return Err("bash-join");
-    }
-    let awk = path_lookup(&env.path, "awk")?;
-    let mut command = std::process::Command::new(awk);
-    command
-        .arg(OsStr::from_bytes(&lib[at..end]))
-        .env("QJ_TEXT", text)
-        .env("LC_ALL", "C")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null());
-    let mut reader = None;
-    let status = run_limited(
-        &mut command,
-        ["bash-join-start", "bash-join-timeout"],
-        |child| {
-            if let Some(stdout) = child.stdout.take() {
-                reader = Some(std::thread::spawn(move || {
-                    let mut out = Vec::new();
-                    stdout
-                        .take(INPUT_LIMIT as u64 + 1)
-                        .read_to_end(&mut out)
-                        .map(|_| out)
-                }));
-            }
-        },
-    )?;
-    let out = reader
-        .ok_or("bash-join")?
-        .join()
-        .map_err(|_| "bash-join")?
-        .map_err(|_| "bash-join")?;
-    if status.code() != Some(0) || out.len() > INPUT_LIMIT {
-        return Err("bash-join");
-    }
-    Ok(out)
-}
-
-// check_bash_command writes state on a command it passes only to fill two
-// caches: the deny-read-paths regex files and the clean-scan entry of the
-// command text. A Bash call is answered only when the CLI would find both and
-// write neither.
-
-// deny_path_cache_file: deny-path-regex-<mode>-<DENY_PATH_CACHE_ID>, which a
-// pass in that mode builds when it is missing or empty. Which modes the CLI's
-// passes use depends on the text, so both are required. A bash-engine build
-// builds them itself (bash::deny_path::build_caches).
-#[cfg(not(feature = "bash-engine"))]
-fn deny_path_caches_present(env: &Env, root: &Path) -> Step<()> {
-    let id = deny_path_cache_id(root)?;
-    for mode in ["literal", "shell-expanded"] {
-        let file = format!("{}/deny-path-regex-{mode}-{id}", env.state_dir);
-        match fs::symlink_metadata(file) {
-            Ok(m) if m.is_file() && m.len() > 0 => {}
-            _ => return Err("bash-path-cache"),
-        }
-    }
-    Ok(())
+        .filter_map(std::env::var_os)
+        .find(|v| !v.is_empty())
+        .unwrap_or_default()
 }
 
 // DENY_PATH_CACHE_ID, the key the cache files of a plugin are named by.
@@ -1826,33 +1078,30 @@ fn deny_path_cache_id(root: &Path) -> Step<String> {
             m.mtime_nsec()
         ));
     }
-    // L${LC_ALL:-${LC_CTYPE:-${LANG:-}}}
-    let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
-        .iter()
-        .filter_map(std::env::var_os)
-        .find(|v| !v.is_empty())
-        .unwrap_or_default();
     id.push_str(":L");
-    id.push_str(locale.to_str().ok_or(R)?);
+    id.push_str(locale("LC_CTYPE").to_str().ok_or(R)?);
     if !id
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || b".:_+ -".contains(&b))
     {
         return Err(R);
     }
+    // A list edited since the early check must not get a cache of the
+    // embedded rules under its new stamp. Check again after reading the stamp.
+    deny_patterns(root)?;
     Ok(id)
 }
 
 // GITLEAKS_CLEAN_CACHE_EMPTY_SUM, the SHA-256 of /dev/null.
+#[cfg(test)]
 const CLEAN_CACHE_EMPTY_SUM: &[u8] =
     b"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
 // gitleaks_clean_cache_key: where the CLI keeps a clean verdict for the text,
-// named by the same hash tool over the same key text. A hit reads the entry
+// named by the same digest over the same key text. A hit reads the entry
 // (clean_cache_entry_hit), the Bash engine's store writes it.
 struct CleanKey {
     hasher: &'static Path,
-    #[cfg_attr(not(feature = "bash-engine"), allow(dead_code))]
     config_path: String,
     dir: String,
     entry: String,
@@ -1911,9 +1160,11 @@ fn clean_cache_key(
     }
     key.extend_from_slice(text.as_bytes());
     key.push(b'\n');
-    let out = clean_cache_hash(hasher, &["-", config_path, "/dev/null"], Some(key))?;
-    let mut sums = clean_cache_sums(&out, 3).ok_or(R)?;
-    let (config_sum, entry_sum) = (sums.pop().ok_or(R)?, sums.pop().ok_or(R)?);
+    let entry_sum = cache_digest(&key)?;
+    let config_sum = config_digest(config_path)?;
+    if entry_sum == config_sum {
+        return Err(R);
+    }
     let dir = format!("{}/gitleaks-clean", env.state_dir);
     let entry = format!("{dir}/{}", String::from_utf8_lossy(&entry_sum));
     Ok(CleanKey {
@@ -1927,57 +1178,59 @@ fn clean_cache_key(
     })
 }
 
-// gitleaks_clean_cache_hash: the hash tool over args, with input on its
-// standard input when there is any, as LC_ALL=C and without perl's settings.
-fn clean_cache_hash(hasher: &Path, args: &[&str], input: Option<Vec<u8>>) -> Step<Vec<u8>> {
+// The cache still checks the CLI's hash tool and directory before using
+// an entry. CommonCrypto gives the same digest without starting Perl.
+#[cfg(target_os = "macos")]
+fn cache_digest(bytes: &[u8]) -> Step<Vec<u8>> {
+    use std::fmt::Write;
+    extern "C" {
+        fn CC_SHA256(data: *const u8, len: u32, out: *mut u8) -> *mut u8;
+    }
+    let len = u32::try_from(bytes.len()).map_err(|_| "bash-scan-cache")?;
+    let mut digest = [0u8; 32];
+    // Both buffers live through the call, and len fits CC_LONG.
+    unsafe { CC_SHA256(bytes.as_ptr(), len, digest.as_mut_ptr()) };
+    let mut hex = String::with_capacity(64);
+    for byte in digest {
+        write!(hex, "{byte:02x}").unwrap();
+    }
+    Ok(hex.into_bytes())
+}
+
+// Only the cache tests run on Linux.
+#[cfg(not(target_os = "macos"))]
+fn cache_digest(bytes: &[u8]) -> Step<Vec<u8>> {
+    use std::process::{Command, Stdio};
     const R: &str = "bash-scan-cache";
-    let mut command = std::process::Command::new(hasher);
-    if hasher.ends_with("shasum") {
-        command.args(["-a", "256"]);
+    let mut child = Command::new("/usr/bin/sha256sum")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|_| R)?;
+    child
+        .stdin
+        .take()
+        .ok_or(R)?
+        .write_all(bytes)
+        .map_err(|_| R)?;
+    let out = child.wait_with_output().map_err(|_| R)?;
+    if !out.status.success() {
+        return Err(R);
     }
-    for perl in [
-        "PERL5OPT",
-        "PERL5LIB",
-        "PERLLIB",
-        "PERL5DB",
-        "PERL5DB_THREADED",
-        "PERLIO",
-        "PERL_UNICODE",
-    ] {
-        command.env_remove(perl);
+    Ok(out.stdout.get(..64).ok_or(R)?.to_vec())
+}
+
+fn config_digest(path: &str) -> Step<Vec<u8>> {
+    const R: &str = "bash-scan-cache";
+    let mut config = Vec::new();
+    fs::File::open(path)
+        .and_then(|f| f.take(INPUT_LIMIT as u64 + 1).read_to_end(&mut config))
+        .map_err(|_| R)?;
+    // The CLI requires the config, key and /dev/null sums to be distinct.
+    if config.is_empty() || config.len() > INPUT_LIMIT {
+        return Err(R);
     }
-    command
-        .args(args)
-        .env("LC_ALL", "C")
-        .stdin(if input.is_some() {
-            std::process::Stdio::piped()
-        } else {
-            std::process::Stdio::null()
-        })
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null());
-    let mut reader = None;
-    let status = run_limited(
-        &mut command,
-        ["bash-hash-start", "bash-hash-timeout"],
-        |child| {
-            if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
-                std::thread::spawn(move || stdin.write_all(&input));
-            }
-            if let Some(stdout) = child.stdout.take() {
-                reader = Some(std::thread::spawn(move || {
-                    let mut out = Vec::new();
-                    stdout.take(4096).read_to_end(&mut out).map(|_| out)
-                }));
-            }
-        },
-    )?;
-    let out = reader.ok_or(R)?.join().map_err(|_| R)?.map_err(|_| R)?;
-    if status.code() == Some(0) {
-        Ok(out)
-    } else {
-        Err(R)
-    }
+    cache_digest(&config)
 }
 
 fn unwritable(meta: &fs::Metadata) -> bool {
@@ -2030,30 +1283,6 @@ fn clean_cache_entry_hit(key: &CleanKey) -> bool {
         .and_then(|f| f.take(1024).read_to_end(&mut head))
         .is_ok()
         && clean_cache_entry_fresh(&head, &key.config_sum, key.start)
-}
-
-// gitleaks_clean_cache_sums over the hash tool's output for its operands, the
-// last of them /dev/null: that many distinct SHA-256 sums, the last that of
-// nothing. The sums of the other operands, in order.
-fn clean_cache_sums(out: &[u8], operands: usize) -> Option<Vec<Vec<u8>>> {
-    // A command substitution drops every trailing newline.
-    let end = out.iter().rposition(|b| *b != b'\n').map_or(0, |i| i + 1);
-    let lines: Vec<&[u8]> = out[..end].split(|b| *b == b'\n').collect();
-    if lines.len() != operands {
-        return None;
-    }
-    let sums: Vec<&[u8]> = lines
-        .iter()
-        .map(|line| line.split(|b| *b == b' ').next().unwrap_or_default())
-        .collect();
-    let hex = |s: &[u8]| s.len() == 64 && s.iter().all(|b| b"0123456789abcdef".contains(b));
-    if !sums.iter().all(|s| hex(s))
-        || (1..sums.len()).any(|i| sums[..i].contains(&sums[i]))
-        || sums[operands - 1] != CLEAN_CACHE_EMPTY_SUM
-    {
-        return None;
-    }
-    Some(sums[..operands - 1].iter().map(|s| s.to_vec()).collect())
 }
 
 // Three read -r lines of an entry: format 1, the config's sum, and a time
@@ -2288,13 +1517,23 @@ fn acl_lets_in(_: &Path) -> Step<bool> {
     Err("platform")
 }
 
+enum SourceError {
+    Unchecked,
+    Inside,
+    Acl,
+    Owner,
+    Shared,
+    ParentOwner,
+    ParentShared,
+}
+
 // The owner and mode `ls -ldn` and `stat -P` read, once no access control
 // list lets others in.
-fn pack_node(path: &Path) -> Step<fs::Metadata> {
-    if acl_lets_in(path)? {
-        return Err("policy-pack");
+fn pack_node(path: &Path) -> Result<fs::Metadata, SourceError> {
+    if acl_lets_in(path).map_err(|_| SourceError::Unchecked)? {
+        return Err(SourceError::Acl);
     }
-    fs::symlink_metadata(path).map_err(|_| "policy-pack")
+    fs::symlink_metadata(path).map_err(|_| SourceError::Unchecked)
 }
 
 fn shared(meta: &fs::Metadata) -> bool {
@@ -2374,16 +1613,17 @@ fn pack_work_tree(env: &Env, input: &[u8]) -> Step<Option<PathBuf>> {
     if !fs::metadata(&work).is_ok_and(|meta| meta.is_dir()) || !accessible(&work, 1) {
         return Err("policy-pack-workdir");
     }
+    work_tree_at(env, &work)
+}
+
+fn work_tree_at(env: &Env, work: &Path) -> Step<Option<PathBuf>> {
     let git = path_lookup(&env.path, "git")?;
     let mut command = std::process::Command::new(git);
     command
         .args(["rev-parse", "--show-toplevel"])
-        .current_dir(&work)
-        .env("PWD", &work)
-        .env_remove("_")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null());
+        .current_dir(work)
+        .env("PWD", work)
+        .env_remove("_");
     for name in [
         "GIT_DIR",
         "GIT_WORK_TREE",
@@ -2393,82 +1633,69 @@ fn pack_work_tree(env: &Env, input: &[u8]) -> Step<Option<PathBuf>> {
     ] {
         command.env_remove(name);
     }
-    let mut reader = None;
-    let status = run_limited(&mut command, ["git-start", "git-timeout"], |child| {
-        if let Some(stdout) = child.stdout.take() {
-            reader = Some(std::thread::spawn(move || {
-                let mut out = Vec::new();
-                stdout.take(4097).read_to_end(&mut out).map(|_| out)
-            }));
-        }
-    })?;
-    let out = reader
-        .ok_or("git-output")?
-        .join()
-        .map_err(|_| "git-output")?
-        .map_err(|_| "git-output")?;
-    if out.len() > 4096 {
-        return Err("git-size");
-    }
+    let (status, out) = git_command_output(command, 4096)?;
     let top = trim_newlines(&out);
-    if status.success() && !top.is_empty() {
+    if status == Some(0) && !top.is_empty() {
         let top = fs::canonicalize(OsStr::from_bytes(top)).map_err(|_| "policy-pack")?;
         if !fs::metadata(&top).is_ok_and(|meta| meta.is_dir()) {
             return Err("policy-pack");
         }
         return Ok(Some(top));
     }
-    if git_above(&work)? {
+    if git_above(work)? {
         return Err("policy-pack");
     }
     Ok(None)
 }
 
-// mask_allow_source FILE WORKDIR LABEL tree-only: the physical path of a
-// personal pack outside every work tree above it and outside the workdir's,
-// with the file and its directory owned by this user and writable by no one
-// else, and each directory above owned by this user or root and writable by
-// others only when sticky.
-fn personal_pack_source(file: &str, top: Option<&Path>) -> Step<String> {
-    let real = fs::canonicalize(file).map_err(|_| "policy-pack")?;
+// mask_allow_source: personal packs use tree-only, while mask allow rules
+// must also live outside the physical working directory.
+fn mask_allow_source(
+    file: &Path,
+    top: Option<&Path>,
+    work: Option<&Path>,
+) -> Result<PathBuf, SourceError> {
+    use SourceError::*;
+    let real = fs::canonicalize(file).map_err(|_| Unchecked)?;
     if !fs::symlink_metadata(&real).is_ok_and(|meta| meta.is_file()) {
-        return Err("policy-pack");
+        return Err(Unchecked);
     }
-    let dir = real.parent().ok_or("policy-pack")?;
-    if git_above(dir)? {
-        return Err("policy-pack");
-    }
-    if let Some(top) = top {
-        let top = top.as_os_str().as_bytes();
-        let mut inside = top.strip_suffix(b"/").unwrap_or(top).to_vec();
-        inside.push(b'/');
-        if real.as_os_str().as_bytes().starts_with(&inside) {
-            return Err("policy-pack");
-        }
+    let dir = real.parent().ok_or(Unchecked)?;
+    if git_above(dir).map_err(|_| Unchecked)?
+        || work
+            .into_iter()
+            .chain(top)
+            .any(|root| real.starts_with(root))
+    {
+        return Err(Inside);
     }
     let uid = unsafe { geteuid() };
     for node in [real.as_path(), dir] {
         let meta = pack_node(node)?;
-        if meta.uid() != uid || shared(&meta) {
-            return Err("policy-pack");
+        if meta.uid() != uid {
+            return Err(Owner);
+        }
+        if shared(&meta) {
+            return Err(Shared);
         }
     }
     for up in dir.ancestors().skip(1) {
         let meta = pack_node(up)?;
-        if (meta.uid() != uid && meta.uid() != 0) || (shared(&meta) && !sticky(&meta)) {
-            return Err("policy-pack");
+        if meta.uid() != uid && meta.uid() != 0 {
+            return Err(ParentOwner);
+        }
+        if shared(&meta) && !sticky(&meta) {
+            return Err(ParentShared);
         }
     }
-    real.into_os_string()
-        .into_string()
-        .map_err(|_| "policy-pack")
+    Ok(real)
 }
 
 // policy_org_source's po_check: the file and its directory (strict) belong to
 // the organization owner and no one else can write them; a directory above
 // belongs to it or root, and only a sticky one may be writable by others.
 fn org_node_ok(path: &Path, strict: bool) -> Step<()> {
-    let meta = pack_node(path)?;
+    let meta = pack_node(path).map_err(|_| "policy-pack")?;
     let ok = if strict {
         meta.uid() == POLICY_ORG_OWNER && !shared(&meta)
     } else {
@@ -2556,7 +1783,15 @@ fn policy_pack_files(env: &Env, input: &[u8]) -> Step<Vec<(&'static str, String)
                 if tree.is_none() {
                     tree = Some(pack_work_tree(env, input)?);
                 }
-                personal_pack_source(&file, tree.as_ref().and_then(Option::as_deref))?
+                mask_allow_source(
+                    Path::new(&file),
+                    tree.as_ref().and_then(Option::as_deref),
+                    None,
+                )
+                .map_err(|_| "policy-pack")?
+                .into_os_string()
+                .into_string()
+                .map_err(|_| "policy-pack")?
             };
             if !accessible(Path::new(&source), 4)
                 || !source
@@ -3350,7 +2585,15 @@ fn git_output<S: AsRef<OsStr>>(
         .current_dir(at.dir)
         .env("PWD", at.dir)
         .env("OLDPWD", at.oldpwd)
-        .env_remove("_")
+        .env_remove("_");
+    git_command_output(command, cap)
+}
+
+fn git_command_output(
+    mut command: std::process::Command,
+    cap: usize,
+) -> Step<(Option<i32>, Vec<u8>)> {
+    command
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());
@@ -3393,7 +2636,7 @@ fn run_limited(
     started: impl FnOnce(&mut std::process::Child),
 ) -> Step<std::process::ExitStatus> {
     #[cfg(test)]
-    let _in_use = CHILD_IN_USE.read().unwrap_or_else(|e| e.into_inner());
+    assert!(RUNDIR_TEST.try_lock().is_err(), "RUNDIR_TEST is not held");
     let mut child = {
         let mut guard = CHILD.lock().map_err(|_| "scan")?;
         let mut child = command.process_group(0).spawn().map_err(|_| reasons[0])?;
@@ -4657,6 +3900,7 @@ pub(crate) mod tests {
 
     #[test]
     fn only_packs_that_apply_no_rule_and_can_be_used_pass() {
+        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let jq = path_lookup(std::env::var("PATH").unwrap().as_bytes(), "jq").unwrap();
         let dir = fresh_dir("pack-verdict");
         let write = br#"{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"/w/notes.txt","content":"plain"}}"#;
@@ -4795,6 +4039,7 @@ pub(crate) mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn a_personal_pack_is_taken_where_mask_allow_source_takes_it() {
+        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
         if !org_packs_absent() {
             return;
         }
@@ -5214,569 +4459,65 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn every_bash_call_defers_with_its_first_feature() {
-        let reason = |tool_input: Value| {
-            let event = serde_json::json!({"tool_name": "Bash", "tool_input": tool_input});
-            match parse_call(event.to_string().as_bytes()) {
-                Ok(_) => Err("answered"),
-                Err(reason) => Ok(reason),
+    fn bash_uses_the_raw_command_and_only_an_unambiguous_absolute_exception_directory() {
+        for (inner, here) in [
+            ("/a", true),
+            ("/b", false),
+            ("/a\n", false),
+            ("", false),
+            ("a", false),
+        ] {
+            let event = serde_json::json!({"tool_name":"Bash","cwd":"/a",
+                "tool_input":{"command":"cd x\ngit commit -m 'hi'\n\n","workdir":inner}});
+            let Call::Bash {
+                text,
+                workdir,
+                workdir_here,
+            } = parse_call(event.to_string().as_bytes()).unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(text, "cd x\ngit commit -m 'hi'");
+            assert_eq!(workdir, inner.trim_end_matches('\n'));
+            assert_eq!(workdir_here, here);
+        }
+    }
+
+    #[test]
+    fn a_bash_directory_with_a_dotdot_part_is_left_to_the_cli() {
+        for (dir, left) in [
+            ("/a/..", true),
+            ("/a/../b", true),
+            ("/a/..\n", true),
+            ("..", true),
+            ("../a", true),
+            ("/a/b", false),
+            ("/a/./b//", false),
+            ("/a/..b/c../...", false),
+        ] {
+            for event in [
+                serde_json::json!({"cwd": dir, "tool_input": {}}),
+                serde_json::json!({"cwd": "/a", "tool_input": {"workdir": dir}}),
+                serde_json::json!({"cwd": "/a", "tool_input": {"cwd": dir}}),
+            ] {
+                let mut event = event;
+                event["tool_name"] = "Bash".into();
+                event["tool_input"]["command"] = "ls".into();
+                let call = parse_call(event.to_string().as_bytes());
+                assert_eq!(
+                    call.is_err_and(|why| why == "bash-workdir"),
+                    left,
+                    "{event}"
+                );
             }
-        };
-        let of = |command: &str| reason(serde_json::json!({"command": command}));
-        let probe = std::str::from_utf8(live_probe_in(CLI_BIN, b"\nLIVE_PRE_TOOL_PROBE=").unwrap())
-            .unwrap();
-        for (command, code) in [
-            (
-                "ls -la /r && wc -l a.txt; make test | tee out.log > b",
-                "bash-c",
-            ),
-            ("cat a.txt 2>&1 >> b; echo done &", "bash-c"),
-            ("printf ok\r", "bash-bytes-ctl"),
-            ("printf \u{7f}", "bash-bytes-ctl"),
-            ("printf \u{1b}", "bash-bytes-ctl"),
-            ("printf ok\t1\r", "bash-bytes-ctl"),
-            ("printf ok\t1", "bash-bytes-tab"),
-            ("printf \u{e9}\t1", "bash-bytes-tab"),
-            ("printf ok \u{e9}", "bash-bytes-utf8-c"),
-            ("ls \u{d55c}\u{ae00}.txt", "bash-bytes-utf8-c"),
-            ("echo '\u{d55c}\u{ae00}'", "bash-bytes-utf8-q"),
-            ("grep -n \"\u{2014}\" a.txt", "bash-bytes-utf8-q"),
-            ("git commit -m '\u{d55c}'", "bash-bytes-utf8-x"),
-            ("printf \u{e9}\nls", "bash-bytes-utf8-x"),
-            // The character joins the quote to its word, or ends a word in sh.
-            ("echo \u{e9}'a'", "bash-bytes-utf8-x"),
-            ("sh\u{e9} 'a'", "bash-bytes-utf8-x"),
-            ("ls\nls", "bash-newline"),
-            ("echo 'a'", "bash-q1"),
-            ("echo \"a\"", "bash-q2"),
-            ("echo a\\ b", "bash-quote-backslash"),
-            ("ls\n'a'", "bash-quote-newline"),
-            ("echo `id`", "bash-backquote"),
-            ("echo $HOME", "bash-dollar"),
-            ("(ls)", "bash-paren"),
-            ("ls )", "bash-paren"),
-            ("ls *.txt", "bash-glob"),
-            ("ls a?", "bash-glob"),
-            ("ls [ab]", "bash-glob"),
-            ("ls ]", "bash-glob"),
-            ("echo {a,b}", "bash-brace"),
-            ("echo }", "bash-brace"),
-            ("ls ~/x", "bash-tilde"),
-            ("wc -l < a.txt", "bash-redirect-in"),
-            ("ls ~/.config/Agent-Guard", "bash-tilde"),
-            ("ls /r/.config/Agent-Guard", "bash-word"),
-            ("Docker ps", "bash-word"),
-            ("podman ps", "bash-word"),
-            ("nerdctl ps", "bash-word"),
-            ("git status", "bash-git"),
-            ("cd /r && GIT log", "bash-git"),
-            ("ls github", "bash-git"),
-            ("gh pr view 1", "bash-gh"),
-            ("echo high", "bash-gh"),
-            ("git docker", "bash-word"),
-        ] {
-            assert_eq!(of(command), Ok(code), "{command:?}");
-            assert!(reason_code_shape(code), "{code}");
         }
-        // The probe word first, before any feature it holds. The engine
-        // blocks it instead (the_live_probe_is_blocked_by_the_engine).
-        #[cfg(not(feature = "bash-engine"))]
-        assert_eq!(of(&format!("echo {probe}")), Ok("bash-word"));
-        assert!(!probe.to_ascii_lowercase().contains("agent-guard"));
-        // Each character class before the later ones.
-        assert_eq!(of("echo \u{e9}\n'"), Ok("bash-bytes-utf8-x"));
-        assert_eq!(of("echo '\n'"), Ok("bash-quote-newline"));
-        assert_eq!(of("echo \"`$(*{~<git"), Ok("bash-quote-open"));
-        assert_eq!(of("echo \"`$(*{~<git\""), Ok("bash-quote-dollar"));
-        assert_eq!(of("echo `$(*{~<git"), Ok("bash-backquote"));
-        assert_eq!(of("echo $(*{~<git"), Ok("bash-dollar"));
-        assert_eq!(of("echo (*{~<git"), Ok("bash-paren"));
-        assert_eq!(of("echo *{~<git"), Ok("bash-glob"));
-        assert_eq!(of("echo {~<git"), Ok("bash-brace"));
-        assert_eq!(of("echo ~<git"), Ok("bash-tilde"));
-        assert_eq!(of("echo <git"), Ok("bash-redirect-in"));
-        assert_eq!(of("echo docker git gh"), Ok("bash-word"));
-        assert_eq!(of("echo git gh"), Ok("bash-git"));
-        for tool_input in [
-            serde_json::json!({}),
-            serde_json::json!({"command": ""}),
-            serde_json::json!({"command": null}),
-            serde_json::json!({"command": false}),
-            serde_json::json!({"command": 3}),
-            serde_json::json!({"command": ["ls"]}),
-        ] {
-            assert_eq!(reason(tool_input), Ok("bash-command"));
-        }
-        for event in [
-            r#"{"tool_name":"Bash","tool_input":"{\"command\":\"ls\"}"}"#,
-            r#"{"tool_name":"Bash"}"#,
-        ] {
-            assert!(matches!(parse_call(event.as_bytes()), Err("tool-input")));
-        }
-    }
-
-    #[test]
-    fn a_bash_command_records_every_feature_scope_s_reads() {
-        let probe = std::str::from_utf8(live_probe_in(CLI_BIN, b"\nLIVE_PRE_TOOL_PROBE=").unwrap())
-            .unwrap();
-        for (command, features) in [
-            ("ls -la /r && wc -l a.txt; make test | tee out.log > b", ""),
-            ("echo a\\ b", "a"),
-            ("echo \"a\\\"b\"", "a"),
-            ("echo 'a\\b'", ""),
-            ("echo `id`", "b"),
-            ("echo '`id`'", "s"),
-            ("printf ok\r", "c"),
-            ("printf \u{7f}", "c"),
-            ("echo \\\u{1b}", "ac"),
-            ("echo \"$HOME\" $PWD", "d"),
-            ("awk '{print $1}' a.txt", "s"),
-            ("echo \\$HOME", "a"),
-            ("cat <<EOF\nx\nEOF", "en"),
-            ("cat <<<x", "e"),
-            ("wc -l < a.txt", "z"),
-            ("(ls)", "f"),
-            ("echo '(a)'", ""),
-            ("ls *.txt a? [ab]", "g"),
-            ("grep -n 'a*b' a.txt", "1"),
-            ("echo \"a?\" '[b]'", "1"),
-            ("ls \\*", "a1"),
-            ("printf '\\x2e' \\X", "a2"),
-            ("echo {a,b}", "r"),
-            ("echo {a..c}", "r"),
-            ("echo a..b {x} .{.}", ""),
-            ("cat .e\\\nnv", "anpq"),
-            ("echo \".e\\\nnv\"", "anpq"),
-            ("find /r -exec ls {} +", ""),
-            ("echo '{a,b}'", ""),
-            ("echo {a} ,", ""),
-            ("gh pr view 1 && gh run list", "h"),
-            ("gh api repos/o/r", "i"),
-            ("gh pr view 1; gh pr create", "i"),
-            ("gh", "i"),
-            ("git status && git -C /r --no-pager log --oneline -3", "j"),
-            ("/usr/bin/git diff | head", "j"),
-            ("git commit -m 'x'", "k"),
-            ("git -c a=b status", "k"),
-            ("git -C", "k"),
-            ("GIT status", "j"),
-            ("git STATUS", "k"),
-            ("echo git", "k"),
-            ("ls .github high", ""),
-            ("c'u'rl x", "l"),
-            ("echo 'a''b'", "l"),
-            ("echo --body=\"a\"", "l"),
-            ("echo \"it's\"", "m"),
-            ("ls\nls", "n"),
-            ("echo 'a\nb'", "n"),
-            ("echo 'a", "o"),
-            ("cat .env", "pq"),
-            ("cat a.ENV", "pq"),
-            ("cat .e'n'v", "lpq"),
-            ("cat ~/.aws/credentials", "pqy"),
-            ("cat tsconfig.json", "q"),
-            ("ls /proc/1/environ", "pq"),
-            ("printf ok\t1", "t"),
-            ("ls \u{e9}", "u"),
-            ("ls \u{212a}", "u"),
-            ("ls \u{17f}", "u"),
-            ("ls \u{3000}", "u"),
-            ("ls \u{ff41}", "u"),
-            ("ls \u{2260} \u{226e} \u{226f}", "u"),
-            ("ls \u{2264} \u{2261}", "v"),
-            (
-                "ls \u{d55c}\u{ae00} \u{3042}\u{30a2}\u{6f22} \u{2014} \u{2192} \u{b7} \u{1f600}",
-                "v",
-            ),
-            ("Docker ps", "w"),
-            ("ls agent-guard", "w"),
-            ("bash -c 'ls'", "x"),
-            ("python3 'a.py'", "x"),
-            ("python3 a.py", ""),
-            ("ls ~", "y"),
-        ] {
-            assert_eq!(bash_features(command), features, "{command:?}");
-        }
-        assert_eq!(bash_features(&format!("echo {probe}")), "w");
-        let rest =
-            "echo {a,b} '$' '?' \\x c'u'rl \"'\" \t \u{e9} \u{d55c} docker 'sh' .env ~ <z 'open";
-        let all = format!("echo \\a `x` \r $d <<E (f)\n*g; gh api x; git commit; {rest}");
-        assert_eq!(bash_features(&all), "abcdefgiklmnopqrstuvwxyz12");
-        let all = format!("echo \\a `x` \r $d <<E (f)\n*g; gh pr view; git log; {rest}");
-        assert_eq!(bash_features(&all), "abcdefghjlmnopqrstuvwxyz12");
-        // The longest defer line fits the 64 bytes the timing record keeps.
-        let line = format!(
-            "defer bash-quote-redirect-in feat-{}",
-            std::str::from_utf8(FEATURE_CHARS).unwrap()
-        );
-        assert!(line.len() <= 64 && reason_code_shape(&line), "{line}");
-        // Recording the features leaves the reason as it was.
-        let event =
-            serde_json::json!({"tool_name": "Bash", "tool_input": {"command": "git status"}});
-        assert_eq!(
-            parse_call(event.to_string().as_bytes()).err(),
-            Some("bash-git")
-        );
-    }
-
-    #[test]
-    fn a_bash_text_is_proven_only_without_what_the_other_checks_read() {
-        let probe = std::str::from_utf8(live_probe_in(CLI_BIN, b"\nLIVE_PRE_TOOL_PROBE=").unwrap())
-            .unwrap();
-        let call = |tool_input: Value, cwd: Value| {
-            let event =
-                serde_json::json!({"tool_name": "Bash", "tool_input": tool_input, "cwd": cwd});
-            match parse_call(event.to_string().as_bytes()) {
-                Ok(Call::Bash { text, workdir }) => Ok((text, workdir)),
-                Ok(_) => Err("call"),
-                Err(reason) => Err(reason),
-            }
-        };
-        let of = |command: &str| call(serde_json::json!({"command": command}), "/r".into());
-        for command in [
-            "ls -la /r && wc -l a.txt; make test | tee out.log > b",
-            "cat a.txt 2>&1 >> b; echo done &",
-            "echo 'a b' \"c d\" e\\ f",
-            "echo \"it's\" 'say \"hi\"'",
-            "print'e'nv",
-            "jq -n '\nx'",
-            "ls \u{d55c}\u{ae00}.txt && echo '\u{2014}'",
-            "ls ~/x; wc -l < a.txt",
-            "(cd /r && ls) | sort",
-            "diff <(ls) b",
-            "bash build.sh; python3 -V",
-            "ls\nls",
-            "echo \\\nok",
-            "echo {a} b, c",
-            "echo a, b}",
-            "cat .e/nv",
-            "echo rsa id",
-        ] {
-            assert_eq!(
-                of(command),
-                Ok((command.to_string(), "/r".to_string())),
-                "{command:?}"
-            );
-        }
-        assert_eq!(of("ls\n\n"), Ok(("ls".to_string(), "/r".to_string())));
-        for command in [
-            // A feature of BASH_S1_REFUSED, and the same in raw where the
-            // features miss it.
-            "echo `id`",
-            "echo $HOME",
-            "echo '$HOME'",
-            "echo \\$HOME",
-            "echo \\`id\\`",
-            "cat <<E\nx\nE",
-            "echo '<<'",
-            "ls *.txt",
-            "ls 'a?'",
-            "ls \\[a]",
-            "printf '\\x41'",
-            "echo {a,b}",
-            "echo '{a,b}'",
-            "echo {a{b}c,d}",
-            "echo {1..3}",
-            "echo \"{a..b}\"",
-            "echo 'a",
-            "printf ok\t1",
-            "printf \u{e9}",
-            // The words the other checks read, in any reading.
-            "printenv CLAUDE_JOB_DIR",
-            "Docker ps",
-            "ls .config/agent-guard",
-            "sh -c 'ls'",
-            "ls 'a' | xargs echo",
-            "diff <(ls) b.sh",
-            // The deny-read rules: a literal in a reading, or split across words.
-            "cat .env",
-            "cat a.txt # .env",
-            "cat .e'n'v",
-            "cat '.e\\\nnv'",
-            "cat .e\\\nnv",
-            "echo credentials",
-            "cat .e nv",
-            "cat cred x entials",
-            "cat .net rc",
-        ] {
-            assert!(of(command).is_err(), "{command:?}");
-        }
-        // No call of this kind: a defer, or with the engine a block.
-        assert!(of(&format!("echo {probe}")).is_err());
-        // JV_WORKDIR: the first of .tool_input.workdir, .tool_input.cwd and
-        // .cwd, a directory name `cd` enters as written.
-        let ls = |input: Value, cwd: Value| call(input, cwd).map(|(_, workdir)| workdir);
-        assert_eq!(
-            ls(
-                serde_json::json!({"command": "ls", "workdir": "/w", "cwd": "/c"}),
-                "/r".into()
-            ),
-            Ok("/w".into())
-        );
-        assert_eq!(
-            ls(
-                serde_json::json!({"command": "ls", "workdir": null, "cwd": "/c"}),
-                "/r".into()
-            ),
-            Ok("/c".into())
-        );
-        for (input, cwd) in [
-            (serde_json::json!({"command": "ls"}), Value::Null),
-            (serde_json::json!({"command": "ls"}), "".into()),
-            (serde_json::json!({"command": "ls"}), "r".into()),
-            (serde_json::json!({"command": "ls"}), "/r/../s".into()),
-            (serde_json::json!({"command": "ls"}), "/r/\n".into()),
-            (serde_json::json!({"command": "ls"}), 3.into()),
-            (
-                serde_json::json!({"command": "ls", "workdir": ["/w"]}),
-                "/r".into(),
-            ),
-        ] {
-            assert_eq!(ls(input, cwd), Err("bash-c"));
-        }
-    }
-
-    #[test]
-    fn git_and_gh_are_proven_only_in_read_only_uses() {
-        let of = |command: &str| {
-            let event = serde_json::json!({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": "/r"});
-            matches!(
-                parse_call(event.to_string().as_bytes()),
-                Ok(Call::Bash { .. })
-            )
-        };
-        for command in [
-            "git status",
-            "git -C /r log --oneline -5",
-            "git --no-pager diff --stat && git -P show HEAD",
-            "git --no-optional-locks status; git diff | head",
-            "cd /r && /usr/bin/git status\ngit log --format=%H -1",
-            "\"git\" status",
-            "gh pr view 12 --json title --comments",
-            "gh run list -L 3 && gh auth status",
-            "gh search issues foo",
-            "ls github.com/o/r && echo high",
-        ] {
-            assert!(of(command), "{command:?}");
-        }
-        for command in [
-            // A use that writes or that no list names.
-            "git commit -m x",
-            "git push",
-            "git add a.txt",
-            "git -c a=b status",
-            "git foo",
-            "which git",
-            "gh api repos/o/r",
-            "gh -R o/r pr view 1",
-            "gh pr comment 1 -b x",
-            "gh pr",
-            // A word a commit, a push or a message value needs.
-            "git log -- commit",
-            "git status; echo push",
-            // git or gh run by another name, or with other words.
-            "git-commit -m x",
-            "/usr/libexec/git-core/git-status",
-            "g'i't log",
-            "gi\\t status",
-            "'gi\\\nt' status",
-            "echo hi'g''h'",
-            "git status | xargs sh",
-            "git status | xargs echo",
-            "git log | sh",
-            "git log | bash -s",
-            "env git status",
-            "time git status",
-            "sudo git status",
-            "if git status; then ls; fi",
-            "GIT_DIR=x git status",
-            "ls; A=1 gh pr view 1",
-            "git status | python3 x.py",
-            "'git status' x",
-        ] {
-            assert!(!of(command), "{command:?}");
-        }
-    }
-
-    #[test]
-    fn the_deny_patterns_are_read_as_the_cli_reads_them() {
-        let work = fresh_dir("bash-patterns");
-        let root = work.join("root");
-        fs::create_dir_all(root.join("config")).unwrap();
-        let shipped = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../plugins/agent-guard/config/deny-bash-patterns.txt");
-        let env = Env {
-            home: String::new(),
-            path: b"/usr/bin:/bin".to_vec(),
-            state_dir: String::new(),
-            tmpdir: String::new(),
-            gitleaks_dir: String::new(),
-        };
-        let dir = work.to_str().unwrap();
-        let clear = |patterns: &[u8], text: &str| {
-            fs::write(root.join("config/deny-bash-patterns.txt"), patterns).unwrap();
-            bash_patterns_clear(&env, &root, text, dir)
-        };
-        let shipped = fs::read(shipped).unwrap();
-        for (text, expected) in [
-            ("ls -la", Ok(())),
-            ("printenv", Err("bash-pattern")),
-            // Only in bash_join_quoted_words's copy.
-            ("print'e'nv", Err("bash-pattern")),
-            // Only in the one-line copy of a text that may run jq.
-            ("jq -n '\nenv'", Err("bash-pattern")),
-            ("jq -n '\nx'", Ok(())),
-        ] {
-            assert_eq!(clear(&shipped, text), expected, "{text:?}");
-        }
-        assert_eq!(clear(b"# printenv\n \t# x\n\n", "printenv"), Ok(()));
-        assert_eq!(
-            clear(b"# \xe2\x80\x94\nprintenv\n", "printenv"),
-            Err("bash-pattern")
-        );
-        assert_eq!(
-            clear(b"printenv\n\xe2\x80\x94\n", "ls"),
-            Err("bash-patterns")
-        );
-        assert_eq!(clear(b"(\n", "ls"), Err("bash-grep-status"));
-        // The workdir `cd` enters: a directory with search permission.
-        let file = work.join("file");
-        fs::write(&file, "").unwrap();
-        let closed = work.join("closed");
-        fs::DirBuilder::new().mode(0o600).create(&closed).unwrap();
-        for workdir in [file, closed, work.join("missing")] {
-            assert_eq!(
-                bash_patterns_clear(&env, &root, "ls", workdir.to_str().unwrap()),
-                Err("bash-workdir")
-            );
-        }
-        fs::remove_dir_all(&work).unwrap();
-    }
-
-    #[test]
-    fn the_join_program_is_the_one_sh_runs() {
-        let env = Env {
-            home: String::new(),
-            path: b"/usr/bin:/bin".to_vec(),
-            state_dir: String::new(),
-            tmpdir: String::new(),
-            gitleaks_dir: String::new(),
-        };
-        let lib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/agent-guard/bin/lib");
-        for text in [
-            "ls",
-            "c'u'rl x",
-            "\"security\" dump-keychain",
-            "echo 'a b' x\\ y \"q\\\"r\"",
-            "a\\\nb 'c\nd'",
-            "echo 'open",
-        ] {
-            let sh = std::process::Command::new("/bin/sh")
-                .arg("-c")
-                .arg(". \"$1/bash-paths.sh\" && bash_join_quoted_words \"$2\"")
-                .arg("sh")
-                .arg(&lib)
-                .arg(text)
-                .output()
-                .unwrap();
-            assert!(sh.status.success(), "{text:?}");
-            assert_eq!(bash_joined(&env, text), Ok(sh.stdout), "{text:?}");
-        }
-    }
-
-    // The name below is the one the CLI gives on macOS, the only platform with
-    // a core; GNU stat (Linux) takes another format and the CLI another name.
-    #[cfg(all(target_os = "macos", not(feature = "bash-engine")))]
-    #[test]
-    fn the_deny_path_caches_are_found_under_the_name_the_cli_gives_them() {
-        let root = fresh_dir("dpc-root");
-        let state = fresh_dir("dpc-state");
-        fs::create_dir_all(root.join("config")).unwrap();
-        fs::create_dir_all(root.join("bin/lib")).unwrap();
-        let files = [
-            "config/deny-read-paths.txt",
-            "bin/agent-guard",
-            "bin/lib/bash-paths.sh",
-        ];
-        for file in files {
-            fs::write(root.join(file), file).unwrap();
-        }
-        // deny_path_cache_file's name, from the CLI's own stat format and
-        // locale expansion.
-        let sh = std::process::Command::new("/bin/sh")
-            .arg("-c")
-            .arg(
-                "s=$(stat -L -f %d:%i:%z:%Fm \"$1/$2\" \"$1/$3\" \"$1/$4\" | tr '\\n' :) && \
-                 printf %s \"$5:${s}L${LC_ALL:-${LC_CTYPE:-${LANG:-}}}\"",
-            )
-            .arg("sh")
-            .arg(&root)
-            .args(files)
-            .arg(CLI_VERSION)
-            .output()
-            .unwrap();
-        assert!(sh.status.success());
-        let id = String::from_utf8(sh.stdout).unwrap();
-        let env = Env {
-            home: String::new(),
-            path: Vec::new(),
-            state_dir: state.display().to_string(),
-            tmpdir: String::new(),
-            gitleaks_dir: String::new(),
-        };
-        let file = |mode: &str| state.join(format!("deny-path-regex-{mode}-{id}"));
-        let check = || deny_path_caches_present(&env, &root);
-        assert_eq!(check(), Err("bash-path-cache"));
-        fs::write(file("literal"), "x\n").unwrap();
-        // The literal file alone: a pass in the other mode would build its own.
-        assert_eq!(check(), Err("bash-path-cache"));
-        fs::write(file("shell-expanded"), "").unwrap();
-        assert_eq!(check(), Err("bash-path-cache"));
-        fs::remove_file(file("shell-expanded")).unwrap();
-        fs::create_dir(file("shell-expanded")).unwrap();
-        assert_eq!(check(), Err("bash-path-cache"));
-        fs::remove_dir(file("shell-expanded")).unwrap();
-        std::os::unix::fs::symlink(file("literal"), file("shell-expanded")).unwrap();
-        assert_eq!(check(), Err("bash-path-cache"));
-        fs::remove_file(file("shell-expanded")).unwrap();
-        fs::write(file("shell-expanded"), "x\n").unwrap();
-        assert_eq!(check(), Ok(()));
-        // Any edit to a stamped file names other files.
-        fs::write(root.join("bin/lib/bash-paths.sh"), "changed").unwrap();
-        assert_eq!(check(), Err("bash-path-cache"));
-        fs::remove_dir_all(root).unwrap();
-        fs::remove_dir_all(state).unwrap();
     }
 
     #[test]
     fn a_clean_cache_entry_is_read_as_the_cli_reads_it() {
         let sum = |c: char| c.to_string().repeat(64);
-        let empty = std::str::from_utf8(CLEAN_CACHE_EMPTY_SUM).unwrap();
-        let out =
-            |a: &str, b: &str, c: &str| format!("{a}  -\n{b}  /c/gitleaks.toml\n{c}  /dev/null\n");
+        assert_eq!(cache_digest(b"").unwrap(), CLEAN_CACHE_EMPTY_SUM);
         let (a, b) = (sum('a'), sum('b'));
-        assert_eq!(
-            clean_cache_sums(out(&a, &b, empty).as_bytes(), 3),
-            Some(vec![a.clone().into_bytes(), b.clone().into_bytes()])
-        );
-        let two = format!("{a}  -\n{empty}  /dev/null\n");
-        // The two operands of the store's second look at the config.
-        assert_eq!(
-            clean_cache_sums(two.as_bytes(), 2),
-            Some(vec![a.clone().into_bytes()])
-        );
-        let escaped = format!("\\{a}  -\n{b}  x\n{empty}  /dev/null\n");
-        for bad in [
-            out(&a, &a, empty),
-            out(&a, &b, &sum('c')),
-            out(&a.to_uppercase(), &b, empty),
-            out(&a[1..], &b, empty),
-            two,
-            escaped,
-            format!("{}x\n", out(&a, &b, empty)),
-        ] {
-            assert_eq!(clean_cache_sums(bad.as_bytes(), 3), None, "{bad:?}");
-        }
         let start = 2_000_000_000;
         let entry = |time: &str| format!("1\n{b}\n{time}\n");
         assert!(clean_cache_entry_fresh(
@@ -5812,120 +4553,25 @@ pub(crate) mod tests {
         }
     }
 
+    // The differential runs this test in a fresh process for each host.
+    // Codex PreToolUse remains unreachable through hook_of.
     #[test]
-    fn the_quoted_subset_takes_whole_quoted_words_only() {
-        let probe = live_probe_in(CLI_BIN, b"\nLIVE_PRE_TOOL_PROBE=").unwrap();
-        let of = |command: &str| bash_quoted_subset(command.as_bytes(), probe);
-        let quoted_probe = format!("echo '{}'", std::str::from_utf8(probe).unwrap());
-        for (command, code) in [
-            ("grep -n 'foo' README.md", Ok("bash-q1")),
-            ("ls 'docs'", Ok("bash-q1")),
-            ("echo '' 'a b'", Ok("bash-q1")),
-            ("ls 'a'|wc;echo 'b'&&ls 'c'>f", Ok("bash-q1")),
-            ("ls 'sh.txt' 'ssh-keygen.md'", Ok("bash-q1")),
-            ("echo 'it is!'", Ok("bash-q1")),
-            ("grep -n \"foo\" README.md", Ok("bash-q2")),
-            ("echo \"a\" 'b'", Ok("bash-q2")),
-            // Q2: whole words only.
-            ("c'u'rl x", Err("bash-quote-splice")),
-            ("curl 'x'", Ok("bash-q1")),
-            ("echo --body=\"a\"", Err("bash-quote-splice")),
-            ("X='v' ls", Err("bash-quote-splice")),
-            ("echo 'a'b", Err("bash-quote-splice")),
-            ("echo 'a''b'", Err("bash-quote-splice")),
-            ("echo \"it's\"", Err("bash-quote-nest")),
-            ("echo '\"a\"'", Err("bash-quote-nest")),
-            ("echo \"its\"", Ok("bash-q2")),
-            ("echo 'a", Err("bash-quote-open")),
-            ("echo 'a' \"b", Err("bash-quote-open")),
-            ("echo 'a'", Ok("bash-q1")),
-            // Q3: a word the shell reruns as code, quoted or not.
-            ("bash -c 'ls'", Err("bash-quote-code")),
-            ("echo 'push'", Err("bash-quote-code")),
-            ("echo 'sh'x", Err("bash-quote-splice")),
-            ("EVAL 'ls'", Err("bash-quote-code")),
-            ("trap 'ls' EXIT", Err("bash-quote-code")),
-            ("watch 'ls'", Err("bash-quote-code")),
-            ("source 'a'", Err("bash-quote-code")),
-            (". 'a'", Err("bash-quote-code")),
-            ("ls | xargs 'wc'", Err("bash-quote-code")),
-            ("python3 'a'", Err("bash-quote-code")),
-            ("perl 'a'", Err("bash-quote-code")),
-            ("ruby 'a'", Err("bash-quote-code")),
-            ("node 'a'", Err("bash-quote-code")),
-            ("php 'a'", Err("bash-quote-code")),
-            ("ls 'trapdoor' 'wash.d' 'sum'", Ok("bash-q1")),
-            // Q1: class C's characters, inside quotes too.
-            ("echo 'a' b\\ c", Err("bash-quote-backslash")),
-            ("echo 'a' b c", Ok("bash-q1")),
-            ("echo '$HOME'", Err("bash-quote-dollar")),
-            ("echo 'HOME'", Ok("bash-q1")),
-            ("echo '`id`'", Err("bash-quote-backquote")),
-            ("echo '(a)'", Err("bash-quote-paren")),
-            ("ls '*.rs'", Err("bash-quote-glob")),
-            ("ls 'a?'", Err("bash-quote-glob")),
-            ("echo '[a]'", Err("bash-quote-glob")),
-            ("echo '{a}'", Err("bash-quote-brace")),
-            ("ls '~/x'", Err("bash-quote-tilde")),
-            ("wc -l 'a' < b", Err("bash-quote-redirect-in")),
-            ("wc -l 'a' > b", Ok("bash-q1")),
-            ("echo 'a\nb'", Err("bash-quote-newline")),
-            ("echo 'a'\nls", Err("bash-quote-newline")),
-            // Q4: blocked words, ignoring case.
-            ("docker ps 'a'", Err("bash-quote-word")),
-            ("echo 'Agent-Guard'", Err("bash-quote-word")),
-            ("echo 'nerdctl' 'podman'", Err("bash-quote-word")),
-            (quoted_probe.as_str(), Err("bash-quote-word")),
-            ("git log 'a'", Err("bash-quote-git")),
-            ("echo 'GIT'", Err("bash-quote-git")),
-            ("gh pr view '1'", Err("bash-quote-gh")),
-            ("echo 'high'", Err("bash-quote-gh")),
-            ("echo 'docket' 'gi' 'h'", Ok("bash-q1")),
-            // Each rule before the later ones.
-            ("eval 'a", Err("bash-quote-open")),
-            ("eval '\"'", Err("bash-quote-nest")),
-            ("eval c'a'", Err("bash-quote-splice")),
-            ("eval 'a' \\$", Err("bash-quote-code")),
-            (
-                "echo '\\$`(*{~<\ndocker git gh'",
-                Err("bash-quote-backslash"),
-            ),
-            ("echo '$`(*{~<\ndocker git gh'", Err("bash-quote-dollar")),
-            ("echo '`(*{~<\ndocker git gh'", Err("bash-quote-backquote")),
-            ("echo '(*{~<\ndocker git gh'", Err("bash-quote-paren")),
-            ("echo '*{~<\ndocker git gh'", Err("bash-quote-glob")),
-            ("echo '{~<\ndocker git gh'", Err("bash-quote-brace")),
-            ("echo '~<\ndocker git gh'", Err("bash-quote-tilde")),
-            ("echo '<\ndocker git gh'", Err("bash-quote-redirect-in")),
-            ("echo '\ndocker git gh'", Err("bash-quote-newline")),
-            ("echo 'docker git gh'", Err("bash-quote-word")),
-            ("echo 'git gh'", Err("bash-quote-git")),
-            ("echo 'gh'", Err("bash-quote-gh")),
-            // Bytes the callers classify first.
-            ("echo '\u{e9}'", Err("bash-bytes")),
-            ("echo 'a'\t", Err("bash-bytes")),
-        ] {
-            assert_eq!(of(command), code, "{command:?}");
-            let (Ok(code) | Err(code)) = code;
-            assert!(reason_code_shape(code), "{code}");
-        }
-        // Commands the shell blocks though neither they nor their copy with
-        // the quotes removed match a deny pattern (design B1 §1.5).
-        for command in [
-            "sh -c 'env' x",
-            "ssh host 'env' x",
-            "su -c 'set' root",
-            "g'i't commit --no-verify -m x",
-        ] {
-            assert!(of(command).is_err(), "{command:?}");
-        }
-    }
-
-    fn reason_code_shape(code: &str) -> bool {
-        code.len() <= 64
-            && code
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b" -".contains(&b))
+    #[ignore = "tests/helpers/bash-hosts.py supplies a synthetic event on stdin"]
+    fn bash_host_fixture() {
+        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let host = match std::env::var("AGENT_GUARD_HOOK_HOST").as_deref() {
+            Ok("claude") => "claude",
+            Ok("codex") => "codex",
+            _ => panic!("fixture host"),
+        };
+        let hook = Hook {
+            host,
+            command: "hook-pre-tool",
+        };
+        let plugin = std::env::var_os("FIXTURE_PLUGIN").unwrap();
+        let verdict = run(hook, &plugin).expect("the core must answer");
+        answer_trace(verdict.word());
+        exit(verdict.exit());
     }
 
     #[test]
@@ -6005,6 +4651,215 @@ pub(crate) mod tests {
         }
         assert_eq!(prompt("[]"), Err("json-object"));
         assert_eq!(prompt("{"), Err("json"));
+    }
+
+    #[test]
+    fn mentions_are_read_as_the_cli_reads_them() {
+        let prompt_sh = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../plugins/agent-guard/bin/lib/prompt.sh"
+        );
+        let shell = |text: &str| {
+            let mut child = std::process::Command::new("sh")
+                .args(["-c", ". \"$0\"; prompt_mention_paths /w/d", prompt_sh])
+                .env("HOME", "/h")
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut stdin = child.stdin.take().unwrap();
+            stdin.write_all(text.as_bytes()).unwrap();
+            drop(stdin);
+            let out = child.wait_with_output().unwrap();
+            assert!(out.status.success());
+            let out = String::from_utf8(out.stdout).unwrap();
+            let paths: Vec<String> = out
+                .lines()
+                .map(|line| line.split_once('\t').unwrap().1)
+                .map(|path| match path.strip_prefix('%') {
+                    Some(path) => path
+                        .replace("\\0012", "\n")
+                        .replace("\\0011", "\t")
+                        .replace("\\0134", "\\"),
+                    None => path.to_string(),
+                })
+                .collect();
+            let set: BTreeSet<String> = paths.iter().cloned().collect();
+            assert_eq!(set.len(), paths.len(), "sh prints a path twice: {text:?}");
+            set
+        };
+        // Every path Claude Code 2.1.355 attached for such a text is here. So
+        // is the other reading of a name with a #, and the first word of a
+        // quoted name with its quote.
+        for (text, expected) in [
+            ("no mention, user@example.com, (@a) `@b` x=@c", &[][..]),
+            ("@a.txt and @sub/b.md.", &["/w/d/a.txt", "/w/d/sub/b.md"]),
+            ("@a.txt#L2-3", &["/w/d/a.txt", "/w/d/a.txt#L2-3"]),
+            ("@#c @x#y#z", &["/w/d/#c", "/w/d/x", "/w/d/x#y#z"]),
+            ("@\"#\" @\"##\"", &["/w/d/#", "/w/d/##"]),
+            (
+                "@a.txt\u{b97c} \u{bd10}@b @\u{d55c}.txt?",
+                &["/w/d/a.txt", "/w/d/\u{d55c}.txt"],
+            ),
+            ("see @\"sp ace\"#L1 now", &["/w/d/\"sp", "/w/d/sp ace"]),
+            ("@\" a.txt\n\" \"@b\"", &["/w/d/a.txt"]),
+            (
+                "@\"\u{a0}a\u{b}\" @\"b\u{200b}\"",
+                &["/w/d/a", "/w/d/\"b", "/w/d/b\u{200b}"],
+            ),
+            ("@\"two\n\\line\"", &["/w/d/\"two", "/w/d/two\n\\line"]),
+            (
+                "@\"a\tb\" @\"c\n\n\"",
+                &["/w/d/\"a", "/w/d/a\tb", "/w/d/\"c", "/w/d/c"],
+            ),
+            ("x@\"a.txt\" (@\"b\") \"@\"c\"", &[]),
+            ("@x@y.txt @@z", &["/w/d/x@y.txt", "/w/d/@z"]),
+            (
+                "1\u{a0}@a\u{3000}@b\u{2003}@c\u{feff}@d\u{b}@e\r\n@f\t@g",
+                &[
+                    "/w/d/a", "/w/d/b", "/w/d/c", "/w/d/d", "/w/d/e", "/w/d/f", "/w/d/g",
+                ],
+            ),
+            ("1\u{85}@a 2\u{200b}@b 3\u{180e}@c", &[]),
+            (
+                "1\u{3002}@a 2\u{3001}@b 3\u{ff1f}@\"c c\" 4\u{ff01}@d 5\u{ff0c}@e \u{ff0c}@\"f\"",
+                &["/w/d/a", "/w/d/b", "/w/d/\"c", "/w/d/c c", "/w/d/d"],
+            ),
+            (
+                "@a\u{3002}@b x@y\u{3002}@c \u{3002}@",
+                &["/w/d/a\u{3002}@b", "/w/d/c"],
+            ),
+            ("@ @. @/ @~ @\"\" @", &[]),
+            (
+                "@~/a @./b @../c @/d @no/../e @\"f/\" @\"g/.\" @//h @~/../i @../../../../j",
+                &[
+                    "/h/a", "/w/d/b", "/w/c", "/d", "/w/d/e", "/w/d/f", "/w/d/g", "/h", "/i", "/j",
+                    "/w/d/\"f", "/w/d/\"g",
+                ],
+            ),
+        ] {
+            let expected: BTreeSet<String> = expected.iter().map(|p| p.to_string()).collect();
+            assert_eq!(shell(text), expected, "sh: {text:?}");
+            assert_eq!(
+                mentioned_paths(text, "/w/d", "/h"),
+                expected,
+                "core: {text:?}"
+            );
+        }
+        // A path of 4096 bytes, counted without the escapes of the shell, is
+        // read; how long the name is says nothing.
+        let longest = "\\".repeat(4096 - "/w/d/k".len()) + "k";
+        for name in [
+            " ".repeat(9000) + "k",
+            "\n".repeat(9000) + "k" + &"\u{3000}".repeat(9000),
+            "./".repeat(9000) + "k",
+            "zz\n/../".repeat(9000) + "k",
+            longest.clone(),
+        ] {
+            let text = format!("@\"{name}\"");
+            let read = shell(&text);
+            assert!(read
+                .iter()
+                .any(|p| p == "/w/d/k" || *p == format!("/w/d/{longest}")));
+            let mut core = mentioned_paths(&text, "/w/d", "/h");
+            core.retain(|p| p.len() <= 4096);
+            assert_eq!(read, core);
+        }
+        assert!(shell(&format!("@\"\\{longest}\"")).is_empty());
+        let pieces = [
+            "@",
+            "@",
+            "@",
+            "\"",
+            "\"",
+            "@\"",
+            "#",
+            "#L1",
+            "/",
+            "..",
+            "/../",
+            ".",
+            "~",
+            "~/",
+            "a",
+            "b_",
+            "k.txt",
+            " ",
+            " ",
+            "\n",
+            "\t",
+            "\u{b}",
+            "\r",
+            "\u{a0}",
+            "\u{3000}",
+            "\u{feff}",
+            "\u{2009}",
+            "\u{200b}",
+            "\u{85}",
+            "\u{3001}",
+            "\u{3002}",
+            "\u{ff01}",
+            "\u{ff1f}",
+            "\u{ff0c}",
+            "\u{d55c}",
+            "\u{e9}",
+            "\\",
+            "'",
+            "\u{1f600}",
+        ];
+        let mut seed: u64 = 20261223;
+        for _ in 0..100 {
+            let mut text = String::new();
+            for _ in 0..24 {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                text.push_str(pieces[(seed % pieces.len() as u64) as usize]);
+            }
+            assert_eq!(
+                mentioned_paths(&text, "/w/d", "/h"),
+                shell(&text),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_files_that_exist_are_checked_and_only_so_many() {
+        let dir = fresh_dir("mentions");
+        let work = dir.to_str().unwrap();
+        let files = |text: &str, cwd: &str| {
+            mentioned_files(
+                text.as_bytes(),
+                format!("{{\"cwd\":{cwd}}}").as_bytes(),
+                work,
+            )
+        };
+        let here = format!("\"{work}\"");
+        for i in 0..=MENTION_LIMIT {
+            fs::write(dir.join(format!("f{i}")), "").unwrap();
+        }
+        assert_eq!(
+            files("@f1 @\"f1\" @~/f1 @gone/../f2 @gone @f1/x", &here),
+            Ok(vec![format!("{work}/f1"), format!("{work}/f2")])
+        );
+        let many = |n: usize| {
+            (0..n)
+                .map(|i| format!("@f{i} @g{i}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        assert_eq!(
+            files(&many(MENTION_LIMIT), &here).unwrap().len(),
+            MENTION_LIMIT
+        );
+        assert_eq!(files(&many(MENTION_LIMIT + 1), &here), Err("mention-count"));
+        for cwd in ["\"w\"", "\"\"", "null", "3", "[]"] {
+            assert_eq!(files("@f1", cwd), Err("prompt-cwd"), "{cwd}");
+            assert_eq!(files("a@b", cwd), Ok(Vec::new()), "{cwd}");
+        }
+        assert_eq!(mentioned_files(b"@f1", b"{}", work), Err("prompt-cwd"));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     const MASKING: &str = concat!(
@@ -6497,6 +5352,7 @@ printf '%s' "$?"
 
     #[test]
     fn tracked_text_is_the_one_the_cli_scans() {
+        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let git = git_bin();
         let work = fresh_dir("tracked");
         let here = std::env::current_dir().unwrap();
@@ -6598,6 +5454,7 @@ printf '%s' "$?"
 
     #[test]
     fn untracked_blob_is_the_one_the_cli_scans() {
+        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let git = git_bin();
         let work = fresh_dir("untracked");
         let repo = work.join("repo");
@@ -6747,6 +5604,7 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
     #[cfg(target_os = "macos")]
     #[test]
     fn a_covered_target_is_the_one_the_cli_leaves_unscanned() {
+        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let git = git_bin();
         let work = fresh_dir("target");
         let repo = work.join("repo");
@@ -7066,6 +5924,7 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
 
     #[test]
     fn a_binary_payload_is_found_as_the_cli_finds_it() {
+        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let dir = fresh_dir("binary");
         let walk = shell_walk(&dir);
         let masking = std::str::from_utf8(
@@ -7166,6 +6025,7 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
 
     #[test]
     fn token_records_are_found_as_the_cli_finds_them() {
+        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let dir = fresh_dir("tokens");
         let masking = std::str::from_utf8(
             CLI_LIB
@@ -7839,10 +6699,7 @@ BEGIN {{ exit (ENVIRON[\"PWD\"] == \"{}\" && ENVIRON[\"OLDPWD\"] == \"{}\" && !(
         fs::remove_file(run.join(".gitleaksignore")).unwrap();
         // Nothing is left in the run directory, and no child is recorded.
         assert_eq!(fs::read_dir(&run).unwrap().count(), 0);
-        {
-            let _alone = CHILD_IN_USE.write().unwrap_or_else(|e| e.into_inner());
-            assert!(CHILD.lock().unwrap().is_none());
-        }
+        assert!(CHILD.lock().unwrap().is_none());
         *RUNDIR.lock().unwrap() = None;
         for dir in [&root, &bin, &run] {
             fs::remove_dir_all(dir).unwrap();

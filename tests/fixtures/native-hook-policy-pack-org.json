@@ -90,7 +90,7 @@
       "command": "ls *.md"
      }
     },
-    "native": "defer bash-glob feat-g"
+    "native": "defer scan-marker"
    },
    {
     "args": [
@@ -105,7 +105,7 @@
       "command": "ls -la"
      }
     },
-    "native": "defer bash-scan-cache feat-"
+    "native": "allow"
    },
    {
     "args": [
