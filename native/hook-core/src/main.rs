@@ -4430,6 +4430,7 @@ pub(crate) mod tests {
     #[test]
     #[ignore = "tests/helpers/bash-hosts.py supplies a synthetic event on stdin"]
     fn bash_host_fixture() {
+        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let host = match std::env::var("AGENT_GUARD_HOOK_HOST").as_deref() {
             Ok("claude") => "claude",
             Ok("codex") => "codex",
