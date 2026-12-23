@@ -293,7 +293,9 @@ mod tests {
     use crate::bash::deny_path::{command_regex, entries, Mode};
     use crate::golden::cases;
     use std::collections::HashSet;
+    use std::ffi::OsStr;
     use std::io::Write;
+    use std::os::unix::ffi::OsStrExt;
 
     const BASH_PATTERNS: &str =
         include_str!("../../../../plugins/agent-guard/config/deny-bash-patterns.txt");
@@ -359,8 +361,13 @@ mod tests {
             let kept: HashSet<&[u8]> = kept.split(|b| *b == b'\n').collect();
             for locale in ["C", "ko_KR.UTF-8"] {
                 let mut child = std::process::Command::new("grep")
-                    .args(["-a", "-E", "-e"])
-                    .arg(std::str::from_utf8(&patterns.join(&b'\n')).unwrap())
+                    .args(["-a", "-E"])
+                    // One argument each: together they pass Linux's 128 KB for one.
+                    .args(
+                        patterns
+                            .iter()
+                            .flat_map(|p| [OsStr::new("-e"), OsStr::from_bytes(p)]),
+                    )
                     .env("LC_ALL", locale)
                     .stdin(std::process::Stdio::piped())
                     .stdout(std::process::Stdio::piped())
