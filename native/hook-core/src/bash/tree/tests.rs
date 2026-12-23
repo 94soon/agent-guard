@@ -1,0 +1,375 @@
+//! The tree as a table to review (golden.txt), and that it covers any text.
+
+use super::facts::{self, Around, Value};
+use super::roles::Role;
+use super::*;
+
+const GOLDEN: &str = include_str!("golden.txt");
+
+fn full(text: &[u8]) -> Script {
+    let mut script = read(text);
+    let around = Around {
+        home: b"/h",
+        cwd: b"/w",
+        path_is_absolute: true,
+    };
+    facts::add(&mut script, text, &around);
+    script
+}
+
+fn quoted(bytes: &[u8]) -> String {
+    format!("{:?}", String::from_utf8_lossy(bytes))
+}
+
+fn fact<T>(fact: &Fact<T>, show: impl Fn(&T) -> String) -> String {
+    match fact {
+        Fact::Known(value) => show(value),
+        Fact::Runtime => "at run time".into(),
+        Fact::Unread => "not read".into(),
+    }
+}
+
+fn values(values: &Vec<Value>) -> String {
+    let one = |v: &Value| {
+        let globs = if v.globs.is_empty() { "" } else { " (glob)" };
+        quoted(&v.bytes) + globs
+    };
+    values.iter().map(one).collect::<Vec<_>>().join(" or ")
+}
+
+struct Page(String);
+
+impl Page {
+    fn line(&mut self, depth: usize, line: String) {
+        self.0
+            .push_str(&format!("{}{line}\n", "  ".repeat(depth + 1)));
+    }
+
+    fn script(&mut self, script: &Script, text: &[u8], depth: usize) {
+        self.nodes(&script.nodes, script.text.as_deref().unwrap_or(text), depth);
+    }
+
+    fn nodes(&mut self, nodes: &[Node], text: &[u8], depth: usize) {
+        for node in nodes {
+            let raw = quoted(&text[node.span.clone()]);
+            match &node.kind {
+                Kind::Blank => {}
+                Kind::Comment => self.line(depth, format!("comment {raw}")),
+                Kind::Operator => self.line(depth, format!("operator {raw}")),
+                Kind::Keyword => self.line(depth, format!("keyword {raw}")),
+                Kind::Unread(why) => self.line(depth, format!("unread {raw}: {why:?}")),
+                Kind::Word(word) => self.word("word", word, text, depth),
+                Kind::Redirect(redirect) => {
+                    let start = redirect.fd.start..redirect.op.end;
+                    let op = quoted(&text[start]);
+                    self.word(&format!("redirect {op}"), &redirect.target, text, depth);
+                }
+                Kind::Body(body) => {
+                    let quoted = if body.quoted { "literal " } else { "" };
+                    self.word(&format!("{quoted}body"), &body.text, text, depth);
+                    if let Some(script) = &body.script {
+                        self.line(depth + 1, "runs".into());
+                        self.script(script, text, depth + 2);
+                    }
+                }
+                Kind::Command(command) => {
+                    let mut line = format!("command {}", fact(&command.name, |n| quoted(n)));
+                    for wrapper in &command.wrappers {
+                        line += &format!(" behind {}", quoted(wrapper));
+                    }
+                    line += &format!(" in {}", fact(&command.cwd, |d| quoted(d)));
+                    if !command.trusted {
+                        line += ", name not trusted";
+                    }
+                    self.line(depth, line);
+                    self.nodes(&command.nodes, text, depth + 1);
+                }
+                Kind::Compound(shape, inner) => {
+                    self.line(depth, format!("{shape:?}").to_lowercase());
+                    self.nodes(inner, text, depth + 1);
+                }
+            }
+        }
+    }
+
+    fn word(&mut self, label: &str, word: &Word, text: &[u8], depth: usize) {
+        let mut line = format!("{label} {}", quoted(&text[word.span.clone()]));
+        if word.role != Role::Unknown {
+            line += &format!(" {:?}", word.role).to_lowercase();
+        }
+        if word.from > 0 {
+            line += &format!(" from {}", word.from);
+        }
+        line += &format!(" = {}", fact(&word.value, values));
+        self.line(depth, line);
+        self.pieces(&word.pieces, text, depth + 1);
+        if let Some(script) = &word.script {
+            self.line(depth + 1, "runs".into());
+            self.script(script, text, depth + 2);
+        }
+    }
+
+    // A word that is one unquoted run of text needs no list of its pieces.
+    fn pieces(&mut self, pieces: &[Piece], text: &[u8], depth: usize) {
+        if matches!(
+            pieces,
+            [Piece {
+                quote: Quote::None,
+                part: Part::Text,
+                ..
+            }]
+        ) {
+            return;
+        }
+        for piece in pieces {
+            let raw = quoted(&text[piece.span.clone()]);
+            let quote = match piece.quote {
+                Quote::None => String::new(),
+                quote => format!("{quote:?} ").to_lowercase(),
+            };
+            match &piece.part {
+                Part::Mark => {}
+                Part::Param(name, inner) => {
+                    let name = name.as_deref().map_or("no plain name".into(), quoted);
+                    self.line(depth, format!("- {quote}param {raw}: {name}"));
+                    self.pieces(inner, text, depth + 1);
+                }
+                Part::Code(script) => {
+                    self.line(depth, format!("- {quote}code {raw}"));
+                    self.script(script, text, depth + 1);
+                }
+                Part::Arithmetic(inner) => {
+                    self.line(depth, format!("- {quote}arithmetic {raw}"));
+                    self.pieces(inner, text, depth + 1);
+                }
+                Part::Array(nodes) => {
+                    self.line(depth, format!("- array {raw}"));
+                    self.nodes(nodes, text, depth + 1);
+                }
+                part => {
+                    let part = format!("{part:?}").to_lowercase();
+                    self.line(depth, format!("- {quote}{part} {raw}"));
+                }
+            }
+        }
+    }
+}
+
+// Each entry is `$ command`, `> ` before its further lines, then its tree.
+#[test]
+fn the_golden_trees() {
+    let mut page = Page(String::new());
+    let mut command: Vec<&str> = Vec::new();
+    let mut lines = GOLDEN.lines().peekable();
+    while let Some(line) = lines.next() {
+        if line.starts_with('#') || line.is_empty() {
+            page.0.push_str(&format!("{line}\n"));
+        }
+        if let Some(text) = line.strip_prefix("$ ").or(line.strip_prefix("> ")) {
+            command.push(text);
+            page.0.push_str(&format!("{line}\n"));
+            if !lines.peek().is_some_and(|next| next.starts_with("> ")) {
+                let text = command.join("\n");
+                page.nodes(&full(text.as_bytes()).nodes, text.as_bytes(), 0);
+                command.clear();
+            }
+        }
+    }
+    if let Some(path) = std::env::var_os("TREE_GOLDEN_OUT") {
+        std::fs::write(path, &page.0).unwrap();
+    }
+    for (at, (is, was)) in page.0.lines().zip(GOLDEN.lines()).enumerate() {
+        assert_eq!(is, was, "golden.txt line {}", at + 1);
+    }
+    assert_eq!(page.0.lines().count(), GOLDEN.lines().count());
+}
+
+// Panics unless `spans` follow each other from `start` to `end`.
+fn follow<'a>(spans: impl Iterator<Item = &'a Span>, whole: &Span) {
+    let mut at = whole.start;
+    for span in spans {
+        assert_eq!(span.start, at, "a gap or an overlap");
+        assert!(span.end >= span.start);
+        at = span.end;
+    }
+    assert_eq!(at, whole.end, "the end is missing");
+}
+
+fn covers_script(script: &Script, around: &Span) {
+    let whole = script.text.as_ref().map_or(around.clone(), |t| 0..t.len());
+    covers(&script.nodes, &whole);
+}
+
+fn covers(nodes: &[Node], whole: &Span) {
+    follow(nodes.iter().map(|n| &n.span), whole);
+    for node in nodes {
+        match &node.kind {
+            Kind::Word(word) => covers_word(word, &node.span),
+            Kind::Redirect(r) => {
+                assert_eq!((r.fd.start, r.fd.end), (node.span.start, r.op.start));
+                assert!(r.op.end <= r.target.span.start);
+                covers_word(&r.target, &(r.target.span.start..node.span.end));
+            }
+            Kind::Body(body) => {
+                follow([&body.text.span, &body.end].into_iter(), &node.span);
+                covers_word(&body.text, &body.text.span);
+                if let Some(script) = &body.script {
+                    covers_script(script, &node.span);
+                }
+            }
+            Kind::Command(Command { nodes, .. }) | Kind::Compound(_, nodes) => {
+                covers(nodes, &node.span);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn covers_word(word: &Word, whole: &Span) {
+    assert_eq!(&word.span, whole);
+    follow(word.pieces.iter().map(|p| &p.span), whole);
+    for piece in &word.pieces {
+        match &piece.part {
+            Part::Code(script) => {
+                // The nodes start behind `$(`; a backquoted script has its text.
+                let inside = piece.span.start + 2..piece.span.end;
+                covers_script(script, &inside);
+            }
+            Part::Array(nodes) => covers(nodes, &piece.span),
+            Part::Param(_, inner) if !inner.is_empty() => {
+                let inside = piece.span.start + 2..piece.span.end - 1;
+                follow(inner.iter().map(|p| &p.span), &inside);
+            }
+            _ => {}
+        }
+    }
+    if let Some(script) = &word.script {
+        covers_script(script, whole);
+    }
+}
+
+fn check(text: &str) {
+    covers(&full(text.as_bytes()).nodes, &(0..text.len()));
+}
+
+const PARTS: [&str; 64] = [
+    "cat",
+    "a.txt",
+    " ",
+    " ",
+    " ",
+    "\n",
+    "\n",
+    ";",
+    "&&",
+    "||",
+    "|",
+    "&",
+    "(",
+    ")",
+    "{ ",
+    "; }",
+    "'",
+    "'b c'",
+    "\"",
+    "\"d $x\"",
+    "$'e\\n'",
+    "\\",
+    "\\\n",
+    "$(",
+    "`",
+    "$((",
+    "))",
+    "${x:-",
+    "}",
+    "$x",
+    "<<EOF\n",
+    "<<'EOF'\n",
+    "<<-EOF\n",
+    "\nEOF\n",
+    "EOF",
+    "<",
+    ">",
+    ">>",
+    "2>&1",
+    "&>",
+    "<<<",
+    "<(",
+    "#",
+    " # note",
+    "if ",
+    "; then ",
+    "; fi",
+    "for i in ",
+    "; do ",
+    "; done",
+    "case x in ",
+    "esac",
+    ";;",
+    "[[ ",
+    " ]]",
+    "f() ",
+    "sh -c ",
+    "eval ",
+    "sudo ",
+    "x=",
+    "{a,b}",
+    "*",
+    "~",
+    "é",
+];
+
+// xorshift: the same commands in every run.
+fn commands(count: usize) -> impl Iterator<Item = String> {
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = move |below: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % below as u64) as usize
+    };
+    (0..count).map(move |_| {
+        let len = 1 + next(24);
+        (0..len).map(|_| PARTS[next(PARTS.len())]).collect()
+    })
+}
+
+#[test]
+fn the_tree_covers_any_text() {
+    let mut whole = 0;
+    for text in commands(60_000) {
+        if std::panic::catch_unwind(|| check(&text)).is_err() {
+            panic!("{text:?}");
+        }
+        let tree = read(text.as_bytes());
+        whole +=
+            usize::from(!matches!(tree.nodes.last(), Some(n) if matches!(n.kind, Kind::Unread(_))));
+    }
+    // Generated commands that only ever end unread would prove little.
+    assert!(whole > 6_000, "{whole} read to the end");
+}
+
+#[test]
+fn a_gap_in_the_tree_is_noticed() {
+    let text = b"cat 'a b' | sort";
+    let mut tree = read(text);
+    let Kind::Command(command) = &mut tree.nodes[0].kind else {
+        panic!("not a command");
+    };
+    command.nodes.remove(1);
+    assert!(std::panic::catch_unwind(|| covers(&tree.nodes, &(0..text.len()))).is_err());
+}
+
+#[test]
+fn deep_and_long_commands_end_unread_and_on_a_small_stack() {
+    for (text, why) in [
+        ("$(".repeat(10_000), Why::Depth),
+        ("(".repeat(10_000), Why::Depth),
+        ("a ".repeat(MAX_NODES), Why::Size),
+        ("${x:-".repeat(10_000), Why::Depth),
+    ] {
+        let tree = full(text.as_bytes());
+        assert_eq!(tree.nodes.last().unwrap().kind, Kind::Unread(why));
+        check(&text);
+    }
+}

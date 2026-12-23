@@ -1,0 +1,683 @@
+//! What the words of a tree mean: their values, the program each command runs
+//! and in which directory, and the role of each argument.
+
+use std::collections::HashMap;
+
+use super::roles::{self, Role};
+use super::*;
+use crate::bash::braces;
+use crate::bash::text::{basename, captured, is_one_of};
+
+/// One value a word may have. `globs` holds the places of its live `*`, `?`
+/// and brackets.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Value {
+    pub bytes: Vec<u8>,
+    pub globs: Vec<usize>,
+}
+
+const MAX_VALUES: usize = 64;
+// The most the values of one word may hold together.
+const MAX_BYTES: usize = 262_144;
+
+/// What the shell around the command gives.
+pub(crate) struct Around<'a> {
+    pub home: &'a [u8],
+    pub cwd: &'a [u8],
+    /// No PATH entry depends on the working directory.
+    pub path_is_absolute: bool,
+}
+
+/// Fills in the facts of `script`, which is read over `text`.
+pub(crate) fn add(script: &mut Script, text: &[u8], around: &Around<'_>) {
+    let mut state = State {
+        around,
+        vars: HashMap::new(),
+        cwd: Fact::Known(around.cwd.to_vec()),
+        trusted: !script
+            .nodes
+            .iter()
+            .any(|n| matches!(n.kind, Kind::Unread(_))),
+        depth: 0,
+        looking: false,
+    };
+    state.script(script, text);
+}
+
+#[derive(Clone)]
+struct State<'a> {
+    around: &'a Around<'a>,
+    // Variables this command gave a value. Any other is known at run time.
+    vars: HashMap<Vec<u8>, Vec<Value>>,
+    cwd: Fact<Vec<u8>>,
+    trusted: bool,
+    depth: usize,
+    // This read of a loop body only finds what it changes.
+    looking: bool,
+}
+
+const STANDARD_DIRS: [&[u8]; 5] = [
+    b"/bin/",
+    b"/usr/bin/",
+    b"/usr/local/bin/",
+    b"/opt/homebrew/bin/",
+    b"/usr/sbin/",
+];
+
+impl State<'_> {
+    fn script(&mut self, script: &mut Script, around: &[u8]) {
+        let Script { text, nodes } = script;
+        self.nodes(nodes, text.as_deref().unwrap_or(around));
+    }
+
+    // Commands that run apart, or only maybe: what they change is unsure after.
+    fn apart(&mut self, nodes: &mut [Node], text: &[u8]) {
+        let mut inner = self.clone();
+        inner.nodes(nodes, text);
+        self.trusted &= inner.trusted;
+        self.unsure_after(&inner);
+    }
+
+    fn unsure_after(&mut self, inner: &State<'_>) {
+        self.vars
+            .retain(|name, value| inner.vars.get(name) == Some(value));
+        if self.cwd != inner.cwd {
+            self.cwd = Fact::Runtime;
+        }
+    }
+
+    fn nodes(&mut self, nodes: &mut [Node], text: &[u8]) {
+        // Consumers of here-documents: name, arguments, whether it is trusted.
+        let mut readers: HashMap<usize, Option<Role>> = HashMap::new();
+        // The state before a chain of `&&`, whose later commands may not run.
+        let mut chain: Option<State<'_>> = None;
+        for i in 0..nodes.len() {
+            let operator = |n: Option<&Node>| {
+                n.filter(|n| n.kind == Kind::Operator)
+                    .map_or(&b""[..], |n| &text[n.span.clone()])
+            };
+            let after = operator(nodes.get(i + 1));
+            let before = operator(
+                i.checked_sub(1)
+                    .and_then(|i| nodes[..=i].iter().rfind(|n| !matches!(n.kind, Kind::Blank))),
+            );
+            let alone =
+                matches!(before, b"|" | b"|&" | b"||") || matches!(after, b"|" | b"|&" | b"&");
+            let node = &mut nodes[i];
+            match &mut node.kind {
+                Kind::Command(command) => {
+                    if before == b"&&" && chain.is_none() {
+                        chain = Some(self.clone());
+                    }
+                    if alone {
+                        let mut inner = self.clone();
+                        inner.command(command, text, &mut readers);
+                        self.trusted &= inner.trusted;
+                        self.unsure_after(&inner);
+                    } else {
+                        self.command(command, text, &mut readers);
+                    }
+                }
+                Kind::Compound(shape, inner) => self.compound(*shape, inner, text),
+                Kind::Word(word) => self.word(word, text),
+                Kind::Redirect(redirect) => self.word(&mut redirect.target, text),
+                Kind::Operator => {
+                    let ends = !matches!(&text[node.span.clone()], b"&&");
+                    if let Some(before) = chain.take_if(|_| ends) {
+                        let ran = self.clone();
+                        (self.vars, self.cwd) = (before.vars, before.cwd);
+                        self.unsure_after(&ran);
+                    }
+                }
+                Kind::Body(body) => self.body(body, readers.get(&body.id).copied().flatten(), text),
+                Kind::Blank | Kind::Comment | Kind::Keyword | Kind::Unread(_) => {}
+            }
+        }
+    }
+
+    fn compound(&mut self, shape: Shape, nodes: &mut [Node], text: &[u8]) {
+        match shape {
+            Shape::Group => return self.nodes(nodes, text),
+            Shape::Subshell => return self.clone().nodes(nodes, text),
+            Shape::Function => self.distrust(),
+            Shape::Loop => {
+                // The body may have run before: look for what it changes first,
+                // once for all the loops in it.
+                if !self.looking {
+                    let mut after = self.clone();
+                    after.looking = true;
+                    after.nodes(&mut nodes.to_vec(), text);
+                    self.trusted &= after.trusted;
+                    self.unsure_after(&after);
+                }
+                self.loop_variable(nodes, text);
+            }
+            _ => {}
+        }
+        self.apart(nodes, text);
+    }
+
+    // `for x in a b`: x is one of the words.
+    fn loop_variable(&mut self, nodes: &mut [Node], text: &[u8]) {
+        let is_keyword =
+            |n: &Node, word: &[u8]| n.kind == Kind::Keyword && &text[n.span.clone()] == word;
+        let Some(start) = nodes.iter().position(|n| is_keyword(n, b"in")) else {
+            return;
+        };
+        let name = nodes[..start].iter().find_map(|n| match &n.kind {
+            Kind::Word(_) => Some(text[n.span.clone()].to_vec()),
+            _ => None,
+        });
+        let mut values = Vec::new();
+        for node in &mut nodes[start + 1..] {
+            match &mut node.kind {
+                Kind::Word(word) => {
+                    self.word(word, text);
+                    match &word.value {
+                        Fact::Known(more) => values.extend(more.iter().cloned()),
+                        _ => return,
+                    }
+                }
+                Kind::Blank | Kind::Comment => {}
+                _ => break,
+            }
+        }
+        if let Some(name) = name.filter(|_| values.len() <= MAX_VALUES) {
+            self.vars.insert(name, values);
+        }
+    }
+
+    // Any name may run something else from here on.
+    fn distrust(&mut self) {
+        self.trusted = false;
+        self.vars.clear();
+        self.cwd = Fact::Runtime;
+    }
+
+    fn command(
+        &mut self,
+        command: &mut Command,
+        text: &[u8],
+        readers: &mut HashMap<usize, Option<Role>>,
+    ) {
+        for node in &mut command.nodes {
+            match &mut node.kind {
+                Kind::Word(word) => self.word(word, text),
+                Kind::Redirect(redirect) => self.word(&mut redirect.target, text),
+                _ => {}
+            }
+        }
+        let mut words: Vec<&mut Word> = Vec::new();
+        let mut heredocs = Vec::new();
+        for node in &mut command.nodes {
+            match &mut node.kind {
+                Kind::Word(word) => words.push(word),
+                Kind::Redirect(redirect) => heredocs.extend(redirect.body),
+                _ => {}
+            }
+        }
+        let mut at = 0;
+        while at < words.len() && assigns(words[at], text) {
+            words[at].role = Role::Name;
+            at += 1;
+        }
+        if at == words.len() {
+            command.name = Fact::Known(Vec::new());
+            for word in &words {
+                self.assignment(word, text);
+            }
+        }
+        command.cwd = self.cwd.clone();
+        command.trusted = self.trusted;
+        // One pass for each program: a wrapper hands over to the next one.
+        while at < words.len() {
+            let name = words[at].value.clone();
+            words[at].role = Role::Name;
+            let full = match name {
+                Fact::Known(values) if values.len() == 1 && values[0].globs.is_empty() => {
+                    values[0].bytes.clone()
+                }
+                Fact::Unread => break,
+                _ => {
+                    command.name = Fact::Runtime;
+                    command.trusted = false;
+                    break;
+                }
+            };
+            let name = basename(&full).to_vec();
+            command.trusted &= name == full
+                || STANDARD_DIRS
+                    .iter()
+                    .any(|dir| full.strip_prefix(*dir) == Some(&name));
+            if name == b"env" {
+                while words.get(at + 1).is_some_and(|w| assigns(w, text)) {
+                    at += 1;
+                    words[at].role = Role::Name;
+                }
+            }
+            command.name = Fact::Known(name.clone());
+            let args: Vec<Option<&[u8]>> = words[at + 1..].iter().map(|w| literal(w)).collect();
+            let assigned = if command.trusted {
+                roles::assign(&name, &args)
+            } else {
+                roles::assign(b"", &args)
+            };
+            let stdin = roles::stdin(&name, &args).filter(|_| command.trusted);
+            for id in &heredocs {
+                readers.insert(*id, stdin);
+            }
+            let mut next = words.len();
+            for (i, (role, from)) in assigned.into_iter().enumerate() {
+                if role == Role::Command {
+                    next = at + 1 + i;
+                    break;
+                }
+                let word = &mut words[at + 1 + i];
+                (word.role, word.from) = (role, from);
+                if role == Role::Chdir {
+                    command.cwd = self.moved(word);
+                }
+            }
+            if next == words.len() {
+                break;
+            }
+            command.wrappers.push(name);
+            at = next;
+        }
+        self.scripts(&mut words[at..], &command.name);
+        self.effects(command, text);
+    }
+
+    // The words a shell runs. `eval` and ssh join theirs with blanks.
+    fn scripts(&mut self, words: &mut [&mut Word], name: &Fact<Vec<u8>>) {
+        let joins = matches!(name, Fact::Known(name) if name == b"eval" || name == b"ssh");
+        let mut run: Vec<&mut &mut Word> = words
+            .iter_mut()
+            .filter(|w| w.role == Role::Program("sh"))
+            .collect();
+        if joins && run.len() > 1 {
+            let texts: Option<Vec<&[u8]>> = run.iter().map(|w| literal(w)).collect();
+            if let Some(texts) = texts {
+                let script = self.inner(texts.join(&b' '));
+                run[0].script = script;
+            }
+            return;
+        }
+        for word in run {
+            if let Some(text) = literal(word) {
+                let script = self.inner(text[word.from..].to_vec());
+                word.script = script;
+            }
+        }
+    }
+
+    // `text` as another shell reads it: it starts from this directory, and
+    // sees no variable but the exported ones.
+    fn inner(&mut self, text: Vec<u8>) -> Option<Script> {
+        if self.depth == MAX_DEPTH / 4 {
+            return None;
+        }
+        let mut script = super::read_at(&text, self.depth * 4);
+        let mut inner = State {
+            vars: HashMap::new(),
+            depth: self.depth + 1,
+            ..self.clone()
+        };
+        inner.trusted &=
+            !matches!(script.nodes.last(), Some(n) if matches!(n.kind, Kind::Unread(_)));
+        inner.nodes(&mut script.nodes, &text);
+        script.text = Some(text);
+        Some(script)
+    }
+
+    // What a command does to the ones after it.
+    fn effects(&mut self, command: &Command, text: &[u8]) {
+        let Fact::Known(name) = &command.name else {
+            return;
+        };
+        let words: Vec<&Word> = command
+            .nodes
+            .iter()
+            .filter_map(|n| match &n.kind {
+                Kind::Word(word) => Some(word),
+                _ => None,
+            })
+            .collect();
+        match name.as_slice() {
+            b"cd" | b"pushd" => {
+                let target = words.iter().find(|w| w.role == Role::Folder);
+                self.cwd = match target {
+                    Some(word) => self.moved(word),
+                    None if words.len() == 1 => Fact::Known(self.around.home.to_vec()),
+                    None => Fact::Runtime,
+                };
+                if !self.around.path_is_absolute {
+                    self.distrust();
+                }
+            }
+            b"popd" => self.cwd = Fact::Runtime,
+            b"eval" | b"source" | b"." | b"alias" | b"unalias" | b"enable" | b"hash" | b"trap"
+            | b"setopt" | b"shopt" | b"emulate" | b"autoload" => self.distrust(),
+            b"export" | b"declare" | b"typeset" | b"local" | b"readonly" | b"read" | b"unset"
+            | b"mapfile" | b"readarray" | b"getopts" | b"let" | b"printf" => {
+                for word in &words[1..] {
+                    if assigns(word, text) {
+                        self.assignment(word, text);
+                    } else if let Some(value) = literal(word) {
+                        self.vars.remove(value);
+                    } else if name != b"printf" {
+                        self.vars.clear();
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn assignment(&mut self, word: &Word, text: &[u8]) {
+        let raw = &text[word.span.clone()];
+        let name = &raw[..name_len(raw)];
+        if name == b"IFS" || name.eq_ignore_ascii_case(b"path") || name.ends_with(b"ENV") {
+            return self.distrust();
+        }
+        let plain = raw.get(name.len()) == Some(&b'=');
+        let value = match &word.value {
+            Fact::Known(values) if plain => Some(values),
+            _ => None,
+        };
+        let Some(values) = value else {
+            self.vars.remove(name);
+            return;
+        };
+        let skip = name.len() + 1;
+        let values = values.iter().map(|v| Value {
+            bytes: v.bytes[skip..].to_vec(),
+            globs: v.globs.iter().map(|at| at - skip).collect(),
+        });
+        self.vars.insert(name.to_vec(), values.collect());
+    }
+
+    fn moved(&self, word: &Word) -> Fact<Vec<u8>> {
+        match (literal(word), &self.cwd) {
+            (Some(b"-"), _) => Fact::Runtime,
+            (Some(to), _) if to.starts_with(b"/") => Fact::Known(to.to_vec()),
+            (Some(to), Fact::Known(from)) => Fact::Known([from, &b"/"[..], to].concat()),
+            _ => Fact::Runtime,
+        }
+    }
+
+    fn body(&mut self, body: &mut Body, reader: Option<Role>, text: &[u8]) {
+        self.word(&mut body.text, text);
+        body.text.role = reader.unwrap_or(Role::Unknown);
+        if body.text.role != Role::Program("sh") {
+            return;
+        }
+        if let Some(value) = literal(&body.text) {
+            let mut value = value.to_vec();
+            if body.strip {
+                let lines: Vec<&[u8]> = value
+                    .split(|b| *b == b'\n')
+                    .map(|line| &line[line.iter().take_while(|b| **b == b'\t').count()..])
+                    .collect();
+                value = lines.join(&b'\n');
+            }
+            body.script = self.inner(value);
+        }
+    }
+
+    // The value of a word, and the commands inside it.
+    fn word(&mut self, word: &mut Word, text: &[u8]) {
+        self.pieces(&mut word.pieces, text);
+        word.value = if word.pieces.iter().any(|p| p.part == Part::Brace) {
+            self.braces(&text[word.span.clone()])
+        } else {
+            self.value(&word.pieces, text)
+        };
+    }
+
+    fn pieces(&mut self, pieces: &mut [Piece], text: &[u8]) {
+        for piece in pieces {
+            match &mut piece.part {
+                Part::Code(script) => {
+                    let mut inner = self.clone();
+                    inner.script(script, text);
+                }
+                Part::Param(_, inner) | Part::Arithmetic(inner) => self.pieces(inner, text),
+                Part::Array(nodes) => self.nodes(nodes, text),
+                _ => {}
+            }
+        }
+    }
+
+    fn braces(&self, raw: &[u8]) -> Fact<Vec<Value>> {
+        let Ok(expanded) = braces::expand(raw) else {
+            return Fact::Unread;
+        };
+        let expanded = captured(expanded);
+        let mut values = Vec::new();
+        for node in super::read(&expanded).nodes {
+            let Kind::Command(command) = node.kind else {
+                return Fact::Unread;
+            };
+            for node in command.nodes {
+                match node.kind {
+                    Kind::Word(word) if values.len() < MAX_VALUES => {
+                        match self.value(&word.pieces, &expanded) {
+                            Fact::Known(more) => values.extend(more),
+                            other => return other,
+                        }
+                    }
+                    Kind::Blank => {}
+                    _ => return Fact::Unread,
+                }
+            }
+        }
+        Fact::Known(values)
+    }
+
+    fn value(&self, pieces: &[Piece], text: &[u8]) -> Fact<Vec<Value>> {
+        let mut values = vec![Value::default()];
+        let mut runtime = false;
+        for piece in pieces {
+            let raw = &text[piece.span.clone()];
+            let more: Vec<Value> = match &piece.part {
+                Part::Mark => continue,
+                Part::Text if piece.quote == Quote::Ansi => match ansi(raw) {
+                    Some(bytes) => vec![plain(bytes)],
+                    None => return Fact::Unread,
+                },
+                Part::Text | Part::Brace => vec![plain(raw.to_vec())],
+                Part::Glob => vec![Value {
+                    bytes: raw.to_vec(),
+                    globs: vec![0],
+                }],
+                Part::Tilde => vec![plain(self.around.home.to_vec())],
+                Part::Unsure => return Fact::Unread,
+                Part::Param(Some(name), _) => match self.variable(name, piece.quote) {
+                    Some(values) => values,
+                    None => {
+                        runtime = true;
+                        continue;
+                    }
+                },
+                Part::Code(script) => match printed_body(script, text) {
+                    Some(bytes) => vec![plain(bytes)],
+                    None => {
+                        runtime = true;
+                        continue;
+                    }
+                },
+                Part::Param(..) | Part::Arithmetic(_) | Part::Array(_) => {
+                    runtime = true;
+                    continue;
+                }
+            };
+            let size: usize = values.iter().chain(&more).map(|v| v.bytes.len()).sum();
+            if values.len() * more.len() > MAX_VALUES || size * more.len() > MAX_BYTES {
+                return Fact::Unread;
+            }
+            values = match &more[..] {
+                [one] => {
+                    for value in &mut values {
+                        value.push(one);
+                    }
+                    values
+                }
+                _ => more
+                    .iter()
+                    .flat_map(|end| {
+                        values.iter().map(|start| {
+                            let mut value = start.clone();
+                            value.push(end);
+                            value
+                        })
+                    })
+                    .collect(),
+            };
+        }
+        if runtime {
+            Fact::Runtime
+        } else {
+            Fact::Known(values)
+        }
+    }
+
+    // None when only the shell knows it, or it may be several words.
+    fn variable(&self, name: &[u8], quote: Quote) -> Option<Vec<Value>> {
+        let values = match (self.vars.get(name), name, &self.cwd) {
+            (Some(values), ..) => values.clone(),
+            (None, b"HOME", _) if self.trusted => vec![plain(self.around.home.to_vec())],
+            (None, b"PWD", Fact::Known(cwd)) => vec![plain(cwd.clone())],
+            _ => return None,
+        };
+        if quote == Quote::Double {
+            return Some(values.into_iter().map(|v| plain(v.bytes)).collect());
+        }
+        let splits = |v: &Value| v.bytes.is_empty() || v.bytes.iter().any(|b| b" \t\n".contains(b));
+        if values.iter().any(splits) {
+            return None;
+        }
+        // Unquoted, what looks like a glob is one.
+        let live = values.into_iter().map(|v| Value {
+            globs: (0..v.bytes.len())
+                .filter(|at| b"*?[]".contains(&v.bytes[*at]))
+                .collect(),
+            bytes: v.bytes,
+        });
+        Some(live.collect())
+    }
+}
+
+impl Value {
+    fn push(&mut self, more: &Value) {
+        let at = self.bytes.len();
+        self.globs.extend(more.globs.iter().map(|glob| glob + at));
+        self.bytes.extend_from_slice(&more.bytes);
+    }
+}
+
+fn plain(bytes: Vec<u8>) -> Value {
+    Value {
+        bytes,
+        globs: Vec::new(),
+    }
+}
+
+/// The one value of a word that expands to nothing else.
+pub(super) fn literal(word: &Word) -> Option<&[u8]> {
+    match &word.value {
+        Fact::Known(values) if values.len() == 1 && values[0].globs.is_empty() => {
+            Some(&values[0].bytes)
+        }
+        _ => None,
+    }
+}
+
+/// `name=...`, the name and `=` unquoted.
+pub(super) fn assigns(word: &Word, text: &[u8]) -> bool {
+    let raw = &text[word.span.clone()];
+    let name = name_len(raw);
+    let rest = &raw[name..];
+    let subscript = rest.starts_with(b"[") && crate::holds(rest, b"]=");
+    name > 0 && (rest.starts_with(b"=") || rest.starts_with(b"+=") || subscript)
+}
+
+/// `$(cat <<'EOF' ...)`: the lines it prints are its value.
+pub(super) fn printed_body(script: &Script, text: &[u8]) -> Option<Vec<u8>> {
+    let text = script.text.as_deref().unwrap_or(text);
+    let mut nodes = script.nodes.iter().filter(|n| {
+        !matches!(n.kind, Kind::Blank)
+            && !(n.kind == Kind::Operator && b"\n)".contains(&text[n.span.start]))
+    });
+    let (Some(command), Some(body), None) = (nodes.next(), nodes.next(), nodes.next()) else {
+        return None;
+    };
+    let (Kind::Command(command), Kind::Body(body)) = (&command.kind, &body.kind) else {
+        return None;
+    };
+    let mut parts = command.nodes.iter().filter(|n| n.kind != Kind::Blank);
+    let is_cat = matches!(parts.next().map(|n| &n.kind), Some(Kind::Word(w)) if &text[w.span.clone()] == b"cat");
+    let is_body =
+        matches!(parts.next().map(|n| &n.kind), Some(Kind::Redirect(r)) if r.body == Some(body.id));
+    if !is_cat || !is_body || parts.next().is_some() || !command.trusted || body.strip {
+        return None;
+    }
+    literal(&body.text).map(|text| captured(text.to_vec()))
+}
+
+// What `$'...'` holds. None for an escape this does not read.
+fn ansi(raw: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < raw.len() {
+        if raw[at] != b'\\' {
+            out.push(raw[at]);
+            at += 1;
+            continue;
+        }
+        let escape = *raw.get(at + 1)?;
+        at += 2;
+        let digits = |radix: u32, most: usize, from: usize| {
+            let digits = raw[from..].iter().take(most);
+            let len = digits
+                .take_while(|b| char::from(**b).is_digit(radix))
+                .count();
+            let text = std::str::from_utf8(&raw[from..from + len]).ok()?;
+            Some((u32::from_str_radix(text, radix).ok()?, len))
+        };
+        match escape {
+            b'n' => out.push(b'\n'),
+            b't' => out.push(b'\t'),
+            b'r' => out.push(b'\r'),
+            b'a' => out.push(7),
+            b'b' => out.push(8),
+            b'e' | b'E' => out.push(27),
+            b'f' => out.push(12),
+            b'v' => out.push(11),
+            b'\\' | b'\'' | b'"' | b'?' => out.push(escape),
+            b'x' => {
+                let (code, len) = digits(16, 2, at)?;
+                out.push(code as u8);
+                at += len;
+            }
+            b'0'..=b'7' => {
+                let (code, len) = digits(8, 3, at - 1)?;
+                out.push(code as u8);
+                at += len - 1;
+            }
+            b'u' | b'U' => {
+                let (code, len) = digits(16, if escape == b'u' { 4 } else { 8 }, at)?;
+                let mut bytes = [0; 4];
+                out.extend(char::from_u32(code)?.encode_utf8(&mut bytes).bytes());
+                at += len;
+            }
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+/// The program names whose output or reading changes no later command.
+pub(super) fn is_inert(name: &[u8]) -> bool {
+    is_one_of(name, crate::bash::text::INERT_COMMANDS)
+}

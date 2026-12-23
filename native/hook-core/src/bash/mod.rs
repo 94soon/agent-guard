@@ -107,6 +107,7 @@ pub(crate) mod search;
 #[cfg(test)]
 mod step_tests;
 pub(crate) mod text;
+pub(crate) mod tree;
 pub(crate) mod warning;
 pub(crate) mod words;
 
