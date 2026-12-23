@@ -199,6 +199,49 @@ path-text near-pattern wide-clear	make; grep -n '\\.env' notes.txt
 path-text near-message wide-clear	make; git commit -m 'about .env'
 path-text near-body wide-body	frobnicate <<'X'\ncat .env\nX
 EOF
+# A TERM while the shadow runs, after a notice is out: the notice stays the
+# only output, the launcher's stop message blocks, and nothing keeps running.
+# The trace line follows the shadow, so a call without one was cut inside it;
+# the call repeats until that happens. The long body keeps the shadow busy.
+term_body=$(awk 'BEGIN { for (i = 0; i < 1560; i++) print "Notes on the build: see src/main.rs and `make test` for $HOME, \047quoted\047 text." }')
+payload=$(bash_payload "cat \"\$TARGET\"
+cat >notes.md <<'EOF'
+$term_body
+EOF")
+shadow_run shadow on
+term_words=$(cat "$work/trace.shadow") term_bad= term_cut= tries=0
+while [ "$tries" -lt 40 ] && [ -z "$term_cut$term_bad" ]; do
+  tries=$((tries + 1))
+  # A session gets the notice once.
+  printf '%s' "$payload" | sed "s/\"session_id\":\"pin\"/\"session_id\":\"term-$tries\"/" >"$work/term-input"
+  rm -f "$work/trace"
+  : >"$work/out.term"
+  (cd "$work/repo" && exec env -i PATH="$PATH" HOME="$work/home" XDG_STATE_HOME="$work/state" TMPDIR="$work/tmp" \
+    AGENT_GUARD_NATIVE_HOOKS=ab AGENT_GUARD_NATIVE_TRACE="$work/trace" AGENT_GUARD_TREE_SHADOW=on \
+    sh "$work/unchanged/hooks/launch.sh" claude hook-pre-tool "$work/unchanged") \
+    <"$work/term-input" >"$work/out.term" 2>"$work/err.term" &
+  term_pid=$!
+  while [ ! -s "$work/out.term" ] && kill -0 "$term_pid" 2>/dev/null; do :; done
+  kill -TERM "$term_pid" 2>/dev/null
+  term_start=$(date +%s)
+  wait "$term_pid"
+  term_status=$?
+  term_took=$(($(date +%s) - term_start))
+  cmp -s "$work/out.shadow" "$work/out.term" || term_bad="$term_bad output"
+  [ "$term_took" -le 2 ] || term_bad="$term_bad ${term_took}s"
+  ! ps -A -o command= | grep -F "$work/unchanged/libexec/agent-guard-hook" | grep -qv grep || term_bad="$term_bad left-running"
+  term_stops=$(grep -c 'the hook was stopped before it finished its check' "$work/err.term")
+  # 0 is a call that ended before the TERM reached it.
+  case $term_status:$term_stops in 2:1|0:0) ;; *) term_bad="$term_bad status-$term_status-$term_stops" ;; esac
+  [ "$term_status" -ne 2 ] || [ -s "$work/trace" ] || term_cut=1
+done
+case $term_words in "notice core-"*" path-unknown near-"*) ;; *) term_bad="$term_bad words($term_words)" ;; esac
+if [ -n "$term_cut" ] && [ -z "$term_bad" ]; then
+  echo "ok - tree shadow: a TERM while it runs leaves one answer and ends the hook ($tries calls)"
+else
+  echo "not ok - tree shadow: a TERM while it runs leaves one answer and ends the hook (cut=${term_cut:-none} in $tries calls:$term_bad)" >&2
+  fail=1
+fi
 # An inherited fd 9 keeps the CLI in bash, whose locale can change the
 # interpretation of a quoted word beside a non-ASCII blank.
 payload=$(bash_payload "x　'y'　z")
