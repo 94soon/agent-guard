@@ -254,11 +254,11 @@ check 'concurrent invocations preserve separate complete records' jq -es 'length
 
 # Export reconstructs a whitelist even if a local user edited an event.
 event=$(find "$XDG_STATE_HOME/agent-guard" -type f -name 'event-*' | head -1)
-jq --arg x "$sentinel" '. + {raw_payload:$x}' "$event" >"$CASE/edited"
+jq -c --arg x "$sentinel" '. + {raw_payload:$x}' "$event" >"$CASE/edited"
 cat "$CASE/edited" >"$event"
 export_logs
 if grep -Fq "$sentinel" "$CASE/export"; then bad 'export strips arbitrary added fields'; else ok 'export strips arbitrary added fields'; fi
-jq --arg x "$sentinel" '.version=$x' "$event" >"$CASE/edited"
+jq -c --arg x "$sentinel" '.version=$x' "$event" >"$CASE/edited"
 cat "$CASE/edited" >"$event"
 export_logs
 if grep -Fq "$sentinel" "$CASE/export"; then bad 'export rejects poisoned allowed fields'; else ok 'export rejects poisoned allowed fields'; fi

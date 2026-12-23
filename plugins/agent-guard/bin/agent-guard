@@ -2311,18 +2311,17 @@ audit_finish() {
 audit_export() {
   command -v jq >/dev/null 2>&1 || { printf '%s\n' 'agent-guard: log export requires jq.' >&2; return 2; }
   ag_dir=$(audit_directory) || { printf '%s\n' 'agent-guard: no private diagnostic log directory is available.' >&2; return 2; }
-  for ag_file in "$ag_dir"/event-*; do
-    [ -f "$ag_file" ] && [ ! -L "$ag_file" ] || continue
-    [ "$(file_stat access -P "$ag_file")" = "$(id -u):600" ] || continue
-    ag_bytes=$(wc -c <"$ag_file" | tr -d ' ')
-    case "$ag_bytes" in ''|*[!0-9]*) continue ;; esac
-    [ "$ag_bytes" -le 2048 ] || continue
-    # Rebuild the schema, dropping unknown keys. Validate every field so a
-    # manually edited/corrupt log cannot smuggle source data into an export.
-    jq -c --arg run_id_re "$AUDIT_RUN_ID_JQ_REGEX" --arg commands "$AUDIT_COMMANDS" \
+  # A record is one line. One jq reads them all, and grep keeps the last line of
+  # one file apart from the first of the next.
+  # Rebuild the schema, dropping unknown keys. Validate every field so a
+  # manually edited/corrupt log cannot smuggle source data into an export.
+  find "$ag_dir" -maxdepth 1 -type f -name 'event-*' -user "$(id -u)" -perm 600 -size -2049c \
+      -exec grep -h '' {} + 2>/dev/null \
+    | jq -Rcn --arg run_id_re "$AUDIT_RUN_ID_JQ_REGEX" --arg commands "$AUDIT_COMMANDS" \
         --arg notes "$AUDIT_NOTES" --arg reasons "$AUDIT_REASONS" '
       def words($list): $list | split(" ")[];
-      select(type == "object" and .schema == 1)
+      [inputs | fromjson?
+      | select(type == "object" and .schema == 1)
       | select(.run_id | type == "string" and test($run_id_re))
       | select(.time | type == "number" and . >= 0 and . <= 9999999999 and floor == .)
       | select(.version | type == "string" and test("^[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}$"))
@@ -2333,9 +2332,9 @@ audit_export() {
       | select(.exit_code == null or (.exit_code | type == "number" and . >= 0 and . <= 255 and floor == .))
       | select(.duration_seconds | type == "number" and . >= 0 and . <= 9999999999 and floor == .)
       | select(.reason == null or (.reason | IN(words($reasons))))
-      | {schema,run_id,time,version,command,host,phase,outcome,exit_code,duration_seconds,reason}
-    ' "$ag_file" 2>/dev/null || :
-  done
+      | {schema,run_id,time,version,command,host,phase,outcome,exit_code,duration_seconds,reason}]
+      | sort_by(.run_id)[]
+    '
 }
 
 # Write a complete export into a private temporary file in the requested parent,
