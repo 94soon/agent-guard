@@ -16,7 +16,9 @@ AGENT_GUARD_INFRA_FAILURE_MODE applies to both sides. Under closed, what a check
 cannot resolve is a block, not a notice, and the run starts with
 bash_parity.UNRESOLVED.
 Shard 0 also runs bash_parity.workdir_cases, each from its own directory: there
-the core must answer, as the CLI does and with the status the case names.
+the core must answer, as the CLI does and with the status the case names, or,
+where the directory has a `..` part, leave the call to the CLI both times. The
+launcher with the core must end the same way.
 
 Each worker has its own HOME, state directory and TMPDIR under /tmp (the
 gitleaks helper's socket path must stay short) and a git repository to run
@@ -61,7 +63,7 @@ lock = threading.Lock()
 totals = {"commands": 0, "answered": 0, "compared": 0}
 deferred = {}
 violations = []
-workdirs = {"cases": 0, "wrong": []}
+workdirs = {"cases": 0, "left_to_cli": 0, "wrong": []}
 
 
 def worker(batch, with_workdirs):
@@ -88,32 +90,37 @@ def worker(batch, with_workdirs):
                 line = ""
             return line, r.returncode, r.stdout, r.stderr
 
-        def ask_cli(data, cwd):
+        def ask_launcher(data, cwd, native):
+            shutil.rmtree(env["AGENT_GUARD_WARNING_DIR"], ignore_errors=True)
             r = subprocess.run(["sh", launcher, "claude", "hook-pre-tool", plugin], input=data, cwd=cwd,
-                               env=dict(env, AGENT_GUARD_NATIVE_HOOKS="off"), capture_output=True, timeout=60)
+                               env=dict(env, AGENT_GUARD_NATIVE_HOOKS=native), capture_output=True, timeout=60)
             return r.returncode, r.stdout, r.stderr
 
-        def ask_both(command, cwd):
+        def ask_both(data, cwd):
             """The core's first answer, the CLI's, and the core's with the CLI's clean entry cached."""
-            data = payload(command, cwd)
             first = ask_core(data, cwd)
             for entry in glob.glob(os.path.join(env["XDG_STATE_HOME"], "agent-guard", "gitleaks-clean", "?" * 64)):
                 os.remove(entry)
-            shutil.rmtree(env["AGENT_GUARD_WARNING_DIR"], ignore_errors=True)
-            cli = ask_cli(data, cwd)
+            cli = ask_launcher(data, cwd, "off")
             return first, cli, ask_core(data, cwd)
 
         # A glob command builds both deny-path regex files.
-        ask_cli(payload("ls *.md", work), work)
+        ask_launcher(payload("ls *.md", work), work, "off")
         for cwd, command, status in bash_parity.workdir_cases(base, env) if with_workdirs else []:
-            first, cli, second = ask_both(command, cwd)
+            # No process can start in file/..; the hook enters the event's directory itself.
+            data, start = payload(command, cwd), os.path.normpath(cwd)
+            first, cli, second = ask_both(data, start)
+            final = ask_launcher(data, start, "ab")
+            answers = [r[1] in ANSWER for r in (first, second)]
+            to_cli = ".." in cwd.split("/")
             workdirs["cases"] += 1
-            if (cli[0] != status or not any(r[1] in ANSWER for r in (first, second))
+            workdirs["left_to_cli"] += to_cli
+            if (cli[0] != status or final != cli or (any(answers) if to_cli else not any(answers))
                     or any(answered_differently(r, cli) for r in (first, second))):
                 workdirs["wrong"].append({"cwd": cwd, "command": command, "expected": status, "cli": cli[0],
-                                          "core": [first[:2], second[:2]]})
+                                          "launcher": final[0], "core": [first[:2], second[:2]]})
         for command in batch:
-            first, cli, second = ask_both(command, work)
+            first, cli, second = ask_both(payload(command, work), work)
             with lock:
                 totals["commands"] += 1
                 totals["compared"] += int(any(r[1] in ANSWER for r in (first, second)))
@@ -128,6 +135,8 @@ def worker(batch, with_workdirs):
                                            "stderr": cli[2].decode(errors="replace")[:300]})
                         break
     finally:
+        if with_workdirs:  # One of its directories is closed to rmtree too.
+            subprocess.run(["chmod", "-R", "u+rwx", base])
         shutil.rmtree(base, ignore_errors=True)
 
 

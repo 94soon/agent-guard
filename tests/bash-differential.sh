@@ -75,7 +75,8 @@ one_byte_control audit-field bin/agent-guard 'started pending null 0 null' 'star
 # The oracle's own controls, each with a stand-in core in a copy of the plugin:
 # one that ends with 2 and output the CLI does not give, whatever it traces,
 # must be a violation on every command; one that defers in silence on none.
-# Both must fail every workdir case, which the core has to answer.
+# The first must fail every workdir case, the second each one the core has to
+# answer: all but those it has to leave to the CLI.
 # The oracle's exit status says nothing here: a stand-in answers nothing.
 oracle_control() {
   name=$1 reason=$2 output=$3 status=$4 expected=$5
@@ -83,9 +84,11 @@ oracle_control() {
   printf '#!/bin/sh\n[ -z "${AGENT_GUARD_NATIVE_TRACE:-}" ] || echo "defer %s" >"$AGENT_GUARD_NATIVE_TRACE"\nprintf %%s "%s"\nexit %s\n' \
     "$reason" "$output" "$status" >"$out/$name/libexec/agent-guard-hook"
   python3 -I native/hook-core/bash_oracle.py "$out/$name" "$scanner" "$jq" 8 >"$out/bash-$name.json" || :
-  "$jq" -e ".commands == 8 and (.violations | length) == $expected and .workdirs.cases > 0 and (.workdirs.wrong | length) == .workdirs.cases" \
+  "$jq" -e --argjson expected "$expected" '.commands == 8 and (.violations | length) == $expected
+    and (.workdirs | .cases > .left_to_cli and .left_to_cli > 0
+      and (.wrong | length) == .cases - (if $expected == 0 then .left_to_cli else 0 end))' \
     "$out/bash-$name.json" >/dev/null \
-    || { echo "::error::the $name control did not report $expected violations and every workdir case"; exit 1; }
+    || { echo "::error::the $name control did not report $expected violations and the workdir cases it gets wrong"; exit 1; }
 }
 oracle_control oracle-must-fail bash-x '{}' 2 8
 oracle_control oracle-must-pass foo '' 3 0

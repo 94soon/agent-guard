@@ -273,6 +273,7 @@ def workdir_cases(base, env):
     for name, target in (("to-repo", repo), ("to-a", os.path.join(repo, "a")), ("to-other", other), ("to-plain", plain),
                          ("repo/other", other), ("repo/plain", plain), ("repo/link.pem", "a/demo.pem")):
         os.symlink(target, os.path.join(base, name))
+    os.mkdir(os.path.join(repo, "closed"), 0)
     linked, linked_other = os.path.join(base, "to-repo"), os.path.join(base, "to-other")
     return [
         # A committed, unchanged file of the repository the workdir leads into.
@@ -287,8 +288,12 @@ def workdir_cases(base, env):
         (linked, "cat other/demo.pem", 2), (linked, "cat plain/demo.pem", 2), (linked, "cat %s/demo.pem" % other, 2),
         (linked, "cd other && cat demo.pem", 2), (linked, "cat %s/a/demo.pem" % linked, 2),
         (linked_other, "cat %s/a/demo.pem" % repo, 2), (os.path.join(base, "to-plain"), "cat demo.pem", 2),
-        # link/.. is the repository by name and another directory on disk.
-        (os.path.join(repo, "plain", ".."), "cat a/demo.pem", 2),
+        # The repository by name, where cd -P goes elsewhere or fails: past a link
+        # to a directory, a file, a link to a file and a closed directory.
+        (repo + "/plain/..", "cat a/demo.pem", 2), (repo + "/changed.pem/..", "cat a/demo.pem", 2),
+        (repo + "/link.pem/..", "cat a/demo.pem", 2), (linked + "/changed.pem/..", "cat a/demo.pem", 2),
+        (repo + "/closed/..", "cat a/demo.pem", 2),
+        (repo + "/a/..", "cat a/demo.pem", 0), (repo + "/a/..", "cat changed.pem", 2),
         # /.env/ names nothing beside a file .env; it names a directory .env.
         (named, "awk '/.env/' README.md", 0), (folder, "awk '/.env/' README.md", 2),
         (named, "cat .env", 2), (named, "cat .env/", 2), (named, "awk '/.env/' .env", 2),

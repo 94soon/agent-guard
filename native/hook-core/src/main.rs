@@ -935,11 +935,17 @@ fn bash_call(obj: &serde_json::Map<String, Value>, tool_input: &Value) -> Step<C
     {
         return Err("env-shell");
     }
+    let workdir = dir.trim_end_matches('\n');
+    // Where `..` leads, and whether `cd` enters it, hangs on each part before
+    // it: a link, a file, a closed directory. The shell answers those.
+    if workdir.split('/').any(|part| part == "..") {
+        return Err("bash-workdir");
+    }
     let workdir_here =
         dir.starts_with('/') && !dir.contains('\n') && event.is_none_or(|v| v == "" || v == dir);
     Ok(Call::Bash {
         text: text.to_owned(),
-        workdir: dir.trim_end_matches('\n').to_owned(),
+        workdir: workdir.to_owned(),
         workdir_here,
     })
 }
@@ -4382,6 +4388,36 @@ pub(crate) mod tests {
             assert_eq!(text, "cd x\ngit commit -m 'hi'");
             assert_eq!(workdir, inner.trim_end_matches('\n'));
             assert_eq!(workdir_here, here);
+        }
+    }
+
+    #[test]
+    fn a_bash_directory_with_a_dotdot_part_is_left_to_the_cli() {
+        for (dir, left) in [
+            ("/a/..", true),
+            ("/a/../b", true),
+            ("/a/..\n", true),
+            ("..", true),
+            ("../a", true),
+            ("/a/b", false),
+            ("/a/./b//", false),
+            ("/a/..b/c../...", false),
+        ] {
+            for event in [
+                serde_json::json!({"cwd": dir, "tool_input": {}}),
+                serde_json::json!({"cwd": "/a", "tool_input": {"workdir": dir}}),
+                serde_json::json!({"cwd": "/a", "tool_input": {"cwd": dir}}),
+            ] {
+                let mut event = event;
+                event["tool_name"] = "Bash".into();
+                event["tool_input"]["command"] = "ls".into();
+                let call = parse_call(event.to_string().as_bytes());
+                assert_eq!(
+                    call.is_err_and(|why| why == "bash-workdir"),
+                    left,
+                    "{event}"
+                );
+            }
         }
     }
 

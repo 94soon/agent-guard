@@ -67,8 +67,11 @@ fn logical(from: &Path, dir: &Path) -> PathBuf {
     path
 }
 
+// `cd -P -- dir && pwd -P`. macOS realpath takes `file/..` and `closed/..`,
+// which cd does not; the kernel walks `dir/.` as chdir does.
 fn physical(dir: &Path) -> Option<PathBuf> {
-    dir.canonicalize().ok().filter(|p| p.is_dir())
+    dir.join(".").metadata().ok()?;
+    dir.canonicalize().ok()
 }
 
 impl Host {

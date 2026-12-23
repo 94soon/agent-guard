@@ -32,6 +32,43 @@ fn host() -> Host {
 }
 
 #[test]
+fn enter_goes_only_where_cd_goes() {
+    let dir = std::fs::canonicalize(fresh_dir("enter")).unwrap();
+    std::fs::create_dir_all(dir.join("a/b")).unwrap();
+    std::fs::create_dir(dir.join("closed")).unwrap();
+    std::fs::write(dir.join("file"), b"").unwrap();
+    std::os::unix::fs::symlink("a/b", dir.join("link")).unwrap();
+    let mode = |mode| {
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(dir.join("closed"), mode).unwrap();
+    };
+    mode(0);
+    // Root enters it all the same.
+    let closed = std::fs::metadata(dir.join("closed/.")).is_err();
+    for (dirs, at) in [
+        ("a", Some("a")),
+        ("a/..", Some("")),
+        ("a\n..", Some("")),
+        ("link", Some("link")),
+        ("link/..", None),
+        ("link\n..", None),
+        ("file", None),
+        ("file/..", None),
+        ("gone/..", None),
+        ("closed", if closed { None } else { Some("closed") }),
+        ("closed/..", if closed { None } else { Some("") }),
+    ] {
+        // Joining nothing adds a slash, which paths compare without.
+        let at = at.map(|at| dir.join(at));
+        let start = dir.as_os_str().as_bytes();
+        let got = git::enter(Path::new("/"), start, dirs.as_bytes());
+        assert_eq!(got, at, "{dirs:?}");
+    }
+    mode(0o700);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn is_git_hook_bypass_gives_what_the_shell_gives() {
     same("is_git_hook_bypass", |text, _| {
         (i32::from(!staged::is_git_hook_bypass(text)), Vec::new())

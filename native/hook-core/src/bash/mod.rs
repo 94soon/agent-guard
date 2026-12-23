@@ -185,11 +185,6 @@ impl Check<'_> {
         let cwd = git_gate::git::enter(&here, dir, b"")
             .filter(|d| crate::executable(d))
             .ok_or("bash-workdir")?;
-        // exception_workdir_is_here: `link/..` is one directory by name, which
-        // `cd` takes, and can be another on disk.
-        let physical = |dir: &Path| std::fs::canonicalize(dir).ok();
-        let workdir_here = workdir_here
-            && physical(Path::new(workdir)).is_some_and(|real| Some(real) == physical(&cwd));
         let paths = paths::Paths {
             step: &step,
             cwd: &cwd,
