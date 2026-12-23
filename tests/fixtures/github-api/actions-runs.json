@@ -1,5 +1,5 @@
 {
-  "total_count": 628,
+  "total_count": 640,
   "workflow_runs": [
     {
       "conclusion": "success",
@@ -8,9 +8,9 @@
       "head_repository": {
         "full_name": "94soon/agent-guard"
       },
-      "head_sha": "7711c93934797ad2a5623e6205861317d1406b38",
-      "html_url": "https://github.com/94soon/agent-guard/actions/runs/50682429794",
-      "id": 50682429794,
+      "head_sha": "fc5cc9b4831c388856e1a735ec8a539039af11fc",
+      "html_url": "https://github.com/94soon/agent-guard/actions/runs/51226698003",
+      "id": 51226698003,
       "name": "CI",
       "run_attempt": 1,
       "status": "completed"
@@ -22,9 +22,9 @@
       "head_repository": {
         "full_name": "94soon/agent-guard"
       },
-      "head_sha": "28941f192d5e8393963ea1c1bd29ff7e6682a614",
-      "html_url": "https://github.com/94soon/agent-guard/actions/runs/50678101849",
-      "id": 50678101849,
+      "head_sha": "422a76e824ff612faf05a40a6c3c67f983cd74a6",
+      "html_url": "https://github.com/94soon/agent-guard/actions/runs/51218757198",
+      "id": 51218757198,
       "name": "CI",
       "run_attempt": 1,
       "status": "completed"
@@ -36,9 +36,9 @@
       "head_repository": {
         "full_name": "94soon/agent-guard"
       },
-      "head_sha": "830d60927ee58e64956b2c3ce42fb1af0993787d",
-      "html_url": "https://github.com/94soon/agent-guard/actions/runs/50675351886",
-      "id": 50675351886,
+      "head_sha": "902002ab156acbfdf4752e5a7757a6fb5013232e",
+      "html_url": "https://github.com/94soon/agent-guard/actions/runs/51195301663",
+      "id": 51195301663,
       "name": "CI",
       "run_attempt": 1,
       "status": "completed"

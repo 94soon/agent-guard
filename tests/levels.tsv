@@ -145,7 +145,7 @@ release-candidate.sh	meta	2
 release-core-tag.sh	meta	2
 release-docs.sh	meta	2
 release-flow.sh	meta	32
-release-script.sh	meta	2
+release-script.sh	meta	30
 repo-rules.sh	meta	60
 run-pleno-integration.sh	e2e	300
 rundir-cleanup.sh	integration	72

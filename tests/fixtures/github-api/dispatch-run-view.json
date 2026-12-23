@@ -2,45 +2,45 @@
   "conclusion": "failure",
   "jobs": [
     {
+      "name": "Native platforms scope",
+      "conclusion": "success",
+      "url": "https://github.com/94soon/agent-guard/actions/runs/51229578726/job/158239302189"
+    },
+    {
       "name": "Native execution (aarch64-unknown-linux-musl)",
       "conclusion": "success",
-      "url": "https://github.com/94soon/agent-guard/actions/runs/50697030487/job/156437090148"
+      "url": "https://github.com/94soon/agent-guard/actions/runs/51229578726/job/158251786316"
     },
     {
       "name": "Native execution (aarch64-apple-darwin)",
-      "conclusion": "success",
-      "url": "https://github.com/94soon/agent-guard/actions/runs/50697030487/job/156437090395"
+      "conclusion": "cancelled",
+      "url": "https://github.com/94soon/agent-guard/actions/runs/51229578726/job/158251786403"
     },
     {
       "name": "Native execution (x86_64-unknown-linux-musl)",
       "conclusion": "success",
-      "url": "https://github.com/94soon/agent-guard/actions/runs/50697030487/job/156437090523"
-    },
-    {
-      "name": "Native installation (macos-15)",
-      "conclusion": "success",
-      "url": "https://github.com/94soon/agent-guard/actions/runs/50697030487/job/156441172957"
-    },
-    {
-      "name": "Native installation (ubuntu-24.04-arm)",
-      "conclusion": "success",
-      "url": "https://github.com/94soon/agent-guard/actions/runs/50697030487/job/156441172975"
-    },
-    {
-      "name": "Native installation (ubuntu-24.04)",
-      "conclusion": "success",
-      "url": "https://github.com/94soon/agent-guard/actions/runs/50697030487/job/156441173144"
+      "url": "https://github.com/94soon/agent-guard/actions/runs/51229578726/job/158251786446"
     },
     {
       "name": "Native hook core (aarch64-apple-darwin)",
+      "conclusion": "cancelled",
+      "url": "https://github.com/94soon/agent-guard/actions/runs/51229578726/job/158310265493"
+    },
+    {
+      "name": "Native installation (${{ matrix.os }})",
+      "conclusion": "skipped",
+      "url": "https://github.com/94soon/agent-guard/actions/runs/51229578726/job/158310268489"
+    },
+    {
+      "name": "Native platforms gate",
       "conclusion": "failure",
-      "url": "https://github.com/94soon/agent-guard/actions/runs/50697030487/job/156443317775"
+      "url": "https://github.com/94soon/agent-guard/actions/runs/51229578726/job/158349057502"
     },
     {
       "name": "Native platform artifacts",
       "conclusion": "failure",
-      "url": "https://github.com/94soon/agent-guard/actions/runs/50697030487/job/156452301526"
+      "url": "https://github.com/94soon/agent-guard/actions/runs/51229578726/job/158349173395"
     }
   ],
-  "url": "https://github.com/94soon/agent-guard/actions/runs/50697030487"
+  "url": "https://github.com/94soon/agent-guard/actions/runs/51229578726"
 }

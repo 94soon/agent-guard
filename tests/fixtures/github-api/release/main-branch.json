@@ -1,0 +1,22 @@
+{
+  "protection": {
+    "required_status_checks": {
+      "contexts": [
+        "Agent Guard",
+        "Lint",
+        "Plugin Layout",
+        "HOL Plugin Scanner",
+        "Core, host adapters and Git (ubuntu-latest)",
+        "Command policies (ubuntu-latest)",
+        "CLI, scanner and output (ubuntu-latest)",
+        "Shell navigation (Claude) (ubuntu-latest)",
+        "Shell navigation (Codex) (ubuntu-latest)",
+        "Large hook inputs (mawk)",
+        "Large hook inputs (gawk)",
+        "Large hook inputs (busybox)",
+        "Shell instruction count against the latest release",
+        "PR ticket"
+      ]
+    }
+  }
+}
