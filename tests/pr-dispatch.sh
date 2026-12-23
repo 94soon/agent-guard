@@ -51,6 +51,16 @@ expect_plan mutation-check.yml tests/mutation-check.sh
 # paths. The second selection is a no-op, not a failure.
 expect_plan 'gitleaks-helper.yml legacy-tools.yml native-platforms.yml native-redaction.yml' .github/scripts/heavy-scope.sh
 
+# A file moved out of a selected path still counts. Must fail: the same plan
+# with rename detection sees only the new path.
+g checkout -qB topic refs/remotes/origin/main
+g mv .github/scripts/pr-ticket.sh docs-pr-ticket.sh
+g commit -qm rename
+[ "$(sh "$REPO/scripts/pr-dispatch.sh" --plan | cut -f1)" = pr-ticket.yml ] \
+  || fail 'a script moved away does not select the workflow that calls it'
+sed 's/ --no-renames / -M /' "$REPO/scripts/pr-dispatch.sh" >"$REPO/scripts/renames.sh"
+[ -z "$(sh "$REPO/scripts/renames.sh" --plan)" ] || fail 'control: rename detection still sees the old path'
+
 # --wait, on a change that selects native-platforms.yml only.
 change native/hook-core/src/main.rs
 g update-ref refs/remotes/origin/topic HEAD

@@ -35,6 +35,29 @@ for id in $(jq -r '.workflow_runs[].id' "$OUT/pr-ci-time/runs.json"); do
     --jq '.jobs[] | {name, status, conclusion, started_at, completed_at, steps: (.steps | length)}' | jq -sc '{jobs: .}' >"$OUT/pr-ci-time/jobs-$id.json"
 done
 
+# A release whose macOS jobs got no runner, for tests/release-script.sh.
+RELEASE_BRANCH=release/v3.22.5 RELEASE_PR=977 RELEASE_RUN=51226824882
+mkdir -p "$OUT/release"
+gh run list -R "$REPO" --branch "$RELEASE_BRANCH" --event workflow_dispatch --limit 100 \
+  --json databaseId,headSha,workflowName,status,conclusion | jq . >"$OUT/release/candidate-runs.json"
+gh pr checks "$RELEASE_PR" -R "$REPO" --required --json name,workflow,bucket | jq . >"$OUT/release/required-checks.json"
+gh api "repos/$REPO/branches/main" --jq '{protection: {required_status_checks: {contexts: .protection.required_status_checks.contexts}}}' \
+  | jq . >"$OUT/release/main-branch.json"
+gh api "repos/$REPO/actions/runs?head_sha=$(jq -r '.[0].headSha' "$OUT/release/candidate-runs.json")&event=pull_request&per_page=100" \
+  --jq '{workflow_runs: [.workflow_runs[] | {id, name, status, conclusion}]}' | jq . >"$OUT/release/pr-runs.json"
+# One failed attempt per gate step, a failure with no missing runner, and the
+# release run.
+while read -r name id; do
+  gh api "repos/$REPO/actions/runs/$id/attempts/1/jobs?per_page=100" \
+    --jq '{jobs: [.jobs[] | {name, conclusion, steps: [.steps[] | {name, conclusion}]}]}' >"$OUT/release/jobs-$name.json"
+done <<RUNS
+shards 51227529072
+native-platforms 51121418068
+scope-gate 51121351952
+real-failure 50994461457
+release $RELEASE_RUN
+RUNS
+
 cat >"$OUT/README.txt" <<README
 Recorded GitHub API responses
 
@@ -59,6 +82,16 @@ pr-ci-time/runs.json, pr-ci-time/jobs-<run id>.json
   --jq <filter>; gh api --paginate 'repos/$REPO/actions/runs/<id>/attempts/1/jobs?per_page=100'
   --jq <filter> for each run. Kept: run id, name, event, created_at, status; job name,
   status, conclusion, started_at, completed_at, and the number of steps.
+
+release/
+  candidate-runs.json  gh run list --branch $RELEASE_BRANCH --event workflow_dispatch
+                       --json databaseId,headSha,workflowName,status,conclusion
+  required-checks.json gh pr checks $RELEASE_PR --required --json name,workflow,bucket
+  main-branch.json     gh api 'repos/$REPO/branches/main' (the required check names)
+  pr-runs.json         gh api 'repos/$REPO/actions/runs?head_sha=<head>&event=pull_request'
+                       (id, name, status, conclusion)
+  jobs-<case>.json     gh api 'repos/$REPO/actions/runs/<id>/attempts/1/jobs?per_page=100'
+                       (job name, conclusion and steps cut to name, conclusion)
 
 Suites that need other values (a failed or foreign run, a chosen commit) patch
 these rows with jq. A response the real API cannot produce sits beside its
