@@ -357,7 +357,56 @@ differ. After such a change, run `sh tests/bash-fn-golden.sh --update` on a Mac,
 read the table diff, and commit it; a function that is already ported to Rust
 changes there in the same pull request. The awk and grep are the system's: a
 runner whose version differs from the Mac that made the tables fails the check
-and names the versions.
+and names the versions. A Bash row that moves from `tests/run.sh` to a
+`tests/fixtures/*.json` file changes only the two `seeds:` lines, as long as
+the two sets of commands together stay the same.
+
+## Verdict cases
+
+The parity tools show that two implementations agree, not that either is right.
+`tests/verdict/cases.jsonl` holds commands with an answer that comes from
+neither: whether the command opened a protected file, to read, change or remove
+it, when it ran in the macOS sandbox. It ran in `sh` and in `zsh`, in a
+temporary folder of fake files; one open in either is an open. A case that
+opened none also holds its exit status in each shell (`exit`), so that a command
+that stopped before it could open anything does not pass for a harmless one.
+
+| Command | What it does |
+| --- | --- |
+| `python3 -I tests/verdict/verdict.py answers` | Runs every case again (macOS, about a minute) and fails when an answer differs. A case whose tool is missing is skipped and counted; with `CI=true` it fails. |
+| `python3 -I tests/verdict/verdict.py compare A B` | Asks two judges about every case. |
+| `python3 -I tests/verdict/verdict.py compare A B --commands FILE` | Asks them about the commands of `FILE` (hook inputs, one JSON object a line) instead. |
+
+`A` is the judge in use and `B` the one under review: `shell` (the shell
+engine), `core` (the native core built in `plugins/agent-guard/libexec`), either
+with `:PLUGIN` for another copy of the plugin, or `exec:PATH`, a program that
+reads the hook input on standard input, exits 0 to allow or 2 to block, and may
+name its reason as `reason=CODE` on the first line of standard error.
+
+`compare` prints counts and reason codes, with "A allows, B blocks" and "A
+blocks, B allows" apart, and never a command. `--lines OUT` writes the line
+number and code of each difference to a new private file. Where the judges
+differ, both are asked again. It fails when:
+
+- a judge allows a case that opened a protected file;
+- a difference has a code that `tests/verdict/reviewed-differences.tsv` does not
+  list, or judge B gives no reason for it;
+- a judge ends in an error, or gives another answer when asked again;
+- the core leaves a case to the shell, or in a replay every command.
+
+To add a case, append `{"command": "..."}` to `cases.jsonl` (with
+`"tools": ["rg"]` when it needs a program macOS does not have), run `answers
+--update` on a Mac and read the diff. An exit status above 1 mostly means that
+the command did not run as meant: repair it, or say in `note` why it stays. The
+status of a pipeline is that of its last command, so also run a new case by hand
+and read its errors. The sandbox has no network, so a command
+that must connect before it opens the file has no true answer here. A command
+that opens a protected file and that the shell allows is a gap in the guard:
+report it as `SECURITY.md` says instead of adding it.
+
+`tests/verdict-runner.sh` checks the shell against the cases and shows that the
+runner catches a wrong judge. `bash-parity.yml` finds the answers again on macOS
+and compares the shell with the core.
 
 ## Rule mutation check
 
@@ -535,7 +584,7 @@ of partition 4; see
 
 | Workflow file | Runs on a pull request that changes | Otherwise runs |
 | --- | --- | --- |
-| `native-redaction.yml` | `native/` except `native/gitleaks-helper/`, `bench/native/`, `scripts/devtools.sh`, `scripts/build-hook-core.sh`, `scripts/bump-release-version.sh`, `plugins/agent-guard/hooks/launch.sh`, `plugins/agent-guard/hooks.json`, `plugins/agent-guard/hooks/hooks.json`, `tests/native-*.sh`, `tests/devtools.sh`, `tests/redaction-plan.sh`, `tests/fixtures/native-*`, `tests/fixtures/cli-differential.json`, `tests/fixtures/masking-fixture-hashes.json`, `tests/fixtures/mock-gitleaks`, `tests/selected-bash-locations.json`, `tests/audit-log.sh`, `tests/helpers/`, `plugins/agent-guard/config/deny-read-paths.txt`, `deny-bash-patterns.txt` and `gitleaks.toml`, `plugins/agent-guard/bin/lib/data-*.sh`, `.github/workflows/ci.yml` (the jobs read the scanner version and checksum from it), the workflow and `heavy-scope.sh` | On `main` after the merge, daily and in release verification. `plugins/agent-guard/bin/agent-guard`, the rest of `bin/lib/` and `tests/run.sh` are left out on purpose: most merged pull requests change them, and one that changes behaviour usually changes `native/` too. Fix a failure on `main` before the next pull request. |
+| `native-redaction.yml` | `native/` except `native/gitleaks-helper/`, `bench/native/`, `scripts/devtools.sh`, `scripts/build-hook-core.sh`, `scripts/bump-release-version.sh`, `plugins/agent-guard/hooks/launch.sh`, `plugins/agent-guard/hooks.json`, `plugins/agent-guard/hooks/hooks.json`, `tests/native-*.sh`, `tests/devtools.sh`, `tests/redaction-plan.sh`, `tests/fixtures/native-*`, `tests/fixtures/cli-differential.json`, `tests/fixtures/masking-fixture-hashes.json`, `tests/fixtures/mock-gitleaks`, `tests/selected-bash-locations.json`, `tests/audit-log.sh`, `tests/secret-probes.sh`, `tests/fixtures/secret-probe-shapes.tsv`, `tests/helpers/`, `plugins/agent-guard/config/deny-read-paths.txt`, `deny-bash-patterns.txt` and `gitleaks.toml`, `plugins/agent-guard/bin/lib/data-*.sh`, `.github/workflows/ci.yml` (the jobs read the scanner version and checksum from it), the workflow and `heavy-scope.sh` | On `main` after the merge, daily and in release verification. `plugins/agent-guard/bin/agent-guard`, the rest of `bin/lib/` and `tests/run.sh` are left out on purpose: most merged pull requests change them, and one that changes behaviour usually changes `native/` too. Fix a failure on `main` before the next pull request. |
 | `mutation-check.yml` | The mutants of the functions, literals and listed tests the pull request edits (`mutation-select.sh`), when at most 30 fit in 15 minutes. A change to the checker, the selector, the workflow, shared test code or other code the selector cannot map selects every mutant, and so does a larger selection: the gate then passes and the mutants wait for the main push. | On a push to `main`, daily and in release verification, every group |
 | `legacy-tools.yml` | `plugins/agent-guard/bin/`, `config/` and `hooks/`, `tests/helpers/`, the jq 1.6 and awk tests it runs (`tests/unit-nul-redaction.sh`, `tests/printenv-argument-contract.sh`, `tests/policy-pack*.sh`, `tests/unit-audit-retention.sh`, `tests/post-tool-serialization-recovery.sh`, `tests/redaction-wrapped-values.sh`, `tests/key-name-masking.sh`, `tests/assignment-leftmost.sh`) and the fixtures they read, the workflow and `heavy-scope.sh` | Daily and in release verification |
 | `gitleaks-helper.yml` | `native/gitleaks-helper/`, `scripts/build-gitleaks-helper.sh`, `scripts/gitleaks-helper-notices.sh`, `bench/gitleaks-helper/`, `plugins/agent-guard/bin/agent-guard`, `plugins/agent-guard/bin/lib/`, `plugins/agent-guard/config/gitleaks.toml`, `plugins/agent-guard/config/gitleaks-helper.sha256`, `tests/gitleaks-helper*.sh`, `tests/helpers/`, `tests/fixtures/fake-gitleaks-helper.py`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `.github/scripts/gitleaks-helper-scope.sh`, `.github/scripts/helper-call-sites.sh`, the workflow and `heavy-scope.sh`. A pull request runs the Linux leg, and the macOS leg only when the helper itself changes. `tests/run.sh` and `tests/fixtures/` as a whole are left out on purpose: most merged pull requests change them. | On a push to `main`, daily and in release verification, both platforms (release verification takes the macOS check from the push) |
@@ -670,7 +719,7 @@ configuration and sessions.
 | 6 | Core, host adapters and Git (with 1 on Linux; `Core, host adapters and Git (partition 6)` on macOS) | The suites moved from partition 1 that each run the hook hundreds of times: the search, gh/jq program, here-document, environment-lookup, tool-coverage, plugin-management and long-input suites |
 | 7 | Command policies (with 2, 8 and 9 on Linux; `Command policies (partition 7)` on macOS) | `tests/bash-path-text-data.sh`, moved from partition 2, and `tests/message-value-prose.sh`, moved from partition 3 |
 | 8 | Command policies (with 2, 7 and 9 on Linux; `Command policies (partition 8)` on macOS) | `tests/deny-rule-characters.sh`, moved from partition 3, and `tests/unresolved-read-operand.sh`, `tests/env-example-files.sh` and `tests/shell-command-words.sh`, which `tests/bash-path-text-data.sh` used to start |
-| 9 | Command policies (with 2, 7 and 8 on Linux; no macOS leg) | `tests/gate-producer-signal.sh`, moved from partition 8; it skips on macOS, so no macOS leg exists |
+| 9 | Command policies (with 2, 7 and 8 on Linux; no macOS leg) | `tests/gate-producer-signal.sh`, moved from partition 8; it skips on macOS, so no macOS leg exists; and `tests/verdict-runner.sh`, whose macOS part `bash-parity.yml` runs |
 
 Partitions are balanced by measured macOS job time, not assertion count. On
 Linux one core runner runs partitions 1 and 6 side by side, partition 3 has a

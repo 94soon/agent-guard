@@ -36,6 +36,8 @@ native-redaction	true	tests/audit-log.sh
 native-redaction	true	tests/fixtures/mock-gitleaks
 native-redaction	true	plugins/agent-guard/hooks.json
 native-redaction	true	plugins/agent-guard/hooks/hooks.json
+native-redaction	true	tests/secret-probes.sh
+native-redaction	true	tests/fixtures/secret-probe-shapes.tsv
 native-redaction	false	native/gitleaks-helper/main.go
 native-redaction	false	plugins/agent-guard/bin/agent-guard
 native-redaction	false	tests/run.sh
@@ -130,12 +132,13 @@ fi
 # Only the secret scan and PR ticket run for a pull request to a branch other
 # than main. The others filter at the trigger: a job-level condition would
 # leave a skipped check that counts as passed once the base changes to main.
-main_only() { # $1 workflow: no pull_request trigger, or one limited to main
-  awk '/^on:.*pull_request/ { seen = 1 }
+main_only() { # $1 workflow: each pull request trigger, if any, is limited to main
+  awk '/^on:.*pull_request/ { seen++ }
     /^on:$/ { on = 1; next } on && /^[a-z]/ { exit }
-    on && /^  [a-z_]+:/ { pr = /^  pull_request:/; if (pr) seen = 1; next }
-    pr && $0 == "    branches: [main]" { limited = 1 }
-    END { exit seen && !limited }' "$1"
+    on && /^ *- *pull_request/ { seen++ }
+    on && /^  [a-z_]+:/ { pr = /^  pull_request(_target)?:/; seen += pr; next }
+    pr && $0 == "    branches: [main]" { limited++ }
+    END { exit seen != limited }' "$1"
 }
 for wf in "$ROOT"/.github/workflows/*.yml; do
   case ${wf##*/} in pr-ticket.yml | secret-scan.yml) continue ;; esac
@@ -143,11 +146,47 @@ for wf in "$ROOT"/.github/workflows/*.yml; do
 done
 grep -Fxq '    branches-ignore: [main]' "$ROOT/.github/workflows/secret-scan.yml" \
   || fail 'the secret scan runs on every pull request CI does not'
-# Must fail: the same check on a copy without the condition.
-mutant=$(mktemp)
+# Must fail: the same check on a copy without the condition, and on the other
+# ways to write a trigger, which have none.
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT INT TERM
+mutant=$tmp/mutant.yml
 grep -Fvx '    branches: [main]' "$ROOT/.github/workflows/ci.yml" > "$mutant"
 if main_only "$mutant"; then fail 'control: a missing base condition is not seen'; fi
-rm -f "$mutant"
+for on in 'on:\n  - push\n  - pull_request\n' 'on:\n- pull_request_target\n' 'on: [push, pull_request_target]\n' \
+  'on:\n  pull_request_target:\n    types: [opened]\n' \
+  'on:\n  pull_request:\n    branches: [main]\n  pull_request_target:\n'; do
+  printf "${on}jobs:\n" > "$mutant"
+  if main_only "$mutant"; then fail "control: no base condition in: $on"; fi
+done
+printf 'on:\n  pull_request_target:\n    branches: [main]\njobs:\n' > "$mutant"
+main_only "$mutant" || fail 'a pull_request_target limited to main is refused'
+
+# A pass of the secret scan must not count as a required check, and its scanner
+# is the one ci.yml pins: its own command, run beside a ci.yml with other pins,
+# must print those.
+jq -r '.protection.required_status_checks.contexts[]' "$ROOT/tests/fixtures/github-api/release/main-branch.json" > "$tmp/required"
+mkdir -p "$tmp/.github/workflows"
+sed -e 's/^  GITLEAKS_VERSION: ".*"$/  GITLEAKS_VERSION: "0.0.1"/' \
+  -e 's/^  GITLEAKS_CHECKSUM_LINUX_X64: ".*"$/  GITLEAKS_CHECKSUM_LINUX_X64: "other"/' \
+  "$ROOT/.github/workflows/ci.yml" > "$tmp/.github/workflows/ci.yml"
+own_scan() { # $1 workflow
+  sed -n 's/^    name: //p' "$1" > "$tmp/names"
+  [ -s "$tmp/names" ] && ! grep -Fxq -f "$tmp/required" "$tmp/names" || return 1
+  : > "$tmp/pin"
+  (cd "$tmp" && GITHUB_OUTPUT=pin sh -c "$(grep '^ *sed .*GITHUB_OUTPUT' "$1")" 2>/dev/null) || return 1
+  [ "$(cat "$tmp/pin")" = 'version=0.0.1
+checksum=other' ] \
+    && grep -Fq 'gitleaks-version: ${{ steps.pin.outputs.version }}' "$1" \
+    && grep -Fq 'gitleaks-checksum: ${{ steps.pin.outputs.checksum }}' "$1"
+}
+own_scan "$ROOT/.github/workflows/secret-scan.yml" \
+  || fail 'secret-scan.yml shares a required check name or does not read its scanner pin from ci.yml'
+for change in 's/^    name: .*/    name: Agent Guard/' 's/workflows\/ci\.yml/workflows\/release.yml/' \
+  's/steps\.pin\.outputs\.version/env.GITLEAKS_VERSION/' 's/steps\.pin\.outputs\.checksum/env.CHECKSUM/'; do
+  sed "$change" "$ROOT/.github/workflows/secret-scan.yml" > "$mutant"
+  if own_scan "$mutant"; then fail "control: the secret scan passes after: $change"; fi
+done
 
 # Every heavy workflow starts on each pull request to main (a path filter would leave
 # its required check pending) and ends in one gate that runs even when the
