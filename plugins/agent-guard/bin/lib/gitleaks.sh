@@ -1198,6 +1198,10 @@ gitleaks_scan() {
     return 0
   fi
   if [ "$status" -eq 1 ]; then
+    # Scans of changed files run in subshells; post_tool_late reads this empty
+    # file when the time limit comes before they return.
+    [ "${POST_TOOL_FILES:-}" != pending ] || [ -z "${AGENT_GUARD_RUNDIR:-}" ] \
+      || { true >"$AGENT_GUARD_RUNDIR/.files-found"; } 2>/dev/null
     info "$PROGRAM: secret-like value detected in $label"
     sed 's/^/  /' "$out" >&2
     gitleaks_hook_scan_shim_hint "$ag_gs_dir" "$out" finding

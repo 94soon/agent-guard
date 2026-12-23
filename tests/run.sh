@@ -288,6 +288,7 @@ for file in \
   "$ROOT/tests/hook-outcome-contract.sh" \
   "$ROOT/tests/hook-launcher.sh" \
   "$ROOT/tests/hook-launcher-native.sh" \
+  "$ROOT/tests/hook-time-limit.sh" \
   "$ROOT/tests/helpers/hook-launcher-setup.sh" \
   "$ROOT/tests/helpers/hook-launcher-timing.sh" \
   "$ROOT/tests/helpers/hook-launcher-native.sh" \
@@ -773,26 +774,28 @@ for event in PreToolUse PostToolUse Stop UserPromptSubmit; do
 done
 
 # Claude runs the tool when a PreToolUse hook times out or crashes unless the
-# hook sets onFailure "block". Only PreToolUse needs it, and Codex has no such
-# key, so every other hook object must leave it unset.
+# hook sets onFailure "block", and UserPromptSubmit sets it too. Codex has no
+# such key, and every other hook object must leave it unset.
 for file in "$PLUGIN_ROOT/hooks/hooks.json" "$ROOT/examples/claude/settings.project.json" \
   "$PLUGIN_ROOT/hooks.json" "$ROOT/examples/codex/hooks.json"; do
   case "$file" in
-    "$PLUGIN_ROOT/hooks/hooks.json"|*/examples/claude/*) expected_pre=block ;;
-    *) expected_pre=null ;;
+    "$PLUGIN_ROOT/hooks/hooks.json"|*/examples/claude/*) expected=block ;;
+    *) expected=null ;;
   esac
-  actual_pre=$(jq -r '.hooks.PreToolUse[0].hooks[0].onFailure' "$file")
-  if [ "$actual_pre" = "$expected_pre" ]; then
-    ok "PreToolUse onFailure is $expected_pre in $file"
-  else
-    not_ok "PreToolUse onFailure is $expected_pre in $file (got: $actual_pre)"
-  fi
-  others=$(jq -r '[.hooks | to_entries[] | select(.key != "PreToolUse")
+  for event in PreToolUse UserPromptSubmit; do
+    actual=$(jq -r --arg event "$event" '.hooks[$event][0].hooks[0].onFailure' "$file")
+    if [ "$actual" = "$expected" ]; then
+      ok "$event onFailure is $expected in $file"
+    else
+      not_ok "$event onFailure is $expected in $file (got: $actual)"
+    fi
+  done
+  others=$(jq -r '[.hooks | to_entries[] | select(.key != "PreToolUse" and .key != "UserPromptSubmit")
                    | .value[].hooks[] | select(has("onFailure"))] | length' "$file")
   if [ "$others" = 0 ]; then
-    ok "no non-PreToolUse hook sets onFailure in $file"
+    ok "no other hook sets onFailure in $file"
   else
-    not_ok "no non-PreToolUse hook sets onFailure in $file (got: $others)"
+    not_ok "no other hook sets onFailure in $file (got: $others)"
   fi
 done
 
@@ -4620,6 +4623,8 @@ run_expect 0 "token and secret names stay readable; credential values stay maske
 # over ten minutes on Linux. tests/partition-membership.sh keeps it here.
 run_expect 0 "the hook launcher offers the native core a call only when it is on, may answer the tool, and the core is there" \
   sh "$ROOT/tests/hook-launcher-native.sh"
+run_expect 0 "the prompt and tool output hooks end by themselves within the time limit of the host" \
+  sh "$ROOT/tests/hook-time-limit.sh"
 
 
 fi # end of shard 3

@@ -8,7 +8,7 @@ bash_parity.seeds (the Bash commands of tests/fixtures/*.json and tests/run.sh,
 a path for each deny-read-paths rule and a command for each deny-bash-patterns
 rule) with quotes split and nested, backslashes, neighbouring UTF-8 letters,
 `$`, separators, wrappers and here-documents applied (a fixed seed, so a run is
-reproducible). Shard INDEX of PARTS takes commands INDEX, INDEX + PARTS, ...
+reproducible); bash_parity.REQUESTS take the first places. Shard INDEX of PARTS takes commands INDEX, INDEX + PARTS, ...
 Compare the core's first answer and its answer with the
 CLI's clean entry cached. The CLI never sees a clean entry from the core.
 A core that defers must write nothing. Report defer reasons separately.
@@ -43,7 +43,8 @@ launcher = os.path.join(plugin, "hooks", "launch.sh")
 seeds = bash_parity.seeds(repo_root)
 index, parts = map(int, sys.argv[5:]) if len(sys.argv) > 5 else (0, 1)
 mode = os.environ.get("AGENT_GUARD_INFRA_FAILURE_MODE", "")
-commands = ((bash_parity.UNRESOLVED if mode == "closed" else []) + bash_parity.generate(seeds, count))[index::parts]
+commands = ((bash_parity.UNRESOLVED if mode == "closed" else []) +
+            (bash_parity.REQUESTS + bash_parity.generate(seeds, count))[:count])[index::parts]
 payload = bash_parity.payload
 
 # The launcher takes the core's answer only when it exits 0 (allow) or 2

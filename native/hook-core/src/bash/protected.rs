@@ -106,6 +106,11 @@ pub(super) fn outcome(
             } else {
                 format!("use the Read, Edit or Write tool (write a document body with the Write tool, not a here-document); search outside protected paths: if your session has the Glob and Grep tools, find file names with the Glob tool and search contents with the Grep tool, otherwise write the search pattern to a file with the Write tool and pass it with grep -f, git grep -f or rg -f. {read}")
             };
+            let writer = if codex {
+                "apply_patch"
+            } else {
+                "the Write tool"
+            };
             let limits = if mask {
                 "apart from a masked view, checking a protected file or reading its metadata is not supported"
             } else {
@@ -120,6 +125,7 @@ pub(super) fn outcome(
             block(format!("agent-guard: blocked shell command referencing a deny-listed path\n\
 agent-guard: reason=bash_protected_path_text_match; raw Bash command text matched a protected-path pattern and may be a file operand or source/search text; command was not executed\n\
 {}agent-guard: for an ordinary file, {advice} A program an interpreter runs (python3 - <<EOF, node -e) stays blocked while its text names a protected file, because the guard cannot tell a string from a path it opens.\n\
+agent-guard: if the text is a request for claude or codex that only mentions a protected name, write it to an ordinary file with {writer} and pass that file as standard input: claude -p < FILE or codex exec - < FILE.\n\
 agent-guard: {limits}; if that or the content of a protected file is needed, {LIMITS}{notice}", line(&report)))
         }
     }

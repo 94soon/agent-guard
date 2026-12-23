@@ -13,7 +13,7 @@ PLUGIN=$ROOT/plugins/agent-guard
 CASE=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-parity.XXXXXX")
 trap 'rm -rf "$CASE"' 0 HUP INT TERM
 FUNCTIONS='bash_file_write_env_names bash_personal_config_write block_on_scan_status check_bash_command
-  container_session_boundary scan_shell_command_text cat_mask_target deny_read_masked_block deny_read_mode
+  command_text_as_bytes container_session_boundary scan_shell_command_text cat_mask_target deny_read_masked_block deny_read_mode
   deny_read_mode_notice env_names_include_secretish frame_plaintext_leaf producer_signal_mark sh_squote
   begin_infrastructure_failure infrastructure_failure_mode capture_keep_newlines hook_warning_due warning_state_path
   warning_root mask_file_format mask_file_render mask_file masked_view masked_view_fits masked_view_scan gh_cache_builtin
