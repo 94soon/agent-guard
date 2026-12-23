@@ -9859,7 +9859,7 @@
   {
     "id": "late-answer-argument",
     "rule": "hook_post_tool: the launcher's late argument reaches the hook",
-    "old": "hook_post_tool \"${2:-}\" ;;",
+    "old": "hook_post_tool \"${2:-}\" \"${3:-}\" ;;",
     "new": "hook_post_tool ;;",
     "tests": [
       "tests/hook-time-limit.sh"
@@ -9870,6 +9870,24 @@
     "rule": "emit_answer: an answer that could not be written is not a success",
     "old": "  printf \"$@\" || exit 1\n",
     "new": "  printf \"$@\"\n",
+    "tests": [
+      "tests/hook-time-limit.sh"
+    ]
+  },
+  {
+    "id": "late-answer-file-finding",
+    "rule": "hook_post_tool: a secret found in a changed file blocks at the time limit",
+    "old": "  case \"$ptu_files\" in\n    done) return 0 ;;\n    found) exit 2 ;;\n",
+    "new": "  case \"$ptu_files\" in\n    done|found) return 0 ;;\n",
+    "tests": [
+      "tests/hook-time-limit.sh"
+    ]
+  },
+  {
+    "id": "late-answer-files-pending",
+    "rule": "post_tool_unchecked: a check of changed files that did not end blocks at the time limit",
+    "old": "  ptu_files=${2:-pending}\n",
+    "new": "  ptu_files=${2:-done}; [ \"$ptu_files\" != pending ] || ptu_files=done\n",
     "tests": [
       "tests/hook-time-limit.sh"
     ]

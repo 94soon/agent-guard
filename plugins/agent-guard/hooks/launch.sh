@@ -696,6 +696,18 @@ wait_child() {
   done
   child=
 }
+# Reads what is left of the input after the answer at the time limit, for as
+# long as that answer may take: a host still writing it is not cut off.
+drain_input() {
+  [ "$late" = 1 ] && [ -z "$got" ] && command -v cat >/dev/null 2>&1 || return 0
+  answered=$s
+  ends_by=KILL
+  cat <&3 >/dev/null 2>&1 3<&- 4<&- 5<&- 6<&- 7<&- &
+  child=$!
+  { [ "$late" = 1 ] && [ -z "$got" ]; } || kill -KILL "$child" 2>/dev/null
+  wait_child 2>/dev/null
+  s=$answered
+}
 # AGENT_GUARD_NATIVE_HOOKS unset, empty or on first offers the call to the
 # native core packaged beside the binary, on macOS arm64 when its shipped
 # checksum matches. The core answers only an allow it can prove the binary
@@ -793,6 +805,7 @@ native_run() {
       rm -f "$nd/input" 2>/dev/null
       rmdir "$nd" 2>/dev/null
       [ ! -e "$nd/input" ] || echo "agent-guard: the hook input saved for the native check could not be removed from $nd; delete that directory, and set AGENT_GUARD_NATIVE_HOOKS=off if this repeats" >&2
+      drain_input
       timing_log shell "$((ns - 100))"
       exit "$((ns - 100))"
       ;;
@@ -894,15 +907,16 @@ if [ -z "$late" ]; then
 fi
 # The time limit passed before the binary was ready to answer at it, so the
 # tool output is still unread in 3.
-case "$late:$sub:$s" in
-  1:hook-post-tool:[02]) ;;
-  1:hook-post-tool:*)
+case "$got:$late:$sub:$s" in
+  :1:hook-post-tool:[02]) ;;
+  :1:hook-post-tool:*)
     "$x" "$sub" late <&3 3<&- 4<&- 6<&- 7<&- &
     child=$!
     [ "$late" = 1 ] || stop_late
     wait_child
     ;;
 esac
+drain_input
 exec 3<&-
 [ -z "$got" ] || s=143
 case "$s" in 0|2) timing_log shell "$s"; exit "$s" ;; esac

@@ -265,15 +265,23 @@ ends the check itself:
 At its own limit a hook stops the check with every process it started. A
 prompt is then blocked with the reason. A tool output is masked whole, with
 the replacement and the note that an output over the size cap gets; when the
-hook input is over 1 MiB, the replacement is the fixed one for that tool. The
-time this takes does not grow with the output, and it has a limit of its own
-(6 s, and 1 s for a prompt). A tool output that cannot be saved for its check,
-as on a full disk, is masked whole as well. With
-`AGENT_GUARD_INFRA_FAILURE_MODE=open` there is no own limit.
+hook input is over 1 MiB, the replacement is a fixed one in the shape of that
+tool's output. The time this takes does not grow with the output, and it has a
+limit of its own (6 s, and 1 s for a prompt). A tool output that cannot be
+saved for its check, as on a full disk, is masked whole as well.
+
+After a tool that can change files (`Bash`, `Write`, `Edit`, `apply_patch`, an
+MCP tool), the hook also checks those files. If that check has found a secret,
+or has not finished, the hook ends with status 2 and the reason at its own
+limit, also with `AGENT_GUARD_OUTPUT_REDACT=off`. With
+`AGENT_GUARD_INFRA_FAILURE_MODE=open` there is no own limit, except with a
+policy pack installed; then a check that has not finished only warns.
 
 To find the processes to stop, the launcher reads `/proc`, or runs `ps` where
 there is none. On a system with neither, it can stop only the check's own
-shell, not the processes below it.
+shell, not the processes below it. The limit does not cover the few commands
+the launcher runs itself, such as `mktemp` and `uname`: if one of them hangs,
+the hook goes on until the host's timeout.
 
 `AGENT_GUARD_INFRA_FAILURE_MODE=closed`, and the default block for a secret
 scan that did not run, apply when Agent Guard itself can decide and return

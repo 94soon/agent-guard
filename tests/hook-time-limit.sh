@@ -86,7 +86,22 @@ cat >"$CASE/start/mktemp" <<EOF
 : >"$CASE/started"
 exec "$CASE/bin/slow"
 EOF
-chmod 755 "$CASE/bin/slow" "$CASE/bin/uname" "$CASE/start/mktemp"
+# Checks the first text it is given at once, and takes 30 seconds for the next.
+cat >"$CASE/bin/slow-next" <<EOF
+#!/bin/sh
+case \$1 in version) exec "$MOCK" "\$@" ;; esac
+[ ! -e "$CASE/scanned" ] || exec "$CASE/bin/slow" "\$@"
+: >"$CASE/scanned"
+exec "$MOCK" "\$@"
+EOF
+# Removes a hook's private directory a second late, once it has answered.
+mkdir "$CASE/late-rm"
+cat >"$CASE/late-rm/rm" <<EOF
+#!/bin/sh
+case "\$*" in *"-rf "*agent-guard-run*) $(command -v sleep) 1 ;; esac
+exec $(command -v rm) "\$@"
+EOF
+chmod 755 "$CASE/bin/slow" "$CASE/bin/slow-next" "$CASE/bin/uname" "$CASE/start/mktemp" "$CASE/late-rm/rm"
 # Every command on PATH but ps.
 mkdir "$CASE/nops"
 (
@@ -99,6 +114,10 @@ SECRET=AGENT_GUARD_TEST_SECRET
 post() { # post TOOL_RESPONSE
   jq -nc --argjson r "$1" --arg d "$CASE" '{session_id:"s",hook_event_name:"PostToolUse",tool_name:"Bash",
     tool_input:{command:"ls"},cwd:$d,tool_response:$r}' >"$CASE/in"
+}
+post_in_repo() { # post_in_repo TOOL TOOL_RESPONSE: a call that wrote a file with a secret
+  jq -nc --arg t "$1" --argjson r "$2" --arg d "$CASE/repo" '{session_id:"s",hook_event_name:"PostToolUse",tool_name:$t,
+    tool_input:{file_path:($d + "/new.txt"),content:"x"},cwd:$d,tool_response:$r}' >"$CASE/in"
 }
 prompt() {
   jq -nc --arg p "$1" --arg d "$CASE" '{session_id:"s",hook_event_name:"UserPromptSubmit",cwd:$d,prompt:$p}' >"$CASE/in"
@@ -153,8 +172,8 @@ nothing_left() {
 }
 RESPONSE='{"stdout":"some plain words","stderr":"","interrupted":false,"isImage":false}'
 MASKED='{"stdout":"[REDACTED]","stderr":"","interrupted":false,"isImage":false}'
-claude_masked() {
-  [ "$status" -eq 0 ] && ended_early \
+claude_masked() { # claude_masked [STATUS]
+  [ "$status" -eq "${1:-0}" ] && ended_early \
     && [ "$(jq -c .hookSpecificOutput.updatedToolOutput "$CASE/out")" = "$MASKED" ] \
     && grep -q 'masked the whole Bash output because its check did not finish within the hook time limit' "$CASE/err"
 }
@@ -168,8 +187,28 @@ answered_large() {
   [ "$status" -eq 0 ] && [ "$took" -le 9 ] && jq -e "$1" "$CASE/out" >/dev/null \
     && grep -q 'its check did not finish within the hook time limit' "$CASE/err"
 }
+# A Bash call may have changed files, whose check has not run by then.
+files_unchecked() { [ "$status" -eq 2 ] && grep -q 'files this tool call may have changed were not fully checked for secrets' "$CASE/err"; }
+masked_unchecked() { claude_masked 2 && files_unchecked; }
+found_blocked() { [ "$status" -eq 2 ] && ended_early && grep -q 'changed files contain secret-like values' "$CASE/err"; }
+file_masked() {
+  jq -e '.hookSpecificOutput.updatedToolOutput | .type == "create" and .content == "[REDACTED]"' "$CASE/out" >/dev/null
+}
+found_masked() { found_blocked && file_masked; }
+found_silent() { found_blocked && [ ! -s "$CASE/out" ]; }
+write_masked() { ended_early && files_unchecked && file_masked; }
+write_silent() { ended_early && files_unchecked && [ ! -s "$CASE/out" ]; }
+write_passed() {
+  [ "$status" -eq 0 ] && file_masked \
+    && grep -q 'not fully checked for secrets.*continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open' "$CASE/err"
+}
+one_answer() { [ "$status" -eq 2 ] && [ "$(jq -s length "$CASE/out")" = 1 ]; }
+mcp_masked() {
+  ended_early && files_unchecked \
+    && [ "$(jq -c .hookSpecificOutput.updatedToolOutput "$CASE/out")" = '[{"type":"text","text":"[REDACTED]"}]' ]
+}
 masked_unsaved() {
-  [ "$status" -eq 0 ] && jq -e '.hookSpecificOutput.updatedToolOutput
+  files_unchecked && jq -e '.hookSpecificOutput.updatedToolOutput
     | .stdout == "[REDACTED]" and .interrupted == false and .isImage == false' "$CASE/out" >/dev/null
 }
 whole_answer() {
@@ -218,7 +257,7 @@ for shell in sh $other; do
   post "$RESPONSE"
   # A personal settings file, as the scanner's would be, leaves the core out.
   hook '' claude hook-post-tool PATH="$CASE/bin:$PATH"
-  check "$shell: a slow native core ends in a whole mask" claude_masked
+  check "$shell: a slow native core ends in a whole mask and a block" masked_unchecked
   check "$shell: and leaves nothing behind" nothing_left
   post "$LONG"
   blocks=2
@@ -243,7 +282,7 @@ for shell in sh $other; do
   check "$shell: and leaves nothing behind" nothing_left
   rm -f "$CASE/started"
   hook "$MOCK" claude hook-post-tool PATH="$CASE/start:$PATH"
-  check "$shell: a check that is slow to start ends in a whole mask" claude_masked
+  check "$shell: a check that is slow to start ends in a whole mask and a block" masked_unchecked
   check "$shell: and leaves nothing behind" nothing_left
 
   mv "$CASE/plugin/bin/agent-guard" "$CASE/agent-guard"
@@ -256,15 +295,76 @@ for shell in sh $other; do
   mv "$CASE/agent-guard" "$CASE/plugin/bin/agent-guard"
 done
 
+# The check of the files a tool wrote decides the status at the limit too.
+shell=sh
+git init -q "$CASE/repo"
+printf 'key %s here\n' "$SECRET" >"$CASE/repo/new.txt"
+CREATED='{"type":"create","filePath":"new.txt","content":"x","structuredPatch":[],"originalFile":null}'
+post_in_repo Write "$CREATED"
+for answer in masked silent; do
+  if [ "$answer" = masked ]; then redact=mask; else redact=off; fi
+  rm -f "$CASE/scanned"
+  hook "$CASE/bin/slow-next" claude hook-post-tool AGENT_GUARD_OUTPUT_REDACT="$redact"
+  check "a secret found in a written file blocks at the limit, output masking $redact" "found_$answer"
+  check "and leaves nothing behind" nothing_left
+  hook "$CASE/bin/slow" claude hook-post-tool AGENT_GUARD_OUTPUT_REDACT="$redact"
+  check "a written file not checked by the limit blocks, output masking $redact" "write_$answer"
+  check "and leaves nothing behind" nothing_left
+done
+rm -f "$CASE/scanned"
+hook "$CASE/bin/slow-next" codex hook-post-tool
+check "codex: a secret found in a written file blocks at the limit" found_silent
+hook "$CASE/bin/slow" codex hook-post-tool
+check "codex: a written file not checked by the limit blocks" write_silent
+env AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_INFRA_FAILURE_MODE=open "$PERSONAL" --run \
+  "$CASE/plugin/bin/agent-guard" hook-post-tool late <"$CASE/in" >"$CASE/out" 2>"$CASE/err"
+status=$?
+check "a written file not checked by the limit follows the open policy" write_passed
+
+# A stop that comes after the answer adds no second one.
+post "$RESPONSE"
+: >"$CASE/pids"
+: >"$CASE/out"
+env AGENT_GUARD_GITLEAKS_BIN="$CASE/bin/slow" PATH="$CASE/late-rm:$PATH" "$PERSONAL" --run sh "$launcher" \
+  claude hook-post-tool "$CASE/plugin" <"$CASE/in" >"$CASE/out" 2>"$CASE/err" &
+pid=$!
+tries=0
+while [ ! -s "$CASE/out" ] && [ "$tries" -lt 150 ]; do sleep 0.1; tries=$((tries + 1)); done
+kill -TERM "$pid"
+wait "$pid"
+status=$? took=-
+check "a stop after the answer at the limit adds no second answer" one_answer
+check "and leaves nothing behind" nothing_left
+
+# Over 1 MiB the answer has the shape of the tool.
+post_in_repo mcp__files__write '[]'
+jq -c '.tool_response = [range(20) | {type:"text",text:("x" * 65536)}]' "$CASE/in" >"$CASE/in2"
+mv "$CASE/in2" "$CASE/in"
+hook "$CASE/bin/slow" claude hook-post-tool
+check "a large MCP output keeps the shape of a block list at the limit" mcp_masked
+check "and leaves nothing behind" nothing_left
+
+# The host can still write its input to the end after the limit.
+limits '1 6'
+post "$RESPONSE"
+mkfifo "$CASE/fifo"
+(
+  trap '' PIPE
+  { cat "$CASE/in" && sleep 3 && head -c 300000 /dev/zero; } >"$CASE/fifo" 2>/dev/null
+  echo "$?" >"$CASE/written"
+) &
+"$PERSONAL" --run sh "$launcher" claude hook-post-tool "$CASE/plugin" <"$CASE/fifo" >"$CASE/out" 2>"$CASE/err"
+status=$? took=-
+wait
+check "input written after the limit is read" [ "$(cat "$CASE/written")" = 0 ]
+
 # The answer at the limit takes no longer for a large output.
 limits '2 6'
-shell=sh
 head -c 50331648 /dev/zero | tr '\0' 'x' | jq -Rc --arg d "$CASE" '{session_id:"s",hook_event_name:"PostToolUse",
-  tool_name:"Bash",tool_input:{command:"ls"},cwd:$d,
-  tool_response:{stdout:.,stderr:"",interrupted:false,isImage:false}}' >"$CASE/in"
+  tool_name:"Read",tool_input:{file_path:"x"},cwd:$d,tool_response:{type:"text",file:{content:.}}}' >"$CASE/in"
 hook "$MOCK" claude hook-post-tool
 check "a large Claude tool output is answered in time" answered_large \
-  '.hookSpecificOutput.updatedToolOutput | .stdout == "[REDACTED]" and .interrupted == false and .isImage == false'
+  '.hookSpecificOutput.updatedToolOutput | .type == "text" and .file.content == "[REDACTED]"'
 hook "$MOCK" codex hook-post-tool
 check "a large Codex tool output is answered in time" answered_large \
   '.decision == "block" and (.hookSpecificOutput.additionalContext | contains("[REDACTED]") and (contains("xxxx") | not))'
