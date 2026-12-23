@@ -321,6 +321,48 @@ env AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_INFRA_FAILURE_MODE=open "$PERSONAL"
 status=$?
 check "a written file not checked by the limit follows the open policy" write_passed
 
+# With a policy pack the limit holds under the open policy too: a secret that
+# one part of the check found blocks while a later part is still running, and a
+# check that is only slow warns.
+packs="$HOME/.config/agent-guard/policies"
+mkdir -p "$packs"
+chmod 700 "$HOME" "$HOME/.config" "$HOME/.config/agent-guard" "$packs"
+printf '%s\n' '{"id":"t","version":1,"rules":[{"id":"w","events":["PreToolUse"],"when":{"tool_name":"^WebFetch$"},"effect":"warn","message":"w"}]}' \
+  >"$packs/t.json"
+chmod 600 "$packs/t.json"
+git init -q "$CASE/parts"
+mkdir "$CASE/files"
+for dir in parts files; do
+  printf 'key %s here\n' "$SECRET" >"$CASE/$dir/a.txt"
+  echo plain >"$CASE/$dir/b.txt"
+done
+git -C "$CASE/parts" add a.txt
+open_warned() {
+  [ "$status" -eq 0 ] && ended_early \
+    && grep -q 'not fully checked for secrets.*continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open' "$CASE/err"
+}
+found_answered() { if [ "$host" = claude ]; then found_blocked && [ -s "$CASE/out" ]; else found_silent; fi; }
+for host in claude codex; do
+  jq -nc --argjson r "$RESPONSE" --arg d "$CASE/parts" '{session_id:"s",hook_event_name:"PostToolUse",tool_name:"Bash",
+    tool_input:{command:"ls"},cwd:$d,tool_response:$r}' >"$CASE/in"
+  rm -f "$CASE/scanned"
+  hook "$CASE/bin/slow-next" "$host" hook-post-tool AGENT_GUARD_INFRA_FAILURE_MODE=open
+  check "$host: a secret in tracked changes blocks under open while untracked files are scanned" found_answered
+  check "and leaves nothing behind" nothing_left
+  # The open policy warns once per session, so this call has its own record.
+  hook "$CASE/bin/slow" "$host" hook-post-tool AGENT_GUARD_INFRA_FAILURE_MODE=open AGENT_GUARD_WARNING_DIR="$CASE/warn-$host"
+  check "$host: a check of changed files that is only slow warns under open" open_warned
+  check "and leaves nothing behind" nothing_left
+  jq -nc --arg d "$CASE/files" '{session_id:"s",hook_event_name:"PostToolUse",tool_name:"apply_patch",cwd:$d,
+    tool_input:{command:"*** Begin Patch\n*** Add File: a.txt\n+x\n*** Add File: b.txt\n+x\n*** End Patch\n"},
+    tool_response:"done"}' >"$CASE/in"
+  rm -f "$CASE/scanned"
+  hook "$CASE/bin/slow-next" "$host" hook-post-tool AGENT_GUARD_INFRA_FAILURE_MODE=open
+  check "$host: a secret in one written file blocks under open while the next is scanned" found_answered
+  check "and leaves nothing behind" nothing_left
+done
+rm -f "$packs/t.json"
+
 # A stop that comes after the answer adds no second one.
 post "$RESPONSE"
 : >"$CASE/pids"

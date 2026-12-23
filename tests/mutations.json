@@ -9884,6 +9884,15 @@
     ]
   },
   {
+    "id": "late-answer-part-finding",
+    "rule": "post_tool_late: a secret found by one part of the file check counts at the time limit",
+    "old": "    POST_TOOL_FILES=found\n    info \"$PROGRAM: changed files contain",
+    "new": "    info \"$PROGRAM: changed files contain",
+    "tests": [
+      "tests/hook-time-limit.sh"
+    ]
+  },
+  {
     "id": "late-answer-files-pending",
     "rule": "post_tool_unchecked: a check of changed files that did not end blocks at the time limit",
     "old": "  ptu_files=${2:-pending}\n",

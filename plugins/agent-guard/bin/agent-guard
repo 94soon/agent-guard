@@ -10908,6 +10908,13 @@ post_tool_mask_unchecked() {
 post_tool_late() {
   trap '' USR1
   exec 1>&7 2>&6
+  # A part of the check found a secret before a later part passed the limit.
+  if [ "$POST_TOOL_FILES" = pending ] && [ -n "$AGENT_GUARD_RUNDIR" ] \
+      && [ -e "$AGENT_GUARD_RUNDIR/.files-found" ]; then
+    POST_TOOL_FILES=found
+    info "$PROGRAM: changed files contain secret-like values after tool execution"
+    audit_note blocked
+  fi
   { printf '%s' "${HOOK_INPUT:-${input:-}}"; } 2>/dev/null \
     | AGENT_GUARD_LOG_MODE=off "$SELF_BIN" hook-post-tool late "$POST_TOOL_FILES" 6>&- 7>&-
   ptl_status=$?
