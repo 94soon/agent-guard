@@ -66,6 +66,9 @@ else
       ;;
   esac
 fi
+# hooks/launch.sh sends USR1 at the time limit. It needs a trap from here on,
+# before anything can be slow; hook_post_tool sets the one that answers.
+trap 'exit 1' USR1
 
 PROGRAM=agent-guard
 VERSION=3.22.5
@@ -3023,12 +3026,12 @@ handle_hook_infrastructure_failure() {
   fi
   case "${AGENT_GUARD_HOOK_HOST:-claude}:$hif_event" in
     codex:PreToolUse|codex:PostToolUse|codex:PostToolUseFailure|codex:UserPromptSubmit)
-      printf '{"hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\n' "$hif_event" "$hif_notice"
+      emit_answer '{"hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\n' "$hif_event" "$hif_notice"
       INFRA_FAILURE_NOTICE_EMITTED=1
       ;;
     codex:*) ;;
     *:PreToolUse|*:PostToolUse|*:PostToolUseFailure|*:UserPromptSubmit)
-      printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\n' "$hif_notice" "$hif_event" "$hif_notice"
+      emit_answer '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\n' "$hif_notice" "$hif_event" "$hif_notice"
       INFRA_FAILURE_NOTICE_EMITTED=1
       ;;
     *:Stop)
@@ -8549,11 +8552,20 @@ finish_post_tool_output() {
   exit 0
 }
 
+# Prints the hook's answer, printf arguments $@, in one piece: the launcher's
+# signal at the time limit waits for it, and ends the hook after it.
+emit_answer() {
+  trap '' USR1
+  # shellcheck disable=SC2059
+  printf "$@" || exit 1
+  trap 'exit 0' USR1
+}
+
 emit_secret_free_post_tool_replacement() {
   audit_clear_live_probe_marker
   case "${AGENT_GUARD_HOOK_HOST:-claude}" in
     codex)
-      printf '%s\n' '{"decision":"block","reason":"Agent Guard blocked the original tool output because a sanitized replacement could not be serialized.","hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"Agent Guard blocked a sensitive tool output; the sanitized replacement could not be serialized safely."}}'
+      emit_answer '%s\n' '{"decision":"block","reason":"Agent Guard blocked the original tool output because a sanitized replacement could not be serialized.","hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"Agent Guard blocked a sensitive tool output; the sanitized replacement could not be serialized safely."}}'
       ;;
     *)
       # Claude Code drops a replacement that does not match a built-in tool's
@@ -8597,14 +8609,14 @@ emit_secret_free_post_tool_replacement() {
         Bash|REPL|Eval|Poll|mcp__*) ;;
         *) POST_TOOL_SHAPE_KEPT=0 ;;
       esac
-      printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","updatedToolOutput":%s}}\n' "$esf_shape"
+      emit_answer '{"hookSpecificOutput":{"hookEventName":"PostToolUse","updatedToolOutput":%s}}\n' "$esf_shape"
       ;;
   esac
 }
 
 # Why the output was masked whole instead of value by value, for the notices:
-# size, large, raw, records, replace, printenv, pack, pack-error, late or error.
-# Empty when only the values found were masked. A whole mask reads as "a
+# size, large, raw, records, replace, printenv, pack, pack-error, late, unsaved
+# or error. Empty when only the values found were masked. A whole mask reads as "a
 # secret was found" unless its notice says otherwise.
 WHOLE_MASK_REASON=
 WHOLE_MASK_BYTES=
@@ -8640,6 +8652,7 @@ whole_mask_cause() {
     pack) wm_cause='because policy pack mask rules matched more than 256 spans or 64 KiB of it' ;;
     pack-error) wm_cause='because policy pack mask rules could not run on it, so no rule necessarily matched' ;;
     late) wm_cause="because its check did not finish within the hook time limit, so no secret was necessarily found. $wm_narrow" ;;
+    unsaved) wm_cause='because it could not be saved for its check, so no secret was necessarily found. Free some disk space for temporary files and run the command again' ;;
     *) wm_cause='because a masking step failed on it, so it was not fully checked and no secret was necessarily found' ;;
   esac
 }
@@ -8666,16 +8679,14 @@ emit_post_tool_replacement() {
                hookEventName: "PostToolUse",
                additionalContext: ("Agent Guard sanitized tool output:\n" + (. | tojson))
              }}' 2>/dev/null); then
-        printf '%s\n' "$codex_envelope"
+        emit_answer '%s\n' "$codex_envelope"
       else
         emit_secret_free_post_tool_replacement
       fi
       ;;
     *)
       claude_post_tool_shape
-      printf '%s' '{"hookSpecificOutput":{"hookEventName":"PostToolUse","updatedToolOutput":'
-      printf '%s' "$replacement"
-      printf '%s\n' '}}'
+      emit_answer '{"hookSpecificOutput":{"hookEventName":"PostToolUse","updatedToolOutput":%s}}\n' "$replacement"
       ;;
   esac
 }
@@ -10793,17 +10804,62 @@ scan_post_tool_write_target() {
   esac
 }
 
-hook_post_tool() {
-  if ! hook_read_input PostToolUse; then
-    handle_hook_infrastructure_failure PostToolUse '' "$HOOK_READ_LOST" scan
+# Masks the whole output without a check. $1 says why: the check passed its
+# time limit (late), or its input could not be saved (unsaved). Only the first
+# MiB of the hook input is read, so the time does not grow with it: an output
+# within that keeps its shape, and a longer one gets the tool's fixed answer.
+post_tool_unchecked() {
+  input=$(head -c 1048576)
+  HOOK_EVENT=PostToolUse HOOK_INPUT=$input
+  ! policy_packs_present || POLICY_PACK_MASK=1
+  if hook_input_object "$input"; then
+    hook_input_to "$JV_TOOL" || jv_out=
+    redact_tool_output "$input" "$jv_out" "$1"
     return 0
   fi
-  # hooks/launch.sh asks for this answer when the check passed its time limit.
-  if [ "${1:-}" = late ]; then
-    ! policy_packs_present || POLICY_PACK_MASK=1
-    hook_input_to "$JV_TOOL" || jv_out=
-    redact_tool_output "$input" "$jv_out" late
-    POLICY_PACK_MASK_DONE=1
+  output_redact_enabled || [ "${AGENT_GUARD_PII_HOOK_MODE:-off}" = mask ] \
+    || [ -n "${POLICY_PACK_MASK:-}" ] || return 0
+  # A quote inside a JSON string is escaped, so the first match is the field.
+  tool=$({ printf '%s' "$input"; } 2>/dev/null | LC_ALL=C awk '
+    match($0, /"tool_name"[ \t]*:[ \t]*"[A-Za-z0-9_.-]*"/) {
+      name = substr($0, RSTART, RLENGTH - 1)
+      sub(/.*"/, "", name)
+      print name
+      exit
+    }' 2>/dev/null)
+  HOOK_INPUT="{\"tool_name\":\"$tool\"}"
+  WHOLE_MASK_REASON=$1
+  audit_note masked
+  case "${AGENT_GUARD_HOOK_HOST:-claude}" in
+    codex) emit_post_tool_replacement '"[REDACTED]"' ;;
+    *) emit_secret_free_post_tool_replacement ;;
+  esac
+  whole_mask_cause
+  if [ "${POST_TOOL_SHAPE_KEPT:-}" = 0 ]; then
+    info "$PROGRAM: replaced the whole ${tool:-tool} output $wm_cause; the replacement changes a field the host checks, so the host may reject it and pass the original output unchanged"
+  else
+    info "$PROGRAM: masked the whole ${tool:-tool} output $wm_cause"
+  fi
+}
+
+# The answer when hooks/launch.sh signals the time limit. A new process gives
+# it, whatever this one was in the middle of.
+post_tool_late() {
+  trap '' USR1
+  audit_note masked
+  { printf '%s' "${HOOK_INPUT:-${input:-}}"; } 2>/dev/null \
+    | AGENT_GUARD_LOG_MODE=off "$SELF_BIN" hook-post-tool late >&7 2>&6 6>&- 7>&- \
+    || emit_secret_free_post_tool_replacement >&7
+  exit 0
+}
+
+hook_post_tool() {
+  case "${1:-}" in late|unsaved) post_tool_unchecked "$1"; return 0 ;; esac
+  # The signal can arrive while a command here has its output redirected.
+  command exec 6>&2 7>&1
+  trap post_tool_late USR1
+  if ! hook_read_input PostToolUse; then
+    handle_hook_infrastructure_failure PostToolUse '' "$HOOK_READ_LOST" scan
     return 0
   fi
   if command -v jq >/dev/null 2>&1 && [ -n "$input" ]; then
@@ -12638,9 +12694,10 @@ AG_EXIT_TMP_DIR=
 # Saved once so rundir_temp_file can restore it without a process per file.
 AG_UMASK=$(umask 2>/dev/null) || AG_UMASK=
 case "${1:-}:${2:-}" in check:--record-unmasked) AG_RECORD_UNMASKED=1 ;; *) AG_RECORD_UNMASKED= ;; esac
+# The second rm is for one that hooks/launch.sh killed at the time limit.
 # Logging is independent of stdout and never changes the guard's exit status.
 # SIGKILL cannot be trapped; a started-only record remains useful evidence.
-trap 'ag_final_status=$?; clear_gitleaks_probe_processes; clear_codex_trust_probe_processes; claude_block_capture_finish "$ag_final_status"; audit_finish "$ag_final_status"; [ -z "$AG_RECORD_UNMASKED" ] || [ "$ag_final_status" -eq 0 ] || unmasked_record;[ -z "$AGENT_GUARD_RUNDIR" ] || rm -rf "$AGENT_GUARD_RUNDIR"; [ -z "$AG_EXIT_TMP_DIR" ] || rm -rf "$AG_EXIT_TMP_DIR"; exit "$ag_final_status"' 0
+trap 'ag_final_status=$?; trap "" USR1; clear_gitleaks_probe_processes; clear_codex_trust_probe_processes; claude_block_capture_finish "$ag_final_status"; audit_finish "$ag_final_status"; [ -z "$AG_RECORD_UNMASKED" ] || [ "$ag_final_status" -eq 0 ] || unmasked_record;[ -z "$AGENT_GUARD_RUNDIR" ] || rm -rf "$AGENT_GUARD_RUNDIR" || rm -rf "$AGENT_GUARD_RUNDIR" 2>/dev/null; [ -z "$AG_EXIT_TMP_DIR" ] || rm -rf "$AG_EXIT_TMP_DIR"; exit "$ag_final_status"' 0
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM

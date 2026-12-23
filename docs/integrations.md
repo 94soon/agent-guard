@@ -264,9 +264,16 @@ ends the check itself:
 
 At its own limit a hook stops the check with every process it started. A
 prompt is then blocked with the reason. A tool output is masked whole, with
-the replacement and the note that an output over the size cap gets. The rest
-of the host timeout is left for writing that answer on a busy machine. With
+the replacement and the note that an output over the size cap gets; when the
+hook input is over 1 MiB, the replacement is the fixed one for that tool. The
+time this takes does not grow with the output, and it has a limit of its own
+(6 s, and 1 s for a prompt). A tool output that cannot be saved for its check,
+as on a full disk, is masked whole as well. With
 `AGENT_GUARD_INFRA_FAILURE_MODE=open` there is no own limit.
+
+To find the processes to stop, the launcher reads `/proc`, or runs `ps` where
+there is none. On a system with neither, it can stop only the check's own
+shell, not the processes below it.
 
 `AGENT_GUARD_INFRA_FAILURE_MODE=closed`, and the default block for a secret
 scan that did not run, apply when Agent Guard itself can decide and return

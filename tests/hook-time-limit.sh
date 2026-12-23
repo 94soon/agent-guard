@@ -2,7 +2,9 @@
 # The prompt and tool output hooks end by themselves within the host's time
 # limit, whichever part of the check is slow, and leave no process and no file
 # behind. A check that ends in time answers as the binary alone does. The
-# launcher under test is the shipped one with its limits cut to one second.
+# A tool output is masked whole even when it cannot be saved or is very large.
+# The launcher under test is the shipped one with its limit moved to the moment
+# the slow command has started.
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 PLUGIN="$ROOT/plugins/agent-guard"
@@ -34,12 +36,14 @@ status=- took=-
 : >"$CASE/out"
 : >"$CASE/err"
 
-# Each shipped limit leaves the answer at least three seconds of the host's.
-limit_of() { sed -n "s/^  $1) limit=\([0-9]*\) ;;\$/\1/p" "$PLUGIN/hooks/launch.sh"; }
+# The check and the answer after it end two seconds before the host's limit.
+limit_of() { sed -n "s/^  $1) limit='\([0-9]*\) \([0-9]*\)' ;;\$/\1 + \2/p" "$PLUGIN/hooks/launch.sh"; }
 leaves_time() {
+  limits=$(limit_of "$1")
+  [ -n "$limits" ] || return 1
   for manifest in "$PLUGIN/hooks.json" "$PLUGIN/hooks/hooks.json"; do
     host_limit=$(jq -r --arg e "$2" '.hooks[$e][0].hooks[0].timeout' "$manifest")
-    [ "$(($(limit_of "$1") + 3))" -le "$host_limit" ] || return 1
+    [ "$(($limits + 2))" -le "$host_limit" ] || return 1
   done
 }
 check "the prompt limit is within the host's" leaves_time hook-user-prompt UserPromptSubmit
@@ -47,7 +51,19 @@ check "the tool output limit is within the host's" leaves_time hook-post-tool Po
 
 cp -R "$PLUGIN" "$CASE/plugin"
 rm -rf "$CASE/plugin/libexec"
-sed 's/^\(  hook-[a-z-]*) limit=\)[0-9]* ;;$/\11 ;;/' "$PLUGIN/hooks/launch.sh" >"$CASE/plugin/hooks/launch.sh"
+launcher="$CASE/plugin/hooks/launch.sh"
+limits() { sed "s/^\(  hook-[a-z-]*) limit='\)[^']*/\1$1/" "$PLUGIN/hooks/launch.sh" >"$launcher"; }
+limits 'started 15'
+mkdir "$CASE/timer"
+cat >"$CASE/timer/sleep" <<EOF
+#!/bin/sh
+[ "\$1" = started ] || exec $(command -v sleep) "\$@"
+n=0
+while [ ! -s "\$AGENT_GUARD_TEST_PIDS" ] && [ "\$n" -lt 100 ]; do $(command -v sleep) 0.1; n=\$((n + 1)); done
+exec $(command -v sleep) 0.3
+EOF
+chmod 755 "$CASE/timer/sleep"
+PATH="$CASE/timer:$PATH"
 # A scanner, and a native core, that take 30 seconds.
 cat >"$CASE/bin/slow" <<EOF
 #!/bin/sh
@@ -62,7 +78,22 @@ cat >"$CASE/bin/uname" <<'EOF'
 #!/bin/sh
 echo Darwin arm64
 EOF
-chmod 755 "$CASE/bin/slow" "$CASE/bin/uname"
+# Takes 30 seconds the first time only, before the binary reads its input.
+mkdir "$CASE/start"
+cat >"$CASE/start/mktemp" <<EOF
+#!/bin/sh
+[ ! -e "$CASE/started" ] || exec $(command -v mktemp) "\$@"
+: >"$CASE/started"
+exec "$CASE/bin/slow"
+EOF
+chmod 755 "$CASE/bin/slow" "$CASE/bin/uname" "$CASE/start/mktemp"
+# Every command on PATH but ps.
+mkdir "$CASE/nops"
+(
+  IFS=:
+  for dir in $PATH; do [ ! -d "$dir" ] || ln -s "$dir"/* "$CASE/nops/" 2>/dev/null; done
+)
+rm -f "$CASE/nops/ps"
 
 SECRET=AGENT_GUARD_TEST_SECRET
 post() { # post TOOL_RESPONSE
@@ -77,10 +108,32 @@ hook() { # hook SCANNER HOST SUBCOMMAND [ENV...]
   shift 3
   : >"$CASE/pids"
   start=$(date +%s)
-  env ${scanner:+"AGENT_GUARD_GITLEAKS_BIN=$scanner"} "$@" "$PERSONAL" --run "$shell" "$CASE/plugin/hooks/launch.sh" \
+  env ${scanner:+"AGENT_GUARD_GITLEAKS_BIN=$scanner"} "$@" "$PERSONAL" --run "$shell" "$launcher" \
     "$host" "$sub" "$CASE/plugin" <"$CASE/in" >"$CASE/out" 2>"$CASE/err"
   status=$?
   took=$(($(date +%s) - start))
+}
+# As hook, with no file able to grow past $blocks, as on a full disk. A block is
+# 512 bytes or 1 KiB. The answer goes through a pipe, which has no such limit.
+hook_full() {
+  : >"$CASE/pids"
+  { run_full "$@" 2>&3 | cat >"$CASE/out"; } 3>&1 | cat >"$CASE/err"
+  status=$(cat "$CASE/status") took=-
+}
+hook_full_answer() { # and the answer goes to a file
+  run_full "$@" 2>&1 >"$CASE/out" | cat >"$CASE/err"
+  status=$(cat "$CASE/status") took=-
+}
+run_full() { # run_full SCANNER HOST SUBCOMMAND [ENV...]
+  scanner=$1 host=$2 sub=$3
+  shift 3
+  (
+    trap '' XFSZ
+    ulimit -f "$blocks"
+    exec env ${scanner:+"AGENT_GUARD_GITLEAKS_BIN=$scanner"} "$@" "$PERSONAL" --run "$shell" \
+      "$launcher" "$host" "$sub" "$CASE/plugin" <"$CASE/in"
+  )
+  echo "$?" >"$CASE/status"
 }
 ended_early() { [ -s "$CASE/pids" ] && [ "$took" -lt 15 ]; }
 nothing_left() {
@@ -94,6 +147,8 @@ nothing_left() {
     tries=$((tries + 1))
     sleep 0.1
   done
+  echo "left: $left" >>"$CASE/err"
+  rm -rf "$CASE/tmp"/agent-guard-run*
   return 1
 }
 RESPONSE='{"stdout":"some plain words","stderr":"","interrupted":false,"isImage":false}'
@@ -108,13 +163,27 @@ codex_masked() {
     and (.reason | contains("did not finish within the hook time limit"))
     and (.hookSpecificOutput.additionalContext | contains("[REDACTED]") and (contains("plain") | not))' "$CASE/out" >/dev/null
 }
+# The check and the answer after it may take two and six seconds.
+answered_large() {
+  [ "$status" -eq 0 ] && [ "$took" -le 9 ] && jq -e "$1" "$CASE/out" >/dev/null \
+    && grep -q 'its check did not finish within the hook time limit' "$CASE/err"
+}
+masked_unsaved() {
+  [ "$status" -eq 0 ] && jq -e '.hookSpecificOutput.updatedToolOutput
+    | .stdout == "[REDACTED]" and .interrupted == false and .isImage == false' "$CASE/out" >/dev/null
+}
+whole_answer() {
+  [ "$status" -eq 2 ] && jq -e '.hookSpecificOutput.updatedToolOutput.lines
+    | length == 1500 and all(. == "[REDACTED]")' "$CASE/out" >/dev/null
+}
+unwritten() { [ "$status" -eq 2 ] && grep -q 'blocking because' "$CASE/err"; }
 prompt_blocked() {
   [ "$status" -eq 2 ] && ended_early && [ ! -s "$CASE/out" ] \
-    && grep -q 'the check did not finish within 1 seconds; blocking because' "$CASE/err"
+    && grep -q 'the check did not finish within [a-z]* seconds; blocking because' "$CASE/err"
 }
 output_blocked() {
   [ "$status" -eq 2 ] && ended_early && [ ! -s "$CASE/out" ] \
-    && grep -q 'did not finish within 1 seconds; the tool output was not checked and could not be withheld; blocking' "$CASE/err"
+    && grep -q 'did not finish within [a-z]* seconds; the tool output was not checked and could not be withheld; blocking' "$CASE/err"
 }
 same_as_binary() {
   env AGENT_GUARD_GITLEAKS_BIN="$MOCK" AGENT_GUARD_HOOK_HOST="$host" \
@@ -122,9 +191,13 @@ same_as_binary() {
   [ "$status" -eq "$?" ] && cmp -s "$CASE/out" "$CASE/out2" && cmp -s "$CASE/err" "$CASE/err2"
 }
 
-shells=sh
-for name in dash bash; do command -v "$name" >/dev/null 2>&1 && shells="$shells $name"; done
-for shell in $shells; do
+# 6 KB, and 19 KB once it is masked whole.
+LONG=$(jq -nc '{stdout:"a",stderr:"",interrupted:false,isImage:false,lines:[range(1500) | "a"]}')
+
+# sh, and the other of dash and bash.
+if [ -n "$(sh -c 'echo "${BASH_VERSION:-}"')" ]; then other=dash; else other=bash; fi
+command -v "$other" >/dev/null 2>&1 || other=
+for shell in sh $other; do
   post "$RESPONSE"
   hook "$CASE/bin/slow" claude hook-post-tool
   check "$shell: a slow scan of a Claude tool output ends in a whole mask" claude_masked
@@ -147,7 +220,31 @@ for shell in $shells; do
   hook '' claude hook-post-tool PATH="$CASE/bin:$PATH"
   check "$shell: a slow native core ends in a whole mask" claude_masked
   check "$shell: and leaves nothing behind" nothing_left
+  post "$LONG"
+  blocks=2
+  hook_full '' claude hook-post-tool PATH="$CASE/bin:$PATH"
+  check "$shell: a tool output that cannot be saved for the native core is masked whole" masked_unsaved
+  check "$shell: and leaves nothing behind" nothing_left
   rm -rf "$CASE/plugin/libexec"
+
+  # Without a scanner the output is withheld at once, with status 2.
+  blocks=16
+  hook_full "$CASE/none" claude hook-post-tool
+  check "$shell: an answer longer than any file can be is whole" whole_answer
+  hook_full_answer "$CASE/bin/slow" claude hook-post-tool
+  check "$shell: an answer that cannot be written ends in a block" unwritten
+  post "$RESPONSE"
+  for host in claude codex; do
+    hook "$CASE/bin/slow" "$host" hook-post-tool TMPDIR="$CASE/none"
+    check "$shell: a slow scan of a $host tool output without a temporary directory ends in a whole mask" "${host}_masked"
+  done
+  hook "$CASE/bin/slow" claude hook-post-tool PATH="$CASE/nops"
+  check "$shell: a slow scan without ps ends in a whole mask" claude_masked
+  check "$shell: and leaves nothing behind" nothing_left
+  rm -f "$CASE/started"
+  hook "$MOCK" claude hook-post-tool PATH="$CASE/start:$PATH"
+  check "$shell: a check that is slow to start ends in a whole mask" claude_masked
+  check "$shell: and leaves nothing behind" nothing_left
 
   mv "$CASE/plugin/bin/agent-guard" "$CASE/agent-guard"
   { sed -n '1,/^AG_LIB_FILES=/p' "$CASE/agent-guard"; echo '[ "${2:-}" != late ] || exit 9'; sed 1d "$CASE/bin/slow"; } \
@@ -159,8 +256,23 @@ for shell in $shells; do
   mv "$CASE/agent-guard" "$CASE/plugin/bin/agent-guard"
 done
 
-# In time: the launcher adds nothing to the binary's own answer.
+# The answer at the limit takes no longer for a large output.
+limits '2 6'
 shell=sh
+head -c 50331648 /dev/zero | tr '\0' 'x' | jq -Rc --arg d "$CASE" '{session_id:"s",hook_event_name:"PostToolUse",
+  tool_name:"Bash",tool_input:{command:"ls"},cwd:$d,
+  tool_response:{stdout:.,stderr:"",interrupted:false,isImage:false}}' >"$CASE/in"
+hook "$MOCK" claude hook-post-tool
+check "a large Claude tool output is answered in time" answered_large \
+  '.hookSpecificOutput.updatedToolOutput | .stdout == "[REDACTED]" and .interrupted == false and .isImage == false'
+hook "$MOCK" codex hook-post-tool
+check "a large Codex tool output is answered in time" answered_large \
+  '.decision == "block" and (.hookSpecificOutput.additionalContext | contains("[REDACTED]") and (contains("xxxx") | not))'
+check "and leaves nothing behind" nothing_left
+
+# In time, with the shipped limits: the launcher adds nothing to the binary's
+# own answer.
+launcher="$PLUGIN/hooks/launch.sh"
 for host in claude codex; do
   for text in 'some plain words' "key $SECRET here"; do
     post "$(jq -nc --arg t "$text" '{stdout:$t,stderr:"",interrupted:false,isImage:false}')"
