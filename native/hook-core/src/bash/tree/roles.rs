@@ -318,6 +318,10 @@ pub(super) fn can_open(language: &str, text: &[u8]) -> bool {
 // A script of addresses, `s` and `y` without the flags that write or run, and
 // the commands that print, delete or move lines.
 fn sed_only_edits(script: &[u8]) -> bool {
+    // The seds disagree about a separator between brackets.
+    if script.contains(&b'[') {
+        return false;
+    }
     let mut at = 0;
     // The rest of a section that `end` closes, a backslash escaping it.
     let section = |mut at: usize, end: u8| loop {

@@ -298,13 +298,14 @@ fn answer_trace(line: &str) {
 
 // AGENT_GUARD_NATIVE_TRACE names an absolute file that receives one line per
 // call; tests and the differential harness use it to see which side decided.
+fn trace_path() -> Option<OsString> {
+    std::env::var_os("AGENT_GUARD_NATIVE_TRACE").filter(|path| path.as_bytes().starts_with(b"/"))
+}
+
 fn trace(line: &str) {
-    let Some(path) = std::env::var_os("AGENT_GUARD_NATIVE_TRACE") else {
+    let Some(path) = trace_path() else {
         return;
     };
-    if !path.as_bytes().starts_with(b"/") {
-        return;
-    }
     // Non-blocking and regular files only: a FIFO with no reader must not
     // hold a committed answer past the launcher's watchdog.
     #[cfg(target_os = "macos")]

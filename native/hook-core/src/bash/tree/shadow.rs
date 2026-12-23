@@ -38,7 +38,8 @@ static SEEN: Mutex<Option<Input>> = Mutex::new(None);
 
 /// Keeps what the real check read and found, for after the answer.
 pub(in crate::bash) fn keep(text: &[u8], cwd: &[u8], shell: Shell, finding: &Finding) {
-    if std::env::var_os("AGENT_GUARD_TREE_SHADOW").is_none_or(|v| v != "on") {
+    let on = std::env::var_os("AGENT_GUARD_TREE_SHADOW").is_some_and(|v| v == "on");
+    if !on || crate::trace_path().is_none() {
         return;
     }
     if let Ok(mut seen) = SEEN.lock() {
@@ -359,7 +360,11 @@ impl Judge<'_> {
             && !words_of(command).any(|w| facts::assigns(w, text) || facts::literal(w).is_none());
         let reader = reader(command, near, place);
         // xargs adds operands of its own.
-        self.runtime |= command.wrappers.iter().any(|w| w == b"xargs");
+        self.runtime |= command.wrappers.iter().any(|w| w == b"xargs")
+            || command.name == Fact::Runtime
+            || words_of(command).any(|w| names_from(w, &command.cwd));
+        // Their text runs later, wherever the shell is by then.
+        self.unread |= matches!(&command.name, Fact::Known(n) if n == b"trap" || n == b"alias");
         // The words before this one: `-not -path` of find, but not `! ! -path`.
         let mut before: [Option<&[u8]>; 3] = [None; 3];
         for node in &command.nodes {
@@ -376,6 +381,10 @@ impl Judge<'_> {
                 }
                 Kind::Redirect(redirect) => {
                     self.redirect(redirect, text);
+                    self.runtime |= redirect.body.is_none()
+                        && b"<>".contains(&text[redirect.op.end - 1])
+                        && &text[redirect.op.clone()] != b"<<<"
+                        && names_from(&redirect.target, &command.cwd);
                     if let Some(id) = redirect.body {
                         self.bodies.insert(id, reader);
                     }
@@ -433,7 +442,13 @@ impl Judge<'_> {
                 };
                 return self.script(word.script.as_ref(), text, place);
             }
-            Role::Program(_) => "program",
+            Role::Program(language) => {
+                // `eval` keeps what its words say together in the first one.
+                if language == "sh" && !words_of(command).any(|w| w.script.is_some()) {
+                    self.unread_code(word);
+                }
+                "program"
+            }
             Role::Read => return self.path(word, "read", command, text),
             Role::Write => return self.path(word, "write", command, text),
             Role::Folder | Role::Chdir => return self.path(word, "folder", command, text),
@@ -448,6 +463,15 @@ impl Judge<'_> {
             self.block(code);
         }
         self.inside(word, text);
+    }
+
+    // A shell runs this text, which has no tree.
+    fn unread_code(&mut self, word: &Word) {
+        if word.value == Fact::Runtime {
+            self.runtime = true;
+        } else {
+            self.unread = true;
+        }
     }
 
     // A jq program prints a name only from one of its strings.
@@ -504,6 +528,9 @@ impl Judge<'_> {
         if word.script.is_some() {
             return self.script(word.script.as_ref(), text, INSIDE);
         }
+        if word.role == Role::Program("sh") {
+            self.unread_code(word);
+        }
         let op = &text[redirect.op.clone()];
         // `<<<` gives text, not a file.
         let hit = if op == b"<<<" {
@@ -530,6 +557,9 @@ impl Judge<'_> {
                 return self.script(body.script.as_ref(), text, INSIDE);
             }
             Reader::Other => {
+                if body.text.role == Role::Program("sh") {
+                    self.unread_code(&body.text);
+                }
                 if self.holds_name(&body.text, text) {
                     self.block("body");
                 }
@@ -650,6 +680,17 @@ fn leaves_out(word: &Word) -> bool {
             .iter()
             .any(|mark| value[word.from..].starts_with(mark))
     })
+}
+
+// Whether a word may name a file in a directory only the running shell knows.
+fn names_from(word: &Word, cwd: &Fact<Vec<u8>>) -> bool {
+    let relative = |v: &Value| !v.bytes[word.from..].starts_with(b"/");
+    !matches!(cwd, Fact::Known(_))
+        && matches!(
+            word.role,
+            Role::Read | Role::Write | Role::Filter | Role::Unknown
+        )
+        && matches!(&word.value, Fact::Known(values) if values.iter().any(relative))
 }
 
 fn reads_text(name: &[u8]) -> bool {
@@ -794,9 +835,64 @@ mod tests {
             ("a=1; echo $((a = 2)); cat $a", "runtime", "runtime"),
             ("a=1; ((a = 2)); cat $a", "runtime", "runtime"),
             ("find . ! ! -name .env", "filter", "filter"),
+            // The BSD grep takes no value after `--context`.
+            ("grep --context a .env", "word", "word"),
+            // The seds disagree about a separator between brackets.
+            ("sed 's/[/]/.env/;s/a/b/' a", "program", "program"),
+            // A name in a directory only the running shell knows.
+            ("cd \"$d\"; cat a", "runtime", "runtime"),
+            ("cd \"$d\"; cat /a", "clear", "clear"),
+            ("cd \"$d\"; cat < a", "runtime", "runtime"),
+            ("cd \"$d\"; frobnicate a", "runtime", "runtime"),
+            ("if cd a; then :; fi; rm b", "runtime", "runtime"),
+            // Text a shell runs that the tree does not read.
+            ("sh -c \"cat a; : $x\"", "runtime", "runtime"),
+            ("sh <<X\ncat a\n: $x\nX", "runtime", "runtime"),
+            ("sh <<< \"cat $x\"", "runtime", "runtime"),
+            ("$x -c 'cat a'", "runtime", "runtime"),
+            ("trap 'cat a' EXIT", "blind", "blind"),
+            ("alias x='cat a'", "blind", "blind"),
+            ("env -S 'cat a' b", "blind", "blind"),
+            (&("eval ".repeat(MAX_DEPTH) + "'cat a'"), "blind", "blind"),
+            ("eval cat a", "clear", "clear"),
         ] {
             assert_eq!(verdicts(&input(text), &mut names), [near, wide], "{text}");
         }
+    }
+
+    // Run by the test after it, in a process of its own for its environment.
+    #[test]
+    #[ignore = "needs the environment the next test gives it"]
+    fn keeps_and_prints() {
+        let shell = Shell {
+            path: b"/bin",
+            home: b"/h",
+        };
+        keep(b"cat a", b"/w", shell, &Finding::Clear);
+        println!("kept:{}", record(Instant::now()));
+    }
+
+    #[test]
+    fn nothing_is_judged_without_a_file_for_the_words() {
+        let kept = |switch: &str, trace: Option<&str>| {
+            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+            command
+                .args(["--exact", "--ignored", "--nocapture"])
+                .arg("bash::tree::shadow::tests::keeps_and_prints")
+                .env("AGENT_GUARD_TREE_SHADOW", switch)
+                .env_remove("AGENT_GUARD_NATIVE_TRACE");
+            if let Some(path) = trace {
+                command.env("AGENT_GUARD_NATIVE_TRACE", path);
+            }
+            let out = String::from_utf8(command.output().unwrap().stdout).unwrap();
+            let line = out.split_once("kept:").expect("the test ran").1;
+            line.lines().next().unwrap().to_owned()
+        };
+        let words = " path-clear near-clear wide-clear";
+        assert_eq!(kept("on", Some("/nowhere/trace")), words);
+        assert_eq!(kept("off", Some("/nowhere/trace")), "");
+        assert_eq!(kept("on", Some("trace")), "");
+        assert_eq!(kept("on", None), "");
     }
 
     // tests/verdict/cases.jsonl says which commands opened a protected file when

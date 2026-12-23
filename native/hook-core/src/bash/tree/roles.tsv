@@ -46,7 +46,7 @@ uniq	-	1	read	-
 uniq	-	2	write	-
 
 grep,egrep,fgrep	-	-[EFGPHhilLnoqsvwxcrRaIUzZbTy0123456789] --recursive --ignore-case --line-number --count --files-with-matches --files-without-match --only-matching --extended-regexp --fixed-strings --perl-regexp --word-regexp --invert-match --no-filename --with-filename --quiet --silent --no-messages --text --color --colour	flag	-
-grep,egrep,fgrep	-	-A -B -C -m -d -D --max-count --context --after-context --before-context --binary-files --color --colour --label	value	-
+grep,egrep,fgrep	-	-A -B -C -m -d -D --max-count --after-context --before-context --binary-files --color --colour --label	value	-
 grep,egrep,fgrep	-	-e --regexp	pattern	-
 grep,egrep,fgrep	-	-f --file	read	-
 grep,egrep,fgrep	-	--include	filter	-
@@ -123,6 +123,7 @@ sudo,doas	-	1	command	-
 env	-	-[i0]	flag	-
 env	-	-u	value	-
 env	-	-C	chdir	-
+env	-	-S --split-string	program:sh	-
 env	-	1	command	-
 timeout,gtimeout	-	-[v] --preserve-status --foreground	flag	-
 timeout,gtimeout	-	-k -s	value	-
