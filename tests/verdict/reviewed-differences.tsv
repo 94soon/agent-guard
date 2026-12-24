@@ -2,4 +2,4 @@
 # verdict.py prints, a tab, and why it is right. A code where the judge that
 # blocks gives no_reason is refused: it must say why.
 a_blocks_b_allows bash_personal_config_write no_reason	The shell blocks a command that names the personal configuration folder and writes anywhere; the core blocks only a write to it, and lets one through under a literal temporary folder or one `mktemp -d` made in the same command.
-a_blocks_b_allows bash_protected_path_text_match no_reasonThe shell matches the text of the command; the core reads its tree, where the name is only text, or a name that `ls`, `test -f`, `stat`, `git ls-files`, `touch` or the destination of `cp -n` takes without opening the file. No such case opened a protected file.
+a_blocks_b_allows bash_protected_path_text_match no_reason	The shell matches the text of the command; the core reads its tree, where the name is only text, or a name that `ls`, `test -f`, `stat`, `git ls-files`, `touch` or the destination of `cp -n` takes without opening the file. No such case opened a protected file.

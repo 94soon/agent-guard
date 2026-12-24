@@ -1586,23 +1586,34 @@ const TREE_REASONS: [&[u8]; 3] = [
 /// block what the CLI passes with a notice that it cannot tell. tests/verdict
 /// and the core's own tests say which commands those are. A session gets the
 /// notice once, so after such a difference (MOVED) it may come with a later
-/// call on one side.
+/// call on one side. A folder search the CLI passes may run without the
+/// protected files, or block (tests/helpers/folder-search.py).
 fn reviewed(baseline: &Outcome, candidate: &Outcome, moved: bool) -> bool {
     let gives = |o: &Outcome| {
         TREE_REASONS
             .iter()
             .any(|reason| contains(&o.stderr, reason))
     };
+    let notice = b"continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open";
+    let cannot_tell = |o: &Outcome| contains(&o.stderr, notice);
     let silent = |o: &Outcome| o.stdout.is_empty() && o.stderr.is_empty();
     let answered =
         !candidate.native.is_empty() && !candidate.native.iter().any(|l| l.starts_with("defer "));
+    let search = match candidate.status {
+        0 => contains(&candidate.stdout, b"\"updatedInput\":"),
+        _ => candidate
+            .stderr
+            .starts_with(b"agent-guard: blocked folder search "),
+    };
     answered
         && match (baseline.status, candidate.status) {
-            (2, 0) | (0 | 2, 2) => gives(baseline),
+            (0, 0 | 2) if search => true,
+            (2, 0 | 2) => gives(baseline),
+            (0, 2) => cannot_tell(baseline) && gives(candidate),
             (0, 0) => {
                 moved
-                    && (gives(baseline) && silent(candidate)
-                        || silent(baseline) && gives(candidate))
+                    && (cannot_tell(baseline) && silent(candidate)
+                        || silent(baseline) && cannot_tell(candidate))
             }
             _ => false,
         }
@@ -1636,7 +1647,7 @@ mod tests {
             calls: vec![],
         };
         let path = "agent-guard: reason=bash_protected_path_text_match; x";
-        let notice = "agent-guard: reason=bash_protected_path_unresolved_operand; x";
+        let notice = "agent-guard: x; continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open (x).";
         for (row, (cli, core, moved, expected)) in [
             ((2, path), (0, "", "allow"), false, true),
             ((2, path), (2, path, "block"), false, true),
@@ -1644,6 +1655,7 @@ mod tests {
             ((2, path), (1, "", "allow"), false, false),
             ((2, "agent-guard: blocked"), (0, "", "allow"), false, false),
             ((0, notice), (2, path, "block"), false, true),
+            ((0, notice), (2, "x", "block"), false, false),
             ((0, ""), (2, path, "block"), true, false),
             ((0, ""), (0, notice, "notice"), true, true),
             ((0, ""), (0, notice, "notice"), false, false),
@@ -1657,6 +1669,12 @@ mod tests {
             let core = outcome(core.0, core.1, &["helper", core.2]);
             assert_eq!(reviewed(&cli, &core, moved), expected, "row {row}");
         }
+        let mut core = outcome(0, "", &["rewrite"]);
+        core.stdout = br#"{"hookSpecificOutput":{"updatedInput":{}}}"#.to_vec();
+        assert!(reviewed(&outcome(0, "", &[]), &core, false));
+        core = outcome(2, "agent-guard: blocked folder search that x", &["block"]);
+        assert!(reviewed(&outcome(0, "", &[]), &core, false));
+        assert!(!reviewed(&outcome(2, "x", &[]), &core, false));
         // Nor may a call the core never saw.
         assert!(!reviewed(
             &outcome(2, path, &[]),

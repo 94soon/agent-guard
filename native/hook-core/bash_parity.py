@@ -238,9 +238,15 @@ def reviewed(cli, core):
     """Whether the core may end a call in another way than the CLI, each given as (status, standard
     output, standard error): it may pass what the CLI blocks for one of these reasons, block it in
     other words, or block what the CLI passes with a notice that it cannot tell. tests/verdict and the
-    core's own tests say which commands those are."""
-    return bool(TREE_REASONS.search(cli[2])) and (cli[0] == 2 and core[0] == 0
-                                                  or core[0] == 2 and core[2].startswith(b"agent-guard: "))
+    core's own tests say which commands those are. A folder search the CLI passes may run without the
+    protected files, or block (tests/helpers/folder-search.py)."""
+    if cli[0] == 0 and (core[0] == 0 and b'"updatedInput":' in core[1]
+                        or core[0] == 2 and core[2].startswith(b"agent-guard: blocked folder search ")):
+        return True
+    if cli[0] == 2 and core[0] in (0, 2):
+        return bool(TREE_REASONS.search(cli[2])) and (core[0] == 0 or core[2].startswith(b"agent-guard: "))
+    notice = b"continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open"
+    return cli[0] == 0 and core[0] == 2 and notice in cli[2] and bool(TREE_REASONS.search(core[2]))
 
 
 def payload(command, cwd):
