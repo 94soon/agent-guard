@@ -72,9 +72,11 @@
 //! | `env_names_include_secretish`         | `env_write::env_name_is_secretish` |
 
 use crate::{Env, Step, Verdict};
+use serde_json::Value;
 use std::ffi::OsStr;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
+use tree::folders::Answer;
 
 pub(crate) mod allow;
 pub(crate) mod braces;
@@ -94,6 +96,7 @@ pub(crate) mod paths;
 pub(crate) mod patterns;
 pub(crate) mod protected;
 pub(crate) mod quote;
+pub(crate) mod recheck;
 pub(crate) mod scan;
 pub(crate) mod search;
 #[cfg(test)]
@@ -190,7 +193,7 @@ impl Check<'_> {
         let mode = variable(b"AGENT_GUARD_DENY_READ_MODE");
         let infra = variable(b"AGENT_GUARD_INFRA_FAILURE_MODE");
         let finding = paths.finding(cmd)?;
-        let pending = protected::outcome(
+        let mut pending = protected::outcome(
             finding,
             host,
             std::str::from_utf8(&mode).unwrap_or("invalid"),
@@ -232,13 +235,35 @@ impl Check<'_> {
             } else {
                 " (the default for this check)"
             };
-            return Ok(Verdict::AllowWithNotice {
+            pending = Verdict::AllowWithNotice {
                 marker: "infrastructure",
                 notice: format!(
                     "{detail} continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open{default}."
                 ),
-            });
+            };
+        } else if let Some(stderr) = refusal {
+            return Ok(block(stderr));
         }
-        Ok(refusal.map_or(pending, block))
+        let world = tree::judge::World::new(step.shell, &cwd);
+        match tree::folders::plan(cmd, &world, paths.tracked) {
+            Answer::Unchanged => Ok(pending),
+            Answer::Blocked(name) => Ok(protected::folder_search(name, host)),
+            Answer::Rewritten(new) => {
+                let input: Value = serde_json::from_slice(self.input).map_err(|_| "json")?;
+                let mut input = input["tool_input"].clone();
+                input["command"] = String::from_utf8(new.text)
+                    .map_err(|_| "bash-bytes")?
+                    .into();
+                Ok(Verdict::Rewrite {
+                    input,
+                    note: protected::left_out(new.names),
+                    added: new.added,
+                    notice: match pending {
+                        Verdict::AllowWithNotice { marker, notice } => Some((marker, notice)),
+                        _ => None,
+                    },
+                })
+            }
+        }
     }
 }

@@ -2,6 +2,7 @@
 //! view. A pending warning is emitted only if the later checks pass.
 
 use crate::{Step, Verdict};
+use std::collections::BTreeSet;
 
 pub(super) enum Finding {
     Text(String),
@@ -122,6 +123,42 @@ agent-guard: `ls`, `test -f`, `stat` and `git ls-files` may name a protected fil
     }
 }
 
+/// A search of a folder with a protected file, `name`, where the exclusions
+/// have no sure place.
+pub(super) fn folder_search(name: Option<String>, host: &str) -> Verdict {
+    let holds = name.map_or("may hold protected files".into(), |name| {
+        format!("holds a protected file ({name})")
+    });
+    let tools = if host == "codex" {
+        ""
+    } else {
+        " or use the Grep tool if your session has it"
+    };
+    Verdict::Block {
+        stderr: format!("agent-guard: blocked folder search that could read a protected file\n\
+agent-guard: reason=bash_protected_path_unresolved_operand; the search reads a folder that {holds}, and the guard cannot tell for sure where in this command to leave protected files out; command was not executed\n\
+agent-guard: write the search as a command of its own with its options spelled out, such as `grep -rn PATTERN FOLDER` or `rg PATTERN FOLDER`, and the guard leaves the protected files out of it{tools}\n\
+agent-guard: if the content of a protected file is needed, {LIMITS}"),
+        reason: Some("bash_protected_path_unresolved_operand"),
+    }
+}
+
+/// What the agent is told about a search that ran with exclusions.
+pub(super) fn left_out(names: Option<BTreeSet<String>>) -> String {
+    let Some(names) = names else {
+        return "agent-guard: this command searches a folder that is only known at run time or is too large to look through, so it ran with every protected name left out. That includes templates and modules such as .env.example and env.ts; name a smaller folder literally to search those.".into();
+    };
+    let shown: Vec<&str> = names.iter().take(10).map(String::as_str).collect();
+    let more = match names.len() - shown.len() {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    format!(
+        "agent-guard: this folder search ran without the protected files, so its result does not cover files named {}{more}.",
+        shown.join(", ")
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,6 +220,7 @@ mod tests {
                     assert_eq!(reason, printed, "{} {}", case.input, case.mode);
                     stderr
                 }
+                _ => unreachable!("not a verdict of the path check"),
             };
             let got = Outcome {
                 status,

@@ -233,13 +233,15 @@ fn without_bodies(nodes: &[Node], text: &[u8], out: &mut Vec<u8>) {
     }
 }
 
+type Variables = Rc<[Vec<u8>]>;
+
 /// Where the text of a word, or what a command prints, goes.
 #[derive(Clone, Debug)]
 enum Out {
     /// To the reader of the output, or to a program that only reads text.
     Text,
     /// Into these variables.
-    Vars(Rc<[Vec<u8>]>),
+    Vars(Variables),
     /// Where it may name a file or run.
     Loose,
 }
@@ -486,8 +488,8 @@ struct Judge<'a> {
     bodies: HashMap<usize, Out>,
     hit: Option<Hit>,
     // Names that went into variables, and block if one of those is opened.
-    held: Vec<(Rc<[Vec<u8>]>, Hit)>,
-    passed_on: Vec<(Vec<u8>, Rc<[Vec<u8>]>)>,
+    held: Vec<(Variables, Hit)>,
+    passed_on: Vec<(Vec<u8>, Variables)>,
     opened: HashSet<Vec<u8>>,
     any_opened: bool,
     // Every directory a command so far may run in: a `cd` can fail.
@@ -778,8 +780,11 @@ impl Judge<'_> {
             let kept = self.uses.last_word && last.is_some_and(|l| l.span == word.span);
             let out = if xargs || kept { &Out::Loose } else { out };
             let is_not = |word: Option<&[u8]>| matches!(word, Some(b"-not" | b"!"));
-            let left_out = is_not(before[1]) && !is_not(before[0]) || leaves_out(word);
-            if word.role == Role::Filter && left_out && whole {
+            let not = is_not(before[1]) && !is_not(before[0]);
+            if leaves_out(word) && whole {
+                // No output holds a name that is left out.
+                self.text(word, text, &Out::Text);
+            } else if word.role == Role::Filter && not && whole {
                 self.text(word, text, out);
             } else {
                 self.operand(word, command, text, out, &input);
@@ -1221,7 +1226,7 @@ fn copies_new(command: &Command) -> bool {
 
 // Whether a glob and an entry of the deny list, with its `*`, can stand for
 // the same name.
-fn meets(word: &[u8], name: &[u8]) -> bool {
+pub(super) fn meets(word: &[u8], name: &[u8]) -> bool {
     // Any bracket stands for one character here.
     let mut one = Vec::with_capacity(word.len());
     let mut rest = word;
@@ -1316,13 +1321,17 @@ fn shown(pieces: &[Piece], text: &[u8]) -> Vec<u8> {
         .collect()
 }
 
-// `!name` for rg, `:!name` and its other forms for git.
+// `!name` for rg, `:!name` and its other forms for git, and the options of
+// grep and ag in one word with their value.
 fn leaves_out(word: &Word) -> bool {
-    facts::literal(word).is_some_and(|value| {
-        [&b"!"[..], b":!", b":^", b":(exclude)"]
-            .iter()
-            .any(|mark| value[word.from..].starts_with(mark))
-    })
+    let (from, marks): (usize, &[&[u8]]) = match word.role {
+        Role::Filter => (word.from, &[b"!", b":!", b":^", b":(exclude"]),
+        // git ls-files
+        Role::Look => (0, &[b":!", b":^", b":(exclude"]),
+        Role::Pattern if word.from > 0 => (0, &[b"--exclude", b"--ignore"]),
+        _ => return false,
+    };
+    facts::literal(word).is_some_and(|value| marks.iter().any(|m| value[from..].starts_with(m)))
 }
 
 fn reads_text(name: &[u8]) -> bool {

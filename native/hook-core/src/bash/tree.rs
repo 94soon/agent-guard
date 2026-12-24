@@ -9,6 +9,7 @@
 use super::text::name_len;
 
 mod facts;
+pub(crate) mod folders;
 pub(crate) mod judge;
 #[cfg(test)]
 mod lower;

@@ -40,6 +40,11 @@ fn matches_rule(rule: &[u8], path: &[u8]) -> bool {
     glob(rule, path) || glob(&[b"*/", rule].concat(), path)
 }
 
+/// Whether an entry names this path itself. No exception holds for a directory.
+pub(super) fn is_listed(path: &[u8]) -> bool {
+    rules().any(|rule| matches_rule(rule, path))
+}
+
 // candidate_is_allowed: an environment placeholder template name.
 fn is_template(path: &[u8]) -> bool {
     let name = base(path);

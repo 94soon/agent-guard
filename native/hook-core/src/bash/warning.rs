@@ -38,25 +38,31 @@ pub(crate) fn notice_due(
     uid: u32,
     now: u64,
 ) -> bool {
-    let dir = std::env::var_os("AGENT_GUARD_WARNING_DIR")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(tmpdir).join(format!("agent-guard-warnings-{uid}")));
     let session = session_id(host, std::env::var_os("AGENT_GUARD_SESSION_ID"), input);
-    marker_due(&dir, &format!("{marker}-{session}"), uid, now)
+    let marker = format!("{marker}-{session}");
+    marker_due(&dir(tmpdir, uid), &marker, uid, now)
 }
 
-fn marker_due(dir: &Path, session: &str, uid: u32, now: u64) -> bool {
+pub(super) fn dir(tmpdir: &str, uid: u32) -> PathBuf {
+    std::env::var_os("AGENT_GUARD_WARNING_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(tmpdir).join(format!("agent-guard-warnings-{uid}")))
+}
+
+/// Whether the directory, made here when it is missing, is this user's alone.
+pub(super) fn is_private(dir: &Path, uid: u32) -> bool {
     if !dir.exists() {
         let _ = fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(dir);
     }
-    if !fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir() && bsd_mode_owner_ok(&m, uid, 0o700)) {
-        return true;
-    }
-    due(&dir.join(session), uid, now)
+    fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir() && bsd_mode_owner_ok(&m, uid, 0o700))
+}
+
+fn marker_due(dir: &Path, session: &str, uid: u32, now: u64) -> bool {
+    !is_private(dir, uid) || due(&dir.join(session), uid, now)
 }
 
 fn due(path: &Path, uid: u32, now: u64) -> bool {

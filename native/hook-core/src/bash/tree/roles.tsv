@@ -50,21 +50,27 @@ uniq	-	-[cdiuDz]	flag	-
 uniq	-	1	read	-
 uniq	-	2	write	-
 
-grep,egrep,fgrep	-	-[EFGPHhilLnoqsvwxcrRaIUzZbTy0123456789] --recursive --ignore-case --line-number --count --files-with-matches --files-without-match --only-matching --extended-regexp --fixed-strings --perl-regexp --word-regexp --invert-match --no-filename --with-filename --quiet --silent --no-messages --text --color --colour	flag	-
-grep,egrep,fgrep	-	-A -B -C -m -d -D --max-count --after-context --before-context --binary-files --color --colour --label	value	-
+grep,egrep,fgrep	-	-[EFGPHhilLnoqsvwxcrRSOpaIUzZbTy0123456789] --recursive --ignore-case --line-number --count --files-with-matches --files-without-match --only-matching --extended-regexp --fixed-strings --perl-regexp --word-regexp --invert-match --no-filename --with-filename --quiet --silent --no-messages --text --color --colour --dereference-recursive --null --byte-offset --line-regexp --line-buffered	flag	-
+grep,egrep,fgrep	-	-A -B -C -m -d -D --max-count --context --after-context --before-context --binary-files --color --colour --label --directories --devices	value	-
 grep,egrep,fgrep	-	-e --regexp	pattern	-
 grep,egrep,fgrep	-	-f --file	read	-
 grep,egrep,fgrep	-	--include	filter	-
 grep,egrep,fgrep	-	--exclude --exclude-dir	pattern	-
 grep,egrep,fgrep	-	1	pattern	-e --regexp -f --file
 grep,egrep,fgrep	-	*	read	-
-rg	-	-[iISsnNlcovwxFUuHLPazqbp0] --hidden --no-ignore --no-ignore-vcs --ignore-case --smart-case --case-sensitive --line-number --no-line-number --count --files-with-matches --files-without-match --only-matching --fixed-strings --word-regexp --invert-match --no-filename --with-filename --no-heading --heading --multiline --pcre2 --follow --text --no-messages --quiet --json --no-config --files	flag	-
+rg	-	-[iISsnNlcovwxFUuHLPazqbp0.] --hidden --unrestricted --no-ignore --no-ignore-vcs --no-ignore-parent --no-ignore-global --no-ignore-dot --column --vimgrep --trim --stats --null --count-matches --crlf --line-regexp --passthru --line-buffered --one-file-system --glob-case-insensitive --multiline-dotall --binary --pretty --ignore-case --smart-case --case-sensitive --line-number --no-line-number --count --files-with-matches --files-without-match --only-matching --fixed-strings --word-regexp --invert-match --no-filename --with-filename --no-heading --heading --multiline --pcre2 --follow --text --no-messages --quiet --json --no-config --files	flag	-
 rg	-	-A -B -C -m -j -M -t -T -E -r --type --type-not --max-count --max-depth --context --after-context --before-context --color --colors --encoding --replace --sort --sortr --max-columns --threads	value	-
 rg	-	-e --regexp	pattern	-
 rg	-	-f --file	read	-
 rg	-	-g --glob --iglob	filter	-
 rg	-	1	pattern	-e --regexp -f --file --files
 rg	-	*	read	-
+ag	-	-[aciflnQsuUvwzHLo0] --hidden --unrestricted --all-text --all-types --skip-vcs-ignores --literal --fixed-strings --word-regexp --ignore-case --smart-case --case-sensitive --files-with-matches --files-without-matches --only-matching --count --column --numbers --nonumbers --heading --noheading --filename --nofilename --color --nocolor --group --nogroup --follow --invert-match --vimgrep --search-zip --silent	flag	-
+ag	-	-A -B -C -m --after --before --context --max-count --depth	value	-
+ag	-	--ignore --ignore-dir	pattern	-
+ag	-	-G --file-search-regex	filter	-
+ag	-	1	pattern	-
+ag	-	*	read	-
 find	-	-xdev -empty -print -print0 -a -and -not ! -prune -L -H -E	flag	-
 find	-	-maxdepth -mindepth -type -mtime -mmin -size -newer -perm -user -group	value	-
 find	-	-name -iname -path -ipath	filter	-
@@ -184,7 +190,7 @@ git	commit	-[aqsvn] --all --quiet --verbose --signoff --no-signoff --no-edit --a
 git	commit	-e --edit	flag	-
 git	commit	stdin	message	-
 git	commit	*	filter	-
-git	grep	-[nhHiIawvlLocEGPFzqpW0123456789] --column --heading --break --and --or --not --cached --untracked --no-index --ignore-case --word-regexp --line-number --name-only --files-with-matches --only-matching --count --extended-regexp --fixed-strings --perl-regexp	flag	-
+git	grep	-[nhHiIawvlLocEGPFzqprW0123456789] --recursive --exclude-standard --full-name --show-function --function-context --null --quiet --color --no-color --column --heading --break --and --or --not --cached --untracked --no-index --ignore-case --word-regexp --line-number --name-only --files-with-matches --only-matching --count --extended-regexp --fixed-strings --perl-regexp	flag	-
 git	grep	-A -B -C -m --max-depth --max-count --context	value	-
 git	grep	-e	pattern	-
 git	grep	-f	read	-

@@ -373,6 +373,20 @@ fn run(hook: Hook, plugin: &OsStr) -> Step<Verdict> {
     if input.is_empty() || input.len() > INPUT_LIMIT {
         return Err("input-size");
     }
+    let uid = unsafe { geteuid() };
+    if hook.command == "hook-post-tool" {
+        // Before any check that could leave the call to the CLI, which does
+        // not know of the exclusions.
+        let tmpdir = std::env::var("TMPDIR").unwrap_or_default();
+        let tmpdir = if tmpdir.is_empty() { "/tmp" } else { &tmpdir };
+        if let Some(verdict) = bash::recheck::withheld(tmpdir, &input, uid) {
+            if let Ok(env) = read_env(hook.host, false) {
+                let _ = commit(&env.state_dir, uid, start, hook, &verdict);
+            }
+            verdict.emit(hook);
+            return Ok(verdict);
+        }
+    }
     let call = match hook.command {
         "hook-pre-tool" => parse_call(&input)?,
         "hook-post-tool" => {
@@ -405,7 +419,6 @@ fn run(hook: Hook, plugin: &OsStr) -> Step<Verdict> {
     if path_lookup(&env.path, "stat")? != Path::new("/usr/bin/stat") {
         return Err("stat-not-bsd");
     }
-    let uid = unsafe { geteuid() };
     state_dir_ok(&env.state_dir, uid)?;
     audit_prune_idle(&env.state_dir, start)?;
     let key = make_rundir(&env.tmpdir, uid)?;
@@ -486,16 +499,21 @@ fn run(hook: Hook, plugin: &OsStr) -> Step<Verdict> {
     }
     commit(&env.state_dir, uid, start, hook, &verdict)?;
     cleanup();
-    if let Verdict::AllowWithNotice { marker, .. } = &verdict {
-        if !bash::warning::notice_due(
-            marker,
-            &env.tmpdir,
-            hook.host,
-            &serde_json::from_slice(&input).unwrap_or_default(),
-            uid,
-            start,
-        ) {
-            return Ok(verdict);
+    if matches!(
+        verdict,
+        Verdict::AllowWithNotice { .. } | Verdict::Rewrite { .. }
+    ) {
+        let input = serde_json::from_slice(&input).unwrap_or_default();
+        let due = |marker: &str| {
+            bash::warning::notice_due(marker, &env.tmpdir, hook.host, &input, uid, start)
+        };
+        match &mut verdict {
+            Verdict::AllowWithNotice { marker, .. } if !due(marker) => return Ok(verdict),
+            Verdict::Rewrite { added, notice, .. } => {
+                bash::recheck::remember(&env.tmpdir, &input, added, uid);
+                notice.take_if(|(marker, _)| !due(marker));
+            }
+            _ => {}
         }
     }
     verdict.emit(hook);

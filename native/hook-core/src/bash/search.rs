@@ -386,11 +386,28 @@ impl Search<'_> {
                 return Ok(false);
             }
         }
-        let git = path_lookup(self.shell.path, "git")?;
-        let run = |dir: &Path, args: &[&str], path: Option<&Path>| -> Step<Option<Vec<u8>>> {
+        Ok(InGit::of(self.shell.path, &here, &[&real])?.is_some_and(|git| git.kept == [true]))
+    }
+}
+
+/// What the repository around a directory says of some files.
+pub(super) struct InGit {
+    /// The file is in the index.
+    pub indexed: Vec<bool>,
+    /// The file has the content it has in HEAD.
+    pub kept: Vec<bool>,
+}
+
+impl InGit {
+    /// `here` and `files` are canonical paths. None where no repository
+    /// answers for them.
+    pub(super) fn of(search: &[u8], here: &Path, files: &[&Path]) -> Step<Option<InGit>> {
+        let git = path_lookup(search, "git")?;
+        let run = |dir: &Path, args: &[&str], paths: &[&Path]| -> Step<Option<Vec<u8>>> {
             let mut cmd = Command::new(&git);
             cmd.current_dir(dir)
                 .args(args)
+                .args(paths)
                 .env("PWD", dir)
                 .env("GIT_OPTIONAL_LOCKS", "0")
                 .env("GIT_NO_LAZY_FETCH", "1")
@@ -410,66 +427,67 @@ impl Search<'_> {
             ] {
                 cmd.env_remove(key);
             }
-            if let Some(path) = path {
-                cmd.arg(path);
-            }
             let (status, out) = crate::git_command_output(cmd, INPUT_LIMIT)?;
             Ok((status == Some(0)).then(|| trim_newlines(&out).to_vec()))
         };
-        let Some(top) = run(&here, &["rev-parse", "--show-toplevel"], None)? else {
-            return Ok(false);
+        let Some(top) = run(here, &["rev-parse", "--show-toplevel"], &[])? else {
+            return Ok(None);
         };
         let Ok(top) = fs::canonicalize(OsStr::from_bytes(&top)) else {
-            return Ok(false);
+            return Ok(None);
+        };
+        let below = files.iter().map(|file| file.strip_prefix(&top).ok());
+        let Some(below) = below.collect::<Option<Vec<&Path>>>() else {
+            return Ok(None);
         };
         if !here.starts_with(&top) {
-            return Ok(false);
+            return Ok(None);
         }
-        let Ok(rel) = real.strip_prefix(&top) else {
-            return Ok(false);
+        let list = [
+            "-c",
+            "core.fsmonitor=false",
+            "--literal-pathspecs",
+            "ls-files",
+            "-z",
+            "--",
+        ];
+        let Some(listed) = run(&top, &list, &below)? else {
+            return Ok(None);
         };
-        if run(
-            &top,
-            &[
-                "-c",
-                "core.fsmonitor=false",
-                "--literal-pathspecs",
-                "ls-files",
-                "--error-unmatch",
-                "--",
-            ],
-            Some(rel),
-        )?
-        .is_none()
-        {
-            return Ok(false);
-        }
-        let Some(tree) = run(
-            &top,
-            &[
+        let listed: BTreeSet<&[u8]> = listed.split(|b| *b == 0).collect();
+        let is_listed = |file: &&Path| listed.contains(file.as_os_str().as_bytes());
+        let indexed: Vec<bool> = below.iter().map(is_listed).collect();
+        let mut kept = vec![false; files.len()];
+        if indexed.contains(&true) {
+            let tree = [
                 "--literal-pathspecs",
                 "ls-tree",
+                "-z",
                 "--full-tree",
                 "HEAD",
                 "--",
-            ],
-            Some(rel),
-        )?
-        else {
-            return Ok(false);
-        };
-        let Some(blob) = tree
-            .strip_prefix(b"100644 blob ")
-            .or_else(|| tree.strip_prefix(b"100755 blob "))
-        else {
-            return Ok(false);
-        };
-        let mut parts = blob.splitn(2, |&b| b == b'\t');
-        let id = parts.next().unwrap();
-        if tree.contains(&b'\n') || parts.next() != Some(rel.as_os_str().as_bytes()) {
-            return Ok(false);
+            ];
+            let tree = run(&top, &tree, &below)?.unwrap_or_default();
+            let blob = |file: &Path| {
+                tree.split(|b| *b == 0).find_map(|line| {
+                    let blob = line
+                        .strip_prefix(b"100644 blob ")
+                        .or_else(|| line.strip_prefix(b"100755 blob "))?;
+                    let (id, name) = blob.split_at(blob.iter().position(|b| *b == b'\t')?);
+                    (name[1..] == *file.as_os_str().as_bytes()).then_some(id)
+                })
+            };
+            let blobs: Vec<Option<&[u8]>> = below.iter().map(|file| blob(file)).collect();
+            let hash = ["hash-object", "--no-filters", "--"];
+            let hashes = run(&top, &hash, files)?.unwrap_or_default();
+            let hashes: Vec<&[u8]> = hashes.split(|b| *b == b'\n').collect();
+            if hashes.len() == files.len() {
+                for (at, hash) in hashes.into_iter().enumerate() {
+                    kept[at] = indexed[at] && blobs[at] == Some(hash);
+                }
+            }
         }
-        Ok(run(&top, &["hash-object", "--no-filters", "--"], Some(&real))?.as_deref() == Some(id))
+        Ok(Some(InGit { indexed, kept }))
     }
 }
 
