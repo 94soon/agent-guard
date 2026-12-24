@@ -1985,11 +1985,11 @@ audit_record() {
 audit_reason() {
   [ -n "$AG_AUDIT_FILE" ] && [ -n "${AGENT_GUARD_RUNDIR:-}" ] || return 0
   audit_word_in "$1" "$AUDIT_REASONS" || return 0
-  # The first reason wins: a later infrastructure note must not replace the
-  # verdict that actually decided the block.
-  [ ! -e "$AGENT_GUARD_RUNDIR/audit-reason" ] || return 0
-  (umask 077; printf '%s\n' "$1" >"$AGENT_GUARD_RUNDIR/audit-reason") 2>/dev/null || :
-  return 0
+  # The first reason wins, as the write opens no existing file: a later
+  # infrastructure note must not replace the verdict that decided the block.
+  private_writes_begin || return 0
+  { printf '%s\n' "$1" >"$AGENT_GUARD_RUNDIR/audit-reason"; } 2>/dev/null || :
+  private_writes_end
 }
 
 # A run id is "<start seconds>-<mktemp suffix>", the grammar
