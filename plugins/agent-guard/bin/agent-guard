@@ -2320,17 +2320,19 @@ audit_export() {
     | jq -Rcn --arg run_id_re "$AUDIT_RUN_ID_JQ_REGEX" --arg commands "$AUDIT_COMMANDS" \
         --arg notes "$AUDIT_NOTES" --arg reasons "$AUDIT_REASONS" '
       def words($list): $list | split(" ")[];
+      # jq prints a number with the digits it was written with, however many.
+      def digits: type == "number" and (tostring | test("^[0-9]{1,10}$"));
       [inputs | fromjson?
       | select(type == "object" and .schema == 1)
       | select(.run_id | type == "string" and test($run_id_re))
-      | select(.time | type == "number" and . >= 0 and . <= 9999999999 and floor == .)
+      | select(.time | digits)
       | select(.version | type == "string" and test("^[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}$"))
       | select(.command | IN(words($commands)))
       | select(.host | IN("claude", "codex", "cli"))
       | select(.phase | IN("started", "finished"))
       | select(.outcome | IN("pending", "pass", "interrupted", words($notes)))
-      | select(.exit_code == null or (.exit_code | type == "number" and . >= 0 and . <= 255 and floor == .))
-      | select(.duration_seconds | type == "number" and . >= 0 and . <= 9999999999 and floor == .)
+      | select(.exit_code == null or (.exit_code | digits and . <= 255))
+      | select(.duration_seconds | digits)
       | select(.reason == null or (.reason | IN(words($reasons))))
       | {schema,run_id,time,version,command,host,phase,outcome,exit_code,duration_seconds,reason}]
       | sort_by(.run_id)[]

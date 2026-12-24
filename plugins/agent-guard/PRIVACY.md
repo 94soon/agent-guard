@@ -64,8 +64,9 @@ command keeps the name its message prints after `reason=`:
 `bash_container_text_unreadable`, `bash_container_session_role_invalid`,
 `bash_container_policy_unreadable`, `bash_container_protected_stack`,
 `bash_container_db_client`, or `bash_container_unresolved_target`. A block
-whose message prints no name is recorded without a reason. The code names the
-check that stopped the call, never the command, value, path, or rule text.
+that has none of the fixed codes above is recorded without a reason. The code
+names the check that stopped the call, never the command, value, path, or rule
+text.
 
 The default retention target is 1,000 invocations and seven days. Cleanup runs
 once at invocation start, examines at most 2,000 top-level entries, and only
