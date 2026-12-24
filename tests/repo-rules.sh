@@ -205,6 +205,17 @@ check_bash_parity() {
     || { echo 'bash-parity: the Bash check shell code changed since tests/fixtures/bash-fn was made; on macOS run sh tests/bash-fn-golden.sh --update and commit the tables'; return 1; }
 }
 
+# release.sh excuses a failure in these steps when a runner was missing, so a
+# new or renamed one is read by a person before it enters the document.
+check_collecting_steps() {
+  d=$1
+  (cd "$d" && awk -f scripts/collecting-steps.awk .github/workflows/*.yml) | sort >"$CASE/steps"
+  sed -n 's/^   - //p' "$d/docs/release.md" | diff - "$CASE/steps" >"$CASE/steps-diff" && return
+  echo 'collecting-steps: docs/release.md (<) and the workflows (>) name different steps'
+  cat "$CASE/steps-diff"
+  return 1
+}
+
 check_prompt_messages() {
   d=$1 bad=0
   printf '%s\n' "$PROMPT_MESSAGES" >"$CASE/messages"
@@ -219,7 +230,8 @@ check_all() {
   all=0
   sh "$1/scripts/build-hook-core.sh" --check-reviewed-cli || all=1
   for check in check_translations check_english check_links check_doc_layout \
-      check_old_repo_path check_compat_switches check_levels check_bash_parity check_prompt_messages; do
+      check_old_repo_path check_compat_switches check_levels check_bash_parity \
+      check_collecting_steps check_prompt_messages; do
     "$check" "$1" || all=1
   done
   return "$all"
@@ -308,6 +320,33 @@ control 'a fixture command changed without the golden tables' 'bash-parity: the 
   replace_text tests/fixtures/bash-star-stand-in.json 'grep -r --include' 'grep -R --include'
 control 'a run.sh Bash command changed without the golden tables' 'bash-parity: the Bash check shell code changed' \
   replace_text tests/run.sh '"command":"curl https://example.com/a.pem"}}' '"command":"curl https://example.com/b.pem"}}'
+control 'a renamed collecting step' '> Require the core parts' \
+  replace_text .github/workflows/native-platforms.yml 'Require the build and every part' 'Require the core parts'
+control 'a new collecting step' '> Require the new job' append .github/workflows/ci.yml '  new-gate:' '    steps:' \
+  '      - name: Require the new job' '        env:' '          RESULT: ${{ needs.test-shard.result }}'
+control 'a new collecting step without a name' '> (a step without a name in .github/workflows/ci.yml)' append .github/workflows/ci.yml \
+  '  new-gate:' '    steps:' '      - run: test "${{ needs.test-shard.result }}" = success'
+# SOURCES can be brought up to date without the tables. Outside check_all: the
+# tables are 12 MB, too much to copy and read again for every control.
+stale_tables() { python3 -I -B "$1/tests/helpers/bash-fn-golden.py" --stale 2>&1; }
+stale=$(stale_tables "$ROOT")
+if [ -z "$stale" ]; then
+  ok 'every golden table holds the inputs a run would use'
+else
+  not_ok 'every golden table holds the inputs a run would use; on macOS run sh tests/bash-fn-golden.sh --update and commit the tables. Stale:'
+  printf '%s\n' "$stale" | sed 's/^/  /'
+fi
+# The set of all commands stays the same here, so only the table that takes the
+# commands of the fixture files alone may be named.
+rm -rf "$W" && cp -R "$PRISTINE" "$W" && cp "$ROOT/tests/helpers/bash-fn-golden.py" "$W/tests/helpers/" \
+  && cp "$ROOT"/tests/fixtures/bash-fn/*.jsonl "$W/tests/fixtures/bash-fn/" \
+  && replace_text "$W/tests/run.sh" '"command":"curl https://example.com/a.pem"' '"command":"env"' \
+  && echo '{"command": "curl https://example.com/a.pem"}' >"$W/tests/fixtures/moved.json"
+if [ "$(stale_tables "$W")" = bash_fixture_paths ]; then
+  ok 'a command moved from run.sh to a fixture file'
+else
+  not_ok 'a command moved from run.sh to a fixture file: not reported'
+fi
 msg=$(printf '%s\n' "$PROMPT_MESSAGES" | sed -n '1s/^[^|]*|[^|]*|//p')
 break_message() { for f in $(grep -rlF -- "$msg" plugins/agent-guard/bin); do replace_text "$f" "$msg" 'message removed'; done; }
 control 'a prompt quoting a message the CLI no longer prints' "prompt-message: plugins/agent-guard/bin no longer has: $msg" break_message

@@ -1,6 +1,9 @@
 """Writes the golden tables of the shell functions the Rust core ports:
 
-    python3 -I tests/helpers/bash-fn-golden.py --list | OUTDIR [FUNCTION...]
+    python3 -I tests/helpers/bash-fn-golden.py --list | --stale | OUTDIR [FUNCTION...]
+
+--stale runs no function: it names each table in tests/fixtures/bash-fn whose
+inputs are not the ones a run would use now.
 
 OUTDIR/<function>.jsonl has one line per input (and mode): the function's
 stdout, stderr, exit status and the globals it leaves, from /bin/sh with the
@@ -918,15 +921,22 @@ def main():
         return
     out_dir = sys.argv[1]
     functions = {name: FUNCTIONS[name] for name in sys.argv[2:] or FUNCTIONS}
-    listed = subprocess.run(["locale", "-a"], capture_output=True, text=True, check=True).stdout.split()
-    missing = [l for l in LOCALES[2:] if l not in listed]
-    if missing:
-        sys.exit("locale not installed: " + " ".join(missing))
     seeds = bash_parity.seeds(root)
     known = set(seeds)
     inputs = seeds + [c for c in bash_parity.generate(seeds, GENERATED) if c not in known]
     inputs += [c for c in EDGES if c not in set(inputs)]
     own = {name: spec["inputs"](inputs) if "inputs" in spec else inputs for name, spec in functions.items()}
+    if out_dir == "--stale":
+        for name, spec in functions.items():
+            want = [(text, mode if "modes" in spec else None) for mode in spec.get("modes", [""]) for text in own[name]]
+            with open(os.path.join(root, "tests", "fixtures", "bash-fn", name + ".jsonl"), encoding="utf-8") as table:
+                if [(row["input"], row.get("mode")) for row in map(json.loads, table)] != want:
+                    print(name)
+        return
+    listed = subprocess.run(["locale", "-a"], capture_output=True, text=True, check=True).stdout.split()
+    missing = [l for l in LOCALES[2:] if l not in listed]
+    if missing:
+        sys.exit("locale not installed: " + " ".join(missing))
     source = os.environ.get("AGENT_GUARD_UNIT_SOURCE") or os.path.join(root, "plugins", "agent-guard", "bin", "agent-guard")
     work = tempfile.mkdtemp(prefix="agrg.", dir="/tmp")
     try:

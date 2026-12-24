@@ -188,6 +188,9 @@ check_bump() {
 # pass_candidates: wait until every run that release.yml dispatched on the
 # release branch passes, and rerun those that failed from a runner shortage.
 pass_candidates() {
+  # The candidate runs the workflows of this checkout; one made from another
+  # main is never merged.
+  collecting=$(awk -f scripts/collecting-steps.awk .github/workflows/*.yml | jq -Rsc 'split("\n")')
   start_wait
   while :; do
     # One query answers for every run. A newer run of a workflow replaces an
@@ -201,15 +204,13 @@ pass_candidates() {
     while read -r id status; do
       [ "$status" = completed ] || continue
       # A job that never got a runner ends cancelled with no steps, and the
-      # gate jobs that count it fail in one known step. Anything else is a real
-      # failure.
-      real=$(failed_jobs "$id" '
-        def starved: .conclusion == "cancelled" and (.steps | length) == 0;
-        def gate: failed_steps | . == ["Require every test shard to pass"]
-          or . == ["Require the jobs the scope selected"]
-          or . == ["Require all three native executions"];
-        if any(.[]; starved) then map(select(starved or gate | not) | .name) | join(", ")
-        else "no job was cancelled without a runner" end') || unread "the jobs of run $id"
+      # jobs that count it fail in the one step that reads its result. Anything
+      # else is a real failure.
+      real=$(failed_jobs "$id" "
+        def starved: .conclusion == \"cancelled\" and (.steps | length) == 0;
+        def gate: failed_steps | length == 1 and . - $collecting == [];
+        if any(.[]; starved) then map(select(starved or gate | not) | .name) | join(\", \")
+        else \"no job was cancelled without a runner\" end") || unread "the jobs of run $id"
       [ -z "$real" ] || halt "candidate run $id did not fail from a runner shortage ($real)"
       rerun_failed "$id" 10
       start_wait

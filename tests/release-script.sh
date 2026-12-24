@@ -13,7 +13,9 @@ trap 'rm -rf "$case_dir"' EXIT INT TERM
 repo="$case_dir/repo"
 mkdir -p "$repo/scripts" "$repo/native/hook-core" "$repo/plugins/agent-guard/bin" \
   "$repo/plugins/agent-guard/.claude-plugin" "$case_dir/bin"
-cp "$ROOT/scripts/release.sh" "$repo/scripts/release.sh"
+cp "$ROOT/scripts/release.sh" "$ROOT/scripts/collecting-steps.awk" "$repo/scripts/"
+mkdir "$repo/.github"
+cp -R "$ROOT/.github/workflows" "$repo/.github/"
 printf 'cli\n' >"$repo/plugins/agent-guard/bin/agent-guard"
 (cd "$repo" && shasum -a 256 plugins/agent-guard/bin/agent-guard >native/hook-core/reviewed-cli.sha256 && git init -q)
 # main_at VERSION: the checkout and main are at a commit of this version.
@@ -188,9 +190,9 @@ touch "$STUB_STATE/dispatched"
 check 'preflight names an open release PR' 0 'continuing the unfinished release: a release PR is open' sh "$release" patch --preflight
 check 'a bump that does not fit the open release PR halts' 1 'v3.22.2, which is not a minor release' sh "$release" minor
 
-# A runner shortage, once per gate step.
+# A runner shortage, as recorded from four runs.
 forbidden=
-for jobs in shards scope-gate native-platforms; do
+for jobs in shards scope-gate native-platforms native-hook-core; do
   reset_state 'completed failure' "$jobs"
   check "a runner shortage is rerun ($jobs)" 0 'tag: v3.22.2' sh "$release" patch
   expect "the release run is rerun after the candidate ($jobs)" \
@@ -214,6 +216,15 @@ check 'a failure without a missing runner halts' 1 'HALT: candidate run 1101 .*n
 reset_state 'completed failure' shards
 jobs_1101 '.jobs += [{"name":"Shard","conclusion":"failure","steps":[{"name":"Run tests","conclusion":"failure"}]}]'
 check 'a failed test beside a missing runner halts' 1 'HALT: candidate run 1101 .*(Shard)' sh "$release" patch
+for job in 'Native hook core build' 'Native hook core part'; do
+  reset_state 'completed failure' native-hook-core
+  jobs_1101 '(.jobs[] | select(.name | startswith("'"$job"'"))) |=
+    (.conclusion = "failure" | .steps = [{name: "Run tests", conclusion: "failure"}])'
+  check "a failure beside a missing runner halts ($job)" 1 "HALT: candidate run 1101 .*($job [^,]*)\$" sh "$release" patch
+done
+reset_state 'completed failure' native-hook-core
+jobs_1101 '(.jobs[] | select(.name == "Native hook core (aarch64-apple-darwin)").steps) += [{name: "Merge the parts'"'"' reports", conclusion: "failure"}]'
+check 'a job that also fails outside its collecting step halts' 1 'HALT: candidate run 1101 .*(Native hook core (aarch64-apple-darwin))$' sh "$release" patch
 reset_state 'completed failure' scope-gate
 jobs_1101 '(.jobs[].steps[] | select(.conclusion == "failure").name) = "Another step"'
 check 'a gate job that fails in another step halts' 1 'HALT: candidate run 1101 .*(Gitleaks helper gate)' sh "$release" patch
