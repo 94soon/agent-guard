@@ -9909,5 +9909,32 @@
     "tests": [
       "tests/hook-time-limit.sh"
     ]
+  },
+  {
+    "id": "read-tools-glob-exclusion-word",
+    "rule": "check_sensitive_reads: a glob word that starts with ! names no file to read",
+    "old": "splits(\"\\\\s+\") | select(startswith(\"!\") | not) else . end),",
+    "new": "splits(\"\\\\s+\") else . end),",
+    "tests": [
+      "tests/folder-search.sh"
+    ]
+  },
+  {
+    "id": "grep-exclusions-last",
+    "rule": "GREP_MISSING_JQ: an exclusion before a glob that selects files does not count",
+    "old": " - $words[$last + 1:]) as $missing",
+    "new": " - $words) as $missing",
+    "tests": [
+      "tests/folder-search.sh"
+    ]
+  },
+  {
+    "id": "grep-exclusions-held",
+    "rule": "hook_post_tool: a Grep that ran without its exclusions shows no result",
+    "old": "  if [ \"$tool\" = Grep ] && ! grep_exclusions_held \"$input\"; then\n",
+    "new": "  if false; then\n",
+    "tests": [
+      "tests/folder-search.sh"
+    ]
   }
 ]
