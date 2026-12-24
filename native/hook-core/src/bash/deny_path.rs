@@ -1,17 +1,12 @@
-//! The protected-path text match of the Bash check (bin/lib/bash-paths.sh): the
-//! regex of a deny-read entry, the regex cache files and the per-entry grep.
-//! An entry with a character outside printable ASCII is left to the CLI, which
-//! reads it once per locale reading; the bundled list holds none.
+//! The regex of a deny-read entry (bin/lib/bash-paths.sh). An entry with a
+//! character outside printable ASCII is left to the CLI, which reads it once
+//! per locale reading; the bundled list holds none.
 use std::ffi::OsStr;
-use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
 use std::process::{Command, Stdio};
 
-use super::lines::worth_grepping;
-use crate::{printable_ascii, random_suffix, run_limited, Step, DENY_READ_PATHS};
+use crate::{printable_ascii, run_limited, Step};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Mode {
@@ -19,15 +14,6 @@ pub(crate) enum Mode {
     ShellExpanded,
     // shell-expanded-starless-positions: no one-character star.
     Starless,
-}
-
-impl Mode {
-    fn name(self) -> &'static str {
-        match self {
-            Mode::Literal => "literal",
-            _ => "shell-expanded",
-        }
-    }
 }
 
 const ANY: &str = r"[^[:space:]<>|;&`$()]*";
@@ -217,62 +203,7 @@ pub(super) fn entries(list: &[u8]) -> impl Iterator<Item = &[u8]> {
         .filter(|line| !line.is_empty() && line[0] != b'#')
 }
 
-// deny_path_sx_reads_as_literal: a shell-expanded pass over `text` may use the
-// literal regexes.
-pub(crate) fn sx_reads_as_literal(list: &[u8], text: &[u8]) -> bool {
-    !text.iter().any(|b| br"*?[\".contains(b))
-        && entries(list).all(|entry| {
-            entry
-                .iter()
-                .all(|b| b.is_ascii_alphanumeric() || b"._/~*-".contains(b))
-        })
-}
-
-// deny_path_cache_store: one regex a line for every entry, published by one
-// rename, and the files of other keys removed once more than 6 pile up.
-pub(crate) fn store_cache(list: &[u8], mode: Mode, file: &Path) -> Step<()> {
-    const R: &str = "bash-path-cache";
-    let mut content = Vec::new();
-    for entry in entries(list) {
-        content.extend(command_regex(entry, mode)?);
-        content.push(b'\n');
-    }
-    if content.is_empty() {
-        return Err(R);
-    }
-    let mut tmp = file.as_os_str().to_owned();
-    tmp.push(format!(".{}", random_suffix()?));
-    let written = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&tmp)
-        .and_then(|mut f| f.write_all(&content))
-        .and_then(|()| fs::rename(&tmp, file));
-    if written.is_err() {
-        let _ = fs::remove_file(&tmp);
-        return Err(R);
-    }
-    let prefix = format!("deny-path-regex-{}-", mode.name());
-    let Some(dir) = file.parent() else {
-        return Ok(());
-    };
-    let others: Vec<_> = fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
-        .map(|e| e.path())
-        .collect();
-    if others.iter().filter(|path| path.is_file()).count() > 6 {
-        for old in others.iter().filter(|path| *path != file && !path.is_dir()) {
-            let _ = fs::remove_file(old);
-        }
-    }
-    Ok(())
-}
-
-/// A `grep` or `tr` to run, as the CLI finds it.
+/// A `grep` to run, as the CLI finds it.
 pub(crate) type Tool<'a> = dyn Fn(&str) -> Step<Command> + 'a;
 
 pub(super) const SCAN: &str = "bash-path-scan";
@@ -318,237 +249,38 @@ pub(super) fn finds(tool: &Tool, regex: &[u8], text: &[u8]) -> Step<bool> {
     }
 }
 
-// bash_shell_expanded_match_is_pinned: a match of the shell-expanded regex
-// holds without a one-character star, or a word that matches also pins a
-// letter or digit of the entry.
-fn pinned(tool: &Tool, text: &[u8], entry: &[u8], regex: &[u8]) -> Step<bool> {
-    if finds(tool, &command_regex(entry, Mode::Starless)?, text)? {
-        return Ok(true);
-    }
-    let pins: Vec<String> = entry
-        .iter()
-        .filter(|b| b.is_ascii_alphanumeric())
-        .map(|b| pin(*b))
-        .collect();
-    if pins.is_empty() {
-        return Ok(true);
-    }
-    let split = [r"-s", r"[:space:]<>|;&`$()", r"[\n*]"].map(OsStr::new);
-    let (status, words) = piped(tool("tr")?, &split, text)?;
-    if status != Some(0) {
-        return Err(SCAN);
-    }
-    let args = [OsStr::new("-E"), OsStr::from_bytes(regex)];
-    let lines = words.strip_suffix(b"\n").unwrap_or(&words);
-    let (status, mut words) = piped(tool("grep")?, &args, lines)?;
-    match status {
-        // A bracket can hold a separator, so a split can lose the match.
-        Some(1) => return Ok(true),
-        Some(0) => {}
-        _ => return Err(SCAN),
-    }
-    while words.last() == Some(&b'\n') {
-        words.pop();
-    }
-    finds(tool, pins.join("|").as_bytes(), &words)
-}
-
-// bash_matches_deny_path_mode: the first entry of `list` that matches `text`,
-// with its regex. `cache` is a stored regex file that can rule every entry out.
-pub(crate) fn matching_entry(
-    tool: &Tool,
-    list: &[u8],
-    text: &[u8],
-    mode: Mode,
-    cache: Option<&Path>,
-) -> Step<Option<(Vec<u8>, Vec<u8>)>> {
-    let mode = if mode == Mode::ShellExpanded && sx_reads_as_literal(list, text) {
-        Mode::Literal
-    } else {
-        mode
-    };
-    let regexes = entries(list)
-        .map(|entry| Ok((entry, command_regex(entry, mode)?)))
-        .collect::<Step<Vec<_>>>()?;
-    let patterns: Vec<&[u8]> = regexes.iter().map(|(_, regex)| regex.as_slice()).collect();
-    // A word that matches in `pinned` is in a line that matches: what splits
-    // the words can stand on either side of a match.
-    let text = &*worth_grepping(&patterns, text);
-    if let Some(file) = cache {
-        let args = [OsStr::new("-Eq"), OsStr::new("-f"), file.as_os_str()];
-        if piped(tool("grep")?, &args, text)?.0 == Some(1) {
-            return Ok(None);
-        }
-    }
-    for (entry, regex) in regexes {
-        if finds(tool, &regex, text)?
-            && (mode == Mode::Literal || pinned(tool, text, entry, &regex)?)
-        {
-            return Ok(Some((entry.to_vec(), regex)));
-        }
-    }
-    Ok(None)
-}
-
-// Build only when this reading actually reaches the scan. A failed cache
-// write never rules a path out: check each rule instead.
-pub(super) fn cache(state: &Path, id: &str, mode: Mode) -> Option<std::path::PathBuf> {
-    let file = state.join(format!("deny-path-regex-{}-{id}", mode.name()));
-    match fs::symlink_metadata(&file) {
-        Ok(m) if !m.is_file() => return None,
-        Ok(m) if m.len() > 0 => {}
-        _ => store_cache(DENY_READ_PATHS, mode, &file).ok()?,
-    }
-    Some(file)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::golden::cases;
-    use crate::tests::fresh_dir;
-    use crate::RUNDIR_TEST;
 
-    fn mode_of(name: &str) -> Mode {
-        match name {
-            "literal" => Mode::Literal,
-            _ => Mode::ShellExpanded,
-        }
-    }
-
+    // The table holds the stored regexes, one a line.
     #[test]
-    fn deny_path_cache_store_writes_what_the_shell_writes() {
-        let dir = fresh_dir("store");
-        let file = dir.join("cache");
+    fn deny_path_command_regex_gives_what_the_shell_gives() {
         for case in cases("deny_path_cache_store") {
-            let _ = fs::remove_file(&file);
-            let mode = mode_of(&case.mode);
-            let stored = store_cache(case.input.as_bytes(), mode, &file);
+            let mode = match case.mode.as_str() {
+                "literal" => Mode::Literal,
+                _ => Mode::ShellExpanded,
+            };
+            let regexes: Step<Vec<Vec<u8>>> = entries(case.input.as_bytes())
+                .map(|entry| command_regex(entry, mode))
+                .collect();
+            // A list with another byte is the CLI's in the expanded mode.
+            let Ok(regexes) = regexes else {
+                assert!(!entries(case.input.as_bytes()).all(printable_ascii));
+                continue;
+            };
+            let lines: Vec<u8> = regexes
+                .iter()
+                .flat_map(|regex| [regex, &b"\n"[..]].concat())
+                .collect();
             for (locale, expected) in &case.outcomes {
-                // A list with another byte is the CLI's in the expanded mode.
-                if stored == Err("bash-path-entry") {
-                    assert!(!entries(case.input.as_bytes()).all(printable_ascii));
-                    continue;
-                }
-                let got = fs::read(&file).unwrap_or_default();
                 assert_eq!(
-                    (i32::from(stored.is_err()), got),
-                    (expected.status, expected.stdout.clone()),
+                    lines, expected.stdout,
                     "{:?} {} {locale}",
-                    case.input,
-                    case.mode
+                    case.input, case.mode
                 );
             }
         }
-        fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn bash_matches_deny_path_mode_gives_what_the_shell_gives() {
-        // Holds CHILD, which grep runs through.
-        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = fresh_dir("match");
-        for case in cases("bash_matches_deny_path_mode") {
-            let mode = mode_of(&case.mode);
-            // The locales differ only in how grep reads bytes outside ASCII.
-            let locales = if case.input.is_ascii() { 1 } else { 4 };
-            for (locale, expected) in &case.outcomes[..locales] {
-                let tool = |name: &str| {
-                    let mut command = Command::new(Path::new("/usr/bin").join(name));
-                    command.env_clear();
-                    if *locale != "unset" {
-                        command.env("LC_ALL", locale);
-                    }
-                    Ok(command)
-                };
-                // With the cache the CLI's passes have, as built.
-                let cache = dir.join(mode.name());
-                if !cache.exists() {
-                    store_cache(DENY_READ_PATHS, mode, &cache).unwrap();
-                }
-                let cache = (mode == Mode::Literal
-                    || !sx_reads_as_literal(DENY_READ_PATHS, case.input.as_bytes()))
-                .then_some(cache.as_path());
-                let found =
-                    matching_entry(&tool, DENY_READ_PATHS, case.input.as_bytes(), mode, cache)
-                        .unwrap();
-                let status = i32::from(found.is_none());
-                let (entry, regex) = found.unwrap_or_default();
-                let report = match status {
-                    0 => [b"matched deny-read-paths entry '".as_slice(), &entry, b"'"].concat(),
-                    _ => Vec::new(),
-                };
-                let globals = vec![
-                    ("deny_path_report".to_string(), report),
-                    ("deny_path_regex".to_string(), regex),
-                ];
-                let mut shell = expected.globals.clone();
-                shell.sort();
-                let mut got = globals;
-                got.sort();
-                assert_eq!(
-                    (status, got),
-                    (expected.status, shell),
-                    "{:?} {} {locale}",
-                    case.input,
-                    case.mode
-                );
-            }
-        }
-        fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn a_list_changed_since_the_early_check_stores_no_cache() {
-        let root = fresh_dir("changed-root");
-        let state = fresh_dir("changed-state");
-        fs::create_dir_all(root.join("config")).unwrap();
-        fs::create_dir_all(root.join("bin/lib")).unwrap();
-        fs::write(root.join("bin/agent-guard"), "x").unwrap();
-        fs::write(root.join("bin/lib/bash-paths.sh"), "x").unwrap();
-        let list = root.join("config/deny-read-paths.txt");
-        let build = || -> Step<_> {
-            let id = crate::deny_path_cache_id(&root)?;
-            Ok(cache(&state, &id, Mode::Literal))
-        };
-        let cached = || fs::read_dir(&state).unwrap().count();
-
-        let mut changed = crate::DENY_READ_PATHS.to_vec();
-        changed.extend_from_slice(b"extra-protected-name\n");
-        fs::write(&list, &changed).unwrap();
-        assert_eq!(build(), Err("deny-file"));
-        assert_eq!(cached(), 0);
-
-        fs::write(&list, crate::DENY_READ_PATHS).unwrap();
-        assert!(build().unwrap().is_some());
-        assert!(cached() > 0);
-        fs::remove_dir_all(root).unwrap();
-        fs::remove_dir_all(state).unwrap();
-    }
-
-    #[test]
-    fn a_stored_cache_leaves_at_most_the_files_the_shell_leaves() {
-        let dir = fresh_dir("prune");
-        for i in 0..6 {
-            fs::write(dir.join(format!("deny-path-regex-literal-old{i}")), "x\n").unwrap();
-        }
-        fs::write(dir.join("deny-path-regex-shell-expanded-old"), "x\n").unwrap();
-        fs::create_dir(dir.join("deny-path-regex-literal-dir")).unwrap();
-        let file = dir.join("deny-path-regex-literal-new");
-        store_cache(b"*.pem\n", Mode::Literal, &file).unwrap();
-        let mut left: Vec<_> = fs::read_dir(&dir)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().into_string().unwrap())
-            .collect();
-        left.sort();
-        assert_eq!(
-            left,
-            [
-                "deny-path-regex-literal-dir",
-                "deny-path-regex-literal-new",
-                "deny-path-regex-shell-expanded-old"
-            ]
-        );
-        fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -93,7 +93,7 @@ impl Paths<'_> {
         view = captured(exceptions::prose(&view, self.cwd, shell));
         if self.workdir_here && !message::reads_as_written(text) {
             if self.tracked {
-                view = kept(search.strip_operands(&view, true)?, view);
+                view = kept(search.strip_tracked(&view)?, view);
             }
             view = kept(search.strip_program(&view)?, view);
             view = kept(search.empty_calls(&view)?, view);

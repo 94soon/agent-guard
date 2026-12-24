@@ -1057,43 +1057,6 @@ fn locale(name: &str) -> OsString {
         .unwrap_or_default()
 }
 
-// DENY_PATH_CACHE_ID, the key the cache files of a plugin are named by.
-fn deny_path_cache_id(root: &Path) -> Step<String> {
-    const R: &str = "bash-path-cache";
-    let mut id = CLI_VERSION.to_string();
-    for file in [
-        "config/deny-read-paths.txt",
-        "bin/agent-guard",
-        "bin/lib/bash-paths.sh",
-    ] {
-        // file_stat stamp -L: %d:%i:%z:%Fm.
-        let m = fs::metadata(root.join(file)).map_err(|_| R)?;
-        if m.mtime() < 0 {
-            return Err(R);
-        }
-        id.push_str(&format!(
-            ":{}:{}:{}:{}.{:09}",
-            m.dev(),
-            m.ino(),
-            m.size(),
-            m.mtime(),
-            m.mtime_nsec()
-        ));
-    }
-    id.push_str(":L");
-    id.push_str(locale("LC_CTYPE").to_str().ok_or(R)?);
-    if !id
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b".:_+ -".contains(&b))
-    {
-        return Err(R);
-    }
-    // A list edited since the early check must not get a cache of the
-    // embedded rules under its new stamp. Check again after reading the stamp.
-    deny_patterns(root)?;
-    Ok(id)
-}
-
 // GITLEAKS_CLEAN_CACHE_EMPTY_SUM, the SHA-256 of /dev/null.
 #[cfg(test)]
 const CLEAN_CACHE_EMPTY_SUM: &[u8] =

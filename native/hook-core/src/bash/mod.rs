@@ -12,29 +12,22 @@
 //! | `gitleaks_clean_cache_store`          | `scan::store_clean`   |
 //! | `gitleaks_clean_cache_key`, `_hit`    | `clean_cache_key`, `clean_cache_entry_hit` (main.rs) |
 //! | `plain_absolute_path`                 | `scan::plain_absolute_path` |
-//! | `shell_words_marker`, `shell_command_words` | `words::shell_words_marker`, `words::shell_command_words` |
+//! | `shell_command_words`                 | `words::shell_command_words` |
 //! | `git_command_records`                 | `words::git_command_records` |
 //! | `shell_quoting_unmodelled`            | `words::shell_quoting_unmodelled` |
 //! | `bash_quoting_may_hide_name`          | `words::bash_quoting_may_hide_name` |
 //! | `bash_join_quoted_words`              | `words::bash_join_quoted_words` |
 //! | `bash_pattern_copies`                 | `words::bash_pattern_copies` |
 //! | `deny_path_regex_fragment`, `deny_path_command_regex` | `deny_path::command_regex` |
-//! | `deny_path_cache_store`, `_rules_out` (build) | `deny_path::store_cache`, `deny_path::cache` |
-//! | `deny_path_sx_reads_as_literal`       | `deny_path::sx_reads_as_literal` |
-//! | `bash_matches_deny_path_mode`         | `deny_path::matching_entry` |
-//! | `bash_shell_expanded_match_is_pinned` | `deny_path::pinned`   |
 //! | `bash_cwd_change`, `cwd_inert_argument` | `cwd::change`, `cwd::Inert` |
 //! | `bash_command_may_rebase_relative_paths` | `cwd::may_rebase`  |
 //! | `bash_command_rebase_target`          | `cwd::rebase_target`  |
 //! | `candidate_matches_deny` and its `candidate_*` helpers | `allow::matches_deny` |
 //! | `normalize_path`, `resolve_path` with `bash_env_exception_path_is_safe` | `allow::normalize`, `allow::is_safe` |
-//! | `env_exception_literal_shell_token`, `env_exception_pathspec_token` | `allow::literal_token`, `allow::pathspec_token` |
-//! | `bash_strip_allowed_tokens`           | `allow::strip_allowed_tokens` |
 //! | `shell_expand_braces_for_policy`      | `braces::expand` |
 //! | `shell_join_line_continuations`       | `quote::join_lines` |
 //! | `shell_decode_ansi_c_for_policy`      | `quote::decode_ansi` |
 //! | `shell_dequote_for_policy`            | `quote::dequote` |
-//! | `shell_dequote_escaped_globs_for_policy` | `quote::escaped_globs` |
 //! | `bash_read_operand_heredoc_view` | `operand::heredoc_view` |
 //! | `bash_unresolved_read_operand`, `bash_unresolved_read_operand_scan` | `operand::scan` |
 //! | `AWK_READ_OPERAND_RECORDS` | `operand::records::Reader` |
@@ -43,16 +36,14 @@
 //! | `mask_rules_collect`, `mask_rules_check`, `mask_deny_values`, `mask_allow_keys` | `mask::rules::collect`, `mask::rules::Rules::{check,deny,allow}` |
 //! | `cat_mask_target`, `mask_file_format`, `mask_file_render`, `masked_view` | `mask::target`, `mask::format`, `mask::render`, `mask::view` |
 //! | `hook_warning_due`, `warning_state_path` | `warning::due`, `warning::notice_due` |
-//! | `bash_strip_echo_literal_text`, `bash_strip_exclusion_operands`, `bash_strip_source_module_prose` | `exceptions::echo_text`, `exceptions::exclusions`, `exceptions::prose` |
+//! | `bash_strip_source_module_prose`      | `exceptions::prose` |
 //! | `bash_strip_request_sentence_end`     | `exceptions::request_sentence_end` |
-//! | `search_operand_spans`, `bash_strip_non_read_operands`, `bash_strip_tracked_file_operands`, `tracked_file_exception_applies` | `search::Search::{spans,strip_operands,tracked}` |
+//! | `search_operand_spans`, `bash_strip_tracked_file_operands`, `tracked_file_exception_applies` | `search::Search::{spans,strip_tracked,tracked}` |
 //! | `bash_strip_program_text`, `program_text_bare_suffixes`, `program_text_residual`, `program_text_literals`, `bash_strip_empty_calls` | `search::Search::{strip_program,suffixes,residual,literals,empty_calls}` |
 //! | `bash_neutralize_jq_env_members`, `bash_neutralize_runtime_globals`, `shell_neutralize_quoted_brackets_for_policy` | `search::Search::{jq_members,runtime_globals,brackets}` |
-//! | `bash_neutralize_jq_field_names`, `bash_neutralize_first_pipeline` | `search::Search::{fields,pipeline}` |
 //! | `gh_cache_builtin` | `search::gh_cache_builtin` |
-//! | `bash_file_mover_segments`, `bash_file_mover_swap` | `search::Search::mover_segments`, `search::swap` |
-//! | `bash_matches_deny_path`, `bash_deny_path_scan`, `bash_deny_path_scan_text`, `bash_deny_path_dequoted_passes` | `paths::Paths::{report,scan,scan_text,dequoted}` |
-//! | `deny_path_report_print`, `deny_path_cache_rules_out` | `paths::Paths::{describe,check}` |
+//! | `bash_matches_deny_path` | `paths::Paths::report`, which asks `tree::judge` instead of the text passes |
+//! | `deny_path_report_print` | `paths::Paths::message` |
 //! | `bash_personal_config_write`          | `guard::writes_personal_config` |
 //! | `container_session_boundary`          | `guard::container_refusal` |
 //! | `bash_reads_as_written`               | `message::reads_as_written` |

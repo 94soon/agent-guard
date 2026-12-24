@@ -168,79 +168,6 @@ pub(super) fn dequote(text: &[u8], words: bool) -> Vec<u8> {
     out
 }
 
-// A later ] in the same command keeps every preceding escaped [ active.
-// awk prints the first line before rejecting a second. Discard any Err
-// output and use the coarse reading for the scan.
-pub(super) fn escaped_globs(text: &[u8], words: bool) -> Result<Vec<u8>, Vec<u8>> {
-    let mut lines = text.split(|b| *b == b'\n');
-    let text = lines.next().unwrap();
-    let mut out = Vec::with_capacity(text.len());
-    let mut pending = Vec::new();
-    let mut state = 0;
-    let mut i = 0;
-    while i < text.len() {
-        let c = text[i];
-        i += 1;
-        let next = text.get(i).copied().unwrap_or(0);
-        if c == b'`' {
-            return Err(vec![]);
-        }
-        if c == b'\\' {
-            if next == b']' {
-                pending.clear();
-            }
-            if next == b'[' {
-                pending.push(out.len());
-            }
-            if state == b'\'' && next == b'\'' {
-                state = 0;
-            }
-            out.extend(text.get(i));
-            i += 1;
-            continue;
-        }
-        if c == b']' {
-            pending.clear();
-        }
-        match (state, c) {
-            (0, b'#') if i == 1 || b" \t;&|()<>".contains(&text[i - 2]) => return Err(vec![]),
-            (0, b'<') if next == b'<' => return Err(vec![]),
-            (0, b'<' | b'>') if next == b'(' => return Err(vec![]),
-            (0 | b'"', b'$') if matches!(next, b'(' | b'{') => return Err(vec![]),
-            (0, b'$') if matches!(next, b'\'' | b'"') => {
-                state = if next == b'\'' { b'A' } else { next };
-                i += 1;
-            }
-            (0, b'"' | b'\'') => state = c,
-            (b'"', b'"') | (b'\'' | b'A', b'\'') => state = 0,
-            (0, b'|' | b';' | b'&' | b'(' | b')') => {
-                for at in pending.drain(..) {
-                    out[at] = 1;
-                }
-            }
-            (0, b' ' | b'\t') if words => {
-                out.push(b'\n');
-                continue;
-            }
-            _ => (),
-        }
-        if !matches!(c, b'\'' | b'"') {
-            out.push(c);
-        }
-    }
-    for at in pending {
-        out[at] = 1;
-    }
-    if state != 0 {
-        return Err(vec![]);
-    }
-    if lines.next().is_some() {
-        out.push(b'\n');
-        return Err(out);
-    }
-    Ok(out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -252,25 +179,19 @@ mod tests {
             "shell_join_line_continuations",
             "shell_decode_ansi_c_for_policy",
             "shell_dequote_for_policy",
-            "shell_dequote_escaped_globs_for_policy",
         ] {
             for case in cases(name) {
                 let text = case.input.as_bytes();
                 let words = case.mode == "words";
-                let result = match name {
-                    "shell_join_line_continuations" => Ok(join_lines(text)),
-                    "shell_decode_ansi_c_for_policy" => Ok(decode_ansi(text)),
-                    "shell_dequote_for_policy" => Ok(dequote(text, words)),
-                    _ => escaped_globs(text, words),
+                let mut stdout = match name {
+                    "shell_join_line_continuations" => join_lines(text),
+                    "shell_decode_ansi_c_for_policy" => decode_ansi(text),
+                    _ => dequote(text, words),
                 };
+                stdout.push(b'\n');
                 let got = Outcome {
-                    status: i32::from(result.is_err()),
-                    stdout: result
-                        .map(|mut s| {
-                            s.push(b'\n');
-                            s
-                        })
-                        .unwrap_or_else(|s| s),
+                    status: 0,
+                    stdout,
                     stderr: vec![],
                     globals: vec![],
                 };
