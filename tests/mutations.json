@@ -7665,7 +7665,7 @@
   {
     "id": "policy-pack-withhold-switch",
     "rule": "policy packs: the built-in masking switch does not stop a pack refusal from withholding the output",
-    "old": "  [ \"${1:-}\" = pack ] || output_redact_enabled",
+    "old": "  [ -n \"${1:-}\" ] || output_redact_enabled",
     "new": "  output_redact_enabled",
     "tests": [
       "tests/policy-pack-mask.sh"
