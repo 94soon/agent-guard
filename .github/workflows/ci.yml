@@ -458,7 +458,7 @@ jobs:
           # file takes 0.3 GiB and 7 s. This step gates on error-severity
           # findings only, and on the other 114 scripts the two modes print
           # the same result (measured).
-          { git ls-files -z '*.sh'; printf '%s\0' plugins/agent-guard/bin/agent-guard githooks/pre-commit; } \
+          { git ls-files -z '*.sh'; printf '%s\0' plugins/agent-guard/bin/agent-guard githooks/pre-commit tests/fixtures/mock-gitleaks tests/fixtures/mock-plugin-manager tests/helpers/agent-guard-personal tests/helpers/fake-curl tests/helpers/fake-gh tests/helpers/golden-git/git tests/helpers/record-hook; } \
             | xargs -0 -n 1 shellcheck --severity=error --extended-analysis=false
 
       - name: actionlint workflows
