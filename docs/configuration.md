@@ -89,10 +89,10 @@ as unset; set an explicit valid value in managed environments.
 
 When jq, awk and both path and pattern policy files are ready but gitleaks or
 its config is not, `open` still runs every PreToolUse check that needs no
-scanner: the protected-path checks on Read, Grep, Glob, Bash and network tool
-input, the Bash deny patterns, the `git commit`/`git push` hook-bypass refusal,
-the broad Grep content refusal and the PII input gate. Only the secret scan is
-skipped, so a secret that only gitleaks would find passes. The first notice of
+scanner: the protected-path checks on Read, Grep, Bash and network tool input,
+the Bash deny patterns, the `git commit`/`git push` hook-bypass refusal, the
+[exclusions a folder search gets](#folder-searches) and the PII input gate.
+Only the secret scan is skipped, so a secret that only gitleaks would find passes. The first notice of
 the session that a passing call carries includes the degraded notice; a
 blocked call carries only its block reason. `closed`, and the default, block
 every PreToolUse call.
@@ -492,8 +492,8 @@ reason names the variable, not its value.
 Only two reads get a view:
 
 - `Read` whose `file_path` is absolute and is the only deny-listed string in
-  its input. `Grep`, `Glob`, `NotebookRead`, a relative `file_path` and a
-  deny-listed path in another field block as in `block` mode.
+  its input. `Grep`, `NotebookRead`, a relative `file_path` and one beside
+  another deny-listed string block as in `block` mode.
 - A shell command that is exactly `cat PATH` or `cat -- PATH` after leading and
   trailing spaces and tabs are trimmed, where `PATH` is one word made only of
   `A-Z a-z 0-9 . _ / ~ + @ -`, starts with `~` only as `~` or `~/`, and is not
@@ -1574,6 +1574,52 @@ The user files `mask-deny-values.txt`, `mask-allow-keys.txt` and
 `XDG_CONFIG_HOME` does not move that directory. Organization policy packs are
 read only from `/Library/Application Support/agent-guard/policies/` and
 `/etc/agent-guard/policies/`.
+
+### What the tools outside Bash are judged by
+
+`Read`, `NotebookRead`, `Grep`, `WebFetch` and `WebSearch` are compared with
+deny-read-paths only in the fields that name a path: `file_path`,
+`notebook_path`, `path`, `glob`, and a `url` that is a `file://` address. A
+protected name in a search pattern, a web query or a prompt is text and passes.
+In `glob`, a word that starts with `!` leaves files out, so `!.env` passes and
+`*.pem` is blocked. `Glob` prints names and opens no file, so it passes.
+
+### Folder searches
+
+A `Grep` over a folder reads files the call never names. Before it runs, the
+Claude Code hook looks for protected files under the folder, hidden and ignored
+ones included, and adds their names to the end of `glob` as exclusions
+(`!.env !server.pem`), where they win over a glob the caller wrote. One line
+tells the model which names were left out. The words searched for do not
+matter. These files stay in the results: templates such as `.env.example`,
+source modules such as `env.ts`, and [committed files](#committed-files) that
+have not changed.
+
+The changed input comes without a permission decision, so your own approval
+rules still apply. After the search, the `PostToolUse` hook looks again at the
+input that ran. If an exclusion is missing, for example because another hook
+replaced the input, the whole result is withheld, also with
+`AGENT_GUARD_OUTPUT_REDACT=off`. A search that cannot be given the exclusions
+is blocked; that includes any on Codex, which takes a changed input only
+together with an approval.
+
+What to expect:
+
+- An exclusion is a name, so a committed file with the same name as a protected
+  one elsewhere under the folder is left out too. An entry that names a
+  directory (`.aws/credentials`) is written with it. Letter case is ignored
+  when looking for protected files: `SERVER.PEM` is left out.
+- The whole deny list is excluded, templates and source modules with it, and
+  the line for the model says so, when the folder cannot be found, holds more
+  than 300,000 files, or holds more than 200 different protected names. Beyond
+  40 committed files with a protected name, the rest count as not committed.
+- A [personal exception](#personal-exceptions) covers a file a call names, not
+  one a folder search finds.
+- A protected file created after the hook looked is not left out. The check
+  after the search withholds the result if that file is there by then.
+- While gitleaks or its config is missing, the check after the search does not
+  run, like the other output checks. Under `open` the result is shown with the
+  degraded notice.
 
 ### `.gitleaksignore`
 
