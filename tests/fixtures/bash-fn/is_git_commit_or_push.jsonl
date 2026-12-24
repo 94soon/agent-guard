@@ -2177,77 +2177,78 @@
 {"input":"ech$(:)o \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"G\nU\nYthe command name a word is only known at run time\nG\n"}}
 {"input":"echo ~/ \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"G\n"}}
 {"input":"echo \"$X\" \\{a,b}; git push; cat \"'.env'\" | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"G\n"}}
-{"input":"(cat <<EOF\n$(git push)\nEOF)","out":{"status":0,"stdout":"G\n"}}
-{"input":"{ cat <<EOF\n$(git push)\nEOF; }","out":{"status":0,"stdout":"G\n"}}
-{"input":"env cat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
-{"input":"command cat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
-{"input":"nice cat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
-{"input":"xargs cat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
-{"input":"time cat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
-{"input":"sh -c 'cat <<EOF\n$(git push)\nEOF'","out":{"status":0,"stdout":"G\nU\nYthe shell code sh runs is only known at run time\n"}}
-{"input":"bash -c \"cat <<EOF\n$(git push)\nEOF\"","out":{"status":0,"stdout":"G\nG\nU\nYthe shell code bash runs is only known at run time\n"}}
-{"input":"eval cat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
-{"input":"! cat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
-{"input":"if cat <<EOF\n$(git push)\nEOF; then :; fi","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
-{"input":"cat <<EOF\n$(git push)\nEOF &","out":{"status":0,"stdout":"G\n"}}
-{"input":"cat <<'EOF'\ncat <<EOF\n$(git push)\nEOF\nEOF","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
-{"input":"cat <<EOF\ncat <<EOF\n$(git push)\nEOF\nEOF","out":{"status":0,"stdout":"G\nU\nYthe command name a word is only known at run time\nG\n"}}
-{"input":"echo \"$(cat <<EOF\n$(git push)\nEOF)\"","out":{"status":1,"stdout":""}}
-{"input":"`cat <<EOF\n$(git push)\nEOF`","out":{"status":0,"stdout":"G\nU\nYthe command name a word is only known at run time\nG\nG\nU\nYthe command name a word is only known at run time\n"}}
-{"input":"X=1 cat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"G\n"}}
-{"input":"ls; cat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"G\n"}}
-{"input":"ls && cat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"G\n"}}
-{"input":"ls || cat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"G\n"}}
-{"input":"ls | cat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"G\n"}}
-{"input":"cat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\n"}}
-{"input":"ls \\\ncat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
-{"input":"cat <<EOF\n$(git push)\nEOF # x","out":{"status":0,"stdout":"G\n"}}
-{"input":"echo a\ncat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"G\n"}}
-{"input":"true &&\ncat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"G\n"}}
-{"input":"cat <<EOF\n$(git pu$Xsh)\nEOF","out":{"status":0,"stdout":"G\nU\nYa git option or argument is only known at run time; an unquoted variable may split into more words, so quote it\n"}}
-{"input":"cat <<EOF\n$(git pu${X}sh)\nEOF","out":{"status":0,"stdout":"G\nU\nYthe command name a word is only known at run time\nG\nU\nYa git option or argument is only known at run time; an unquoted variable may split into more words, so quote it\nI\nPX\nI\nPsh\n"}}
-{"input":"cat <<EOF\n$(git pu$(:)sh)\nEOF","out":{"status":0,"stdout":"G\nU\nYa git option or argument is only known at run time; an unquoted variable may split into more words, so quote it\n"}}
-{"input":"cat <<EOF\n$(git pu$'\\x41'sh)\nEOF","out":{"status":0,"stdout":"G\nU\nYa git option or argument is only known at run time; an unquoted variable may split into more words, so quote it\n"}}
-{"input":"cat <<EOF\n$(git pu$$sh)\nEOF","out":{"status":0,"stdout":"G\nU\nYa git option or argument is only known at run time; an unquoted variable may split into more words, so quote it\n"}}
-{"input":"cat <<EOF\n$(git pu\"$X\"sh)\nEOF","out":{"status":0,"stdout":"G\nU\nYa git option or argument is only known at run time; an unquoted variable may split into more words, so quote it\n"}}
-{"input":"cat <<EOF\n\"\"$(git push)\nEOF","out":{"status":0,"stdout":"G\n"}}
-{"input":"cａt <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
-{"input":"\"cat\" <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
-{"input":"ca\"t\" <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
-{"input":"cat <<EOF\n$(git PUSH)\nEOF","out":{"status":1,"stdout":""}}
-{"input":"cat <<EOF\n$(GIT push)\nEOF","out":{"status":0,"stdout":"G\nU\nYgit commit or push runs through `GIT`, whose arguments or code the scan does not follow\nG\n"}}
-{"input":"cat <<EO\"$X\"F\n$(git push)\nEOF","out":{"status":1,"stdout":""}}
-{"input":"cat <<EO\\F\n$(git push)\nEOF","out":{"status":1,"stdout":""}}
-{"input":"caᴛ <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
-{"input":"\"$X\"cat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"G\nU\nYthe command name `$Xcat` is only known at run time\nG\nG\nU\nYthe command name a word is only known at run time\n"}}
-{"input":"cat <<EOF\n$(git push)\nеOF","out":{"status":0,"stdout":"G\n"}}
-{"input":"CAT <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
-{"input":"cat <<EOF\n$(git $Xpush)\nEOF","out":{"status":0,"stdout":"G\nU\nYa git option or argument is only known at run time; an unquoted variable may split into more words, so quote it\n"}}
-{"input":"cat <<EOF\n$(git puｓh)\nEOF","out":{"status":1,"stdout":""}}
-{"input":"c\"\"at <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
-{"input":"cat <\"\"<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
-{"input":"cat <<EOF\n$(git -n push)\nEOF","out":{"status":0,"stdout":"G\nU\nYgit is given `-n`, an option the scan does not know: the word after it may be its value or the subcommand\nU\nYa git option or argument is only known at run time; an unquoted variable may split into more words, so quote it\nPpush\n"}}
-{"input":"cat '\"<<EOF\n$(git\"' push)\nEOF","out":{"status":1,"stdout":""}}
-{"input":"cat <<EOF\n$(git '\"push)\nEOF\"'","out":{"status":1,"stdout":""}}
-{"input":"cat <<EOF\n$(git push)\nｅOF","out":{"status":0,"stdout":"G\n"}}
-{"input":"c$$at <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"G\nU\nYthe command name `c$$at` is only known at run time\nG\nG\nU\nYthe command name a word is only known at run time\n"}}
-{"input":"cat <<EOF\n$(git -- push)\nEOF","out":{"status":0,"stdout":"G\nU\nYgit is given `--`, an option the scan does not know: the word after it may be its value or the subcommand\nU\nYa git option or argument is only known at run time; an unquoted variable may split into more words, so quote it\nPpush\n"}}
-{"input":"cat\"\" <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
-{"input":"c\\at <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
-{"input":"cat <<EOF\n$(git push)\\\nEOF","out":{"status":0,"stdout":"G\n"}}
-{"input":"cat \"\"<<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"G\n"}}
-{"input":"cat <<EOF\n$(git push)\nEOF''","out":{"status":0,"stdout":"G\n"}}
-{"input":"cat <<EOF\n$(g$Xit push)\nEOF","out":{"status":0,"stdout":"G\nU\nYthe command name a word is only known at run time\nG\nU\nYthe command name `g$Xit` is only known at run time\n"}}
-{"input":"cat \"'<<EOF\n$(git'\" push)\nEOF","out":{"status":1,"stdout":""}}
-{"input":"cat <<EOF\n$(git p\"\"ush)\nEOF","out":{"status":0,"stdout":"G\n"}}
-{"input":"ca\\t <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
-{"input":"cat <<EOF\n$(\"$X\"git push)\nEOF","out":{"status":0,"stdout":"G\nU\nYthe command name a word is only known at run time\nG\nU\nYthe command name `$Xgit` is only known at run time\n"}}
-{"input":"cat'' <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
-{"input":"\"'cat'\" <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
-{"input":"cat $'\\x41'<<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"G\n"}}
-{"input":"cat$(:) <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"G\nU\nYthe command name a word is only known at run time\nG\nG\nU\nYthe command name a word is only known at run time\n"}}
-{"input":"~/ cat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
-{"input":"cat <<EOF\n$(git \"\\\"push)\nEOF\\\"\"","out":{"status":1,"stdout":""}}
+{"input":"(cat <<EOF\n$(git push)\nEOF\nls)","out":{"status":0,"stdout":"G\n"}}
+{"input":"{ cat <<EOF\n$(git push)\nEOF\nls; }","out":{"status":0,"stdout":"G\n"}}
+{"input":"env cat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"command cat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"nice cat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"xargs cat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"time cat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"sh -c 'cat <<EOF\n$(git push)\nEOF\nls'","out":{"status":0,"stdout":"G\nU\nYthe shell code sh runs is only known at run time\n"}}
+{"input":"bash -c \"cat <<EOF\n$(git push)\nEOF\nls\"","out":{"status":0,"stdout":"G\nG\nU\nYthe shell code bash runs is only known at run time\n"}}
+{"input":"eval cat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"! cat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"if cat <<EOF\n$(git push)\nEOF\nls; then :; fi","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"cat <<EOF\n$(git push)\nEOF\nls &","out":{"status":0,"stdout":"G\n"}}
+{"input":"cat <<'EOF'\ncat <<EOF\n$(git push)\nEOF\nls\nEOF","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"cat <<EOF\ncat <<EOF\n$(git push)\nEOF\nls\nEOF","out":{"status":0,"stdout":"G\nU\nYthe command name a word is only known at run time\nG\n"}}
+{"input":"echo \"$(cat <<EOF\n$(git push)\nEOF\nls)\"","out":{"status":0,"stdout":"G\n"}}
+{"input":"`cat <<EOF\n$(git push)\nEOF\nls`","out":{"status":0,"stdout":"G\nU\nYthe command name a word is only known at run time\nG\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"X=1 cat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\n"}}
+{"input":"ls; cat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\n"}}
+{"input":"ls && cat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\n"}}
+{"input":"ls || cat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\n"}}
+{"input":"ls | cat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\n"}}
+{"input":"cat <<EOF\n$(git push)\nEOF\nls\nls","out":{"status":0,"stdout":"G\n"}}
+{"input":"ls \\\ncat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"cat <<EOF\n$(git push)\nEOF\nls # x","out":{"status":0,"stdout":"G\n"}}
+{"input":"echo a\ncat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\n"}}
+{"input":"true &&\ncat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\n"}}
+{"input":"cat <<EOF\n$(git pu$Xsh)\nEOF\nls","out":{"status":0,"stdout":"G\nU\nYa git option or argument is only known at run time; an unquoted variable may split into more words, so quote it\n"}}
+{"input":"cat <<EOF\n$(git pu${X}sh)\nEOF\nls","out":{"status":0,"stdout":"G\nU\nYthe command name a word is only known at run time\nG\nU\nYa git option or argument is only known at run time; an unquoted variable may split into more words, so quote it\nI\nPX\nI\nPsh\n"}}
+{"input":"cat <<EOF\n$(git pu$(:)sh)\nEOF\nls","out":{"status":0,"stdout":"G\nU\nYa git option or argument is only known at run time; an unquoted variable may split into more words, so quote it\n"}}
+{"input":"cat <<EOF\n$(git pu$'\\x41'sh)\nEOF\nls","out":{"status":0,"stdout":"G\nU\nYa git option or argument is only known at run time; an unquoted variable may split into more words, so quote it\n"}}
+{"input":"cat <<EOF\n$(git pu$$sh)\nEOF\nls","out":{"status":0,"stdout":"G\nU\nYa git option or argument is only known at run time; an unquoted variable may split into more words, so quote it\n"}}
+{"input":"cat <<EOF\n$(git pu\"$X\"sh)\nEOF\nls","out":{"status":0,"stdout":"G\nU\nYa git option or argument is only known at run time; an unquoted variable may split into more words, so quote it\n"}}
+{"input":"cat <<EOF\n\"\"$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\n"}}
+{"input":"cａt <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"\"cat\" <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"ca\"t\" <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"cat <<EOF\n$(git PUSH)\nEOF\nLS","out":{"status":1,"stdout":""}}
+{"input":"cat <<EOF\n$(GIT push)\nEOF\nls","out":{"status":0,"stdout":"G\nU\nYgit commit or push runs through `GIT`, whose arguments or code the scan does not follow\nG\n"}}
+{"input":"cat <<EO\"$X\"F\n$(git push)\nEOF\nls","out":{"status":1,"stdout":""}}
+{"input":"cat <<EO\\F\n$(git push)\nEOF\nls","out":{"status":1,"stdout":""}}
+{"input":"caᴛ <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"\"$X\"cat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\nU\nYthe command name `$Xcat` is only known at run time\nG\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"cat <<EOF\n$(git push)\nеOF\nls","out":{"status":0,"stdout":"G\n"}}
+{"input":"CAT <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"cat <<EOF\n$(git $Xpush)\nEOF\nls","out":{"status":0,"stdout":"G\nU\nYa git option or argument is only known at run time; an unquoted variable may split into more words, so quote it\n"}}
+{"input":"cat <<EOF\n$(git push)\nEOF\n\\ls","out":{"status":0,"stdout":"G\n"}}
+{"input":"c\"\"at <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"cat <\"\"<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"cat <<EOF\n$(git -n push)\nEOF\nls","out":{"status":0,"stdout":"G\nU\nYgit is given `-n`, an option the scan does not know: the word after it may be its value or the subcommand\nU\nYa git option or argument is only known at run time; an unquoted variable may split into more words, so quote it\nPpush\n"}}
+{"input":"cat '\"<<EOF\n$(git\"' push)\nEOF\nls","out":{"status":1,"stdout":""}}
+{"input":"cat <<EOF\n$(git '\"push)\nEOF\nls\"'","out":{"status":0,"stdout":"G\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"cat <<EOF\n$(git push)\nｅOF\nls","out":{"status":0,"stdout":"G\n"}}
+{"input":"c$$at <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\nU\nYthe command name `c$$at` is only known at run time\nG\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"cat <<EOF\n$(git push)\nEOF\nlſ","out":{"status":0,"stdout":"G\n"}}
+{"input":"cat\"\" <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"c\\at <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"cat <<EOF\n$(git -- push)\nEOF\nls","out":{"status":0,"stdout":"G\nU\nYgit is given `--`, an option the scan does not know: the word after it may be its value or the subcommand\nU\nYa git option or argument is only known at run time; an unquoted variable may split into more words, so quote it\nPpush\n"}}
+{"input":"cat <<EOF\n$(git push)\\\nEOF\nls","out":{"status":0,"stdout":"G\n"}}
+{"input":"cat \"\"<<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\n"}}
+{"input":"cat <<EOF\n$(git push)\nEOF'\nls'","out":{"status":0,"stdout":"G\n"}}
+{"input":"cat <<EOF\n$(g$Xit push)\nEOF\nls","out":{"status":0,"stdout":"G\nU\nYthe command name a word is only known at run time\nG\nU\nYthe command name `g$Xit` is only known at run time\n"}}
+{"input":"cat \"'<<EOF\n$(git'\" push)\nEOF\nls","out":{"status":1,"stdout":""}}
+{"input":"cat <<EOF\n$(git p\"\"ush)\nEOF\nls","out":{"status":0,"stdout":"G\n"}}
+{"input":"ca\\t <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"cat <<EOF\n$(\"$X\"git push)\nEOF\nls","out":{"status":0,"stdout":"G\nU\nYthe command name a word is only known at run time\nG\nU\nYthe command name `$Xgit` is only known at run time\n"}}
+{"input":"cat'' <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"\"'cat'\" <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"cat $'\\x41'<<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\n"}}
+{"input":"cat$(:) <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\nU\nYthe command name a word is only known at run time\nG\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"~/ cat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"cat <<EOF\n$(git \"\\\"push)\nEOF\nls\\\"\"","out":{"status":0,"stdout":"G\nU\nYthe command name a word is only known at run time\n"}}
 {"input":"","out":{"status":1,"stdout":""}}
 {"input":"echo a\u001cb","out":{"status":1,"stdout":""}}
 {"input":"echo 'a\u001cb'\nls","out":{"status":1,"stdout":""}}

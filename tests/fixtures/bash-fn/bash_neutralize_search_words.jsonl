@@ -534,8 +534,8 @@
 {"input":"echo \"$X\" \\{a,b}; git pus$(:)h; cat .env | jq .a; curl x; docker exec c ls","out":{"status":1,"stdout":""}}
 {"input":"echo ~/ \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":1,"stdout":""}}
 {"input":"echo \"$X\" \\{a,b}; git push; cat \"'.env'\" | jq .a; curl x; docker exec c ls","out":{"status":1,"stdout":""}}
-{"input":"echo \"$(cat <<EOF\n$(git push)\nEOF)\"","out":{"status":1,"stdout":""}}
-{"input":"echo a\ncat <<EOF\n$(git push)\nEOF","out":{"status":1,"stdout":""}}
+{"input":"echo \"$(cat <<EOF\n$(git push)\nEOF\nls)\"","out":{"status":1,"stdout":""}}
+{"input":"echo a\ncat <<EOF\n$(git push)\nEOF\nls","out":{"status":1,"stdout":""}}
 {"input":"echo a\u001cb","out":{"status":1,"stdout":""}}
 {"input":"echo 'a\u001cb'\nls","out":{"status":1,"stdout":""}}
 {"input":"echo $(cat <<EOF\nbody )\nEOF\n)","out":{"status":1,"stdout":""}}

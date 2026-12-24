@@ -779,7 +779,7 @@
 {"input":"ech$(:)o \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"ech$(:)o \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls"}}
 {"input":"echo ~/ \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo ~/ \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls"}}
 {"input":"echo \"$X\" \\{a,b}; git push; cat \"'.env'\" | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git push; cat \"'.env'\" | jq .a; curl x; docker exec c ls"}}
-{"input":"env cat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"env cat <<EOF\n$(git push)\nEOF"}}
+{"input":"env cat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"env cat <<EOF\n$(git push)\nEOF\nls"}}
 {"input":"cat <<-'EOF'\n\t$(env)\n\tEOF","out":{"status":0,"stdout":"cat <<-'EOF'\n\t$(env)\n\tEOF"}}
 {"input":"echo $(case $x in a) env;; *) ls;; esac)","out":{"status":0,"stdout":"echo $(case $x in a) env;; *) ls;; esac)"}}
 {"input":"echo \"$$'\"; env","out":{"status":0,"stdout":"echo \"$$'\"; env"}}

@@ -831,7 +831,7 @@
 {"input":"ech$(:)o \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","mode":"env","out":{"status":0,"stdout":"word 9"}}
 {"input":"echo ~/ \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","mode":"env","out":{"status":0,"stdout":"word 10"}}
 {"input":"echo \"$X\" \\{a,b}; git push; cat \"'.env'\" | jq .a; curl x; docker exec c ls","mode":"env","out":{"status":0,"stdout":"word 9"}}
-{"input":"env cat <<EOF\n$(git push)\nEOF","mode":"env","out":{"status":0,"stdout":"word 1"}}
+{"input":"env cat <<EOF\n$(git push)\nEOF\nls","mode":"env","out":{"status":0,"stdout":"word 1"}}
 {"input":"cat <<-'EOF'\n\t$(env)\n\tEOF","mode":"env","out":{"status":0,"stdout":"word 3"}}
 {"input":"echo $(case $x in a) env;; *) ls;; esac)","mode":"env","out":{"status":0,"stdout":"word 3"}}
 {"input":"echo \"$$'\"; env","mode":"env","out":{"status":0,"stdout":"word 4"}}
@@ -1741,7 +1741,7 @@
 {"input":"ech$(:)o \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","mode":"printenv|curl.*TOKEN","out":{"status":1,"stdout":""}}
 {"input":"echo ~/ \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","mode":"printenv|curl.*TOKEN","out":{"status":1,"stdout":""}}
 {"input":"echo \"$X\" \\{a,b}; git push; cat \"'.env'\" | jq .a; curl x; docker exec c ls","mode":"printenv|curl.*TOKEN","out":{"status":1,"stdout":""}}
-{"input":"env cat <<EOF\n$(git push)\nEOF","mode":"printenv|curl.*TOKEN","out":{"status":1,"stdout":""}}
+{"input":"env cat <<EOF\n$(git push)\nEOF\nls","mode":"printenv|curl.*TOKEN","out":{"status":1,"stdout":""}}
 {"input":"cat <<-'EOF'\n\t$(env)\n\tEOF","mode":"printenv|curl.*TOKEN","out":{"status":1,"stdout":""}}
 {"input":"echo $(case $x in a) env;; *) ls;; esac)","mode":"printenv|curl.*TOKEN","out":{"status":1,"stdout":""}}
 {"input":"echo \"$$'\"; env","mode":"printenv|curl.*TOKEN","out":{"status":1,"stdout":""}}
@@ -2651,7 +2651,7 @@
 {"input":"ech$(:)o \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","mode":"(^|[;&|(`])[[:space:]]*(env|printenv)","out":{"status":1,"stdout":""}}
 {"input":"echo ~/ \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","mode":"(^|[;&|(`])[[:space:]]*(env|printenv)","out":{"status":1,"stdout":""}}
 {"input":"echo \"$X\" \\{a,b}; git push; cat \"'.env'\" | jq .a; curl x; docker exec c ls","mode":"(^|[;&|(`])[[:space:]]*(env|printenv)","out":{"status":1,"stdout":""}}
-{"input":"env cat <<EOF\n$(git push)\nEOF","mode":"(^|[;&|(`])[[:space:]]*(env|printenv)","out":{"status":0,"stdout":"word 1"}}
+{"input":"env cat <<EOF\n$(git push)\nEOF\nls","mode":"(^|[;&|(`])[[:space:]]*(env|printenv)","out":{"status":0,"stdout":"word 1"}}
 {"input":"cat <<-'EOF'\n\t$(env)\n\tEOF","mode":"(^|[;&|(`])[[:space:]]*(env|printenv)","out":{"status":0,"stdout":"word 3"}}
 {"input":"echo $(case $x in a) env;; *) ls;; esac)","mode":"(^|[;&|(`])[[:space:]]*(env|printenv)","out":{"status":1,"stdout":""}}
 {"input":"echo \"$$'\"; env","mode":"(^|[;&|(`])[[:space:]]*(env|printenv)","out":{"status":0,"stdout":"word 4"}}

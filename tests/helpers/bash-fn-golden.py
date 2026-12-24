@@ -63,7 +63,7 @@ EDGES += ["{git" + ",{a,b}" * n + "} commit; ls" for n in (5, 6, 12)] + ["{ " + 
 # Every form of a variation, whichever the sample holds, on two commands of which
 # each row that takes only some inputs takes one.
 FORMS = []
-for command in ('echo "$X" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls', "cat <<EOF\n$(git push)\nEOF"):
+for command in ('echo "$X" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls', "cat <<EOF\n$(git push)\nEOF\nls"):
     FORMS += [form.format(command) for form in bash_parity.WRAPPERS + bash_parity.SEPARATORS]
     FORMS += [command.replace("push", "pu%ssh" % dollar) for dollar in bash_parity.DOLLARS]
     FORMS += [bash_parity.variant(random.Random(i), command) for i in range(60)]

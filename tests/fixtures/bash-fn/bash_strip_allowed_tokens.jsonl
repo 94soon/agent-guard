@@ -2177,77 +2177,78 @@
 {"input":"ech$(:)o \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"ech$(:)o \"$X\" \\{a,b} ; git push ; cat .env | jq .a ; curl x ; docker exec c ls"}}
 {"input":"echo ~/ \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo ~/ \"$X\" \\{a,b} ; git push ; cat .env | jq .a ; curl x ; docker exec c ls"}}
 {"input":"echo \"$X\" \\{a,b}; git push; cat \"'.env'\" | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b} ; git push ; cat \"'.env'\" | jq .a ; curl x ; docker exec c ls"}}
-{"input":"(cat <<EOF\n$(git push)\nEOF)","out":{"status":0,"stdout":"(cat <<EOF\n$(git push)\nEOF)\n"}}
-{"input":"{ cat <<EOF\n$(git push)\nEOF; }","out":{"status":0,"stdout":"{ cat <<EOF\n$(git push)\nEOF ; }\n"}}
-{"input":"env cat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"env cat <<EOF\n$(git push)\nEOF\n"}}
-{"input":"command cat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"command cat <<EOF\n$(git push)\nEOF\n"}}
-{"input":"nice cat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"nice cat <<EOF\n$(git push)\nEOF\n"}}
-{"input":"xargs cat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"xargs cat <<EOF\n$(git push)\nEOF\n"}}
-{"input":"time cat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"time cat <<EOF\n$(git push)\nEOF\n"}}
-{"input":"sh -c 'cat <<EOF\n$(git push)\nEOF'","out":{"status":0,"stdout":"sh -c 'cat <<EOF\n$(git push)\nEOF'\n"}}
-{"input":"bash -c \"cat <<EOF\n$(git push)\nEOF\"","out":{"status":0,"stdout":"bash -c \"cat <<EOF\n$(git push)\nEOF\"\n"}}
-{"input":"eval cat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"eval cat <<EOF\n$(git push)\nEOF\n"}}
-{"input":"! cat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"! cat <<EOF\n$(git push)\nEOF\n"}}
-{"input":"if cat <<EOF\n$(git push)\nEOF; then :; fi","out":{"status":0,"stdout":"if cat <<EOF\n$(git push)\nEOF ; then : ; fi\n"}}
-{"input":"cat <<EOF\n$(git push)\nEOF &","out":{"status":0,"stdout":"cat <<EOF\n$(git push)\nEOF &\n"}}
-{"input":"cat <<'EOF'\ncat <<EOF\n$(git push)\nEOF\nEOF","out":{"status":0,"stdout":"cat <<'EOF'\ncat <<EOF\n$(git push)\nEOF\nEOF\n"}}
-{"input":"cat <<EOF\ncat <<EOF\n$(git push)\nEOF\nEOF","out":{"status":0,"stdout":"cat <<EOF\ncat <<EOF\n$(git push)\nEOF\nEOF\n"}}
-{"input":"echo \"$(cat <<EOF\n$(git push)\nEOF)\"","out":{"status":0,"stdout":"echo \"$(cat <<EOF\n$(git push)\nEOF)\"\n"}}
-{"input":"`cat <<EOF\n$(git push)\nEOF`","out":{"status":0,"stdout":"`cat <<EOF\n$(git push)\nEOF`\n"}}
-{"input":"X=1 cat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"X=1 cat <<EOF\n$(git push)\nEOF\n"}}
-{"input":"ls; cat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"ls ; cat <<EOF\n$(git push)\nEOF\n"}}
-{"input":"ls && cat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"ls && cat <<EOF\n$(git push)\nEOF\n"}}
-{"input":"ls || cat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"ls || cat <<EOF\n$(git push)\nEOF\n"}}
-{"input":"ls | cat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"ls | cat <<EOF\n$(git push)\nEOF\n"}}
-{"input":"cat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"cat <<EOF\n$(git push)\nEOF\nls\n"}}
-{"input":"ls \\\ncat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"ls \\\ncat <<EOF\n$(git push)\nEOF\n"}}
-{"input":"cat <<EOF\n$(git push)\nEOF # x","out":{"status":0,"stdout":"cat <<EOF\n$(git push)\nEOF # x\n"}}
-{"input":"echo a\ncat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"echo a\ncat <<EOF\n$(git push)\nEOF\n"}}
-{"input":"true &&\ncat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"true &&\ncat <<EOF\n$(git push)\nEOF\n"}}
-{"input":"cat <<EOF\n$(git pu$Xsh)\nEOF","out":{"status":0,"stdout":"cat <<EOF\n$(git pu$Xsh)\nEOF\n"}}
-{"input":"cat <<EOF\n$(git pu${X}sh)\nEOF","out":{"status":0,"stdout":"cat <<EOF\n$(git pu${X}sh)\nEOF\n"}}
-{"input":"cat <<EOF\n$(git pu$(:)sh)\nEOF","out":{"status":0,"stdout":"cat <<EOF\n$(git pu$(:)sh)\nEOF\n"}}
-{"input":"cat <<EOF\n$(git pu$'\\x41'sh)\nEOF","out":{"status":0,"stdout":"cat <<EOF\n$(git pu$'\\x41'sh)\nEOF\n"}}
-{"input":"cat <<EOF\n$(git pu$$sh)\nEOF","out":{"status":0,"stdout":"cat <<EOF\n$(git pu$$sh)\nEOF\n"}}
-{"input":"cat <<EOF\n$(git pu\"$X\"sh)\nEOF","out":{"status":0,"stdout":"cat <<EOF\n$(git pu\"$X\"sh)\nEOF\n"}}
-{"input":"cat <<EOF\n\"\"$(git push)\nEOF","out":{"status":0,"stdout":"cat <<EOF\n\"\"$(git push)\nEOF\n"}}
-{"input":"cａt <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"cａt <<EOF\n$(git push)\nEOF\n"}}
-{"input":"\"cat\" <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"\"cat\" <<EOF\n$(git push)\nEOF\n"}}
-{"input":"ca\"t\" <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"ca\"t\" <<EOF\n$(git push)\nEOF\n"}}
-{"input":"cat <<EOF\n$(git PUSH)\nEOF","out":{"status":0,"stdout":"cat <<EOF\n$(git PUSH)\nEOF\n"}}
-{"input":"cat <<EOF\n$(GIT push)\nEOF","out":{"status":0,"stdout":"cat <<EOF\n$(GIT push)\nEOF\n"}}
-{"input":"cat <<EO\"$X\"F\n$(git push)\nEOF","out":{"status":0,"stdout":"cat <<EO\"$X\"F\n$(git push)\nEOF\n"}}
-{"input":"cat <<EO\\F\n$(git push)\nEOF","out":{"status":0,"stdout":"cat <<EO\\F\n$(git push)\nEOF\n"}}
-{"input":"caᴛ <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"caᴛ <<EOF\n$(git push)\nEOF\n"}}
-{"input":"\"$X\"cat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"\"$X\"cat <<EOF\n$(git push)\nEOF\n"}}
-{"input":"cat <<EOF\n$(git push)\nеOF","out":{"status":0,"stdout":"cat <<EOF\n$(git push)\nеOF\n"}}
-{"input":"CAT <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"CAT <<EOF\n$(git push)\nEOF\n"}}
-{"input":"cat <<EOF\n$(git $Xpush)\nEOF","out":{"status":0,"stdout":"cat <<EOF\n$(git $Xpush)\nEOF\n"}}
-{"input":"cat <<EOF\n$(git puｓh)\nEOF","out":{"status":0,"stdout":"cat <<EOF\n$(git puｓh)\nEOF\n"}}
-{"input":"c\"\"at <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"c\"\"at <<EOF\n$(git push)\nEOF\n"}}
-{"input":"cat <\"\"<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"cat <\"\"<EOF\n$(git push)\nEOF\n"}}
-{"input":"cat <<EOF\n$(git -n push)\nEOF","out":{"status":0,"stdout":"cat <<EOF\n$(git -n push)\nEOF\n"}}
-{"input":"cat '\"<<EOF\n$(git\"' push)\nEOF","out":{"status":0,"stdout":"cat '\"<<EOF\n$(git\"' push)\nEOF\n"}}
-{"input":"cat <<EOF\n$(git '\"push)\nEOF\"'","out":{"status":0,"stdout":"cat <<EOF\n$(git '\"push)\nEOF\"'\n"}}
-{"input":"cat <<EOF\n$(git push)\nｅOF","out":{"status":0,"stdout":"cat <<EOF\n$(git push)\nｅOF\n"}}
-{"input":"c$$at <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"c$$at <<EOF\n$(git push)\nEOF\n"}}
-{"input":"cat <<EOF\n$(git -- push)\nEOF","out":{"status":0,"stdout":"cat <<EOF\n$(git -- push)\nEOF\n"}}
-{"input":"cat\"\" <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"cat\"\" <<EOF\n$(git push)\nEOF\n"}}
-{"input":"c\\at <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"c\\at <<EOF\n$(git push)\nEOF\n"}}
-{"input":"cat <<EOF\n$(git push)\\\nEOF","out":{"status":0,"stdout":"cat <<EOF\n$(git push)\\\nEOF\n"}}
-{"input":"cat \"\"<<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"cat \"\"<<EOF\n$(git push)\nEOF\n"}}
-{"input":"cat <<EOF\n$(git push)\nEOF''","out":{"status":0,"stdout":"cat <<EOF\n$(git push)\nEOF''\n"}}
-{"input":"cat <<EOF\n$(g$Xit push)\nEOF","out":{"status":0,"stdout":"cat <<EOF\n$(g$Xit push)\nEOF\n"}}
-{"input":"cat \"'<<EOF\n$(git'\" push)\nEOF","out":{"status":0,"stdout":"cat \"'<<EOF\n$(git'\" push)\nEOF\n"}}
-{"input":"cat <<EOF\n$(git p\"\"ush)\nEOF","out":{"status":0,"stdout":"cat <<EOF\n$(git p\"\"ush)\nEOF\n"}}
-{"input":"ca\\t <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"ca\\t <<EOF\n$(git push)\nEOF\n"}}
-{"input":"cat <<EOF\n$(\"$X\"git push)\nEOF","out":{"status":0,"stdout":"cat <<EOF\n$(\"$X\"git push)\nEOF\n"}}
-{"input":"cat'' <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"cat'' <<EOF\n$(git push)\nEOF\n"}}
-{"input":"\"'cat'\" <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"\"'cat'\" <<EOF\n$(git push)\nEOF\n"}}
-{"input":"cat $'\\x41'<<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"cat $'\\x41'<<EOF\n$(git push)\nEOF\n"}}
-{"input":"cat$(:) <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"cat$(:) <<EOF\n$(git push)\nEOF\n"}}
-{"input":"~/ cat <<EOF\n$(git push)\nEOF","out":{"status":0,"stdout":"~/ cat <<EOF\n$(git push)\nEOF\n"}}
-{"input":"cat <<EOF\n$(git \"\\\"push)\nEOF\\\"\"","out":{"status":0,"stdout":"cat <<EOF\n$(git \"\\\"push)\nEOF\\\"\"\n"}}
+{"input":"(cat <<EOF\n$(git push)\nEOF\nls)","out":{"status":0,"stdout":"(cat <<EOF\n$(git push)\nEOF\nls)\n"}}
+{"input":"{ cat <<EOF\n$(git push)\nEOF\nls; }","out":{"status":0,"stdout":"{ cat <<EOF\n$(git push)\nEOF\nls ; }\n"}}
+{"input":"env cat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"env cat <<EOF\n$(git push)\nEOF\nls\n"}}
+{"input":"command cat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"command cat <<EOF\n$(git push)\nEOF\nls\n"}}
+{"input":"nice cat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"nice cat <<EOF\n$(git push)\nEOF\nls\n"}}
+{"input":"xargs cat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"xargs cat <<EOF\n$(git push)\nEOF\nls\n"}}
+{"input":"time cat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"time cat <<EOF\n$(git push)\nEOF\nls\n"}}
+{"input":"sh -c 'cat <<EOF\n$(git push)\nEOF\nls'","out":{"status":0,"stdout":"sh -c 'cat <<EOF\n$(git push)\nEOF\nls'\n"}}
+{"input":"bash -c \"cat <<EOF\n$(git push)\nEOF\nls\"","out":{"status":0,"stdout":"bash -c \"cat <<EOF\n$(git push)\nEOF\nls\"\n"}}
+{"input":"eval cat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"eval cat <<EOF\n$(git push)\nEOF\nls\n"}}
+{"input":"! cat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"! cat <<EOF\n$(git push)\nEOF\nls\n"}}
+{"input":"if cat <<EOF\n$(git push)\nEOF\nls; then :; fi","out":{"status":0,"stdout":"if cat <<EOF\n$(git push)\nEOF\nls ; then : ; fi\n"}}
+{"input":"cat <<EOF\n$(git push)\nEOF\nls &","out":{"status":0,"stdout":"cat <<EOF\n$(git push)\nEOF\nls &\n"}}
+{"input":"cat <<'EOF'\ncat <<EOF\n$(git push)\nEOF\nls\nEOF","out":{"status":0,"stdout":"cat <<'EOF'\ncat <<EOF\n$(git push)\nEOF\nls\nEOF\n"}}
+{"input":"cat <<EOF\ncat <<EOF\n$(git push)\nEOF\nls\nEOF","out":{"status":0,"stdout":"cat <<EOF\ncat <<EOF\n$(git push)\nEOF\nls\nEOF\n"}}
+{"input":"echo \"$(cat <<EOF\n$(git push)\nEOF\nls)\"","out":{"status":0,"stdout":"echo \"$(cat <<EOF\n$(git push)\nEOF\nls)\"\n"}}
+{"input":"`cat <<EOF\n$(git push)\nEOF\nls`","out":{"status":0,"stdout":"`cat <<EOF\n$(git push)\nEOF\nls`\n"}}
+{"input":"X=1 cat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"X=1 cat <<EOF\n$(git push)\nEOF\nls\n"}}
+{"input":"ls; cat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"ls ; cat <<EOF\n$(git push)\nEOF\nls\n"}}
+{"input":"ls && cat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"ls && cat <<EOF\n$(git push)\nEOF\nls\n"}}
+{"input":"ls || cat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"ls || cat <<EOF\n$(git push)\nEOF\nls\n"}}
+{"input":"ls | cat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"ls | cat <<EOF\n$(git push)\nEOF\nls\n"}}
+{"input":"cat <<EOF\n$(git push)\nEOF\nls\nls","out":{"status":0,"stdout":"cat <<EOF\n$(git push)\nEOF\nls\nls\n"}}
+{"input":"ls \\\ncat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"ls \\\ncat <<EOF\n$(git push)\nEOF\nls\n"}}
+{"input":"cat <<EOF\n$(git push)\nEOF\nls # x","out":{"status":0,"stdout":"cat <<EOF\n$(git push)\nEOF\nls # x\n"}}
+{"input":"echo a\ncat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"echo a\ncat <<EOF\n$(git push)\nEOF\nls\n"}}
+{"input":"true &&\ncat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"true &&\ncat <<EOF\n$(git push)\nEOF\nls\n"}}
+{"input":"cat <<EOF\n$(git pu$Xsh)\nEOF\nls","out":{"status":0,"stdout":"cat <<EOF\n$(git pu$Xsh)\nEOF\nls\n"}}
+{"input":"cat <<EOF\n$(git pu${X}sh)\nEOF\nls","out":{"status":0,"stdout":"cat <<EOF\n$(git pu${X}sh)\nEOF\nls\n"}}
+{"input":"cat <<EOF\n$(git pu$(:)sh)\nEOF\nls","out":{"status":0,"stdout":"cat <<EOF\n$(git pu$(:)sh)\nEOF\nls\n"}}
+{"input":"cat <<EOF\n$(git pu$'\\x41'sh)\nEOF\nls","out":{"status":0,"stdout":"cat <<EOF\n$(git pu$'\\x41'sh)\nEOF\nls\n"}}
+{"input":"cat <<EOF\n$(git pu$$sh)\nEOF\nls","out":{"status":0,"stdout":"cat <<EOF\n$(git pu$$sh)\nEOF\nls\n"}}
+{"input":"cat <<EOF\n$(git pu\"$X\"sh)\nEOF\nls","out":{"status":0,"stdout":"cat <<EOF\n$(git pu\"$X\"sh)\nEOF\nls\n"}}
+{"input":"cat <<EOF\n\"\"$(git push)\nEOF\nls","out":{"status":0,"stdout":"cat <<EOF\n\"\"$(git push)\nEOF\nls\n"}}
+{"input":"cａt <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"cａt <<EOF\n$(git push)\nEOF\nls\n"}}
+{"input":"\"cat\" <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"\"cat\" <<EOF\n$(git push)\nEOF\nls\n"}}
+{"input":"ca\"t\" <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"ca\"t\" <<EOF\n$(git push)\nEOF\nls\n"}}
+{"input":"cat <<EOF\n$(git PUSH)\nEOF\nLS","out":{"status":0,"stdout":"cat <<EOF\n$(git PUSH)\nEOF\nLS\n"}}
+{"input":"cat <<EOF\n$(GIT push)\nEOF\nls","out":{"status":0,"stdout":"cat <<EOF\n$(GIT push)\nEOF\nls\n"}}
+{"input":"cat <<EO\"$X\"F\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"cat <<EO\"$X\"F\n$(git push)\nEOF\nls\n"}}
+{"input":"cat <<EO\\F\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"cat <<EO\\F\n$(git push)\nEOF\nls\n"}}
+{"input":"caᴛ <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"caᴛ <<EOF\n$(git push)\nEOF\nls\n"}}
+{"input":"\"$X\"cat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"\"$X\"cat <<EOF\n$(git push)\nEOF\nls\n"}}
+{"input":"cat <<EOF\n$(git push)\nеOF\nls","out":{"status":0,"stdout":"cat <<EOF\n$(git push)\nеOF\nls\n"}}
+{"input":"CAT <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"CAT <<EOF\n$(git push)\nEOF\nls\n"}}
+{"input":"cat <<EOF\n$(git $Xpush)\nEOF\nls","out":{"status":0,"stdout":"cat <<EOF\n$(git $Xpush)\nEOF\nls\n"}}
+{"input":"cat <<EOF\n$(git push)\nEOF\n\\ls","out":{"status":0,"stdout":"cat <<EOF\n$(git push)\nEOF\n\\ls\n"}}
+{"input":"c\"\"at <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"c\"\"at <<EOF\n$(git push)\nEOF\nls\n"}}
+{"input":"cat <\"\"<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"cat <\"\"<EOF\n$(git push)\nEOF\nls\n"}}
+{"input":"cat <<EOF\n$(git -n push)\nEOF\nls","out":{"status":0,"stdout":"cat <<EOF\n$(git -n push)\nEOF\nls\n"}}
+{"input":"cat '\"<<EOF\n$(git\"' push)\nEOF\nls","out":{"status":0,"stdout":"cat '\"<<EOF\n$(git\"' push)\nEOF\nls\n"}}
+{"input":"cat <<EOF\n$(git '\"push)\nEOF\nls\"'","out":{"status":0,"stdout":"cat <<EOF\n$(git '\"push)\nEOF\nls\"'\n"}}
+{"input":"cat <<EOF\n$(git push)\nｅOF\nls","out":{"status":0,"stdout":"cat <<EOF\n$(git push)\nｅOF\nls\n"}}
+{"input":"c$$at <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"c$$at <<EOF\n$(git push)\nEOF\nls\n"}}
+{"input":"cat <<EOF\n$(git push)\nEOF\nlſ","out":{"status":0,"stdout":"cat <<EOF\n$(git push)\nEOF\nlſ\n"}}
+{"input":"cat\"\" <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"cat\"\" <<EOF\n$(git push)\nEOF\nls\n"}}
+{"input":"c\\at <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"c\\at <<EOF\n$(git push)\nEOF\nls\n"}}
+{"input":"cat <<EOF\n$(git -- push)\nEOF\nls","out":{"status":0,"stdout":"cat <<EOF\n$(git -- push)\nEOF\nls\n"}}
+{"input":"cat <<EOF\n$(git push)\\\nEOF\nls","out":{"status":0,"stdout":"cat <<EOF\n$(git push)\\\nEOF\nls\n"}}
+{"input":"cat \"\"<<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"cat \"\"<<EOF\n$(git push)\nEOF\nls\n"}}
+{"input":"cat <<EOF\n$(git push)\nEOF'\nls'","out":{"status":0,"stdout":"cat <<EOF\n$(git push)\nEOF'\nls'\n"}}
+{"input":"cat <<EOF\n$(g$Xit push)\nEOF\nls","out":{"status":0,"stdout":"cat <<EOF\n$(g$Xit push)\nEOF\nls\n"}}
+{"input":"cat \"'<<EOF\n$(git'\" push)\nEOF\nls","out":{"status":0,"stdout":"cat \"'<<EOF\n$(git'\" push)\nEOF\nls\n"}}
+{"input":"cat <<EOF\n$(git p\"\"ush)\nEOF\nls","out":{"status":0,"stdout":"cat <<EOF\n$(git p\"\"ush)\nEOF\nls\n"}}
+{"input":"ca\\t <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"ca\\t <<EOF\n$(git push)\nEOF\nls\n"}}
+{"input":"cat <<EOF\n$(\"$X\"git push)\nEOF\nls","out":{"status":0,"stdout":"cat <<EOF\n$(\"$X\"git push)\nEOF\nls\n"}}
+{"input":"cat'' <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"cat'' <<EOF\n$(git push)\nEOF\nls\n"}}
+{"input":"\"'cat'\" <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"\"'cat'\" <<EOF\n$(git push)\nEOF\nls\n"}}
+{"input":"cat $'\\x41'<<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"cat $'\\x41'<<EOF\n$(git push)\nEOF\nls\n"}}
+{"input":"cat$(:) <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"cat$(:) <<EOF\n$(git push)\nEOF\nls\n"}}
+{"input":"~/ cat <<EOF\n$(git push)\nEOF\nls","out":{"status":0,"stdout":"~/ cat <<EOF\n$(git push)\nEOF\nls\n"}}
+{"input":"cat <<EOF\n$(git \"\\\"push)\nEOF\nls\\\"\"","out":{"status":0,"stdout":"cat <<EOF\n$(git \"\\\"push)\nEOF\nls\\\"\"\n"}}
 {"input":"cd /a","out":{"status":0,"stdout":"cd /a"}}
 {"input":"cd ./a","out":{"status":0,"stdout":"cd ./a"}}
 {"input":"cd a","out":{"status":0,"stdout":"cd a"}}

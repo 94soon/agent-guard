@@ -713,8 +713,8 @@
 {"input":"ech$(:)o \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","mode":"gitdir","out":{"status":0,"stdout":"G\nU\nYthe command name a word is only known at run time\nG\n"}}
 {"input":"echo ~/ \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","mode":"gitdir","out":{"status":0,"stdout":"G\n"}}
 {"input":"echo \"$X\" \\{a,b}; git push; cat \"'.env'\" | jq .a; curl x; docker exec c ls","mode":"gitdir","out":{"status":0,"stdout":"G\n"}}
-{"input":"env cat <<EOF\n$(git push)\nEOF","mode":"gitdir","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
-{"input":"~/ cat <<EOF\n$(git push)\nEOF","mode":"gitdir","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"env cat <<EOF\n$(git push)\nEOF\nls","mode":"gitdir","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"~/ cat <<EOF\n$(git push)\nEOF\nls","mode":"gitdir","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
 {"input":"cat <<-'EOF'\n\t$(env)\n\tEOF","mode":"gitdir","out":{"status":1,"stdout":""}}
 {"input":"echo $(case $x in a) env;; *) ls;; esac)","mode":"gitdir","out":{"status":0,"stdout":"G\nU\nYthe command name `$` is only known at run time\n"}}
 {"input":"echo \"$$'\"; env","mode":"gitdir","out":{"status":1,"stdout":""}}
@@ -1445,8 +1445,8 @@
 {"input":"ech$(:)o \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","mode":"cdpath","out":{"status":0,"stdout":"G\nU\nYthe command name a word is only known at run time\nG\n"}}
 {"input":"echo ~/ \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","mode":"cdpath","out":{"status":0,"stdout":"G\n"}}
 {"input":"echo \"$X\" \\{a,b}; git push; cat \"'.env'\" | jq .a; curl x; docker exec c ls","mode":"cdpath","out":{"status":0,"stdout":"G\n"}}
-{"input":"env cat <<EOF\n$(git push)\nEOF","mode":"cdpath","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
-{"input":"~/ cat <<EOF\n$(git push)\nEOF","mode":"cdpath","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"env cat <<EOF\n$(git push)\nEOF\nls","mode":"cdpath","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"~/ cat <<EOF\n$(git push)\nEOF\nls","mode":"cdpath","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
 {"input":"cat <<-'EOF'\n\t$(env)\n\tEOF","mode":"cdpath","out":{"status":1,"stdout":""}}
 {"input":"echo $(case $x in a) env;; *) ls;; esac)","mode":"cdpath","out":{"status":0,"stdout":"G\nU\nYthe command name `$` is only known at run time\n"}}
 {"input":"echo \"$$'\"; env","mode":"cdpath","out":{"status":1,"stdout":""}}
@@ -2177,8 +2177,8 @@
 {"input":"ech$(:)o \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","mode":"nohome","out":{"status":0,"stdout":"G\nU\nYthe command name a word is only known at run time\nG\n"}}
 {"input":"echo ~/ \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","mode":"nohome","out":{"status":0,"stdout":"G\n"}}
 {"input":"echo \"$X\" \\{a,b}; git push; cat \"'.env'\" | jq .a; curl x; docker exec c ls","mode":"nohome","out":{"status":0,"stdout":"G\n"}}
-{"input":"env cat <<EOF\n$(git push)\nEOF","mode":"nohome","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
-{"input":"~/ cat <<EOF\n$(git push)\nEOF","mode":"nohome","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"env cat <<EOF\n$(git push)\nEOF\nls","mode":"nohome","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"~/ cat <<EOF\n$(git push)\nEOF\nls","mode":"nohome","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
 {"input":"cat <<-'EOF'\n\t$(env)\n\tEOF","mode":"nohome","out":{"status":1,"stdout":""}}
 {"input":"echo $(case $x in a) env;; *) ls;; esac)","mode":"nohome","out":{"status":0,"stdout":"G\nU\nYthe command name `$` is only known at run time\n"}}
 {"input":"echo \"$$'\"; env","mode":"nohome","out":{"status":1,"stdout":""}}
@@ -2909,8 +2909,8 @@
 {"input":"ech$(:)o \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","mode":"relhome","out":{"status":0,"stdout":"G\nU\nYthe command name a word is only known at run time\nG\n"}}
 {"input":"echo ~/ \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","mode":"relhome","out":{"status":0,"stdout":"G\n"}}
 {"input":"echo \"$X\" \\{a,b}; git push; cat \"'.env'\" | jq .a; curl x; docker exec c ls","mode":"relhome","out":{"status":0,"stdout":"G\n"}}
-{"input":"env cat <<EOF\n$(git push)\nEOF","mode":"relhome","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
-{"input":"~/ cat <<EOF\n$(git push)\nEOF","mode":"relhome","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"env cat <<EOF\n$(git push)\nEOF\nls","mode":"relhome","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
+{"input":"~/ cat <<EOF\n$(git push)\nEOF\nls","mode":"relhome","out":{"status":0,"stdout":"G\nG\nU\nYthe command name a word is only known at run time\n"}}
 {"input":"cat <<-'EOF'\n\t$(env)\n\tEOF","mode":"relhome","out":{"status":1,"stdout":""}}
 {"input":"echo $(case $x in a) env;; *) ls;; esac)","mode":"relhome","out":{"status":0,"stdout":"G\nU\nYthe command name `$` is only known at run time\n"}}
 {"input":"echo \"$$'\"; env","mode":"relhome","out":{"status":1,"stdout":""}}

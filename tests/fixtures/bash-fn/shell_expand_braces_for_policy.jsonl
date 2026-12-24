@@ -295,8 +295,8 @@
 {"input":"ech$(:)o \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"ech$(:)o \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls"}}
 {"input":"echo ~/ \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo ~/ \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls"}}
 {"input":"echo \"$X\" \\{a,b}; git push; cat \"'.env'\" | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git push; cat \"'.env'\" | jq .a; curl x; docker exec c ls"}}
-{"input":"{ cat <<EOF\n$(git push)\nEOF; }","out":{"status":0,"stdout":"{ cat <<EOF\n$(git push)\nEOF; }"}}
-{"input":"cat <<EOF\n$(git pu${X}sh)\nEOF","out":{"status":0,"stdout":"cat <<EOF\n$(git pu${X}sh)\nEOF"}}
+{"input":"{ cat <<EOF\n$(git push)\nEOF\nls; }","out":{"status":0,"stdout":"{ cat <<EOF\n$(git push)\nEOF\nls; }"}}
+{"input":"cat <<EOF\n$(git pu${X}sh)\nEOF\nls","out":{"status":0,"stdout":"cat <<EOF\n$(git pu${X}sh)\nEOF\nls"}}
 {"input":"exec {fd}>out.txt","out":{"status":0,"stdout":"exec {fd}>out.txt"}}
 {"input":"echo a {fd}>>log 2>&1","out":{"status":0,"stdout":"echo a {fd}>>log 2>&1"}}
 {"input":"echo b {x}<in","out":{"status":0,"stdout":"echo b {x}<in"}}
