@@ -253,11 +253,11 @@ mentions_git_target_env() {
 }
 
 # Succeed when word $2 names a variable matching ERE $1 other than in an
-# expansion that only reads it.
+# expansion that only reads it, or when grep fails.
 mentions_env_name() {
   printf '%s\n' "$2" \
     | sed -E 's/\$[A-Za-z_][A-Za-z0-9_]*//g; s/\$\{#?[A-Za-z_][A-Za-z0-9_]*([}#%\/^,?+-]|:[^=])//g' \
-    | grep -Eq "(^|[^A-Za-z0-9_])($1)([^A-Za-z0-9_]|\$)"
+    | grep -Eq "(^|[^A-Za-z0-9_])($1)([^A-Za-z0-9_]|\$)" || [ "$?" -gt 1 ]
 }
 
 # Git runs a subcommand that has no built-in as an external git-<name>

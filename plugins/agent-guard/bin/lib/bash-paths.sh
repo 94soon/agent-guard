@@ -1255,11 +1255,12 @@ shell_neutralize_quoted_brackets_for_policy() {
   esac
   nq_bail='(^|[^[:alnum:]_.-])(sh|bash|zsh|dash|ksh|ash|csh|tcsh|fish|eval|source|xargs|read|mapfile|readarray|alias|function|os)([^[:alnum:]_.-]|$)|ssh|system|popen|Popen|subprocess|spawn|exec|child_process|glob|fnmatch|listdir|iterdir|scandir|walk|pathlib|Path|shutil|fileinput|__import__|importlib|compile|getattr|globals|builtins|<<|\$\(|`|<\(|>\(|[A-Za-z_][A-Za-z0-9_]*[[:space:]]*\(\)[[:space:]]*[{(]|(^|[[:space:];&|(])PATH=|\\[[:space:]]*[;&|(]'
   nq_dot='(^|[[:space:];&|(])\.([[:space:]]|$)'
-  if printf '%s\n' "$1" | grep -Eq "$nq_bail|$nq_dot"; then
+  # A grep that fails (a status above 1) is read as a match.
+  if printf '%s\n' "$1" | grep -Eq "$nq_bail|$nq_dot" || [ "$?" -gt 1 ]; then
     # The text before field names were dropped must pass the whole test.
     if [ -z "${2-}" ] ||
-      printf '%s\n' "$1" | grep -Eq "$nq_bail" ||
-      printf '%s\n' "$2" | grep -Eq "$nq_bail|$nq_dot"; then
+      printf '%s\n' "$1" | grep -Eq "$nq_bail" || [ "$?" -gt 1 ] ||
+      printf '%s\n' "$2" | grep -Eq "$nq_bail|$nq_dot" || [ "$?" -gt 1 ]; then
       printf '%s\n' "$1"
       return
     fi
@@ -7098,10 +7099,13 @@ bash_shell_code_texts() {
 # Print where ERE $2 matches in command $1, as `word N` or `words N, M`
 # (three at most): the shell words of $1 counted from 1, an operator such as
 # `|` or `&&` counting as a word. A position says where to look and shows no
-# text of the command. Returns 1 when the match cannot be placed (no grep -o,
-# or the pattern only matches after quote removal or expansion).
+# text of the command. Returns 1 when the command as written holds no match (the
+# pattern only matches after quote removal or expansion), and 2 when the search
+# for one failed.
 bash_match_words() {
-  mw_offsets=$(printf '%s\n' "$1" | grep -n -o -E -e "$2" 2>/dev/null | MW_CMD=$1 LC_ALL=C awk '
+  mw_found=$(printf '%s\n' "$1" | grep -n -o -E -e "$2" 2>/dev/null)
+  case "$?" in 0) ;; 1) return 1 ;; *) return 2 ;; esac
+  mw_offsets=$(printf '%s\n' "$mw_found" | MW_CMD=$1 LC_ALL=C awk '
     BEGIN {
       n = split(ENVIRON["MW_CMD"], L, "\n"); base[1] = 0
       for (k = 1; k <= n; k++) base[k + 1] = base[k] + length(L[k]) + 1
@@ -7216,6 +7220,8 @@ deny_path_report_print() {
   [ -n "$deny_path_report" ] || return 0
   if [ -n "${deny_path_regex-}" ] && deny_path_where=$(bash_match_words "$1" "$deny_path_regex"); then
     deny_path_report="$deny_path_report at $deny_path_where of the command (counted over the full command text; operators such as && and ; count as words)"
+  elif [ "$?" -eq 2 ]; then
+    deny_path_report="$deny_path_report; no word number: the grep that looks for its place in the command failed"
   else
     # The match may sit only in a rewritten reading (quotes and escapes
     # removed), where it can run across several of the words as written.

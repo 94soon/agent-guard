@@ -2841,7 +2841,7 @@ INFRA_FAILURE_NOTICE_EMITTED=0
 # way) leaves its caller no output, which reads as nothing to block. A site
 # that sees such a status calls producer_signal_mark, and hook_pre_tool runs
 # the check once more when one did; a second signal follows the
-# infrastructure-failure policy. The mark is a file in this call's private run
+# infrastructure-failure policy of a scan that did not run. The mark is a file in this call's private run
 # directory, so a site inside a subshell reaches the check: one byte written
 # (O_EXCL) before the check runs, which a mark empties, needing no free space.
 # A file that is missing, a link or empty reads as marked, and so does one
@@ -2886,7 +2886,7 @@ producer_signal_mark() {
   [ "$1" -gt 128 ] && [ -n "$PRODUCER_SIGNAL_FILE" ] || return "$1"
   { true >|"$PRODUCER_SIGNAL_FILE"; } 2>/dev/null && return "$1"
   handle_hook_infrastructure_failure PreToolUse "${HOOK_INPUT:-}" \
-    "$PROGRAM: a process of the Bash command check died by a signal, and the check could not record it;"
+    "$PROGRAM: a process of the Bash command check died by a signal, and the check could not record it;" scan
   return "$1"
 }
 
@@ -6870,7 +6870,8 @@ container_session_boundary() {
     fi
   fi
   cb_lines=$(printf '%s\n' "$cb_text" | grep -E -e "$cb_exec([[:space:]]|\$)")
-  [ "$?" -ne 1 ] || return 0
+  # Lines a failed grep did not print are read as holding an expansion.
+  case "$?" in 0) ;; 1) return 0 ;; *) cb_lines='$' ;; esac
   printf '%s\n' "$cb_text" | grep -E -q \
     -e '(^|[^[:alnum:]_.-])(psql|pg_dump|pg_dumpall|pg_restore|mysql|mysqldump|mariadb|mariadb-dump|mongosh|mongo|mongodump|mongoexport|redis-cli|valkey-cli|sqlite3|clickhouse-client|clickhouse|cqlsh|sqlcmd)([^[:alnum:]_.-]|$)'
   if [ "$?" -ne 1 ]; then
@@ -7539,7 +7540,7 @@ is_secret_search_pattern() {
     ''|'.*'|'.+'|'^.*$'|'[[:print:]]*'|'[\\s\\S]*') return 0 ;;
   esac
   printf '%s\n' "$pattern" \
-    | grep -Eiq '(secret|token|password|passwd|credential|api[^[:alnum:]]*key|access[^[:alnum:]]*key|private[^[:alnum:]]*key|authorization|bearer|aws|openai|anthropic|stripe|github|ghp_|sk-)'
+    | grep -Eiq '(secret|token|password|passwd|credential|api[^[:alnum:]]*key|access[^[:alnum:]]*key|private[^[:alnum:]]*key|authorization|bearer|aws|openai|anthropic|stripe|github|ghp_|sk-)' || [ "$?" -gt 1 ]
 }
 
 check_broad_grep_content() {
@@ -7671,7 +7672,7 @@ hook_pre_tool() {
         check_bash_command "$ag_hpt_bash"
         if producer_signal_seen; then
           handle_hook_infrastructure_failure PreToolUse "$ag_hpt_bash" \
-            "$PROGRAM: a process of the Bash command check died by a signal twice, so the command could not be checked;"
+            "$PROGRAM: a process of the Bash command check died by a signal twice, so the command could not be checked;" scan
         fi
       fi
       ;;

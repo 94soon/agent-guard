@@ -195,7 +195,12 @@ impl Step3<'_> {
         if status == 1 {
             return Ok(None);
         }
-        let found = captured(found);
+        // Lines a failed grep did not print are read as holding an expansion.
+        let found = if status == 0 {
+            captured(found)
+        } else {
+            b"$".to_vec()
+        };
         if self.grep_quiet(&line_of(&[&text]), DB_CLIENT)? != 1 {
             return Ok(Some(held(REVIEW, "bash_container_db_client",
                 "a container exec comes with a database client, and these sessions do not query a database inside a container. Ask the session that owns the database for the rows or the schema you need; do not retry it in another form."
