@@ -335,8 +335,8 @@ control 'a new collecting step' '> Require the new job' append .github/workflows
   '      - name: Require the new job' '        env:' '          RESULT: ${{ needs.test-shard.result }}'
 control 'a new collecting step without a name' '> (a step without a name in .github/workflows/ci.yml)' append .github/workflows/ci.yml \
   '  new-gate:' '    steps:' '      - run: test "${{ needs.test-shard.result }}" = success'
-control 'work added to a collecting step' '>         run: test "$SHARDS_RESULT" = success && sh tests/run.sh' \
-  replace_text .github/workflows/ci.yml 'run: test "$SHARDS_RESULT" = success' 'run: test "$SHARDS_RESULT" = success && sh tests/run.sh'
+control 'work added to a collecting step' '>         run: sh tests/run.sh && test "$SHARDS_RESULT" = success' \
+  replace_text .github/workflows/ci.yml 'run: test "$SHARDS_RESULT" = success' 'run: sh tests/run.sh && test "$SHARDS_RESULT" = success'
 control 'another step with the name of a collecting step' '>         run: sh tests/run.sh' append .github/workflows/ci.yml \
   '  new-job:' '    steps:' '      - name: "Require every test shard to pass"' '        run: sh tests/run.sh'
 # A step that only waits for another job, or stands beside words about one, is not one of them.
