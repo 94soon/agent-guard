@@ -287,12 +287,11 @@ running() {
 }
 i=0
 while [ ! -s "$CASE/writer" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
-started=$(running)
 check 'a writer that hangs does not hold the hook or its output' \
   '[ -s "$CASE/writer" ] && case $got in *"[REDACTED]"*) ;; *) false ;; esac'
 i=0
 while [ "$(running)" -gt 0 ] && [ "$i" -lt 30 ]; do sleep 1; i=$((i + 1)); done
-check "a writer past its time limit ends with every process below it ($started before)" \
+check 'a writer past its time limit ends with every process below it' \
   '[ -s "$CASE/writer" ] && [ "$(running)" -eq 0 ]'
 CLI=$SAVED
 
@@ -311,7 +310,6 @@ rm -f "$LOG"
 chmod 500 "$STATE"
 broken 'without write permission'
 chmod 700 "$STATE"
-rm -f "$CASE/moved/masking.jsonl"
 mv "$STATE" "$CASE/moved"
 ln -s "$CASE/moved" "$STATE"
 broken 'a link'
