@@ -588,7 +588,7 @@ if grep -Fxq 'disable-model-invocation: true' "$setup_skill" \
    && grep -Fq '../../skills/setup-agent-guard/SKILL.md' "$codex_setup_skill" \
    && jq -e 'has("skills") | not' "$PLUGIN_ROOT/.claude-plugin/plugin.json" >/dev/null \
    && grep -Fxq '  allow_implicit_invocation: false' "$setup_skill_openai_metadata" \
-   && grep -Fq 'default_prompt: "Use $setup-agent-guard' "$setup_skill_openai_metadata" \
+   && grep -Fq 'default_prompt: "Use $agent-guard:setup-agent-guard' "$setup_skill_openai_metadata" \
    && grep -Fq '../../bin/agent-guard' "$setup_skill" \
    && grep -Fq 'Compare its `version` with the plugin binary' "$setup_skill" \
    && grep -Fq 'Identify the active host' "$setup_skill" \
@@ -7881,7 +7881,7 @@ else
   sed 's/^/  stderr: /' "$ERR"
 fi
 
-codex_setup_ref="\$setup-agent-guard"
+codex_setup_ref="\$agent-guard:setup-agent-guard"
 claude_setup_ref='/agent-guard:setup-agent-guard'
 
 printf '%s' '{"tool_name":"Bash","tool_input":{"command":"brew install gitleaks"}}' \
@@ -16326,7 +16326,7 @@ for session_tool in sh dirname pwd awk sleep wc tr rm mkdir rmdir setsid perl jq
   [ -n "$session_tool_path" ] \
     && ln -s "$session_tool_path" "$SESSION_NO_GITLEAKS_BIN/$session_tool"
 done
-codex_setup_ref="\$setup-agent-guard"
+codex_setup_ref="\$agent-guard:setup-agent-guard"
 claude_setup_ref='/agent-guard:setup-agent-guard'
 
 vd_out=$(AGENT_GUARD_HOOK_HOST=codex AGENT_GUARD_GITLEAKS_BIN=/nonexistent/gitleaks \

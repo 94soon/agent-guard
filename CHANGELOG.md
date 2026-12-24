@@ -3,6 +3,8 @@
 - 바뀐 동작: `scan-path`와 `scan-staged`가 gitleaks 오류를 만나면 종료 상태 2 대신 3을 돌려줍니다. 이제 `scan-working-tree`와 같고, 2는 사용법 오류만 뜻합니다. 네이티브 Git hook은 지금처럼 0이 아니면 커밋을 막습니다. 종료 상태가 정확히 2인지 확인하는 스크립트는 3도 "검사하지 못함"으로 다루도록 고치세요. (94S-510)
 - `agent-guard --version`이 `agent-guard version`과 같은 줄을 출력합니다. `agent-guard exec -h`와 `agent-guard exec --help`는 사용법을 출력하고 0으로 끝납니다. (94S-510)
 - 바뀐 동작: GitHub Action이 `jq`나 `git`이 없는 러너에서도 스캔합니다. 지금까지는 Action에 필요하지 않은 두 도구를 먼저 확인하고 종료 상태 2로 끝났습니다. `jq`가 없으면 `package-lock.json`의 integrity 값도 다른 글처럼 검사하므로 탐지될 수 있습니다. (94S-511)
+- Codex 안내가 설정 스킬을 `$agent-guard:setup-agent-guard`로 부릅니다. Codex 0.179.0은 plugin 이름이 없는 `$setup-agent-guard`로는 스킬을 시작하지 않습니다. (94S-3622)
+- Codex의 `setup-shell` 스킬이 Codex에서 얻는 것을 설명합니다. bash와 zsh에서 `agent-guard`와 `agx`를 쓸 수 있고, `cat` 같은 명령의 자동 가리기는 Claude Code에서만 동작합니다. (94S-512)
 
 ## v3.22.6 - 2026-12-24
 

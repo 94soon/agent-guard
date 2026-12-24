@@ -1,4 +1,4 @@
-<!-- translated-from: README.md; source-blob: 611834f5652e7cf04af7c800b2efa73bd9a53a1a -->
+<!-- translated-from: README.md; source-blob: c79420f3e4b139ee37d43c213e8ade2fa9eb1769 -->
 
 <p align="center">
   <a href="https://github.com/94soon/agent-guard/releases"><img src="docs/assets/icon.png" alt="Agent Guard icon" width="128" height="128"></a>
@@ -75,7 +75,7 @@ Agent Guardは、Claude Code、Codex、Git hook、GitHub Actions、直接実行�
 /agent-guard:setup-agent-guard
 
 # Codex
-$setup-agent-guard
+$agent-guard:setup-agent-guard
 ```
 
 セットアップはローカルの依存関係を確認し、合成チェックを実行します。現在のhostのツール経路がhookを呼び出す証拠にはなりません。プラグインの保護境界に依存する前に、[検証](docs/verification.ja.md)の無害な実呼び出しプローブを完了してください。

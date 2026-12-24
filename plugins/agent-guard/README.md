@@ -17,7 +17,7 @@ After installing the plugin, run the host setup skill:
 /agent-guard:setup-agent-guard
 
 # Codex
-$setup-agent-guard
+$agent-guard:setup-agent-guard
 ```
 
 The guided flow diagnoses dependencies, runs `check` and `smoke-test`, and asks

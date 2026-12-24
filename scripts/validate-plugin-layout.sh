@@ -151,6 +151,8 @@ validate_archive_contains() {
   fi
 }
 
+# Codex starts a plugin skill only by its full name, $agent-guard:<skill>, so a
+# default prompt with the bare name would start nothing.
 validate_codex_setup_skill() {
   skill="$PLUGIN_ROOT/codex-skills/setup-agent-guard/SKILL.md"
   metadata="$PLUGIN_ROOT/codex-skills/setup-agent-guard/agents/openai.yaml"
@@ -170,7 +172,7 @@ validate_codex_setup_skill() {
   if [ -f "$metadata" ] \
      && grep -Eq '^[[:space:]]*display_name:[[:space:]]+"?.+"?$' "$metadata" \
      && grep -Eq '^[[:space:]]*short_description:[[:space:]]+"?.+"?$' "$metadata" \
-     && grep -Fq '$setup-agent-guard' "$metadata" \
+     && grep -Fq '$agent-guard:setup-agent-guard' "$metadata" \
      && grep -Fxq '  allow_implicit_invocation: false' "$metadata"; then
     ok "Codex setup-agent-guard UI metadata is explicit-only"
   else

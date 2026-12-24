@@ -1,4 +1,4 @@
-<!-- translated-from: README.md; source-blob: 611834f5652e7cf04af7c800b2efa73bd9a53a1a -->
+<!-- translated-from: README.md; source-blob: c79420f3e4b139ee37d43c213e8ade2fa9eb1769 -->
 
 <p align="center">
   <a href="https://github.com/94soon/agent-guard/releases"><img src="docs/assets/icon.png" alt="Agent Guard icon" width="128" height="128"></a>
@@ -75,7 +75,7 @@ Agent Guard는 Claude Code, Codex, Git hook, GitHub Actions와 직접 실행하�
 /agent-guard:setup-agent-guard
 
 # Codex
-$setup-agent-guard
+$agent-guard:setup-agent-guard
 ```
 
 이 설정은 로컬 의존성을 확인하고 합성 검사를 실행합니다. 현재 host의 도구 경로가 hook을 호출한다는 증거는 아닙니다. 플러그인의 보호 경계에 의존하기 전에 [검증](docs/verification.ko.md)의 무해한 실제 호출 검사를 완료하세요.

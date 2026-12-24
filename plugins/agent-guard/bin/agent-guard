@@ -3224,7 +3224,7 @@ degraded_missing_components() {
 # still ran its protected-path and deny-pattern checks.
 degraded_hook_message() {
   case "${AGENT_GUARD_HOOK_HOST:-claude}" in
-    codex) setup_ref='$setup-agent-guard' ;;
+    codex) setup_ref='$agent-guard:setup-agent-guard' ;;
     *) setup_ref='/agent-guard:setup-agent-guard' ;;
   esac
   degraded_missing_components

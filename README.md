@@ -128,7 +128,7 @@ After installing a plugin, run its guided setup:
 /agent-guard:setup-agent-guard
 
 # Codex
-$setup-agent-guard
+$agent-guard:setup-agent-guard
 ```
 
 The setup flow checks local dependencies and runs synthetic checks. It does not
