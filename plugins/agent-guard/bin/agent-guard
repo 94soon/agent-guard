@@ -4545,8 +4545,8 @@ filter_lockfile_hashes() {
 scan_lockfiles_under() {
   root=$1
   label=$2
-  blob=$(mktemp_file) || die "failed to create temp file"
-  list=$(mktemp_file) || { rm -f "$blob"; die "failed to create temp file"; }
+  blob=$(mktemp_file) || die_with_status "$SCAN_STATUS_UNAVAILABLE" "failed to create temp file"
+  list=$(mktemp_file) || { rm -f "$blob"; die_with_status "$SCAN_STATUS_UNAVAILABLE" "failed to create temp file"; }
   set --
   for ag_slu_name in $LOCKFILE_NAMES; do
     set -- "$@" -o -name "$ag_slu_name"
@@ -4575,7 +4575,8 @@ scan_lockfiles_under() {
     rm -f "$blob"
     return 0
   fi
-  run_gitleaks_stdin "$label lockfile content" repo <"$blob"
+  # A subshell, so that an exit in the scan becomes a status for scan-path.
+  (run_gitleaks_stdin "$label lockfile content" repo) <"$blob"
   status=$?
   rm -f "$blob"
   return "$status"
@@ -5381,10 +5382,9 @@ scan_path() {
   result=0
   for path in "$@"; do
     [ -e "$path" ] || die "path not found: $path"
-    # Subshells: either scan may exit on its own, and that is a failed scan.
-    (gitleaks_scan "path: $path" dir "$path")
+    gitleaks_scan "path: $path" dir "$path"
     merge_scan_path_status "$?"
-    (scan_lockfiles_under "$path" "path: $path")
+    scan_lockfiles_under "$path" "path: $path"
     merge_scan_path_status "$?"
   done
   return "$result"

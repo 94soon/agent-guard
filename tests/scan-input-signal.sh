@@ -248,6 +248,11 @@ check 'staged text with no private file to scan it from is a scan that could not
 check 'the scan says it had no private file' err_has 'no private file to scan staged added lines from'
 (cd "$CASE/repo" && GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null "$GUARD" scan-staged >/dev/null 2>"$CASE/err")
 check 'must-pass control: the same staged text scans clean with a run directory' test "$?" = 0
+printf '#!/bin/sh\nexit 1\n' >"$CASE/stub/mktemp"
+(cd "$CASE/repo" && PATH="$CASE/stub:$PATH" "$GUARD" scan-path notes.txt >"$CASE/out" 2>"$CASE/err")
+path_status=$?
+check 'scan-path with no temp file is a scan that could not run' test "$path_status" = 3
+check 'scan-path says it had no temp file' err_has 'failed to create temp file'
 
 check 'no forced result or PATH leaked out of a case' \
   test -z "${FAKE_GITLEAKS_STDIN_EXIT-}${FAKE_GITLEAKS_STDIN_SEGV_ONCE-}${AGENT_GUARD_INFRA_FAILURE_MODE-}${CAT_SEGV_ALWAYS-}" -a "$(command -v cat)" != "$CASE/catbin/cat"

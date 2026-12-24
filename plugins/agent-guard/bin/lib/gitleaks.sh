@@ -1174,7 +1174,11 @@ gitleaks_scan() {
   set -- "$@" $ag_gs_flags --config "$ag_gs_config" --exit-code 1
   IFS=$ag_gs_ifs
   [ -z "$ag_gs_report" ] || set -- "$@" --report-format json --report-path "$ag_gs_report"
-  out=$(mktemp_file) || die "failed to create temp file"
+  out=$(mktemp_file) || {
+    # Only scan-path scans a directory; its exit status 2 means a usage error.
+    [ "$1" != dir ] || die_with_status "$SCAN_STATUS_UNAVAILABLE" "failed to create temp file"
+    die "failed to create temp file"
+  }
   gitleaks_exec "$ag_gs_dir" "$GITLEAKS_BIN" "$@" >"$out" 2>&1
   status=$?
   if [ -n "$ag_gs_report" ]; then
