@@ -1200,8 +1200,6 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
     // silent pass.
     let mut allow_by_tool: BTreeMap<String, usize> = BTreeMap::new();
     let mut allowed_unclean = 0;
-    // Steps the two ended differently, as reviewed() allows.
-    let mut tree_differences = 0;
     // A step that cannot run ends the comparison; the report then says it is
     // incomplete instead of leaving an earlier result in place.
     let mut aborted = Value::Null;
@@ -1251,7 +1249,6 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 && compared_state(a, helper_ran) == compared_state(b, helper_ran);
             let reviewed = !same && reviewed(a, b, moved);
             moved |= reviewed;
-            tree_differences += usize::from(reviewed);
             equal &= same || reviewed;
             let matched = a.status == 2 && DENY_MATCH.iter().any(|mark| contains(&a.stderr, mark));
             // true: the native core reaches its protected-path check and
@@ -1435,7 +1432,6 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
         "aborted": aborted,
         "differences": different.len(),
         "different_cases": different,
-        "tree_differences": tree_differences,
         "native": {"allow": native_allow, "block": native_block, "notice": native_notice, "allow_by_tool": allow_by_tool, "allowed_unclean": allowed_unclean, "defer": native_defer},
         "native_expected": {"steps": native_expected, "unexpected": native_unexpected},
         "native_late": {"steps": native_late, "cases": late_cases},
