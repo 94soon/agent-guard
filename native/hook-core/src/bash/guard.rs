@@ -6,19 +6,14 @@ use serde_json::Value;
 
 use super::patterns::{Refusal, Step3};
 use super::text::*;
+use super::tree::judge::PERSONAL;
 use crate::Step;
 
-// bash_personal_config_write: whether the text is refused.
+// bash_personal_config_write: whether the text looks like a write. The tree
+// says whether it is one.
 pub(crate) fn writes_personal_config(text: &[u8]) -> bool {
     let folded = text.to_ascii_lowercase();
-    if ![
-        "agent-guard/policies",
-        "agent-guard/settings",
-        ".config/agent-guard",
-    ]
-    .iter()
-    .any(|p| has(&folded, p))
-    {
+    if !PERSONAL.iter().any(|name| find(&folded, name).is_some()) {
         return false;
     }
     let mut text = text.to_vec();

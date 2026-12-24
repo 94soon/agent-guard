@@ -107,11 +107,6 @@ pub(super) fn outcome(
             } else {
                 "the Write tool"
             };
-            let limits = if mask {
-                "apart from a masked view, checking a protected file or reading its metadata is not supported"
-            } else {
-                "checking whether a protected file exists or reading its metadata is not supported"
-            };
             let notice = match mode {
                 "" | "block" => "",
                 "mask" if codex => "agent-guard: for a masked view, read the protected file alone with `cat <path>`\n",
@@ -119,10 +114,10 @@ pub(super) fn outcome(
                 _ => "agent-guard: AGENT_GUARD_DENY_READ_MODE must be block or mask; no masked view\n",
             };
             block(Some("bash_protected_path_text_match"), format!("agent-guard: blocked shell command referencing a deny-listed path\n\
-agent-guard: reason=bash_protected_path_text_match; raw Bash command text matched a protected-path pattern and may be a file operand or source/search text; command was not executed\n\
+agent-guard: reason=bash_protected_path_text_match; a protected name stands where a program may open it as a file, or where the guard cannot tell; command was not executed\n\
 {}agent-guard: for an ordinary file, {advice} A program an interpreter runs (python3 - <<EOF, node -e) stays blocked while its text names a protected file, because the guard cannot tell a string from a path it opens.\n\
 agent-guard: if the text is a request for claude or codex that only mentions a protected name, write it to an ordinary file with {writer} and pass that file as standard input: claude -p < FILE or codex exec - < FILE.\n\
-agent-guard: {limits}; if that or the content of a protected file is needed, {LIMITS}{notice}", line(&report)))
+agent-guard: `ls`, `test -f`, `stat` and `git ls-files` may name a protected file; if its content is needed, {LIMITS}{notice}", line(&report)))
         }
     }
 }
@@ -131,6 +126,22 @@ agent-guard: {limits}; if that or the content of a protected file is needed, {LI
 mod tests {
     use super::*;
     use crate::golden::{cases, Outcome};
+
+    // Where the shell engine says what holds for its text match alone.
+    const REWORDED: [(&str, &str); 3] = [
+        (
+            "raw Bash command text matched a protected-path pattern and may be a file operand or source/search text;",
+            "a protected name stands where a program may open it as a file, or where the guard cannot tell;",
+        ),
+        (
+            "checking whether a protected file exists or reading its metadata is not supported; if that or the content of a protected file is needed,",
+            "`ls`, `test -f`, `stat` and `git ls-files` may name a protected file; if its content is needed,",
+        ),
+        (
+            "apart from a masked view, checking a protected file or reading its metadata is not supported; if that or the content of a protected file is needed,",
+            "`ls`, `test -f`, `stat` and `git ls-files` may name a protected file; if its content is needed,",
+        ),
+    ];
 
     #[test]
     fn path_blocks_and_pending_warnings_match_the_shell() {
@@ -179,7 +190,10 @@ mod tests {
                 stderr: stderr.into_bytes(),
                 globals: vec![],
             };
-            for (locale, expected) in case.outcomes {
+            for (locale, mut expected) in case.outcomes {
+                let shell = String::from_utf8(expected.stderr).unwrap();
+                let reworded = |text: String, (from, to): &(&str, &str)| text.replace(from, to);
+                expected.stderr = REWORDED.iter().fold(shell, reworded).into_bytes();
                 assert_eq!(got, expected, "{locale} {} {}", case.input, case.mode);
             }
         }

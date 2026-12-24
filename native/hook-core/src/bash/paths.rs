@@ -11,7 +11,7 @@ use super::{
     tree::judge::{self, Advice, Hit, Names, World},
 };
 use crate::Step;
-use std::{cell::RefCell, ffi::OsStr, os::unix::ffi::OsStrExt, path::Path};
+use std::{cell::RefCell, path::Path};
 
 pub(super) struct Paths<'a> {
     pub step: &'a Step3<'a>,
@@ -51,13 +51,7 @@ impl Paths<'_> {
     }
 
     fn judge(&self, text: &[u8]) -> Option<Hit> {
-        let world = World {
-            home: self.step.shell.home,
-            cwd: self.cwd,
-            path: self.step.shell.path,
-            path_is_absolute: self.step.shell.path_entries_absolute(),
-            is_set: &|name| std::env::var_os(OsStr::from_bytes(name)).is_some(),
-        };
+        let world = World::new(self.step.shell, self.cwd);
         judge::judge(text, &world, &mut self.names.borrow_mut())
     }
 

@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -15,7 +16,7 @@ use super::*;
 use crate::bash::deny_path::{command_regex, entries, Mode};
 use crate::bash::heredoc::names_interpreter;
 use crate::bash::lines::Matcher;
-use crate::bash::text::{basename, find};
+use crate::bash::text::{basename, find, is_name_byte, Shell};
 use crate::bash::{allow, braces, quote};
 use crate::DENY_READ_PATHS;
 
@@ -27,6 +28,18 @@ pub(in crate::bash) struct World<'a> {
     pub path: &'a [u8],
     pub path_is_absolute: bool,
     pub is_set: &'a dyn Fn(&[u8]) -> bool,
+}
+
+impl<'a> World<'a> {
+    pub(in crate::bash) fn new(shell: Shell<'a>, cwd: &'a Path) -> Self {
+        World {
+            home: shell.home,
+            cwd,
+            path: shell.path,
+            path_is_absolute: shell.path_entries_absolute(),
+            is_set: &|name| std::env::var_os(OsStr::from_bytes(name)).is_some(),
+        }
+    }
 }
 
 /// A protected name that blocks the command.
@@ -47,7 +60,6 @@ pub(in crate::bash) enum Advice {
 
 /// The first name in `text` that blocks it.
 pub(in crate::bash) fn judge(text: &[u8], world: &World<'_>, names: &mut Names) -> Option<Hit> {
-    use std::os::unix::ffi::OsStrExt;
     let mut tree = super::read(text);
     let around = Around {
         home: world.home,
@@ -85,11 +97,38 @@ pub(in crate::bash) fn judge(text: &[u8], world: &World<'_>, names: &mut Names) 
     judge.answer(text)
 }
 
+/// Whether a command that names the personal configuration may change it: not
+/// where the name is text, where a command only reads the file, or where the
+/// path is sure to be in a temporary directory.
+pub(in crate::bash) fn changes_personal_config(text: &[u8], world: &World<'_>) -> bool {
+    let mut names = Names {
+        personal: true,
+        ..Names::default()
+    };
+    judge(text, world, &mut names).is_some()
+}
+
+/// The names of the personal configuration directory, in lower case.
+pub(in crate::bash) const PERSONAL: [&[u8]; 3] = [
+    b"agent-guard/policies",
+    b"agent-guard/settings",
+    b".config/agent-guard",
+];
+
+const TEMPORARY: [&[u8]; 4] = [
+    b"/tmp/",
+    b"/private/tmp/",
+    b"/var/folders/",
+    b"/private/var/folders/",
+];
+
 /// The protected names, and those a glob could write, each built when needed.
 #[derive(Default)]
 pub(in crate::bash) struct Names {
     literal: Option<Matcher>,
     globs: Option<Matcher>,
+    /// Look for the personal configuration instead.
+    personal: bool,
 }
 
 fn matcher<'a>(entries: impl Iterator<Item = &'a [u8]>, mode: Mode) -> Matcher {
@@ -107,11 +146,18 @@ fn any_line(matcher: &mut Matcher, text: &[u8]) -> bool {
 
 impl Names {
     fn literal(&mut self, text: &[u8]) -> bool {
+        if self.personal {
+            let text = text.to_ascii_lowercase();
+            return PERSONAL.iter().any(|name| find(&text, name).is_some());
+        }
         let all = || matcher(entries(DENY_READ_PATHS), Mode::Literal);
         any_line(self.literal.get_or_insert_with(all), text)
     }
 
     fn globs(&mut self, text: &[u8]) -> bool {
+        if self.personal {
+            return self.literal(text);
+        }
         let all = || matcher(entries(DENY_READ_PATHS), Mode::ShellExpanded);
         any_line(self.globs.get_or_insert_with(all), text)
             && entries(DENY_READ_PATHS).any(|entry| pinned(entry, text))
@@ -215,6 +261,8 @@ struct Uses {
     last_word: bool,
     /// How many commands could read the standard input.
     readers: usize,
+    /// The variables that `mktemp -d` gives a value.
+    temporary: Vec<Vec<u8>>,
 }
 
 impl Uses {
@@ -282,6 +330,15 @@ impl Uses {
             self.unnamed = true;
             return;
         };
+        for word in words_of(command)
+            .filter(|w| name.is_empty() && command.trusted && facts::assigns(w, text))
+        {
+            let raw = &text[word.span.clone()];
+            let name = &raw[..name_len(raw)];
+            if matches!(&raw[name.len()..], b"=$(mktemp -d)" | b"=\"$(mktemp -d)\"") {
+                self.temporary.push(name.to_vec());
+            }
+        }
         let scripts = words_of(command).any(|w| w.script.is_some());
         // A command that names a file reads that one. An unquoted `$x` can be
         // no word at all.
@@ -444,12 +501,16 @@ struct Judge<'a> {
 
 impl Judge<'_> {
     fn answer(mut self, text: &[u8]) -> Option<Hit> {
-        if self.hit.is_none() {
+        if self.hit.is_none() && !self.names.personal {
             self.hit = self.named_in_parts();
         }
         // The command names a protected file somewhere, and a bare `*` of it
         // stands for one.
-        if self.hit.is_none() && !self.globs.is_empty() && self.names.held(text) {
+        if self.hit.is_none()
+            && !self.names.personal
+            && !self.globs.is_empty()
+            && self.names.held(text)
+        {
             let glob = self.globs.iter().find(|glob| opens(Path::new("/"), glob));
             self.hit = glob.map(|glob| Hit {
                 text: glob.clone(),
@@ -774,9 +835,23 @@ impl Judge<'_> {
                     }] if text[word.span.start] == b'<' => input,
                     _ => &Out::Loose,
                 };
+                // Of the rest, `sed -i` changes a file and `mv` removes one.
+                let only_read = matches!(&command.name, Fact::Known(name)
+                    if facts::is_inert(name) || matches!(name.as_slice(), b"rg" | b"cp"));
+                if self.names.personal && only_read {
+                    return self.inside(word, text, read);
+                }
                 self.path(word, Some(command), text, None, read);
             }
             Role::Write => self.written(word, command, text),
+            // What follows may write there by a relative name.
+            Role::Folder | Role::Chdir
+                if self.names.personal
+                    && (word.role == Role::Chdir
+                        || matches!(&command.name, Fact::Known(name) if name == b"cd" || name == b"pushd")) =>
+            {
+                self.text(word, text, &Out::Loose)
+            }
             Role::Folder | Role::Chdir => self.path(word, Some(command), text, None, &Out::Loose),
             Role::Name if alone && facts::assigns(word, text) => {
                 let raw = &text[word.span.clone()];
@@ -804,7 +879,7 @@ impl Judge<'_> {
             b"openssl" => self.is_new(word, &command.cwd),
             _ => false,
         };
-        if new_only && matches!(word.value, Fact::Known(_)) {
+        if new_only && !self.names.personal && matches!(word.value, Fact::Known(_)) {
             return self.inside(word, text, &Out::Loose);
         }
         let advice = (name == b"cp").then_some(Advice::CopyNew);
@@ -813,7 +888,6 @@ impl Judge<'_> {
 
     // Whether no file has this name yet.
     fn is_new(&self, word: &Word, cwd: &Fact<Vec<u8>>) -> bool {
-        use std::os::unix::ffi::OsStrExt;
         let (Some(name), Fact::Known(cwd)) = (facts::literal(word), cwd) else {
             return false;
         };
@@ -837,6 +911,8 @@ impl Judge<'_> {
             } else if op == b"<<<" {
                 self.any_opened |= word.role == Role::Program("sh");
                 self.text(word, text, input);
+            } else if self.names.personal && op == b"<" {
+                self.inside(word, text, input);
             } else {
                 let advice = op.contains(&b'>').then_some(Advice::WriteTool);
                 let read = if op == b"<" { input } else { &Out::Loose };
@@ -886,6 +962,12 @@ impl Judge<'_> {
         advice: Option<Advice>,
         read: &Out,
     ) {
+        if self.names.personal {
+            if !self.is_temporary(word, text) {
+                self.text(word, text, &Out::Loose);
+            }
+            return;
+        }
         self.keep_parts(word, text);
         // The file has the name as it is: a quoted `*` is no pattern.
         let held = match &word.value {
@@ -904,6 +986,29 @@ impl Judge<'_> {
         }
         self.keep_globs(word);
         self.inside(word, text, read);
+    }
+
+    // Whether a word is a path in a temporary directory, as written: in one of
+    // the system's, or in the one `mktemp -d` gave the variable it starts with.
+    fn is_temporary(&self, word: &Word, text: &[u8]) -> bool {
+        let raw = &text[word.span.clone()];
+        let raw: Vec<u8> = raw.iter().filter(|b| **b != b'"').copied().collect();
+        let plain = |path: &[u8]| {
+            let mut steps = path.split(|b| *b == b'/');
+            path.iter()
+                .all(|b| b.is_ascii_alphanumeric() || b"/._+@%-".contains(b))
+                && steps.all(|step| step != b"..")
+        };
+        let made = |name: &Vec<u8>| {
+            let braced = [b"${", &name[..], b"}/"].concat();
+            let bare = [b"$", &name[..], b"/"].concat();
+            let rest = raw
+                .strip_prefix(&bare[..])
+                .or(raw.strip_prefix(&braced[..]));
+            name != b"HOME" && rest.is_some_and(plain) && set_once(&self.outside, name)
+        };
+        plain(&raw) && TEMPORARY.iter().any(|dir| raw.starts_with(dir))
+            || self.uses.temporary.iter().any(made)
     }
 
     fn keep_globs(&mut self, word: &Word) {
@@ -1046,6 +1151,28 @@ impl Judge<'_> {
     }
 }
 
+// Whether a variable's name stands once where it could be given a value, before
+// every use of it.
+fn set_once(text: &[u8], name: &[u8]) -> bool {
+    let mut set = false;
+    for at in 0..text.len() {
+        let is_part = |b: Option<&u8>| b.is_some_and(|b| is_name_byte(*b));
+        if !text[at..].starts_with(name) || is_part(text.get(at + name.len())) {
+            continue;
+        }
+        match &text[..at] {
+            before if is_part(before.last()) => {}
+            [.., b'$'] | [.., b'$', b'{'] if set => {}
+            [.., b'$'] | [.., b'$', b'{'] => return false,
+            // A step of a path, or an option.
+            [.., b'/' | b'.' | b'-' | b'='] => {}
+            _ if set => return false,
+            _ => set = true,
+        }
+    }
+    set
+}
+
 // Where `read` puts its input.
 fn variables_of(command: &Command) -> Out {
     let mut names = Vec::new();
@@ -1128,7 +1255,6 @@ fn meets(word: &[u8], name: &[u8]) -> bool {
 
 // Whether `glob`, a path below `dir`, stands for a protected file that is there.
 fn opens(dir: &Path, glob: &[u8]) -> bool {
-    use std::os::unix::ffi::OsStrExt;
     let glob = &glob[glob.iter().take_while(|b| **b == b'/').count()..];
     let end = glob.iter().position(|b| *b == b'/').unwrap_or(glob.len());
     let (first, rest) = glob.split_at(end);
