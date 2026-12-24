@@ -1,9 +1,12 @@
 use super::*;
 
 fn hit(text: &str) -> Option<Hit> {
+    // A template name runs GNU realpath in the working directory, so that one
+    // has to be there.
+    let _one = crate::RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
     let world = World {
         home: b"/h",
-        cwd: Path::new("/w"),
+        cwd: Path::new("/usr"),
         path: b"/usr/bin:/bin",
         path_is_absolute: true,
         is_set: &|name| name == b"TOKEN_FILE",
