@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use super::facts::{self, words_of, Around, Value};
+use super::facts::{self, words_of, Value};
 use super::judge::{meets, World};
 use super::roles::{self, Role};
 use super::*;
@@ -50,14 +50,7 @@ pub(in crate::bash) fn plan(text: &[u8], world: &World<'_>, tracked: bool) -> An
     if !mentions(text, false) {
         return Answer::Unchanged;
     }
-    let mut tree = super::read(text);
-    let around = Around {
-        home: world.home,
-        cwd: world.cwd.as_os_str().as_bytes(),
-        path_is_absolute: world.path_is_absolute,
-        is_set: world.is_set,
-    };
-    facts::add(&mut tree, text, &around);
+    let tree = world.read(text);
     let mut searches = Searches {
         world,
         found: Vec::new(),
@@ -584,19 +577,16 @@ impl Searches<'_> {
             });
             let folders: Option<Vec<PathBuf>> =
                 operands.map(|arg| folder(arg, here.as_deref())).collect();
-            match folders {
-                Some(mut folders) => {
-                    if !sure {
-                        folders.retain(|dir| dir.is_dir());
-                    }
-                    if folders.is_empty() {
-                        here.map(|dir| vec![dir])
-                    } else {
-                        Some(folders)
-                    }
+            folders.and_then(|mut folders| {
+                if !sure {
+                    folders.retain(|dir| dir.is_dir());
                 }
-                None => None,
-            }
+                if folders.is_empty() {
+                    here.map(|dir| vec![dir])
+                } else {
+                    Some(folders)
+                }
+            })
         };
         let follows = match tool {
             Tool::Grep => has_option(args, b"RS", b"ABCmdDef", &["--dereference-recursive"]),
@@ -648,6 +638,10 @@ fn folder(arg: &Arg<'_>, here: Option<&Path>) -> Option<PathBuf> {
         }
         None => &value.bytes,
     };
+    path_from(here, path)
+}
+
+fn path_from(here: Option<&Path>, path: &[u8]) -> Option<PathBuf> {
     let path = Path::new(OsStr::from_bytes(path));
     if path.is_absolute() {
         Some(path.to_path_buf())
@@ -676,14 +670,7 @@ fn find(command: &Command, words: &[&Word]) -> Search {
         folders.push(&Some(b"."));
     }
     let here = cwd_of(command);
-    let place = |dir: &Option<&[u8]>| {
-        let dir = Path::new(OsStr::from_bytes((*dir)?));
-        if dir.is_absolute() {
-            Some(dir.to_path_buf())
-        } else {
-            here.as_ref().map(|here| here.join(dir))
-        }
-    };
+    let place = |dir: &Option<&[u8]>| path_from(here.as_deref(), (*dir)?);
     let mut ways = vec![Vec::new()];
     let mut not = Vec::new();
     let mut any = false;

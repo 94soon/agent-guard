@@ -40,6 +40,19 @@ impl<'a> World<'a> {
             is_set: &|name| std::env::var_os(OsStr::from_bytes(name)).is_some(),
         }
     }
+
+    /// The tree of `text` with its facts.
+    pub(super) fn read(&self, text: &[u8]) -> Script {
+        let mut tree = super::read(text);
+        let around = Around {
+            home: self.home,
+            cwd: self.cwd.as_os_str().as_bytes(),
+            path_is_absolute: self.path_is_absolute,
+            is_set: self.is_set,
+        };
+        facts::add(&mut tree, text, &around);
+        tree
+    }
 }
 
 /// A protected name that blocks the command.
@@ -60,14 +73,7 @@ pub(in crate::bash) enum Advice {
 
 /// The first name in `text` that blocks it.
 pub(in crate::bash) fn judge(text: &[u8], world: &World<'_>, names: &mut Names) -> Option<Hit> {
-    let mut tree = super::read(text);
-    let around = Around {
-        home: world.home,
-        cwd: world.cwd.as_os_str().as_bytes(),
-        path_is_absolute: world.path_is_absolute,
-        is_set: world.is_set,
-    };
-    facts::add(&mut tree, text, &around);
+    let tree = world.read(text);
     let mut outside = Vec::new();
     without_bodies(&tree.nodes, text, &mut outside);
     let mut uses = Uses::default();
@@ -83,7 +89,7 @@ pub(in crate::bash) fn judge(text: &[u8], world: &World<'_>, names: &mut Names) 
         passed_on: Vec::new(),
         opened: HashSet::new(),
         any_opened: uses.reads_variables,
-        dirs: vec![around.cwd.to_vec()],
+        dirs: vec![world.cwd.as_os_str().as_bytes().to_vec()],
         parts: HashSet::new(),
         globs: Vec::new(),
         uses,
