@@ -52,11 +52,21 @@ read_out() { jq -nc --arg p "$1" --arg c "$2" '{type: "text", file: {filePath: $
 rows() { [ -f "$LOG" ] && jq -c "$1" "$LOG"; }
 answer() { cat "$CASE/status" "$CASE/out" "$CASE/err"; }
 
+# Two cases of the detector's own suites: code whose key name finds a plain
+# word, and a quoted value. The checksum fails the suite when either row goes
+# or changes, since the checks below are written for these two.
+WORD_ROWS="$ROOT/tests/fixtures/key-name-masking.json"
+KEY_LINE=$(jq -r '.pairs[] | select(.label == "declared variable") | .mask' "$WORD_ROWS")
+WORD_VALUE=$(jq -r '.pairs[] | select(.label == "declared variable") | (.masked | split("[REDACTED]") | map(length)) as [$before, $after]
+  | .mask | .[$before:length - $after]' "$WORD_ROWS")
+QUOTED_LINE=$(jq -r '.[2].input' "$ROOT/tests/fixtures/assignment-leftmost.json")
+check 'the two rows read from tests/fixtures are the ones these checks are for' \
+  '[ -n "$WORD_VALUE" ] && [ "$(printf "%s\n" "$KEY_LINE" "$QUOTED_LINE" | cksum)" = "2245091457 105" ]'
+
 # Made-up values. Each stands in the output of one case below.
 RANDOM_VALUE=zq81Kd0vXw37Rt5m
-WORD_VALUE=marigold
 GIT_VALUE=AGENT_GUARD_TEST_SECRET
-CODE="const secret = '$WORD_VALUE';
+CODE="$KEY_LINE
 const garden = plant('$WORD_VALUE');
 function $WORD_VALUE() {
   return '$WORD_VALUE';
@@ -110,6 +120,9 @@ values() {
 got=$(values Read "$(read_out "$W/garden.ts" "$CODE")")
 check 'a word found by its key name counts every place, and those no key name stands before' \
   '[ "$got" = "[\"source\",\"key-name\",\"8-15\",\"lower\",\"word\",4,3]" ]'
+got=$(values Bash "$(bash_out "$QUOTED_LINE")")
+check 'a quoted value has its key name before it' \
+  '[ "$got" = "[\"env\",\"key-name\",\"8-15\",\"lower+upper+digit+space\",\"phrase\",1,0]" ]'
 got=$(values Bash "$(bash_out "id $GIT_VALUE and again $GIT_VALUE")")
 check 'a gitleaks finding' '[ "$got" = "[\"prose\",\"gitleaks\",\"16-31\",\"upper+symbol\",\"identifier\",2,2]" ]'
 # By default the key-name rule leaves a value that is itself a name alone.
