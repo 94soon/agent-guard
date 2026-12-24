@@ -54,6 +54,7 @@ done <<RUNS
 shards 51227529072
 native-platforms 51121418068
 scope-gate 51121351952
+native-hook-core 51409473185
 real-failure 50994461457
 release $RELEASE_RUN
 RUNS

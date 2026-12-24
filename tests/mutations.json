@@ -7493,7 +7493,7 @@
   {
     "id": "policy-pack-audit-rotation-unlocked",
     "rule": "policy packs: the audit log moves to .1 only under the rotation lock",
-    "old": "      if mkdir \"$ag_sl_lock\" 2>/dev/null; then\n",
+    "old": "      if [ ! -e \"$ag_sl_lock\" ] && [ ! -L \"$ag_sl_lock\" ] \\\n          && (set -C; : >\"$ag_sl_lock\") 2>/dev/null; then\n",
     "new": "      if :; then\n",
     "tests": [
       "tests/policy-packs.sh"
@@ -7547,7 +7547,7 @@
   {
     "id": "policy-pack-audit-break-lock-stuck",
     "rule": "policy packs: a breaking lock left by a killed hook is reclaimed",
-    "old": "        [ -z \"$(find \"$ag_sl_lock.break\" -prune -mmin +1 2>/dev/null)\" ] || rmdir \"$ag_sl_lock.break\" 2>/dev/null\n",
+    "old": "        [ -z \"$(find \"$ag_sl_lock.break\" -prune -mmin +1 2>/dev/null)\" ] \\\n          || rmdir \"$ag_sl_lock.break\" 2>/dev/null || rm -f \"$ag_sl_lock.break\" 2>/dev/null\n",
     "new": "        :\n",
     "tests": [
       "tests/policy-packs.sh"

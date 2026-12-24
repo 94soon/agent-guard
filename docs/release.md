@@ -52,9 +52,20 @@ the checkout first. `--preflight` says which release would be continued.
    attempts of a run. When every candidate run has passed, it reruns `verify`,
    up to 3 attempts. GitHub counts the attempts, so a restart does not reset
    them. A run failed for lack of a runner when a job was cancelled with no
-   steps and every other failed job stopped in one of the steps that count such
-   jobs: "Require every test shard to pass", "Require the jobs the scope
-   selected" or "Require all three native executions".
+   steps and every other failed job stopped only in a step that reads the
+   results of other jobs. The script finds those steps in the workflows:
+
+   - Require all Linux test shards to pass
+   - Require all three native executions
+   - Require every test shard to pass
+   - Require the build and every part
+   - Require the jobs the scope selected
+   - Require the jobs the selection chose
+
+   `tests/repo-rules.sh` fails when this list and the workflows differ. Before
+   you add a step here, check that it can fail only because of another job's
+   result: the script does not halt for a failure in it when a runner was
+   missing. Move anything else the step does into a step of its own.
 4. **Release pull request.** The workflow runs of the bot's pull request wait in
    `action_required`. The script approves those that hold a required check of
    `main` (CI, HOL Plugin Scanner, Plugin Validation, PR ticket and Performance

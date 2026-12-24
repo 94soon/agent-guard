@@ -24,7 +24,7 @@ report() {
       scanner_version: "8", scanner_sha256: "s", corpus_sha256: "k", compared: "all", not_compared: ["t"],
       manifest_commands_run: ["claude PreToolUse"], case_count: ($names | length), complete: true, aborted: null,
       differences: 0, different_cases: [],
-      native: {allow: 2, allow_by_tool: {Read: 2}, allowed_unclean: 0, defer: {late: 1}},
+      native: {allow: 2, block: 3, notice: 4, allow_by_tool: {Read: 2}, allowed_unclean: 0, defer: {late: 1}},
       native_expected: {steps: 3, unexpected: 0}, native_late: {steps: 0, cases: []},
       native_slow: {steps: 0, cases: []},
       native_on_deny_matches: {steps: 1, deferred: 1, decided: 0, untraced: 0},
@@ -55,7 +55,7 @@ merge() { sh "$MERGE" "$CASE/corpus.json" 3 "$1/parts" "$1/out" >"$1/log" 2>&1; 
 
 parts "$CASE/good"
 if merge "$CASE/good" && jq -e '.complete and .differences == 0 and .case_count == 4 and ([.cases[].name] | sort) == ["a","b","c","d"]
-    and .native.allow == 6 and .native.allow_by_tool == {Read: 6, Write: 1} and .native.defer == {late: 3}
+    and .native.allow == 6 and .native.block == 9 and .native.notice == 12 and .native.allow_by_tool == {Read: 6, Write: 1} and .native.defer == {late: 3}
     and .expected_deny.native_reasons == {deny: 3} and .baseline.settings == ["X"] and .parts == 3' \
     "$CASE/good/out/native-hook-differential.json" >/dev/null \
   && [ -f "$CASE/good/out/native-hook-oracle.json" ] && [ -f "$CASE/good/out/native-hook-policy-pack.json" ] \
@@ -65,6 +65,51 @@ else
   bad 'three passing parts merge'
   sed 's/^/  /' "$CASE/good/log"
 fi
+
+# The merge takes exactly the fields of the reports above, so holding those to
+# the ones cli-differential writes holds the merge to them too. An object that
+# is not written out on its field's line is one value here.
+PARITY="$ROOT/native/devtools/src/parity.rs"
+written_fields() { # $1 parity.rs
+  awk '
+    /^    let report = json!\(\{$/ { on = 1; next }
+    /^    }\);$/ { on = 0 }
+    /^    full\["[a-z_]+"\] = / { split($0, part, "\""); print part[2] }
+    on {
+      outer = ""
+      while (match($0, /"[A-Za-z0-9_]+": /)) {
+        name = substr($0, RSTART + 1, RLENGTH - 4)
+        print outer name
+        if (outer == "") outer = name "."
+        $0 = substr($0, RSTART + RLENGTH)
+      }
+    }' "$1" | LC_ALL=C sort
+}
+report_fields() { # $1 report
+  jq -r 'del(.parts) | to_entries[] | .key as $k | $k, (select($k != "baseline" and $k != "candidate")
+    | .value | objects | keys[] | "\($k).\(.)")' "$1" | LC_ALL=C sort
+}
+report_fields "$CASE/good/parts/hook-core-part-1/native-hook-differential.json" >"$CASE/fields"
+report_fields "$CASE/good/out/native-hook-differential.json" >"$CASE/merged-fields"
+written_fields "$PARITY" >"$CASE/written"
+if cmp -s "$CASE/written" "$CASE/fields" && cmp -s "$CASE/fields" "$CASE/merged-fields"; then
+  ok 'the merge takes and keeps the fields cli-differential writes'
+else
+  bad 'the merge takes and keeps the fields cli-differential writes: change the merge, then the reports of this test'
+  diff "$CASE/written" "$CASE/fields" | sed 's/^/  written, taken: /'
+  diff "$CASE/fields" "$CASE/merged-fields" | sed 's/^/  taken, kept: /'
+fi
+# Each change to the writer that the check above must see.
+for change in 's/"native": {/&"new": 1, /' 's/"notice": native_notice, //' 's/^        "aborted": aborted,$/&\
+        "new": 1,/'; do
+  sed "$change" "$PARITY" >"$CASE/parity.rs"
+  written_fields "$CASE/parity.rs" >"$CASE/changed"
+  if cmp -s "$PARITY" "$CASE/parity.rs" || cmp -s "$CASE/changed" "$CASE/fields"; then
+    bad "must-fail: the writer changed by $change"
+  else
+    ok "must-fail: the writer changed by $change"
+  fi
+done
 
 # $1 label, $2 what the merge must say; the case directory is $CASE/x.
 must_fail() {
