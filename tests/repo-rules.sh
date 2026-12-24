@@ -206,14 +206,23 @@ check_bash_parity() {
 }
 
 # release.sh excuses a failure in these steps when a runner was missing, so a
-# new or renamed one is read by a person before it enters the document.
+# person reads a new, renamed or changed one, and any other step that takes the
+# name of one.
+STEP_TEXTS=tests/fixtures/collecting-steps.txt
 check_collecting_steps() {
-  d=$1
+  d=$1 bad=0
   (cd "$d" && awk -f scripts/collecting-steps.awk .github/workflows/*.yml) | sort >"$CASE/steps"
-  sed -n 's/^   - //p' "$d/docs/release.md" | diff - "$CASE/steps" >"$CASE/steps-diff" && return
-  echo 'collecting-steps: docs/release.md (<) and the workflows (>) name different steps'
-  cat "$CASE/steps-diff"
-  return 1
+  sed -n 's/^   - //p' "$d/docs/release.md" | diff - "$CASE/steps" >"$CASE/steps-diff" || {
+    echo 'collecting-steps: docs/release.md (<) and the workflows (>) name different steps'
+    cat "$CASE/steps-diff"
+    bad=1
+  }
+  (cd "$d" && awk -v bodies=1 -f scripts/collecting-steps.awk .github/workflows/*.yml) | diff "$d/$STEP_TEXTS" - >"$CASE/steps-diff" || {
+    echo "collecting-steps: the steps read before (<) and those of the workflows now (>) differ. If each can fail only because of another job's result, run: awk -v bodies=1 -f scripts/collecting-steps.awk .github/workflows/*.yml >$STEP_TEXTS"
+    cat "$CASE/steps-diff"
+    bad=1
+  }
+  return "$bad"
 }
 
 check_prompt_messages() {
@@ -255,7 +264,7 @@ mkdir "$PRISTINE"
 # tests/ is most of the tree and no rule reads it beyond these files (the
 # fixtures' JSON files are the seeds check_bash_parity hashes).
 (cd "$ROOT" && { git ls-files -z -- . ':(exclude)tests'
-  git ls-files -z -- 'tests/*.sh' tests/levels.tsv 'tests/fixtures/*.json' tests/fixtures/bash-fn/SOURCES \
+  git ls-files -z -- 'tests/*.sh' tests/levels.tsv 'tests/fixtures/*.json' tests/fixtures/bash-fn/SOURCES "$STEP_TEXTS" \
     tests/helpers/bash-parity-sources.sh tests/helpers/extract-functions.sh; } | tar --null -T - -cf -) | tar -xf - -C "$PRISTINE" || { not_ok 'copy the tracked tree'; exit 1; }
 fixture_git "$PRISTINE" init -q && fixture_git "$PRISTINE" add -A || { not_ok 'index the copy'; exit 1; }
 if check_all "$PRISTINE" >"$CASE/out" 2>&1; then ok 'an unchanged copy passes'; else not_ok 'an unchanged copy passes'; sed 's/^/  /' "$CASE/out"; fi
@@ -326,6 +335,20 @@ control 'a new collecting step' '> Require the new job' append .github/workflows
   '      - name: Require the new job' '        env:' '          RESULT: ${{ needs.test-shard.result }}'
 control 'a new collecting step without a name' '> (a step without a name in .github/workflows/ci.yml)' append .github/workflows/ci.yml \
   '  new-gate:' '    steps:' '      - run: test "${{ needs.test-shard.result }}" = success'
+control 'work added to a collecting step' '>         run: test "$SHARDS_RESULT" = success && sh tests/run.sh' \
+  replace_text .github/workflows/ci.yml 'run: test "$SHARDS_RESULT" = success' 'run: test "$SHARDS_RESULT" = success && sh tests/run.sh'
+control 'another step with the name of a collecting step' '>         run: sh tests/run.sh' append .github/workflows/ci.yml \
+  '  new-job:' '    steps:' '      - name: "Require every test shard to pass"' '        run: sh tests/run.sh'
+# A step that only waits for another job, or stands beside words about one, is not one of them.
+rm -rf "$W" && cp -R "$PRISTINE" "$W" && append "$W/.github/workflows/ci.yml" '  waits:' '    steps:' \
+  '      - name: Run before' '        run: make' '      # Goes on when needs.test-shard.result is success.' \
+  '      - name: Run after' '        if: >-' '          always() &&' "          needs.test-shard.result == 'success'" '        run: make' \
+  '      - if: |' "          needs.test-shard.result == 'success'" '        name: Run last' '        run: make'
+if check_collecting_steps "$W" >"$CASE/out"; then
+  ok 'an if: over several lines and a comment make no collecting step'
+else
+  not_ok 'an if: over several lines and a comment make no collecting step'; sed 's/^/  /' "$CASE/out"
+fi
 # SOURCES can be brought up to date without the tables. Outside check_all: the
 # tables are 12 MB, too much to copy and read again for every control.
 stale_tables() { python3 -I -B "$1/tests/helpers/bash-fn-golden.py" --stale 2>&1; }
