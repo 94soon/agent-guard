@@ -621,7 +621,8 @@ fn read_env(host: &str, bash: bool) -> Step<Env> {
 }
 
 enum Call {
-    // The string leaves check_sensitive_reads compares with deny-read-paths.
+    // Every string leaf of tool_input. check_sensitive_reads compares only the
+    // fields that name a path; a match in any other leaves the call to it.
     Read(Vec<String>),
     // The bytes scan_proposed_write gives gitleaks, or None when it scans nothing.
     Scan(Option<Vec<u8>>),
@@ -706,6 +707,9 @@ fn parse_output(input: &[u8], live: &[u8]) -> Step<Call> {
     // word here) is scanned through another view of it.
     let mutation = match tool {
         "apply_patch" => return Err("apply-patch"),
+        // The CLI checks that the search ran without the protected files
+        // under its folder (grep_exclusions_held).
+        "Grep" => return Err("grep-exclusions"),
         _ if tool.starts_with("mcp__") && tool.to_ascii_lowercase().contains("figma") => {
             return Err("figma")
         }
@@ -1344,7 +1348,7 @@ fn scan_bytes(text: Option<&str>) -> Step<Option<Vec<u8>>> {
     Ok(Some(bytes))
 }
 
-// The string leaves of tool_input, as check_sensitive_reads reads them with
+// The string leaves of tool_input, as the CLI reads a field with
 // jq -r: a leaf with a newline would be several candidates, so any control
 // character, like any byte outside printable ASCII, defers.
 fn read_leaves(tool_input: &Value) -> Step<Vec<String>> {
@@ -5153,7 +5157,11 @@ pub(crate) mod tests {
             Ok(())
         );
         assert_eq!(call(r#""tool_input":{}"#), Ok(()));
-        for tool in ["Read", "Grep", "Glob", "WebFetch", "Agent", "mcp_x", "bash"] {
+        assert_eq!(
+            call(r#""tool_name":"Grep","tool_input":{}"#),
+            Err("grep-exclusions")
+        );
+        for tool in ["Read", "Glob", "WebFetch", "Agent", "mcp_x", "bash"] {
             assert_eq!(
                 call(&format!(r#""tool_name":"{tool}","tool_input":{{}}"#)),
                 Ok(()),

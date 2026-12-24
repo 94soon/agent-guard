@@ -57,7 +57,7 @@ sh tests/helpers/native-plugin-copy.sh "$out/plugin"
 # part holds a third of it, so a split run leaves the check to
 # .github/scripts/merge-hook-core-parts.sh, which reads this list. Bash stays:
 # without it cli-differential runs with on, not ab, and offers the core no Bash.
-allow_tools='Read Write Edit Bash UserPromptSubmit PostToolUse:Read PostToolUse:Grep PostToolUse:Glob
+allow_tools='Read Write Edit Bash UserPromptSubmit PostToolUse:Read PostToolUse:Glob
 PostToolUse:WebFetch PostToolUse:Agent PostToolUse:Bash PostToolUse:Write PostToolUse:Edit
 PostToolUse:MultiEdit PostToolUse:NotebookEdit PostToolUse:mcp__notes__read PostToolUse:mcp__notes__write'
 if [ "$shard_n" -gt 1 ]; then

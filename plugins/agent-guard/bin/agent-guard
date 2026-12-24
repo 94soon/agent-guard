@@ -5610,25 +5610,21 @@ check_sensitive_reads() {
   need_cmd jq
   [ -f "$DENY_READ_PATHS" ] || die "deny read policy not found: $DENY_READ_PATHS"
 
-  # Every string leaf of tool_input is a deny-path candidate: the gate does not
-  # know which fields a host treats as paths, so unknown fields fail closed.
-  # The one exception is Grep's `pattern`. It is the content regex the host
-  # hands to ripgrep, structurally separate from `path` / `glob`, and nothing
-  # resolves it into a filesystem path later - so a search for the literal text
-  # `.key` is not a read of a `*.key` file (#187). The exemption is limited to
-  # a string that does not start with `-`: a host that passed the pattern
-  # positionally would let `--file=.env` / `-f.env` make ripgrep read patterns
-  # FROM that file, and a non-string `pattern` is not a regex at all, so both
-  # keep the every-leaf gate. Glob's `pattern` is a path glob and stays
-  # checked. Secret-shaped Grep patterns are still handled by
-  # check_broad_grep_content.
+  # Only a field that names a path is a deny-path candidate; a search pattern,
+  # a web query or a prompt is text. A glob word that starts with `!` leaves
+  # files out. An input that is no object has no fields to tell apart, so all
+  # of its text is compared.
   # Candidates that could not be read were not checked, like a failed match.
-  if ! values=$(private_input "$input" jq -r --arg tool "$reads_tool" '
+  if ! values=$(private_input "$input" jq -r '
+    def hex: ascii_downcase | explode | map(if . > 96 then . - 87 else . - 48 end)
+      | [.[0] * 16 + .[1]] | implode;
     .tool_input // {}
-    | if $tool == "Grep" and type == "object"
-         and (.pattern | type) == "string"
-         and (.pattern | startswith("-") | not)
-      then del(.pattern) else . end
+    | if type == "object" then
+        .file_path, .notebook_path, .path,
+        (.glob | if type == "string" then splits("\\s+") | select(startswith("!") | not) else . end),
+        (.url | strings | select(test("\\Afile:"; "i"))
+         | sub("[?#].*"; "") | gsub("%(?<h>[0-9A-Fa-f]{2})"; .h | hex) | sub("\\Afile:/*"; "/"; "i"))
+      else . end
     | .. | strings'); then
     info "$PROGRAM: deny-read-paths scan failed; refusing to allow the read"
     exit 2
@@ -7515,48 +7511,208 @@ $WRITE_REDACT_FIELDS"
   exit 2
 }
 
-is_broad_search_path() {
-  path=${1:-}
-  normalized=$(normalize_path "$path")
-  case "$normalized" in
-    ''|'.'|'./'|'/') return 0 ;;
+# --- Grep over a folder ------------------------------------------------------
+# A folder search reads files the call never names. The hook looks for the
+# protected files that are really there and adds their names to the end of
+# `glob` as exclusions, where they win over any glob the caller wrote. Only
+# their own names: the deny list as a whole would also drop `.env.example` and
+# `env.ts`. PostToolUse repeats the check on the input that ran.
+
+# More files than this under the folder are not looked through.
+GREP_TREE_MAX=300000
+# More names than this, and more committed files compared with HEAD, are not
+# worked out one by one either.
+GREP_NAMES_MAX=200
+GREP_TRACKED_MAX=40
+
+# The files under the folder a deny entry may match: a superset, in any letter
+# case. Input: the deny list, then the paths `find .` printed and its status.
+# Output lines: the outermost part of the path an entry matches, what to
+# compare with the deny list (the path from that part on, or all of it for an
+# entry with a `/`), the path. Status 3 for too many files, 4 when find
+# did not finish.
+GREP_TREE_AWK='
+  function ere(g,    i, c, n, out) {
+    for (i = 1; i <= length(g); i++) {
+      c = substr(g, i, 1)
+      if (c == "*") out = out ".*"
+      else if (c == "?") out = out ".+"
+      else if (c == "[") {
+        n = index(substr(g, i + 2), "]")
+        out = out ".+"; if (n) i += n + 1
+      } else {
+        if (c == "\\") c = substr(g, ++i, 1)
+        out = out (c ~ /[a-z0-9_\/\200-\377-]/ ? c : c == "^" || c == "\\" ? "\\" c : "[" c "]")
+      }
+    }
+    return out
+  }
+  part == 1 {
+    if ($0 == "" || /^#/) next
+    g = ere(tolower($0))
+    if (!index($0, "/")) names = names "|" g
+    else paths = paths "|" (/^\// ? "^" : "/") g
+    next
+  }
+  !ready {
+    ready = 1; root = tolower(ENVIRON["GREP_ROOT"])
+    names = "(" substr(names, 2) ")"; paths = "(" substr(paths, 2) ")"
+    any = "(/" names "|" paths ")(/|$)"; names = "^" names "$"; paths = paths "$"
+  }
+  /^end:/ { finished = ($0 ~ /^end:[01]$/); next }
+  ++files > max { exit 3 }
+  tolower(root substr($0, 2)) ~ any {
+    n = split($0, part_of, "/"); path = root; rest = substr($0, 3)
+    for (i = 2; i <= n; i++) {
+      low = tolower(part_of[i]); path = path "/" low
+      if (paths != "()$" && path ~ paths) {
+        # With its folder, where that is below the root: `config` alone is a
+        # common name.
+        print (i > 2 ? "**/" part_of[i - 1] "/" : "") part_of[i] "\t" ENVIRON["GREP_ROOT"] substr($0, 2) "\t" substr($0, 3)
+        break
+      }
+      if (names != "^()$" && low ~ names) { print part_of[i] "\t" rest "\t" substr($0, 3); break }
+      rest = substr(rest, length(part_of[i]) + 2)
+    }
+  }
+  END { if (files <= max && !finished) exit 4 }'
+
+# Input: the lines above, then the tracked files under the folder. A verdict
+# on a name holds for each untracked file of that name, so one line stands for
+# all of them. Output lines: 1 for a tracked file, the name to leave out, what
+# to compare with the deny list, the same in lower case, the path.
+GREP_TRACKED_AWK='
+  BEGIN { FS = "\t" }
+  part == 1 { path[++n] = $3; name[n] = $1; compared[n] = $2; next }
+  { tracked[$0] = 1 }
+  END {
+    for (want = 0; want < 2; want++) for (i = 1; i <= n; i++) {
+      base = path[i]; sub(/.*\//, "", base)
+      if ((path[i] in tracked) != want || (!want && seen[name[i], base]++)) continue
+      gsub(/[^A-Za-z0-9._@%+=~*\/-]/, "?", name[i])
+      print want FS name[i] FS compared[i] FS tolower(compared[i]) FS path[i]
+    }
+  }'
+
+# The last part of each deny entry, in any letter case, for a folder that
+# could not be looked through.
+GREP_LIST_AWK='
+  /^#/ || $0 == "" { next }
+  {
+    sub(/.*\//, ""); gsub(/\[[^]]*\]/, "*"); out = ""
+    for (i = 1; i <= length($0); i++) {
+      c = substr($0, i, 1)
+      out = out (c ~ /[A-Za-z]/ ? "[" tolower(c) toupper(c) "]" : c ~ /[0-9._*-]/ ? c : "?")
+    }
+    print out
+  }'
+
+# Sets gex_names to the names, one per line, that a Grep with hook input $1
+# has to leave out, and gex_all to 1 when they are the whole deny list. In a
+# name any byte that means something to the host or to ripgrep is a `?`, which
+# matches one byte. Status 1 when the names could not be worked out.
+grep_protected_names() {
+  gex_names='' gex_all=''
+  gex_path=$(private_input "$1" jq -r '
+    if (.tool_input | type) != "object" or ([.tool_input | .path, .glob | type] - ["null", "string"]) != []
+      or (.tool_input.path // "" | test("\n")) then error("no path") else .tool_input.path // "" end' 2>/dev/null) || return 1
+  gex_path=$(normalize_path "$gex_path") && gex_cwd=$(json_value '.cwd | strings' "$1") || return 1
+  case $gex_path:$gex_cwd in
+    /*) ;;
+    *:/*) gex_path=$gex_cwd/$gex_path ;;
+    *) gex_path= ;;
   esac
-  cwd=$(pwd -P 2>/dev/null || pwd)
-  [ "$normalized" = "$cwd" ] && return 0
-  return 1
-}
-
-is_broad_grep_glob() {
-  case "${1:-}" in
-    ''|'*'|'**'|'**/*'|'./**/*'|'*.*') return 0 ;;
-    *) return 1 ;;
-  esac
-}
-
-is_secret_search_pattern() {
-  pattern=$1
-  case "$pattern" in
-    ''|'.*'|'.+'|'^.*$'|'[[:print:]]*'|'[\\s\\S]*') return 0 ;;
-  esac
-  printf '%s\n' "$pattern" \
-    | grep -Eiq '(secret|token|password|passwd|credential|api[^[:alnum:]]*key|access[^[:alnum:]]*key|private[^[:alnum:]]*key|authorization|bearer|aws|openai|anthropic|stripe|github|ghp_|sk-)'
-}
-
-check_broad_grep_content() {
-  input=$1
-  output_mode=$(json_value '.tool_input.output_mode // empty' "$input")
-  [ "$output_mode" = "content" ] || return 0
-
-  path=$(json_value '.tool_input.path // empty' "$input")
-  glob=$(json_value '.tool_input.glob // empty' "$input")
-  pattern=$(json_value '.tool_input.pattern // empty' "$input")
-
-  is_broad_search_path "$path" || return 0
-  is_broad_grep_glob "$glob" || return 0
-  if is_secret_search_pattern "$pattern"; then
-    info "$PROGRAM: blocked broad Grep content search that could expose secrets"
-    exit 2
+  # check_sensitive_reads has judged the one file a path names.
+  if [ -e "$gex_path" ] && [ ! -d "$gex_path" ]; then return 0; fi
+  gex_hits=$(mktemp_file) && gex_list=$(mktemp_file) || return 1
+  gex_status=1
+  if [ -n "$gex_path" ] && gex_root=$(CDPATH='' cd -P -- "$gex_path" 2>/dev/null && pwd -P); then
+    { (cd "$gex_root" || exit 9; find . -type f -print0 2>/dev/null); printf 'end:%s\0' "$?"; } \
+      | LC_ALL=C tr '\001-\037\177\000' '[?*32]\n' \
+      | GREP_ROOT=${gex_root%/} LC_ALL=C awk -v max="$GREP_TREE_MAX" "$GREP_TREE_AWK" \
+        part=1 "$DENY_READ_PATHS" part=2 - >"$gex_hits"
+    gex_status=$?
   fi
+  if [ "$gex_status" -eq 0 ] && [ -s "$gex_hits" ]; then
+    git -c core.fsmonitor=false -C "$gex_root" ls-files -z 2>/dev/null | LC_ALL=C tr '\000' '\n' \
+      | LC_ALL=C awk "$GREP_TRACKED_AWK" part=1 "$gex_hits" part=2 - >"$gex_list" || return 1
+    gex_count=0 gex_asked=0
+    while IFS='	' read -r gex_tracked gex_name gex_compared gex_lower gex_file; do
+      case "
+$gex_names
+" in *"
+$gex_name
+"*) continue ;; esac
+      candidate_matches_deny "$gex_compared" \
+        || { [ "$gex_lower" != "$gex_compared" ] && candidate_matches_deny "$gex_lower"; } || continue
+      gex_file=${gex_root%/}/$gex_file
+      if [ "$gex_tracked" = 1 ] && [ "$gex_asked" -lt "$GREP_TRACKED_MAX" ]; then
+        gex_asked=$((gex_asked + 1))
+        (cd "$gex_cwd" 2>/dev/null && tracked_file_exception_applies "$gex_file") && continue
+      fi
+      gex_count=$((gex_count + 1))
+      [ "$gex_count" -le "$GREP_NAMES_MAX" ] || { gex_status=3; break; }
+      gex_names="$gex_names${gex_names:+
+}$gex_name"
+    done <"$gex_list"
+  fi
+  rm -f "$gex_hits" "$gex_list"
+  [ "$gex_status" -ne 0 ] || return 0
+  gex_all=1
+  gex_names=$(LC_ALL=C awk "$GREP_LIST_AWK" "$DENY_READ_PATHS") && [ -n "$gex_names" ]
+}
+
+# The exclusions of $names that do not already end the glob. A later glob wins,
+# so only the run of plain exclusions at the end counts.
+GREP_MISSING_JQ='
+  (.tool_input.glob // "") as $glob
+  | [$glob | splits("\\s+") | select(. != "")] as $words
+  | ([range($words | length) | select($words[.] | test("\\A![!-+\\--~]+\\z") | not)] | max // -1) as $last
+  | ([$names | splits("\n") | "!" + .] - $words[$last + 1:]) as $missing | $missing'
+
+# Status 0 when the Grep that ran with hook input $1 left out what it had to.
+grep_exclusions_held() {
+  grep_protected_names "$1" || return 1
+  [ -n "$gex_names" ] || return 0
+  private_input "$1" jq -e --arg names "$gex_names" "$GREP_MISSING_JQ | . == []" >/dev/null 2>&1
+}
+
+# Sets GREP_ANSWER to the changed input of the Grep in hook input $1 and the
+# note for the model, or leaves it empty when the glob needs no change.
+grep_exclude_protected() {
+  if grep_protected_names "$1"; then
+    [ -n "$gex_names" ] || return 0
+    if GREP_ANSWER=$(private_input "$1" jq -c --arg names "$gex_names" --arg all "$gex_all" --arg p "$PROGRAM" '
+        . as $event | '"$GREP_MISSING_JQ"' | select(. != [])
+        | {updatedInput: ($event.tool_input | .glob = ([.glob // empty] + $missing | join(" "))),
+           additionalContext: ($p + if $all == "1"
+             then ": the folder could not be looked through for protected files, so this search leaves out every name on the protected list, including templates such as .env.example and modules such as env.ts"
+             else ($names | split("\n")) as $n
+               | ": this search leaves out protected files and folders by name, and shows no match from them: "
+                 + ($n[:20] | join(", ")) + if ($n | length) > 20 then " and \(($n | length) - 20) more (all in glob)" else "" end
+             end)}' 2>/dev/null); then
+      # Codex takes a changed input only with an approval, which would skip
+      # the one the user is asked for.
+      [ -n "$GREP_ANSWER" ] && [ "${AGENT_GUARD_HOOK_HOST:-claude}" = codex ] || return 0
+    fi
+  fi
+  info "$PROGRAM: blocked the folder search: the protected files under the folder could not be left out of it"
+  exit 2
+}
+
+# Prints the one JSON answer of the hook: GREP_ANSWER, with what the later
+# checks printed into file $1. No permissionDecision of its own, so the user is
+# still asked whatever the session asks.
+grep_answer_emit() {
+  gae_answer=$({ cat "$1"; printf '%s' "$GREP_ANSWER"; } | jq -sc '
+    .[-1] as $grep | (if length > 1 then .[0] else {} end)
+    | .hookSpecificOutput |= . + {hookEventName: "PreToolUse", updatedInput: $grep.updatedInput,
+        additionalContext: ([.additionalContext // empty, $grep.additionalContext] | join(" "))}') \
+    && [ -n "$gae_answer" ] || {
+    info "$PROGRAM: blocked the folder search: its changed input could not be written"
+    exit 2
+  }
+  printf '%s\n' "$gae_answer"
 }
 
 # Sets input, HOOK_EVENT and HOOK_INPUT for hook event $1. A reader killed by a
@@ -7579,6 +7735,7 @@ hook_read_input() {
 HOOK_FIELD_UNREAD="$PROGRAM: a field of the hook input could not be read, so the tool call was not checked;"
 
 hook_pre_tool() {
+  GREP_ANSWER=
   if ! hook_read_input PreToolUse; then
     handle_hook_infrastructure_failure PreToolUse '' "$HOOK_READ_LOST"
     return 0
@@ -7655,10 +7812,17 @@ hook_pre_tool() {
       personal_config_write_check "$input" "$tool"
       scan_proposed_write "$input" "$tool"
       ;;
-    Read|NotebookRead|Grep|Glob)
+    # Glob prints names and opens no file.
+    Read|NotebookRead)
       check_sensitive_reads "$input" "$tool"
-      if [ "$tool" = "Grep" ]; then
-        check_broad_grep_content "$input"
+      ;;
+    Grep)
+      check_sensitive_reads "$input" "$tool"
+      grep_exclude_protected "$input"
+      # The hook has one answer, so what the checks below print joins it.
+      if [ -n "$GREP_ANSWER" ]; then
+        hpt_answer=$(mktemp_file) || die "failed to create temp file"
+        exec 5>&1 >"$hpt_answer"
       fi
       ;;
     Bash)
@@ -7695,6 +7859,10 @@ hook_pre_tool() {
   POLICY_PACK_FINAL=1
   finish_pre_tool_scanner_unavailable
   policy_pack_emit_notice
+  if [ -n "$GREP_ANSWER" ]; then
+    exec 1>&5 5>&-
+    grep_answer_emit "$hpt_answer"
+  fi
 }
 
 # Reached only when no check blocked, so the open warning never shares stdout
@@ -8804,15 +8972,20 @@ claude_post_tool_shape() {
 # it; image and PDF bytes pass as they do through the output rewriter. Every
 # caller runs in the hook's own shell, so the emitted flag is enough to keep
 # stdout to one object. Codex takes no replacement and is left as it was.
-# $1 = pack when a policy pack that may hide text could not be applied.
+# $1 = pack when a policy pack that may hide text could not be applied, or why
+# the output may hold what a protected file says.
 withhold_post_tool_output() {
+  case ${1:-pack} in
+    pack) wpo_why='it could not be checked for secret-like values' ;;
+    *) wpo_why=$1 ;;
+  esac
   [ "${HOOK_EVENT:-}" = PostToolUse ] || return 0
   [ "${AGENT_GUARD_HOOK_HOST:-claude}" != codex ] || return 0
   [ "${REDACT_OUTPUT_EMITTED:-0}" = 0 ] && [ "$INFRA_FAILURE_NOTICE_EMITTED" = 0 ] || return 0
   [ -n "${HOOK_INPUT:-}" ] || return 0
   # The switches that turn the output rewrite off turn this off too; they
-  # do not turn off a pack.
-  [ "${1:-}" = pack ] || output_redact_enabled || [ "${AGENT_GUARD_PII_HOOK_MODE:-off}" = mask ] || return 0
+  # do not turn off a pack or the protection of a file.
+  [ -n "${1:-}" ] || output_redact_enabled || [ "${AGENT_GUARD_PII_HOOK_MODE:-off}" = mask ] || return 0
   wpo_response=
   wpo_response=$(extract_post_tool_response_awk "$HOOK_INPUT") || wpo_response=
   case "$wpo_response" in
@@ -8849,9 +9022,9 @@ withhold_post_tool_output() {
   fi
   REDACT_OUTPUT_EMITTED=1
   if [ "${POST_TOOL_SHAPE_KEPT:-}" = 0 ]; then
-    info "$PROGRAM: tried to withhold the tool output because it could not be checked for secret-like values, but the replacement changes a field the host checks; the host may reject it and pass the original output unchanged"
+    info "$PROGRAM: tried to withhold the tool output because $wpo_why, but the replacement changes a field the host checks; the host may reject it and pass the original output unchanged"
   else
-    info "$PROGRAM: withheld the tool output because it could not be checked for secret-like values, so every string in it was masked and no secret was necessarily found"
+    info "$PROGRAM: withheld the tool output because $wpo_why, so every string in it was masked and no secret was necessarily found"
   fi
 }
 
@@ -11098,6 +11271,11 @@ hook_post_tool() {
   # All matched tools: mask secret-like values (and PII, when
   # AGENT_GUARD_PII_HOOK_MODE=mask) using the selected host's output contract.
   POST_TOOL_BACKSTOP_DEFER=0
+  if [ "$tool" = Grep ] && ! grep_exclusions_held "$input"; then
+    audit_note masked
+    withhold_post_tool_output 'the search ran without the exclusions that leave protected files out (another hook may have replaced its input)'
+    exit 2
+  fi
   redact_tool_output "$input" "$tool"
   POLICY_PACK_MASK_DONE=1
   [ -z "$POST_TOOL_BACKSTOP_FAILURE" ] \

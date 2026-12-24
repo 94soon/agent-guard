@@ -363,7 +363,7 @@ post_cases = [
     ("post-read-65537", po(read_out("{{TEXT_65537}}")), "allow", {}),
     ("post-read-250000", po(read_out("{{TEXT_250000}}")), "allow", {}),
     ("post-grep", po({"mode": "files_with_matches", "filenames": ["{{REPO}}/src/lib.js"], "numFiles": 1},
-                     "Grep", {"pattern": "f1", "path": "{{REPO}}"}), "allow", {}),
+                     "Grep", {"pattern": "f1", "path": "{{REPO}}"}), "defer grep-exclusions", {}),
     ("post-glob", po({"filenames": ["{{REPO}}/src/app.js", "{{REPO}}/src/lib.js"], "durationMs": 2,
                       "numFiles": 2, "truncated": False}, "Glob", {"pattern": "src/*.js"}), "allow", {}),
     ("post-webfetch", po({"bytes": 1200, "code": 200, "codeText": "OK", "result": "The page describes the release.",

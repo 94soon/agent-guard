@@ -73,14 +73,14 @@
     {
       "label": "Grep lists files",
       "tool": "Grep",
-      "tool_input": {"pattern": "TODO"},
+      "tool_input": {"pattern": "TODO", "path": "/dev/null"},
       "words": [["mode"]],
       "output": {"mode": "files_with_matches", "numFiles": 1, "filenames": ["src/{{SECRET}}.ts"]}
     },
     {
       "label": "Grep counts matches",
       "tool": "Grep",
-      "tool_input": {"pattern": "TODO", "output_mode": "count"},
+      "tool_input": {"pattern": "TODO", "output_mode": "count", "path": "/dev/null"},
       "words": [["mode"]],
       "output": {"mode": "count", "numFiles": 1, "filenames": [], "content": "src/a.ts:{{SECRET}}", "numMatches": 1}
     },

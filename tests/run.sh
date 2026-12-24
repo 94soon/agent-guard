@@ -4919,6 +4919,8 @@ run_expect 0 "plugin hook launcher selects a complete root and applies the infra
 # of suites. tests/partition-membership.sh keeps them here.
 run_expect 0 "a committed file is not blocked by its name; untracked, linked, outside and remote paths stay blocked" \
   sh "$ROOT/tests/tracked-file-exception.sh"
+run_expect 0 "tools outside Bash are judged by the paths they name, and a folder search leaves protected files out or shows nothing" \
+  sh "$ROOT/tests/folder-search.sh"
 run_expect 0 "program text of known tools is not a path operand; operands, literals that name a file and shell code stay blocked" \
   sh "$ROOT/tests/path-operands-only.sh"
 run_expect 0 "bracketed values mask whole and spaced angle placeholders are judged as one value on both hosts" \
