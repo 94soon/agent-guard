@@ -1957,7 +1957,7 @@
       ]
      }
     },
-    "deny": true
+    "native": "defer read-deny"
    }
   ]
  },

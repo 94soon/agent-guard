@@ -91,6 +91,7 @@ while IFS='|' read -r tool given; do
   check "$tool is blocked for the path it names: $given" blocked
 done <<'EOF'
 Read|{"file_path":".env"}
+Read|{"file_path":["README.md",".env"]}
 NotebookRead|{"notebook_path":"local.key"}
 Grep|{"pattern":"x","path":".env"}
 Grep|{"pattern":"x","glob":"*.pem"}

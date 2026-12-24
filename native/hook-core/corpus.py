@@ -103,7 +103,7 @@ for i, rule in enumerate(rules):
 cases.append({"name": "shell-init-marker-read-protected", "env": {"AGENT_GUARD_SHELL_INIT_VERSION": "3.0.0"},
               "steps": [warm, {"args": ["hook-pre-tool"], "input": ev({"file_path": "{{REPO}}/.env"})}]})
 deny_cases = {"warm-pre-read-protected-path", "shell-init-marker-read-protected", "warm-unicode-pre-read-protected-path",
-              "read-ssh-config", "read-key-file", "read-array-leaf", "read-newline-path",
+              "read-ssh-config", "read-key-file", "read-newline-path",
               "read-parent-dots", "read-under-pem-dir", "read-under-missing-pem-dir",
               "read-twice-then-protected"}
 named = {c["name"]: c for c in cases}
@@ -114,6 +114,9 @@ for name in deny_cases:
 # protected-path check.
 for name in ("warm-unicode-pre-read-protected-path", "read-newline-path"):
     named[name]["steps"][-1]["deny"] = "leaf-bytes"
+# A protected name outside the fields that name a path: the CLI lets it pass,
+# and the core, which compares every leaf, leaves the call to it.
+named["read-array-leaf"]["steps"][-1]["native"] = "defer read-deny"
 # Write and Edit: the core answers a clean scan of the bytes the CLI scans,
 # and defers anything else; each step names the line the core must trace.
 def wr(content, path="{{REPO}}/notes.txt", tool="Write", key="content", extra=None):
