@@ -11508,8 +11508,12 @@ hook_session_start() {
     fi
   fi
 
-  # The hint is for the user, so Codex's model context does not get it.
+  # The next two are for the user, so Codex's model context does not get them.
   user_message=$message
+  # Only the settings file can set open here (personal_settings_apply).
+  if [ "${AGENT_GUARD_INFRA_FAILURE_MODE:-}" = open ]; then
+    user_message="${user_message:+$user_message }agent-guard: the next stable release removes AGENT_GUARD_INFRA_FAILURE_MODE=open, so delete that line from ~/.config/agent-guard/settings or change it to closed."
+  fi
   if session_start_helper_hint; then
     if [ -n "$user_message" ]; then user_message="$user_message $GITLEAKS_HELPER_HINT"; else user_message=$GITLEAKS_HELPER_HINT; fi
   fi
