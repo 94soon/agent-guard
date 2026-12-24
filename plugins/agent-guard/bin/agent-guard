@@ -5152,13 +5152,13 @@ merge_scan_status() {
   esac
 }
 
-# scan-path's documented exits differ: a scanner error is 2 and outranks a
-# finding, so the caller sees that part of the tree went unscanned.
+# scan-path ranks them the other way: a scan that failed outranks a finding, so
+# the caller sees that part of the tree went unscanned.
 merge_scan_path_status() {
   case "$1" in
     0) ;;
     1) [ "$result" -eq 0 ] && result=1 ;;
-    *) result=2 ;;
+    *) result=$SCAN_STATUS_UNAVAILABLE ;;
   esac
 }
 
@@ -5170,7 +5170,10 @@ scan_staged() {
   [ "$status" -eq 0 ] || return "$status"
   narrow_merge_added 0 || return $?
   [ -n "$added" ] || return 0
+  result=0
   scan_text_direct "staged added lines" "$added" repo
+  merge_scan_status "$?"
+  return "$result"
 }
 
 # What a `git commit` records: the index, plus tracked work-tree changes that
@@ -5378,9 +5381,10 @@ scan_path() {
   result=0
   for path in "$@"; do
     [ -e "$path" ] || die "path not found: $path"
-    gitleaks_scan "path: $path" dir "$path"
+    # Subshells: either scan may exit on its own, and that is a failed scan.
+    (gitleaks_scan "path: $path" dir "$path")
     merge_scan_path_status "$?"
-    scan_lockfiles_under "$path" "path: $path"
+    (scan_lockfiles_under "$path" "path: $path")
     merge_scan_path_status "$?"
   done
   return "$result"
@@ -11741,15 +11745,22 @@ exec_mask_all() {
   [ -n "$WHOLE_MASK_REASON" ] || WHOLE_MASK_REASON=$1
 }
 
+exec_usage() {
+  cat >&2 <<EOF
+Usage: $PROGRAM exec [--] <cmd> [args...]
+Runs <cmd>, captures its stdout and stderr together, masks secret-like values
+and PII, prints the result, and exits with the status of <cmd>. The output
+appears only after <cmd> ends, so use it for non-interactive commands.
+EOF
+}
+
 do_exec() {
-  [ "${1:-}" = "--" ] && shift
+  case "${1:-}" in
+    -h|--help) exec_usage; exit 0 ;;
+    --) shift ;;
+  esac
   if [ "$#" -eq 0 ]; then
-    {
-      printf '%s\n' "Usage: $PROGRAM exec [--] <cmd> [args...]"
-      printf '%s\n' "Runs <cmd>, captures combined stdout+stderr (BUFFERED; for"
-      printf '%s\n' "non-interactive info commands), masks secret-like values and"
-      printf '%s\n' "PII, prints the redacted output, then exits with <cmd>'s status."
-    } >&2
+    exec_usage
     exit 2
   fi
 
@@ -12933,7 +12944,7 @@ case "$cmd" in
     export AGENT_GUARD_CLI_REF
     exec sh "$ROOT_DIR/scripts/gitleaks-checksum.sh" "$@"
     ;;
-  version) printf '%s %s\n' "$PROGRAM" "$VERSION" ;;
+  version|--version) printf '%s %s\n' "$PROGRAM" "$VERSION" ;;
   ''|-h|--help|help) usage; exit 0 ;;
   *) usage; exit 2 ;;
 esac

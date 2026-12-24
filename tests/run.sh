@@ -7498,10 +7498,10 @@ cp "$ROOT/tests/fixtures/mock-gitleaks" "$ERROR_BIN/gitleaks"
 
 PATH="$ERROR_BIN:$PATH" AGENT_GUARD_TEST_GITLEAKS_MODE=fail AGENT_GUARD_TEST_GITLEAKS_EXIT=3 "$AG_CLI" scan-path "$CLEAN_DIR" >"$OUT" 2>"$ERR"
 status=$?
-if [ "$status" -eq 2 ]; then
+if [ "$status" -eq 3 ]; then
   ok "scan-path fail-closes when gitleaks itself errors"
 else
-  not_ok "scan-path fail-closes when gitleaks itself errors (expected 2, got $status)"
+  not_ok "scan-path fail-closes when gitleaks itself errors (expected 3, got $status)"
   sed 's/^/  stderr: /' "$ERR"
 fi
 
@@ -7520,10 +7520,10 @@ chmod +x "$ERROR_ZERO_BIN/gitleaks"
 
 PATH="$ERROR_ZERO_BIN:$PATH" "$AG_CLI" scan-path "$CLEAN_DIR" >"$OUT" 2>"$ERR"
 status=$?
-if [ "$status" -eq 2 ]; then
+if [ "$status" -eq 3 ]; then
   ok "scan-path fail-closes when gitleaks exits 0 but reports an error"
 else
-  not_ok "scan-path fail-closes on gitleaks exit-0 error output (expected 2, got $status)"
+  not_ok "scan-path fail-closes on gitleaks exit-0 error output (expected 3, got $status)"
   sed 's/^/  stderr: /' "$ERR"
 fi
 

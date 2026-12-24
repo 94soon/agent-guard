@@ -1,3 +1,8 @@
+## Unreleased
+
+- 바뀐 동작: `scan-path`와 `scan-staged`가 gitleaks 오류를 만나면 종료 상태 2 대신 3을 돌려줍니다. 이제 `scan-working-tree`와 같고, 2는 사용법 오류만 뜻합니다. 네이티브 Git hook은 지금처럼 0이 아니면 커밋을 막습니다. 종료 상태가 정확히 2인지 확인하는 스크립트는 3도 "검사하지 못함"으로 다루도록 고치세요. (94S-510)
+- `agent-guard --version`이 `agent-guard version`과 같은 줄을 출력합니다. `agent-guard exec -h`와 `agent-guard exec --help`는 사용법을 출력하고 0으로 끝납니다. (94S-510)
+
 ## v3.22.6 - 2026-12-24
 
 - fix: 기록 lock을 mkdir 대신 shell의 배타적 파일 생성으로 잡습니다 (94S-3418) (#994)
