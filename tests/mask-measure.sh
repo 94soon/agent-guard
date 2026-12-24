@@ -56,8 +56,7 @@ answer() { cat "$CASE/status" "$CASE/out" "$CASE/err"; }
 RANDOM_VALUE=zq81Kd0vXw37Rt5m
 WORD_VALUE=marigold
 GIT_VALUE=AGENT_GUARD_TEST_SECRET
-# The braces tell the HOL scanner that this is a variable, not a written value.
-CODE="const secret = '${WORD_VALUE}';
+CODE="const secret = '$WORD_VALUE';
 const garden = plant('$WORD_VALUE');
 function $WORD_VALUE() {
   return '$WORD_VALUE';
