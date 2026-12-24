@@ -268,8 +268,10 @@ git_is_builtin() {
     status|log|diff|show|add|stage|rm|mv|rev-parse|config|remote|branch|tag|ls-files|describe|shortlog|blame|grep|fetch|pull|checkout|switch|restore|reset|stash|merge|rebase|cherry-pick|revert|init|clone|worktree|submodule|apply|am|format-patch|ls-tree|ls-remote|cat-file|rev-list|for-each-ref|show-ref|symbolic-ref|reflog|clean|bisect|notes|gc|fsck|version|help|var|merge-base|update-index) return 0 ;;
   esac
   if [ -z "${git_builtin_names+x}" ]; then
-    git_builtin_names=$(git --list-cmds=builtins 2>/dev/null) || git_builtin_names=
-    git_deprecated_names=$(git --list-cmds=deprecated 2>/dev/null) || git_deprecated_names=
+    # Without both lists no name is a built-in, so its alias is looked up.
+    git_builtin_names=$(git --list-cmds=builtins 2>/dev/null) \
+      && git_deprecated_names=$(git --list-cmds=deprecated 2>/dev/null) \
+      || git_builtin_names= git_deprecated_names=
   fi
   case "
 $git_deprecated_names
