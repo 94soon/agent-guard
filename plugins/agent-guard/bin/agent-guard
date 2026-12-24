@@ -1830,8 +1830,8 @@ AG_AUDIT_FILE=
 AG_AUDIT_ID=
 AG_AUDIT_START=0
 AG_LIVE_PROBE_MARKER=
-# Set once, AG_UID at startup and AG_OS by audit_begin; the audit helpers
-# otherwise start uname and id on every ownership check.
+# Set once by audit_begin; the audit helpers otherwise start uname and id on
+# every ownership check.
 AG_OS=
 AG_UID=
 # The private directory audit_begin validated, or empty. With logging off it is
@@ -2241,7 +2241,7 @@ audit_begin() {
   AG_AUDIT_START=$(date +%s 2>/dev/null) || AG_AUDIT_START=0
   case "$AG_AUDIT_START" in ''|*[!0-9]*) AG_AUDIT_START=0 ;; esac
   AG_OS=$(uname -s 2>/dev/null) || AG_OS=
-  [ -n "${AG_UID:-}" ] || AG_UID=$(id -u 2>/dev/null) || AG_UID=
+  AG_UID=$(id -u 2>/dev/null) || AG_UID=
   ag_candidate=
   ag_dir=$(audit_directory create) || ag_dir=
   if [ "$ag_log" = off ]; then
@@ -12807,7 +12807,10 @@ AG_RUNDIR_RELATIVE=
 case "$AGENT_GUARD_RUNDIR" in ''|/*) ;; *) AG_RUNDIR_RELATIVE=1; AGENT_GUARD_RUNDIR=$PWD/$AGENT_GUARD_RUNDIR ;; esac
 AG_EXIT_TMP_DIR=
 # Saved once so rundir_temp_file can restore it without a process per file.
-AG_UMASK=$(umask 2>/dev/null) || AG_UMASK=
+# Through a file, which costs no process either.
+AG_UMASK=
+[ -z "$AGENT_GUARD_RUNDIR" ] || { umask >"$AGENT_GUARD_RUNDIR/umask" && IFS= read -r AG_UMASK <"$AGENT_GUARD_RUNDIR/umask"; } 2>/dev/null || :
+[ -n "$AG_UMASK" ] || AG_UMASK=$(umask 2>/dev/null) || AG_UMASK=
 case "${1:-}:${2:-}" in check:--record-unmasked) AG_RECORD_UNMASKED=1 ;; *) AG_RECORD_UNMASKED= ;; esac
 # The second rm is for one that hooks/launch.sh killed at the time limit.
 # Logging is independent of stdout and never changes the guard's exit status.
@@ -12817,12 +12820,12 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# In the foreground, not in $(...): a caller may start this process with
-# SIGCHLD blocked, and dash's wait would then never see a child end. dash
-# clears its signal mask after a command it runs in the foreground, and later
-# children inherit that. true is for an id that could not run.
-{ id -u >"${AGENT_GUARD_RUNDIR:-/dev/null}${AGENT_GUARD_RUNDIR:+/uid}"; } 2>/dev/null || /usr/bin/true 2>/dev/null || :
-[ -z "$AGENT_GUARD_RUNDIR" ] || { IFS= read -r AG_UID <"$AGENT_GUARD_RUNDIR/uid"; } 2>/dev/null || AG_UID=
+# A caller may start this process with SIGCHLD blocked, and dash's wait would
+# then never see a child end. dash clears its signal mask once it has forked
+# for a command in the foreground, not for $(...), and later children inherit
+# that. The command need not exist: nothing can be below /dev/null, so this
+# starts no program. bash waits without the signal.
+[ -n "${BASH_VERSION:-}" ] || /dev/null/none 2>/dev/null || :
 
 # A bin/lib file that could not be used leaves no check able to run. A hook
 # takes the rule hooks/launch.sh applies to a missing binary: the four hooks
