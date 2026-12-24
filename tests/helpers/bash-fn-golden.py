@@ -477,6 +477,7 @@ resolve_path() { printf %s "$1"; }""",
                    "capture_keep_newlines", "begin_infrastructure_failure", "infrastructure_failure_mode"],
         "shell": "/bin/dash",
         "setup": r"""audit_note() { :; }
+audit_reason() { :; }
 hook_warning_due() { return 0; }
 cat_mask_target() { [ "$view" != none ] && printf /fixture/test.ini; }
 masked_view() {
@@ -608,6 +609,7 @@ bash_matches_deny_path() {
     "bash_file_write_env_names": {"bodies": [], "call": 'bash_file_write_env_names "$text"', "inputs": writes},
     "secret_write_step": {"bodies": SECRET_WRITE_BODIES,
                           "cut": ("  sw_texts=$raw_cmd\n", "  # Run the deny-path check"),
+                          "setup": "audit_reason() { :; }",
                           "call": "raw_cmd=$text; PROGRAM=agent-guard; AGENT_GUARD_HOOK_HOST=$mode; (secret_write_step)",
                           "modes": ["claude", "codex"], "inputs": writes},
 }

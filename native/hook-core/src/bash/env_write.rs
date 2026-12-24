@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 use super::git_gate::words::{is_git_gate_wrapper, wrapper_operands, wrapper_option};
+use super::patterns::Refusal;
 use super::words::{is_assignment, shell_command_words};
 use crate::holds;
 
@@ -1014,9 +1015,9 @@ impl AwkKeys {
     }
 }
 
-// The step of check_bash_command: the stderr of its block, or None when the
-// command goes on to the next step. `command` is the CLI's raw_cmd.
-pub(crate) fn secret_write_block(command: &[u8], host: &str) -> Option<String> {
+// The step of check_bash_command: its block, or None when the command goes on
+// to the next step. `command` is the CLI's raw_cmd.
+pub(crate) fn secret_write_block(command: &[u8], host: &str) -> Option<Refusal> {
     let mut texts = command.to_vec();
     let runs_words = [&b"sh"[..], b"eval", b"trap", b"watch", b"su"]
         .iter()
@@ -1027,10 +1028,12 @@ pub(crate) fn secret_write_block(command: &[u8], host: &str) -> Option<String> {
         });
     if runs_words && command.iter().any(|b| matches!(b, b'\'' | b'"')) {
         let Some(mut programs) = bash_shell_program_texts(command) else {
-            return Some(
-                "agent-guard: secret variable write check failed; refusing to allow command\n"
-                    .to_string(),
-            );
+            return Some(Refusal {
+                stderr:
+                    "agent-guard: secret variable write check failed; refusing to allow command\n"
+                        .to_string(),
+                reason: None,
+            });
         };
         while programs.last() == Some(&b'\n') {
             programs.pop();
@@ -1055,11 +1058,16 @@ pub(crate) fn secret_write_block(command: &[u8], host: &str) -> Option<String> {
     } else {
         "write text that only names the variable with the Write tool"
     };
-    Some(format!(
+    let reason = "bash_secret_env_value_file_write";
+    let stderr = format!(
         "agent-guard: blocked shell command that writes a secret-named variable's value to a file\n\
-         agent-guard: reason=bash_secret_env_value_file_write; the value of{hit} reaches a > or >> file redirect, a tee file operand or an unquoted here-document body; command was not executed\n\
+         agent-guard: reason={reason}; the value of{hit} reaches a > or >> file redirect, a tee file operand or an unquoted here-document body; command was not executed\n\
          agent-guard: do not retry it in another form. Let the program that needs the secret read it from its own environment; {instead}; if the value itself must be in a file, ask the user.\n"
-    ))
+    );
+    Some(Refusal {
+        stderr,
+        reason: Some(reason),
+    })
 }
 
 #[cfg(test)]
@@ -1105,8 +1113,8 @@ mod tests {
     fn the_secret_write_step_gives_what_check_bash_command_gives() {
         same("secret_write_step", |text, host| {
             match secret_write_block(text, host) {
-                Some(stderr) => Outcome {
-                    stderr: stderr.into_bytes(),
+                Some(refusal) => Outcome {
+                    stderr: refusal.stderr.into_bytes(),
                     ..gave(2, Vec::new())
                 },
                 None => gave(0, Vec::new()),
@@ -1118,8 +1126,10 @@ mod tests {
     #[test]
     fn a_program_text_that_cannot_be_read_blocks() {
         assert_eq!(
-            secret_write_block(b"eval 'x' \x1c", "claude").as_deref(),
-            Some("agent-guard: secret variable write check failed; refusing to allow command\n")
+            secret_write_block(b"eval 'x' \x1c", "claude")
+                .unwrap()
+                .stderr,
+            "agent-guard: secret variable write check failed; refusing to allow command\n"
         );
     }
 }

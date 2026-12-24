@@ -254,11 +254,11 @@ check 'concurrent invocations preserve separate complete records' jq -es 'length
 
 # Export reconstructs a whitelist even if a local user edited an event.
 event=$(find "$XDG_STATE_HOME/agent-guard" -type f -name 'event-*' | head -1)
-jq --arg x "$sentinel" '. + {raw_payload:$x}' "$event" >"$CASE/edited"
+jq -c --arg x "$sentinel" '. + {raw_payload:$x}' "$event" >"$CASE/edited"
 cat "$CASE/edited" >"$event"
 export_logs
 if grep -Fq "$sentinel" "$CASE/export"; then bad 'export strips arbitrary added fields'; else ok 'export strips arbitrary added fields'; fi
-jq --arg x "$sentinel" '.version=$x' "$event" >"$CASE/edited"
+jq -c --arg x "$sentinel" '.version=$x' "$event" >"$CASE/edited"
 cat "$CASE/edited" >"$event"
 export_logs
 if grep -Fq "$sentinel" "$CASE/export"; then bad 'export rejects poisoned allowed fields'; else ok 'export rejects poisoned allowed fields'; fi
@@ -736,6 +736,69 @@ cat "$CASE/forged" >"$reason_file"
 export_logs
 check 'export drops a record whose reason is not a known code' \
   sh -c '! grep -Fq lantern "$1" && ! jq -es "any(.[]; .phase == \"finished\")" "$1" >/dev/null' _ "$CASE/export"
+
+# A blocked Bash command keeps the name its message prints after reason=, and
+# nothing of the command, its paths or the listed container.
+new_case
+bash_block() {
+  # $1 reason, $2 command, remaining: extra environment assignments
+  block_reason=$1
+  block_command=$2
+  shift 2
+  jq -nc --arg c "$block_command" '{session_id:"reason",hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c}}' \
+    | env "$@" "$GUARD" hook-pre-tool >"$CASE/out" 2>"$CASE/err"
+  export_logs
+  check "a Bash block records the $block_reason it prints" sh -c \
+    'grep -Fq "reason=$1;" "$2" && [ "$(grep -Fc "\"reason\":\"$1\"" "$3")" -eq 1 ]' _ "$block_reason" "$CASE/err" "$CASE/export"
+}
+containers="$HOME/.config/agent-guard/protected-containers.txt"
+review=AGENT_GUARD_SESSION_ROLE=review
+mkdir "$CASE/no-awk"
+cat >"$CASE/no-awk/awk" <<EOSH
+#!/bin/sh
+case "\$*" in *cb_next*) exit 2 ;; esac
+exec "$REAL_AWK" "\$@"
+EOSH
+chmod +x "$CASE/no-awk/awk"
+bash_block bash_personal_config_write "echo $sentinel > ~/.config/agent-guard/settings"
+bash_block bash_protected_path_text_match "cat $sentinel/.env"
+bash_block bash_protected_path_unresolved_operand "cat \"$sentinel/\$TARGET\"" AGENT_GUARD_INFRA_FAILURE_MODE=closed
+bash_block bash_secret_env_value_file_write "echo \"\$API_TOKEN\" > $sentinel"
+bash_block bash_container_session_role_invalid "docker logs $sentinel" "AGENT_GUARD_SESSION_ROLE=$sentinel"
+bash_block bash_container_text_unreadable "docker logs $sentinel" "$review" PATH="$CASE/no-awk:$PATH"
+bash_block bash_container_db_client "docker exec $sentinel psql" "$review"
+bash_block bash_container_unresolved_target "docker exec \"$sentinel\$TARGET\" ls" "$review"
+mkdir -p "$containers"
+bash_block bash_container_policy_unreadable "docker logs $sentinel" "$review"
+rmdir "$containers"
+echo "$sentinel" >"$containers"
+bash_block bash_container_protected_stack "docker logs $sentinel" "$review"
+if cat "$XDG_STATE_HOME"/agent-guard/event-* | grep -Fq "$sentinel"; then
+  bad 'a Bash block records nothing of the command'
+else
+  ok 'a Bash block records nothing of the command'
+fi
+
+# The status counts blocked calls by reason. It reads the records of older
+# versions beside this one's, and a cut one hides no other.
+grep -h bash_container_protected_stack "$XDG_STATE_HOME"/agent-guard/event-* >"$CASE/blocked"
+new_case
+"$GUARD" logs status >"$CASE/status-none"
+check 'status counts no blocked call without records' grep -Fxq '  none' "$CASE/status-none"
+printf '%s' '{"tool_name":"FutureTool","tool_input":{}}' | "$GUARD" hook-pre-tool >/dev/null 2>&1
+record() { # $1 the end of its run ID, $2 the edit
+  (umask 077; jq -c --arg id "1000000000-$1" '.run_id = $id | '"$2" "$CASE/blocked" \
+    >"$XDG_STATE_HOME/agent-guard/event-1000000000-$1")
+}
+record now001 .
+record old001 '.reason = "personal-config-write"'
+record old002 '.reason = "personal-config-write"'
+record old003 'del(.reason)'
+(umask 077; printf '{"schema":1,"run_id":"10' >"$XDG_STATE_HOME/agent-guard/event-1000000000-cut001")
+"$GUARD" logs status | sed '1,/^Blocked calls on record/d' >"$CASE/counts"
+check 'status counts blocked calls by reason' test "$(cat "$CASE/counts")" = '  2 personal-config-write
+  1 bash_container_protected_stack
+  1 no reason recorded'
 
 printf '%s audit log checks passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
