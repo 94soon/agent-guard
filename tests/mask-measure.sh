@@ -46,8 +46,9 @@ post() {
     echo "$?" >"$CASE/status"
   } | cat >/dev/null
 }
-event() { jq -nc --arg t "$1" --argjson r "$2" --arg d "$W" '{hook_event_name: "PostToolUse", session_id: "measure", cwd: $d, tool_name: $t, tool_input: {}, tool_response: $r}'; }
-bash_out() { jq -nc --arg o "$1" '{stdout: $o, stderr: "", interrupted: false, isImage: false}'; }
+# Outputs go through stdin: Linux takes at most 128 KiB in one argument.
+event() { printf '%s' "$2" | jq -c --arg t "$1" --arg d "$W" '{hook_event_name: "PostToolUse", session_id: "measure", cwd: $d, tool_name: $t, tool_input: {}, tool_response: .}'; }
+bash_out() { printf '%s' "$1" | jq -Rsc '{stdout: ., stderr: "", interrupted: false, isImage: false}'; }
 read_out() { jq -nc --arg p "$1" --arg c "$2" '{type: "text", file: {filePath: $p, content: $c, numLines: 1, startLine: 1, totalLines: 1}}'; }
 rows() { [ -f "$LOG" ] && jq -c "$1" "$LOG"; }
 answer() { cat "$CASE/status" "$CASE/out" "$CASE/err"; }
