@@ -625,6 +625,10 @@ else
   [ "$mode" = closed ] && [ "$text" -eq 1 ] || exec "$x" "$sub"
 fi
 
+# With SIGCHLD blocked by the caller, dash's wait never sees a child end. dash
+# clears its signal mask after a command it runs in the foreground; bash waits
+# without the signal.
+[ -n "${BASH_VERSION:-}" ] || /usr/bin/true 2>/dev/null || :
 # This shell stays to see how the binary ends. A background command reads
 # /dev/null unless its input is another descriptor, hence 3.
 got=

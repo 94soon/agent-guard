@@ -16,12 +16,12 @@ probe=$(sed -n 's/^LIVE_PRE_TOOL_PROBE=//p' "$src/bin/agent-guard")
 [ -n "$probe" ] || { echo "the CLI names no live probe" >&2; exit 2; }
 payload=$(jq -nc --arg c "echo $probe" --arg d "$work/repo" \
   '{session_id:"engine",hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c},cwd:$d}')
-# run PLUGIN SETTING STATE AI_AGENT: the status, standard output, standard error
+# run PLUGIN SETTING STATE AI_AGENT [SETTINGS]: the status, standard output, standard error
 # and trace of the call, in $work/{status,out,err,trace}.
 run() {
   rm -f "$work/trace"
   printf '%s' "$payload" | (cd "$work/repo" && env -i PATH="$PATH" HOME="$work/home" XDG_STATE_HOME="$work/$3" TMPDIR="$work/tmp" \
-    ${4:+AI_AGENT="$4"} ${5:+AGENT_GUARD_SESSION_ROLE="$5"} AGENT_GUARD_NATIVE_HOOKS="$2" AGENT_GUARD_NATIVE_TRACE="$work/trace" \
+    ${4:+AI_AGENT="$4"} ${5:-} AGENT_GUARD_NATIVE_HOOKS="$2" AGENT_GUARD_NATIVE_TRACE="$work/trace" \
     sh "$work/$1/hooks/launch.sh" claude hook-pre-tool "$work/$1") >"$work/out" 2>"$work/err"
   echo $? >"$work/status"
 }
@@ -124,18 +124,20 @@ for command in 'ls -la' 'ls a\ b'; do
   fi
 done
 
-# The deny-pattern step's refusals: the engine ends as the CLI does, audit
-# reason included. ROLE is AGENT_GUARD_SESSION_ROLE.
+# The refusals: the engine ends as the CLI does, and both keep in the audit
+# record the reason they print, or null when they print none. SETTINGS are
+# environment assignments. The container list of $work/unread is a directory.
 state=state.step
-mkdir -p "$work/$state"
+mkdir -p "$work/$state" "$work/unread/.config/agent-guard/protected-containers.txt" "$work/home/.config/agent-guard"
 chmod 700 "$work/$state"
-while IFS='|' read -r name role command; do
+echo ledgerdb >"$work/home/.config/agent-guard/protected-containers.txt"
+while IFS='|' read -r name settings command; do
   payload=$(jq -nc --arg c "$command" --arg d "$work/repo" \
     '{session_id:"engine",hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c},cwd:$d}')
-  run engine off "$state" claude-code_2-1-300_harness "$role"
+  run engine off "$state" claude-code_2-1-300_harness "$settings"
   keep cli
   before=$(event_names "$state")
-  run engine ab "$state" claude-code_2-1-300_harness "$role"
+  run engine ab "$state" claude-code_2-1-300_harness "$settings"
   keep engine
   new=$(printf '%s\n%s\n' "$before" "$(event_names "$state")" | sort | uniq -u)
   case_fail=0
@@ -149,6 +151,9 @@ while IFS='|' read -r name role command; do
     echo "the audit events differ: $(cat "$new" 2>/dev/null)" >&2
     case_fail=1
   fi
+  printed=$(sed -n 's/.*reason=\([a-z_]*\);.*/\1/p' "$work/err.cli")
+  recorded=$(jq -r 'select(.phase == "finished") | .reason' "$before")
+  [ "$recorded" = "${printed:-null}" ] || { echo "printed ${printed:-no reason}, recorded $recorded" >&2; case_fail=1; }
   if [ "$case_fail" -eq 0 ]; then
     echo "ok - $name: the engine ends as the CLI does"
   else
@@ -156,11 +161,15 @@ while IFS='|' read -r name role command; do
     fail=1
   fi
   rm -rf "$work/$state/agent-guard"
-done <<'ROWS'
+done <<ROWS
 deny pattern||ls && printenv
 quoted program||bash -c 'printenv'
 personal settings write||rm -rf ~/.config/agent-guard
-review session container|review|docker exec web psql -c 'select 1'
+unknown session role|AGENT_GUARD_SESSION_ROLE=reviewer|docker ps
+unreadable container list|HOME=$work/unread AGENT_GUARD_SESSION_ROLE=review|docker ps
+listed container stack|AGENT_GUARD_SESSION_ROLE=review|docker logs ledgerdb
+container database client|AGENT_GUARD_SESSION_ROLE=review|docker exec web psql -c 'select 1'
+run-time container|AGENT_GUARD_SESSION_ROLE=review|docker exec "\$TARGET" ls
 ROWS
 # Only the test harness can call the Codex PreToolUse path.
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P) || exit 2

@@ -7783,6 +7783,8 @@ run_expect 0 "completed scanner probes retain their status after parent scheduli
   "$REAL_SH" "$ROOT/tests/gitleaks-probe-completion.sh"
 run_expect 0 "unreaped completed scanner probes retain their exit status" \
   "$REAL_SH" "$ROOT/tests/gitleaks-probe-zombie.sh"
+run_expect 0 "a check ends with the same answer when the caller starts it with SIGCHLD blocked" \
+  "$REAL_SH" "$ROOT/tests/sigchld-blocked.sh"
 fi # end of part 3, first span
 if in_part 2; then
 run_expect 0 "gitleaks readiness cache reuses only a fresh verdict for the same binary" \

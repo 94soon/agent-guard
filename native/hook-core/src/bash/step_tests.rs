@@ -194,13 +194,14 @@ fn the_container_boundary_gives_what_the_shell_gives() {
     for case in cases("container_session_boundary") {
         let got = step(b"", case.mode.as_bytes(), "claude")
             .container_refusal(case.input.as_bytes(), b"/r/stack")
-            .unwrap();
+            .unwrap()
+            .map(|r| r.stderr);
         for (locale, expected) in &case.outcomes {
             let message = expected
                 .globals
                 .iter()
                 .find(|(name, _)| name == "cb_message")
-                .map(|(_, value)| String::from_utf8_lossy(value).into_owned())
+                .map(|(_, value)| format!("{}\n", String::from_utf8_lossy(value)))
                 .filter(|_| expected.status == 2);
             assert_eq!(got, message, "{:?} {:?} {locale}", case.input, case.mode);
         }
@@ -276,5 +277,5 @@ fn a_write_to_the_personal_settings_carries_its_audit_reason() {
         .check(b"rm -rf ~/.config/agent-guard", b"/r")
         .unwrap()
         .unwrap();
-    assert_eq!(got.reason, Some("personal-config-write"));
+    assert_eq!(got.reason, Some("bash_personal_config_write"));
 }
