@@ -1628,6 +1628,7 @@ What the check of a Bash command decides about a deny-read name:
 | --- | --- |
 | Opens the file or sends it out | Blocked |
 | Only has the name as text | Passes, wherever the text stands: in a later line, after an assignment, in `$( )`, a loop or a condition |
+| Searches a folder that holds one | Runs with the protected files left out, or blocked where the core cannot tell how |
 | Cannot be read far enough to tell | Blocked |
 | The check gives no answer | Blocked ([infrastructure policy](#infrastructure-policy)) |
 
@@ -1651,8 +1652,39 @@ The native core reads the command as a tree and gives each word its role:
   is only known at run time; see `bash_protected_path_unresolved_operand` under
   [Infrastructure policy](#infrastructure-policy).
 
+A search through a folder opens protected files without naming them. When the
+folder holds one, the core changes the command before it runs:
+
+- `grep -r`, `rg`, `ag` and `git grep` get the names of the protected files as
+  exclusions, after the options the command already has, so that
+  `--include='*'` or `-g '*'` does not bring them back. The agent is told which
+  names were left out.
+- When the folder is only known at run time (`grep -r x "$DIR"`), is too large
+  to look through or holds more than 60 such names, every protected name is left
+  out. That includes templates and modules such as `.env.example` and `env.ts`.
+- When the core cannot tell where the exclusions belong
+  (`find . | xargs grep x`, `sh -c "$SEARCH"`, an option it does not know), a
+  folder with a protected file blocks and one without passes.
+- The changed command goes to Claude Code without a permission decision, so its
+  own permission prompt still applies. Another hook can put the first command
+  back. The output is then withheld after the tool ran.
+
 Limits:
 
+- A folder is looked through before the command runs. A search that reads a
+  protected file made earlier in the same command line, or a folder that does
+  not exist yet, is not covered.
+- Exclusions are names, not paths: a committed file that has the same name as a
+  protected one is left out too.
+- The output of a search that failed cannot be withheld when another hook
+  removed the exclusions, because Claude Code does not let a hook change it.
+- Only search programs are covered. Neither a loop that hands each file to
+  another command (`find . | while read f; do cat "$f"; done`), nor
+  `find . | xargs cat`, nor a search of the Git history (`git grep x HEAD~3`) is.
+- Without the core, a folder search runs as it was written and reads the
+  protected files in that folder. That is the case on every other platform, in
+  Codex, without `ab`, and for a call the core leaves to the shell engine, for
+  example because looking through the folder took too long.
 - The core answers Bash calls only on macOS arm64 with
   `AGENT_GUARD_NATIVE_HOOKS=ab`. Everywhere else, and for a call the core leaves
   to it, the shell engine decides from the text of the command. It lets a name

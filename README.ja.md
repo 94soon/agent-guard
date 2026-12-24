@@ -1,4 +1,4 @@
-<!-- translated-from: README.md; source-blob: 0527ca04dc3f90f4b77f428848360aa3a17476e1 -->
+<!-- translated-from: README.md; source-blob: 06dee68cc63d684da19a3b0507e2fd058e010d4e -->
 
 <p align="center">
   <a href="https://github.com/94soon/agent-guard/releases"><img src="docs/assets/icon.png" alt="Agent Guard icon" width="128" height="128"></a>
@@ -61,10 +61,11 @@ Agent Guardは、Claude Code、Codex、Git hook、GitHub Actions、直接実行�
 | --- | --- |
 | ファイルを開く、または外へ送る | ブロック |
 | 検索パターンやコミットメッセージのように、名前が文字列としてだけある | 文字列がどこにあっても通過 |
+| `grep -r` のように、保護ファイルがあるフォルダーを検索する | 保護ファイルを除いて実行 |
 | 判断できるところまで読み取れない | ブロック |
 | 検査が答えを返さない | ブロック |
 
-macOS arm64のネイティブコアがBash呼び出しに答えるとき（`AGENT_GUARD_NATIVE_HOOKS=ab`）は、このように判断します。それ以外ではshellエンジンがコマンドの文字列を照合するため、名前が文字列としてだけあるコマンドも一部ブロックします。規則と制限は[設定](docs/configuration.md#protected-names-in-shell-commands)（英語）にあります。
+macOS arm64のネイティブコアがBash呼び出しに答えるとき（`AGENT_GUARD_NATIVE_HOOKS=ab`）は、このように判断します。それ以外ではshellエンジンがコマンドの文字列を照合するため、名前が文字列としてだけあるコマンドも一部ブロックし、フォルダーの検索は保護ファイルも読みます。規則と制限は[設定](docs/configuration.md#protected-names-in-shell-commands)（英語）にあります。
 
 <a id="choose-your-path"></a>
 

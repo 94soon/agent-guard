@@ -45,6 +45,13 @@ and why, so they can be removed by hand. Agent Guard does not write inspected to
 log or database. The host application may independently retain tool inputs and
 outputs under its own privacy policy.
 
+When the native hook core leaves protected files out of a folder search, it
+keeps the exclusion words it added, which hold the names of those files, in
+`search-<tool call id>` (mode 0600) in the warning directory
+`agent-guard-warnings-<uid>` inside the operating system temporary directory.
+The check after the tool ran removes the file. One that was left behind, because
+the call was denied or failed, is removed by a later search once it is a day old.
+
 ## Local support log
 
 Agent Guard writes metadata-only JSONL records under

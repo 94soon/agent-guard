@@ -1,4 +1,4 @@
-<!-- translated-from: README.md; source-blob: 0527ca04dc3f90f4b77f428848360aa3a17476e1 -->
+<!-- translated-from: README.md; source-blob: 06dee68cc63d684da19a3b0507e2fd058e010d4e -->
 
 <p align="center">
   <a href="https://github.com/94soon/agent-guard/releases"><img src="docs/assets/icon.png" alt="Agent Guard icon" width="128" height="128"></a>
@@ -61,10 +61,11 @@ Agent Guard는 Claude Code, Codex, Git hook, GitHub Actions와 직접 실행하�
 | --- | --- |
 | 파일을 열거나 밖으로 보낸다 | 차단 |
 | 검색 패턴이나 커밋 메시지처럼 이름이 글로만 있다 | 글이 어디에 있든 통과 |
+| `grep -r`처럼 보호 파일이 있는 폴더를 뒤진다 | 보호 파일을 빼고 실행 |
 | 판단할 만큼 읽어 낼 수 없다 | 차단 |
 | 검사가 답을 주지 않는다 | 차단 |
 
-macOS arm64의 네이티브 코어가 Bash 호출에 답할 때(`AGENT_GUARD_NATIVE_HOOKS=ab`) 이렇게 판단합니다. 그 밖에서는 shell 엔진이 명령의 글자를 맞춰 보므로, 이름이 글로만 있는 명령도 일부 차단합니다. 규칙과 한계는 [설정](docs/configuration.md#protected-names-in-shell-commands)(영어)에 있습니다.
+macOS arm64의 네이티브 코어가 Bash 호출에 답할 때(`AGENT_GUARD_NATIVE_HOOKS=ab`) 이렇게 판단합니다. 그 밖에서는 shell 엔진이 명령의 글자를 맞춰 보므로, 이름이 글로만 있는 명령도 일부 차단하고, 폴더를 뒤지는 검색은 보호 파일까지 읽습니다. 규칙과 한계는 [설정](docs/configuration.md#protected-names-in-shell-commands)(영어)에 있습니다.
 
 <a id="choose-your-path"></a>
 
