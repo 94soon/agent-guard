@@ -73,22 +73,18 @@ impl Step3<'_> {
             .stderr(std::process::Stdio::null());
         let input = input.to_vec();
         let mut reader = None;
-        let status = crate::run_limited(
-            &mut command,
-            ["bash-grep-start", "bash-grep-timeout"],
-            |child| {
-                if let Some(mut stdin) = child.stdin.take() {
-                    // A grep that quits early closes the pipe.
-                    std::thread::spawn(move || stdin.write_all(&input));
-                }
-                if let Some(mut stdout) = child.stdout.take() {
-                    reader = Some(std::thread::spawn(move || {
-                        let mut out = Vec::new();
-                        stdout.read_to_end(&mut out).map(|_| out)
-                    }));
-                }
-            },
-        )?;
+        let status = crate::run_child(&mut command, "bash-grep-start", |child| {
+            if let Some(mut stdin) = child.stdin.take() {
+                // A grep that quits early closes the pipe.
+                std::thread::spawn(move || stdin.write_all(&input));
+            }
+            if let Some(mut stdout) = child.stdout.take() {
+                reader = Some(std::thread::spawn(move || {
+                    let mut out = Vec::new();
+                    stdout.read_to_end(&mut out).map(|_| out)
+                }));
+            }
+        })?;
         let out = reader
             .ok_or("bash-grep-status")?
             .join()

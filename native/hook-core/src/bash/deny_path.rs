@@ -11,7 +11,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use super::lines::worth_grepping;
-use crate::{printable_ascii, random_suffix, run_limited, Step, DENY_READ_PATHS};
+use crate::{printable_ascii, random_suffix, run_child, Step, DENY_READ_PATHS};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Mode {
@@ -287,22 +287,18 @@ fn piped(mut command: Command, args: &[&OsStr], text: &[u8]) -> Step<(Option<i32
         .stderr(Stdio::null());
     let input = [text, b"\n"].concat();
     let mut reader = None;
-    let status = run_limited(
-        &mut command,
-        ["bash-path-start", "bash-path-timeout"],
-        |child| {
-            if let Some(mut stdin) = child.stdin.take() {
-                // A grep that quits early closes the pipe; SIGPIPE is ignored.
-                std::thread::spawn(move || stdin.write_all(&input));
-            }
-            if let Some(mut stdout) = child.stdout.take() {
-                reader = Some(std::thread::spawn(move || {
-                    let mut out = Vec::new();
-                    stdout.read_to_end(&mut out).map(|_| out)
-                }));
-            }
-        },
-    )?;
+    let status = run_child(&mut command, "bash-path-start", |child| {
+        if let Some(mut stdin) = child.stdin.take() {
+            // A grep that quits early closes the pipe; SIGPIPE is ignored.
+            std::thread::spawn(move || stdin.write_all(&input));
+        }
+        if let Some(mut stdout) = child.stdout.take() {
+            reader = Some(std::thread::spawn(move || {
+                let mut out = Vec::new();
+                stdout.read_to_end(&mut out).map(|_| out)
+            }));
+        }
+    })?;
     let out = reader.ok_or(SCAN)?.join().map_err(|_| SCAN)?;
     Ok((status.code(), out.map_err(|_| SCAN)?))
 }

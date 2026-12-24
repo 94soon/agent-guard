@@ -61,7 +61,7 @@ fn heredocs() -> Heredocs<'static> {
     }
 }
 
-// Held by every test here that runs grep, which goes through run_limited.
+// Held by every test here that runs grep, which goes through run_child.
 fn one_child() -> std::sync::MutexGuard<'static, ()> {
     crate::RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner())
 }

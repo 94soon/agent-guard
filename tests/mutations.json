@@ -9850,7 +9850,7 @@
     "id": "late-answer-whole-mask",
     "rule": "redact_tool_output_response: the answer at the hook time limit masks the whole output",
     "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "  case \"$WHOLE_MASK_REASON\" in late|unsaved) rewrite_out_conservatively ;; esac\n",
+    "old": "  case \"$WHOLE_MASK_REASON\" in late|failed|unsaved) rewrite_out_conservatively ;; esac\n",
     "new": "",
     "tests": [
       "tests/hook-time-limit.sh"

@@ -234,12 +234,28 @@ defers scanner-error scan-status FAKE_GITLEAKS_STDIN_EXIT=2
 check 'a scanner error blocks under the closed policy' test "$(cat "$work/status.engine")" = 2
 defers scanner-signal scan-status FAKE_GITLEAKS_STDIN_EXIT=segv
 defers scanner-noise scan-output FAKE_GITLEAKS_STDIN_NOISE=1
-defers scanner-slow scan-timeout FAKE_GITLEAKS_STDIN_SLEEP=2
-check 'a slow clean scan passes' test "$(cat "$work/status.engine")" = 0
 hidden=1
 defers no-scanner path-missing
 hidden=
 check 'no scanner blocks under the closed policy' test "$(cat "$work/status.engine")" = 2
+
+# --- time: a slow scan is waited for; a scan past the wait ends the call with
+# a block, no second scan by the CLI, no process and no file
+warm slow
+run engine ab slow '' 'echo slow-scan' FAKE_GITLEAKS_STDIN_SLEEP=4
+check 'a slow clean scan: the core answers' core_line "$(cat "$work/trace")" allow
+check 'a slow clean scan passes' test "$(cat "$work/status")" = 0
+sed -i '' 's/^core_wait=.*/core_wait=2/' "$work/engine/hooks/launch.sh"
+before=$(scans slow)
+files=$(ls -A "$work/tmp")
+run engine ab slow '' 'echo endless-scan' FAKE_GITLEAKS_STDIN_SLEEP=47
+check 'a scan past the wait: the core stops without an answer' core_line "$(cat "$work/trace")" 'stopped 143'
+check 'a scan past the wait blocks' test "$(cat "$work/status")" = 2
+check 'a scan past the wait: the message names the check' grep -q 'did not finish within 2 seconds.*the check failed, and it found nothing wrong with the call' "$work/err"
+check 'a scan past the wait: the CLI does not scan again' test "$(($(scans slow) - before))" = 1
+check 'a scan past the wait leaves no file' test "$(ls -A "$work/tmp")" = "$files"
+check 'a scan past the wait leaves no scanner' sh -c '! ps -Ao command= | grep -F "$1" | grep -v grep' sh "$scanner stdin"
+cp "$src/hooks/launch.sh" "$work/engine/hooks/launch.sh"
 
 # --- the default launcher leaves Bash to the CLI, including a cache hit
 warm s5 release

@@ -101,11 +101,9 @@ if [ "$shard_k" = 1 ]; then
   # and the same answer reached the host, so only the helper's record
   # mark differs, one file on each side; the rest of the state, the core's
   # call to the helper (the same as the CLI's) and every earlier step match.
-  # On a slow runner the scan outruns its limit before it reports the token
-  # (defer scan-timeout): the core started the helper and deferred all the same.
   "$jq" -e '.complete == true and .different_cases == ["helper-unlisted-finding"]
     and (.cases[0].steps | .[:-1] | all(.equal)) and (.cases[0].steps[-1]
-      | (.native[1] == ["helper", "defer scan-finding"] or .native[1] == ["helper", "defer scan-timeout"]) and .status[0] == .status[1]
+      | .native[1] == ["helper", "defer scan-finding"] and .status[0] == .status[1]
       and .stdout.equal and .stderr.equal and (.state.equal | not) and .state.helper_excused
       and .state.differing == {"baseline": {"state-file": 1}, "candidate": {"state-file": 1}, "in_helper_directory": true}
       and .calls.equal)' \

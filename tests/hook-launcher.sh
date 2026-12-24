@@ -1142,9 +1142,11 @@ for shell in $shells; do
     native "$ac_mode" ab claude hook-pre-tool AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$SA" \
       PATH="$CK:$PATH" FAKE_NOW=1796558400 FAKE_MS="$ac_ms" "$@"
     ac_got=$?
-    case $ac_path:$ac_status in
-      native:0) ac_out= ;;
-      native:2) ac_out='{"decision":"block"}' ;;
+    ac_err=0
+    case $ac_mode:$ac_path:$ac_status in
+      crash:*) ac_out= ac_err=1 ;;
+      *:native:0) ac_out= ;;
+      *:native:2) ac_out='{"decision":"block"}' ;;
       *) ac_out="got=$payload" ;;
     esac
     # The core inherits neither the writer's fd 6 nor its fd 7.
@@ -1152,7 +1154,7 @@ for shell in $shells; do
       n) [ "$(cat "$CL" 2>/dev/null)" = "$NC/3.0.9 claude hook-pre-tool|$payload" ] ;;
       *) [ ! -e "$CL" ] ;;
     esac || { ab_bad="$ab_bad ($ac_label: core)"; return 0; }
-    [ "$ac_got" -eq "$ac_status" ] && [ "$(cat "$OUT")" = "$ac_out" ] && [ ! -s "$ERR" ] && no_leftover \
+    [ "$ac_got" -eq "$ac_status" ] && [ "$(cat "$OUT")" = "$ac_out" ] && [ "$(grep -c '' "$ERR")" -eq "$ac_err" ] && no_leftover \
       && timing_last3 "$(timing_newest "$SA")" claude hook-pre-tool "$ac_path" "$ac_status" Read "$ac_arm" "$ac_reason" \
       || ab_bad="$ab_bad ($ac_label)"
   }
@@ -1169,7 +1171,7 @@ for shell in $shells; do
   ab_case 'even defer' 002 defer shell 0 n 'defer test-reason'
   ab_case 'odd defer' 997 defer shell 0 s -
   ab_case 'even block' 998 block native 2 n -
-  ab_case 'crash' 004 crash shell 0 n -
+  ab_case 'crash' 004 crash native 2 n -
   ab_case 'filter' 006 defer shell 0 n 'efer canimeoutx-1' CORE_TRACE='Defer: Scan_Timeout!\tx-1\n'
   ab_case 'helper lines' 008 allow native 0 n 'helper defer scan-finding' CORE_TRACE='helper\nhelper\ndefer scan-finding\nallow\n'
   ab_case 'helper allow' 018 allow native 0 n 'helper allow' CORE_TRACE='helper\nallow\n'
@@ -1319,18 +1321,65 @@ for shell in $shells; do
     bad "$shell: a native block is the answer (status $status)"
   fi
 
-  # A deferral, a crash and a hang (stopped after 3 seconds) each run the
-  # binary on the same input.
-  for mode in defer crash hang stubborn; do
-    native "$mode" on claude hook-pre-tool
+  native defer on claude hook-pre-tool
+  status=$?
+  if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -s "$ERR" ] \
+      && [ "$(cat "$CL")" = "$NC/3.0.9 claude hook-pre-tool|$payload" ] && no_leftover; then
+    ok "$shell: a native deferral runs the binary on an unread copy of the input"
+  else
+    bad "$shell: a native deferral runs the binary on an unread copy of the input (status $status)"
+  fi
+
+  # A core that gives no answer blocks, and the binary does not check the
+  # call. The copy waits 1 second instead of core_wait, and the shipped limit
+  # is the control that a slow answer within it stands.
+  NL_KEEP=$NL
+  NL="$NC/3.0.9/hooks/launch-short.sh"
+  sed -e 's/^core_wait=.*/core_wait=1/' -e "s/^after_core=.*/after_core='1 1'/" \
+    -e "s/) limit='[0-9]* [0-9]*' ;;/) limit='1 15' ;;/" "$NL_KEEP" >"$NL"
+  chmod 755 "$NL"
+  late_text='the check did not finish within 1 seconds;'
+  no_fault='the check failed, and it found nothing wrong with the call'
+  for c in crash:'ended with status 139 and gave no answer' panic:'ended with status 101 and gave no answer' \
+      hang:"$late_text" stubborn:"$late_text" spin:"$late_text"; do
+    mode=${c%%:*}
+    for sub in hook-pre-tool hook-user-prompt; do
+      native "$mode" on claude "$sub"
+      status=$?
+      if [ "$status" -eq 2 ] && [ ! -s "$OUT" ] && grep -Fq "${c#*:}" "$ERR" && grep -Fq "$no_fault" "$ERR" \
+          && [ "$(cat "$CL")" = "$NC/3.0.9 claude $sub|$payload" ] && no_leftover; then
+        ok "$shell: $sub: a native $mode blocks and does not run the binary"
+      else
+        bad "$shell: $sub: a native $mode blocks and does not run the binary (status $status)"
+      fi
+      [ "$mode" != stubborn ] || continue 2
+    done
+    # The binary is asked for a whole mask, not a check.
+    case $mode in crash|panic) word=failed ;; *) word=late ;; esac
+    native "$mode" on claude hook-post-tool
     status=$?
-    if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -s "$ERR" ] \
-        && [ "$(cat "$CL")" = "$NC/3.0.9 claude hook-pre-tool|$payload" ] && no_leftover; then
-      ok "$shell: a native $mode runs the binary on an unread copy of the input"
+    if [ "$status" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload|hook-post-tool $word" ] && no_leftover; then
+      ok "$shell: hook-post-tool: a native $mode asks the binary to mask the output whole"
     else
-      bad "$shell: a native $mode runs the binary on an unread copy of the input (status $status)"
+      bad "$shell: hook-post-tool: a native $mode asks the binary to mask the output whole (status $status)"
     fi
   done
+  # The binary the core left the call to has its own limit.
+  native defer on claude hook-pre-tool BIN_SLEEP=20
+  status=$?
+  if [ "$status" -eq 2 ] && [ ! -s "$OUT" ] && grep -Fq "$late_text" "$ERR" && no_leftover; then
+    ok "$shell: a binary that runs past its time after a deferral blocks"
+  else
+    bad "$shell: a binary that runs past its time after a deferral blocks (status $status)"
+  fi
+  NL=$NL_KEEP
+  native slow-allow on claude hook-pre-tool
+  status=$?
+  if [ "$status" -eq 0 ] && [ ! -s "$OUT" ] && [ ! -s "$ERR" ] && no_leftover; then
+    ok "$shell: a core that takes 4 seconds still answers"
+  else
+    bad "$shell: a core that takes 4 seconds still answers (status $status)"
+  fi
 
   # A prompt from either host is offered too, with the host and hook as
   # arguments, unless a personal settings file is there (the shim writes

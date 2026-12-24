@@ -8633,8 +8633,8 @@ emit_secret_free_post_tool_replacement() {
 }
 
 # Why the output was masked whole instead of value by value, for the notices:
-# size, large, raw, records, replace, printenv, pack, pack-error, late, unsaved
-# or error. Empty when only the values found were masked. A whole mask reads as "a
+# size, large, raw, records, replace, printenv, pack, pack-error, late, failed,
+# unsaved or error. Empty when only the values found were masked. A whole mask reads as "a
 # secret was found" unless its notice says otherwise.
 WHOLE_MASK_REASON=
 WHOLE_MASK_BYTES=
@@ -8670,6 +8670,7 @@ whole_mask_cause() {
     pack) wm_cause='because policy pack mask rules matched more than 256 spans or 64 KiB of it' ;;
     pack-error) wm_cause='because policy pack mask rules could not run on it, so no rule necessarily matched' ;;
     late) wm_cause="because its check did not finish within the hook time limit, so no secret was necessarily found. $wm_narrow" ;;
+    failed) wm_cause='because its native check ended without an answer, so no secret was necessarily found. Run the command again, and set AGENT_GUARD_NATIVE_HOOKS=off if it keeps failing' ;;
     unsaved) wm_cause='because it could not be saved for its check, so no secret was necessarily found. Free some disk space for temporary files and run the command again' ;;
     *) wm_cause='because a masking step failed on it, so it was not fully checked and no secret was necessarily found' ;;
   esac
@@ -10832,7 +10833,8 @@ scan_post_tool_write_target() {
 }
 
 # Masks the whole output without a check. $1 says why: the check passed its
-# time limit (late), or its input could not be saved (unsaved). $2 is how far
+# time limit (late), the native core gave no answer (failed), or its input
+# could not be saved (unsaved). $2 is how far
 # the check of changed files got: pending, found or done. A finding blocks, and
 # so does a check that did not end, for a tool that can change files.
 # Only the first MiB of the hook input is read, so the time does not grow with
@@ -10876,6 +10878,7 @@ post_tool_unchecked() {
   esac
   case "$1" in
     late) ptu_cause='the check did not finish within the hook time limit' ;;
+    failed) ptu_cause='the native check ended without an answer' ;;
     *) ptu_cause='the hook input could not be saved for the check' ;;
   esac
   REDACT_OUTPUT_EMITTED=1 POLICY_PACK_CHECKED=1 POLICY_PACK_MASK_DONE=1
@@ -10968,7 +10971,7 @@ post_tool_late() {
 }
 
 hook_post_tool() {
-  case "${1:-}" in late|unsaved) post_tool_unchecked "$1" "${2:-}"; return 0 ;; esac
+  case "${1:-}" in late|failed|unsaved) post_tool_unchecked "$1" "${2:-}"; return 0 ;; esac
   # The signal can arrive while a command here has its output redirected.
   command exec 6>&2 7>&1
   POST_TOOL_FILES=pending

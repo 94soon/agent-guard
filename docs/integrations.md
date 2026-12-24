@@ -255,7 +255,7 @@ ends the check itself:
 
 | Event | Host timeout | Own limit |
 | --- | --- | --- |
-| `PreToolUse` | 60 s | - |
+| `PreToolUse` | 60 s | 20 s for the native core, then 31 s for the CLI when the core left the call to it; none without a core |
 | `PostToolUse` | 20 s | 12 s |
 | `PostToolUseFailure` (Claude only) | 20 s | - |
 | `Stop` | 20 s | - |
@@ -263,7 +263,9 @@ ends the check itself:
 | `UserPromptSubmit` | 10 s | 7 s |
 
 At its own limit a hook stops the check with every process it started. A
-prompt is then blocked with the reason. A tool output is masked whole, with
+prompt or a `PreToolUse` call is then blocked with a reason that names the
+check, not the call. So is a call whose native core dies or ends without an
+answer: the CLI does not check it a second time. A tool output is masked whole, with
 the replacement and the note that an output over the size cap gets; when the
 hook input is over 1 MiB, the replacement is a fixed one in the shape of that
 tool's output. The time this takes does not grow with the output, and it has a

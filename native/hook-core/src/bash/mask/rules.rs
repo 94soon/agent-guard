@@ -129,13 +129,7 @@ impl Rules<'_> {
         if !files.is_empty() {
             cmd.arg("-");
         }
-        filter_output(
-            &mut cmd,
-            self.dir,
-            input,
-            OUTPUT_LIMIT,
-            ["mask-start", "mask-timeout"],
-        )
+        filter_output(&mut cmd, self.dir, input, OUTPUT_LIMIT, "mask-start")
     }
 
     fn check(&self, rules: &[u8]) -> Step<Option<String>> {
