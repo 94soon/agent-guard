@@ -1138,7 +1138,10 @@ for shell in $shells; do
   awk -F '\t' '$1 == "3" && NF != 10 { b = 1 } END { exit b }' "$(timing_newest "$SA")" \
     || ab_bad="$ab_bad (a record without 10 fields)"
   ab_case 'second line' 010 allow native 0 n allow CORE_TRACE='allow\ndefer late\n'
-  ab_case '64 bytes' 012 allow native 0 n "$(printf '%064d' 0)" CORE_TRACE="$(printf '%070d' 0)\n"
+  ab_case '128 bytes' 012 allow native 0 n "$(printf '%0128d' 0)" CORE_TRACE="$(printf '%0140d' 0)\n"
+  # The longest line of the tree shadow fits behind a helper line.
+  ab_case 'tree shadow' 024 allow native 0 n 'helper notice core-0123456789ab path-unknown near-redirect wide-redirect' \
+    CORE_TRACE='helper\nnotice core-0123456789ab path-unknown near-redirect wide-redirect\n'
   # A trace the user set is left alone: the core writes there, and the record
   # has no reason.
   : >"$CASE/native-user-trace-$shell"

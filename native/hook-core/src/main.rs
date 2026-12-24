@@ -258,7 +258,9 @@ fn main() {
     let args: Vec<OsString> = std::env::args_os().collect();
     let code = match hook_of(&args).and_then(|hook| run(hook, &args[1])) {
         Ok(verdict) => {
-            answer_trace(verdict.word());
+            let started = *START.get_or_init(std::time::Instant::now);
+            let shadow = bash::tree::shadow::record(started);
+            trace(&format!("{} core-{CORE_BUILD}{shadow}", verdict.word()));
             verdict.exit()
         }
         Err(reason) => {
@@ -296,13 +298,14 @@ fn answer_trace(line: &str) {
 
 // AGENT_GUARD_NATIVE_TRACE names an absolute file that receives one line per
 // call; tests and the differential harness use it to see which side decided.
+fn trace_path() -> Option<OsString> {
+    std::env::var_os("AGENT_GUARD_NATIVE_TRACE").filter(|path| path.as_bytes().starts_with(b"/"))
+}
+
 fn trace(line: &str) {
-    let Some(path) = std::env::var_os("AGENT_GUARD_NATIVE_TRACE") else {
+    let Some(path) = trace_path() else {
         return;
     };
-    if !path.as_bytes().starts_with(b"/") {
-        return;
-    }
     // Non-blocking and regular files only: a FIFO with no reader must not
     // hold a committed answer past the launcher's watchdog.
     #[cfg(target_os = "macos")]
@@ -535,6 +538,7 @@ fn read_env(host: &str, bash: bool) -> Step<Env> {
                 b"NATIVE_HOOKS"
                 | b"SHELL_INIT_VERSION"
                 | b"HOOK_TIMING"
+                | b"TREE_SHADOW"
                 | b"NATIVE_TRACE"
                 | b"RELEASE_CHECK" => true,
                 // The CLI takes a client path only from the personal settings

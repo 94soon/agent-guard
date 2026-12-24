@@ -60,11 +60,13 @@
 # input it saved for that core, and is - for every other call.
 # With AGENT_GUARD_NATIVE_HOOKS=ab every record is format 3, which adds two
 # fields: the arm (n when the core ran, s when the call was picked to skip
-# it, - when no arm was picked) and the core's answer from the first 64 bytes
+# it, - when no arm was picked) and the core's answer from the first 128 bytes
 # of its trace: the first line that is not helper (the core's word, allow,
 # notice, block, or defer and a reason code, then core- and the short commit
-# it was built from), after "helper " when helper lines came before it (the
-# gitleaks helper ran), keeping only a-z, 0-9, space and -. The reason is -
+# it was built from, then with AGENT_GUARD_TREE_SHADOW=on the three words of
+# native/hook-core/src/bash/tree/shadow.rs), after "helper " when helper lines
+# came before it (the gitleaks helper ran), keeping only a-z, 0-9, space and
+# -. The reason is -
 # when the core did not run (arm s), wrote nothing, or
 # AGENT_GUARD_NATIVE_TRACE was already set.
 # Nothing else from the payload, and nothing from the command line or the
@@ -191,7 +193,7 @@ timing_write() {
       timing_start "$tf" || exit 0
     fi
     timing_file_ok "$tf" || exit 0
-    # A record is under 200 bytes (the host, hook, tool and reason are
+    # A record is under 300 bytes (the host, hook, tool and reason are
     # bounded), so the day stays within 16 MiB with its X line.
     if [ "$tz" -lt 16776192 ] && [ -n "$narm" ]; then
       printf '3\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$te" "$host" "$sub" "$tp" "$ts" "$tw" "$tt" "$narm" "$tq" >>"$tf"
@@ -313,7 +315,7 @@ timing_tool() {
 timing_reason() {
   LC_ALL=C
   export LC_ALL
-  tq=$(dd bs=64 count=1 <&7 2>/dev/null) || return 0
+  tq=$(dd bs=128 count=1 <&7 2>/dev/null) || return 0
   tk=
   while :; do
     case "$tq" in
