@@ -71,7 +71,7 @@ fi
 trap 'exit 1' USR1
 
 PROGRAM=agent-guard
-VERSION=3.22.5
+VERSION=3.22.6
 AG_LIB_FILES='data-lockfiles.sh data-doctor-settings.sh data-inert-commands.sh data-shell-names.sh bash-paths.sh shell-words.sh git-gate.sh setup.sh prompt.sh gitleaks.sh masking.sh'
 # The files of bin/lib that this script sources, in this order, and no other.
 # hooks/launch.sh and plugin_cache_root_usable read the line right after
@@ -1830,8 +1830,8 @@ AG_AUDIT_FILE=
 AG_AUDIT_ID=
 AG_AUDIT_START=0
 AG_LIVE_PROBE_MARKER=
-# Set once by audit_begin; the audit helpers otherwise start uname and id on
-# every ownership check.
+# Set once, AG_UID at startup and AG_OS by audit_begin; the audit helpers
+# otherwise start uname and id on every ownership check.
 AG_OS=
 AG_UID=
 # The private directory audit_begin validated, or empty. With logging off it is
@@ -2241,7 +2241,7 @@ audit_begin() {
   AG_AUDIT_START=$(date +%s 2>/dev/null) || AG_AUDIT_START=0
   case "$AG_AUDIT_START" in ''|*[!0-9]*) AG_AUDIT_START=0 ;; esac
   AG_OS=$(uname -s 2>/dev/null) || AG_OS=
-  AG_UID=$(id -u 2>/dev/null) || AG_UID=
+  [ -n "${AG_UID:-}" ] || AG_UID=$(id -u 2>/dev/null) || AG_UID=
   ag_candidate=
   ag_dir=$(audit_directory create) || ag_dir=
   if [ "$ag_log" = off ]; then
@@ -12810,6 +12810,13 @@ trap 'ag_final_status=$?; trap "" USR1; clear_gitleaks_probe_processes; clear_co
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+# In the foreground, not in $(...): a caller may start this process with
+# SIGCHLD blocked, and dash's wait would then never see a child end. dash
+# clears its signal mask after a command it runs in the foreground, and later
+# children inherit that. true is for an id that could not run.
+{ id -u >"${AGENT_GUARD_RUNDIR:-/dev/null}${AGENT_GUARD_RUNDIR:+/uid}"; } 2>/dev/null || /usr/bin/true 2>/dev/null || :
+[ -z "$AGENT_GUARD_RUNDIR" ] || { IFS= read -r AG_UID <"$AGENT_GUARD_RUNDIR/uid"; } 2>/dev/null || AG_UID=
 
 # A bin/lib file that could not be used leaves no check able to run. A hook
 # takes the rule hooks/launch.sh applies to a missing binary: the four hooks

@@ -168,6 +168,7 @@ setup-shell.sh	e2e	6
 shell-cache-authority.sh	e2e	5
 shell-command-words.sh	integration	15
 shell-fed-dump-text.sh	integration	29
+sigchld-blocked.sh	integration	60
 source-module-prose.sh	integration	8
 source-text-redaction.sh	integration	74
 tempdir-failure.sh	meta	60
