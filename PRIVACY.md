@@ -167,7 +167,7 @@ removed. Files are written with mode 0600 only under the directory checks above
 (an ACL on the directory or file counts as not private), and an existing file
 is used only when it is a regular file with mode 0600, one link, and the
 current user as owner. A background writer appends the record after the hook
-has ended. Writers take turns through a `hook-timing.lock` directory: one that
+has ended. Writers take turns through a `hook-timing.lock` file: one that
 cannot take it within about three seconds drops its record, and a lock older
 than a minute is removed, as is a second lock used to remove it safely. The
 `hook-timing.log` and `hook-timing.log.1` files that earlier versions wrote
