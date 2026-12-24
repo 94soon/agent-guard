@@ -53,7 +53,7 @@ jq -s --slurpfile corpus "$corpus" --slurpfile allow "$allow" '
      "corpus_sha256", "compared", "not_compared", "manifest_commands_run", "case_count", "complete", "aborted",
      "differences", "different_cases", "native", "native_expected", "native_late", "native_slow",
      "native_on_deny_matches", "expected_deny", "cases"] as $known
-  | {native: ["allow", "allow_by_tool", "allowed_unclean", "defer"], native_expected: ["steps", "unexpected"],
+  | {native: ["allow", "allow_by_tool", "allowed_unclean", "block", "defer", "notice"], native_expected: ["steps", "unexpected"],
      native_late: ["cases", "steps"], native_slow: ["cases", "steps"],
      native_on_deny_matches: ["decided", "deferred", "steps", "untraced"],
      expected_deny: ["missed", "native_reasons", "not_deferred_as_expected", "steps"]} as $inner
@@ -79,7 +79,8 @@ jq -s --slurpfile corpus "$corpus" --slurpfile allow "$allow" '
       differences: 0,
       different_cases: [],
       native: {
-        allow: total(.native.allow), allow_by_tool: counts(.native.allow_by_tool),
+        allow: total(.native.allow), block: total(.native.block), notice: total(.native.notice),
+        allow_by_tool: counts(.native.allow_by_tool),
         allowed_unclean: total(.native.allowed_unclean), defer: counts(.native.defer)
       },
       native_expected: {steps: total(.native_expected.steps), unexpected: total(.native_expected.unexpected)},
