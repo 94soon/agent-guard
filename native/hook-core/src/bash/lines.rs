@@ -132,7 +132,7 @@ struct State {
 }
 
 /// A DFA over all the patterns, built as the lines need it.
-struct Matcher {
+pub(super) struct Matcher {
     ops: Vec<Op>,
     // Where a match can begin after the first character of a line.
     later: Vec<usize>,
@@ -141,7 +141,7 @@ struct Matcher {
 }
 
 impl Matcher {
-    fn new(patterns: &[&[u8]]) -> Option<Self> {
+    pub(super) fn new(patterns: &[&[u8]]) -> Option<Self> {
         let mut ops: Option<Vec<Op>> = None;
         for pattern in patterns {
             let mut parser = Parser(pattern.iter().copied().peekable());
@@ -226,7 +226,7 @@ impl Matcher {
         }
     }
 
-    fn may_match(&mut self, line: &[u8]) -> bool {
+    pub(super) fn may_match(&mut self, line: &[u8]) -> bool {
         let mut state = 0;
         for &c in line {
             let c = usize::from(c).min(HIGH);

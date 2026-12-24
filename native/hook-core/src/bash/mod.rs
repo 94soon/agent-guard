@@ -108,6 +108,7 @@ pub(crate) mod search;
 #[cfg(test)]
 mod step_tests;
 pub(crate) mod text;
+pub(crate) mod tree;
 pub(crate) mod warning;
 pub(crate) mod words;
 
@@ -201,8 +202,10 @@ impl Check<'_> {
         };
         let mode = variable(b"AGENT_GUARD_DENY_READ_MODE");
         let infra = variable(b"AGENT_GUARD_INFRA_FAILURE_MODE");
+        let finding = paths.finding(cmd)?;
+        tree::shadow::keep(cmd, cwd.as_os_str().as_bytes(), step.shell, &finding);
         let pending = protected::outcome(
-            paths.finding(cmd)?,
+            finding,
             host,
             std::str::from_utf8(&mode).unwrap_or("invalid"),
             std::str::from_utf8(&infra).unwrap_or_default(),

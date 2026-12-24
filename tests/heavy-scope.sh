@@ -38,6 +38,7 @@ native-redaction	true	plugins/agent-guard/hooks.json
 native-redaction	true	plugins/agent-guard/hooks/hooks.json
 native-redaction	true	tests/secret-probes.sh
 native-redaction	true	tests/fixtures/secret-probe-shapes.tsv
+native-redaction	true	tests/verdict/cases.jsonl
 native-redaction	false	native/gitleaks-helper/main.go
 native-redaction	false	plugins/agent-guard/bin/agent-guard
 native-redaction	false	tests/run.sh

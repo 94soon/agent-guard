@@ -1,0 +1,202 @@
+# What each argument of a command is. A command that is not here gives every
+# word that is not an option the role unknown, and so does an option that is not
+# here: it may take the next word.
+#
+# command   names, separated by commas
+# under     the subcommand the row belongs to (alternatives by commas), or -
+# place     1, 2, ...: that operand. last: the last of two or more. *: any other
+#           operand. stdin: what a here-document gives. An option, or several
+#           separated by blanks: its value. OPTION/2: the second of its two values
+# role      flag     options without a value; -[abc] lists letters that combine
+#           read     a file it reads          write    a file it writes
+#           folder   a directory              chdir    the directory it runs in
+#           pattern  a search pattern         filter   file names to take or, after !, to leave out
+#           message  text it sends or stores  printed  text it prints
+#           url      an address               value    an option value that names no file
+#           command  another command starts here
+#           program:LANGUAGE  program text (program:sh is run as a command)
+# unless    options that take the role away, or -
+#
+# pattern, message and program text in a language that opens no file are the
+# roles the protected-path check already takes for data.
+
+cat,tac,nl,rev,wc,md5,md5sum,sha1sum,sha256sum,shasum,cksum	-	*	read	-
+cat	-	-[AbeEnstTuvl]	flag	-
+wc	-	-[clmwL]	flag	-
+shasum	-	-a --algorithm	value	-
+head,tail	-	-n -c --lines --bytes	value	-
+head,tail	-	-[qvfFr0123456789] --quiet --follow	flag	-
+head,tail	-	*	read	-
+less,more,bat,strings,file,stat,xxd,od,hexdump,base64,cmp,diff,comm	-	*	read	-
+less,more	-	-[NRSFXeinr]	flag	-
+diff	-	-[urNqwbBiayl] --brief --recursive --unified --color	flag	-
+diff	-	-U --label -L	value	-
+comm	-	-[123]	flag	-
+stat	-	-f -c --format -t	value	-
+file	-	-[bikLz] --mime --brief --mime-type	flag	-
+cut	-	-d -f -c -b --delimiter --fields	value	-
+cut	-	-[sn]	flag	-
+cut	-	*	read	-
+sort	-	-[bdfgiMhnRrVsuzc]	flag	-
+sort	-	-k -t	value	-
+sort	-	-o	write	-
+sort	-	*	read	-
+uniq	-	-[cdiuDz]	flag	-
+uniq	-	1	read	-
+uniq	-	2	write	-
+
+grep,egrep,fgrep	-	-[EFGPHhilLnoqsvwxcrRaIUzZbTy0123456789] --recursive --ignore-case --line-number --count --files-with-matches --files-without-match --only-matching --extended-regexp --fixed-strings --perl-regexp --word-regexp --invert-match --no-filename --with-filename --quiet --silent --no-messages --text --color --colour	flag	-
+grep,egrep,fgrep	-	-A -B -C -m -d -D --max-count --after-context --before-context --binary-files --color --colour --label	value	-
+grep,egrep,fgrep	-	-e --regexp	pattern	-
+grep,egrep,fgrep	-	-f --file	read	-
+grep,egrep,fgrep	-	--include	filter	-
+grep,egrep,fgrep	-	--exclude --exclude-dir	pattern	-
+grep,egrep,fgrep	-	1	pattern	-e --regexp -f --file
+grep,egrep,fgrep	-	*	read	-
+rg	-	-[iISsnNlcovwxFUuHLPazqbp0] --hidden --no-ignore --no-ignore-vcs --ignore-case --smart-case --case-sensitive --line-number --no-line-number --count --files-with-matches --files-without-match --only-matching --fixed-strings --word-regexp --invert-match --no-filename --with-filename --no-heading --heading --multiline --pcre2 --follow --text --no-messages --quiet --json --no-config --files	flag	-
+rg	-	-A -B -C -m -j -M -t -T -E -r --type --type-not --max-count --max-depth --context --after-context --before-context --color --colors --encoding --replace --sort --sortr --max-columns --threads	value	-
+rg	-	-e --regexp	pattern	-
+rg	-	-f --file	read	-
+rg	-	-g --glob --iglob	filter	-
+rg	-	1	pattern	-e --regexp -f --file --files
+rg	-	*	read	-
+find	-	-xdev -empty -print -print0 -a -and -not ! -prune -L -H -E	flag	-
+find	-	-maxdepth -mindepth -type -mtime -mmin -size -newer -perm -user -group	value	-
+find	-	-name -iname -path -ipath	filter	-
+find	-	*	folder	-
+
+sed,gsed	-	-[nErsuzi] --quiet --silent --regexp-extended --separate --unbuffered --null-data --posix --in-place	flag	-
+sed,gsed	-	-e --expression	program:sed	-
+sed,gsed	-	-f --file	read	-
+sed,gsed	-	1	program:sed	-e --expression -f --file
+sed,gsed	-	*	read	-
+awk,gawk,mawk	-	-F -v	value	-
+awk,gawk,mawk	-	-f	read	-
+awk,gawk,mawk	-	1	program:awk	-f
+awk,gawk,mawk	-	*	read	-
+jq,gojq	-	-[nRscrjaSCMe] --null-input --raw-input --slurp --compact-output --raw-output --raw-output0 --join-output --ascii-output --sort-keys --color-output --monochrome-output --tab --unbuffered --exit-status --stream --seq --yaml-input	flag	-
+jq,gojq	-	--indent	value	-
+jq,gojq	-	--arg/2 --argjson/2	value	-
+jq,gojq	-	--slurpfile/2 --rawfile/2	read	-
+jq,gojq	-	-L	folder	-
+jq,gojq	-	-f --from-file	read	-
+jq,gojq	-	1	program:jq	-f --from-file
+jq,gojq	-	*	read	-
+perl	-	-[lnpwai0]	flag	-
+perl	-	-e -E	program:perl	-
+perl	-	*	unknown	-
+python,python3	-	-[bBdEIOqsSuvx]	flag	-
+python,python3	-	-c	program:python	-
+python,python3	-	stdin	program:python	-
+python,python3	-	1	read	-c
+node,nodejs,bun,deno	-	-e --eval -p --print	program:js	-
+node,nodejs,bun,deno	-	stdin	program:js	-
+node,nodejs	-	1	read	-e --eval -p --print
+ruby	-	-e	program:ruby	-
+ruby	-	stdin	program:ruby	-
+php	-	-r	program:php	-
+osascript	-	-e	program:applescript	-
+
+sh,bash,dash,zsh,ksh,ash	-	-[eluvxi]	flag	-
+sh,bash,dash,zsh,ksh,ash	-	-o	value	-
+sh,bash,dash,zsh,ksh,ash	-	-c	program:sh	-
+sh,bash,dash,zsh,ksh,ash	-	1	read	-c
+sh,bash,dash,zsh,ksh,ash	-	stdin	program:sh	-
+eval	-	*	program:sh	-
+ssh	-	-p -i -l -o -F	unknown	-
+ssh	-	-[tTqvAnN46]	flag	-
+ssh	-	1	url	-
+ssh	-	*	program:sh	-
+ssh	-	stdin	program:sh	-
+source,.	-	1	read	-
+source,.	-	stdin	program:sh	-
+
+command,builtin,exec,nohup,noglob,nocorrect,setsid	-	1	command	-
+command	-	-[p]	flag	-
+time	-	-[lp]	flag	-
+time	-	1	command	-
+nice	-	-n	value	-
+nice	-	1	command	-
+sudo,doas	-	-[nEHSkb]	flag	-
+sudo,doas	-	-u -g	value	-
+sudo,doas	-	1	command	-
+env	-	-[i0]	flag	-
+env	-	-u	value	-
+env	-	-C	chdir	-
+env	-	-S --split-string	program:sh	-
+env	-	1	command	-
+timeout,gtimeout	-	-[v] --preserve-status --foreground	flag	-
+timeout,gtimeout	-	-k -s	value	-
+timeout,gtimeout	-	1	value	-
+timeout,gtimeout	-	2	command	-
+xargs	-	-[0rtp]	flag	-
+xargs	-	-n -P -I -L -s -d	value	-
+xargs	-	1	command	-
+
+echo	-	-[neE]	flag	-
+echo	-	*	printed	-
+printf	-	*	printed	-
+cd,pushd	-	1	folder	-
+ls,du,tree	-	-[aAlhRrtS1dFGsincukpT]	flag	-
+ls,du,tree	-	*	folder	-
+mkdir	-	-[pv]	flag	-
+mkdir	-	-m	value	-
+mkdir	-	*	folder	-
+cp,mv,ln,install	-	-[aRrfinpvPLsHT]	flag	-
+cp,mv,install	-	last	write	-
+cp,mv,install	-	*	read	-
+ln	-	*	write	-
+rm,touch,truncate,rmdir	-	-[rfivRdcam]	flag	-
+rm,touch,rmdir	-	*	write	-
+tee	-	-[ai] --append	flag	-
+tee	-	*	write	-
+chmod,chown	-	-[RvfhH]	flag	-
+chmod,chown	-	1	value	-
+chmod,chown	-	*	write	-
+
+curl	-	-[sSLfkgiIv] --compressed --fail --silent --show-error --location --head	flag	-
+curl	-	-X -m --max-time --connect-timeout --retry --request	value	-
+curl	-	-o --output	write	-
+curl	-	-K --config -T --upload-file	read	-
+curl	-	--url	url	-
+curl	-	*	url	-
+wget	-	-[qcN]	flag	-
+wget	-	-O --output-document	write	-
+wget	-	*	url	-
+openssl	req,genrsa,genpkey,ecparam	-out -keyout	write	-
+
+git	-	-C	chdir	-
+git	-	-c	unknown	-
+git	-	--no-pager	flag	-
+git	commit	-m --message	message	-e --edit
+git	commit	-F --file	read	-
+git	commit	-[aqsvn] --all --quiet --verbose --signoff --no-signoff --no-edit --amend --allow-empty --allow-empty-message --only --include --dry-run --no-verify --no-gpg-sign	flag	-
+git	commit	-e --edit	flag	-
+git	commit	stdin	message	-
+git	commit	*	filter	-
+git	grep	-[nhHiIawvlLocEGPFzqpW] --cached --untracked --no-index --ignore-case --word-regexp --line-number --name-only --files-with-matches --only-matching --count --extended-regexp --fixed-strings --perl-regexp	flag	-
+git	grep	-A -B -C -m --max-depth --max-count --context	value	-
+git	grep	-e	pattern	-
+git	grep	-f	read	-
+git	grep	1	pattern	-e -f
+git	grep	*	filter	-
+git	add,diff,log,show,status,ls-files,restore,checkout,rm,mv	*	filter	-
+git	add	-[AuNfvn] --all --update	flag	-
+git	diff,log,show,status,ls-files	-[psbwzuomcdt] --stat --numstat --shortstat --name-only --name-status --cached --staged --no-color --oneline --porcelain --short --others --exclude-standard --graph --all --error-unmatch	flag	-
+git	diff,log,show	-U -n	value	-
+git	push,pull,fetch,merge,rebase,switch,branch,tag,rev-parse,remote,worktree	*	unknown	-
+gh	pr create,issue create,pr comment,issue comment,pr edit,issue edit,pr review	-t --title -b --body	message	-e --editor -w --web
+gh	pr create,issue create,pr comment,issue comment,pr edit,issue edit,pr review	-F --body-file	read	-
+gh	pr create,issue create,pr comment,issue comment,pr edit,issue edit,pr review	stdin	message	-e --editor -w --web
+gh	pr create,issue create,pr comment,issue comment,pr edit,issue edit,pr review	-R --repo -B --base -H --head -l --label -a --assignee -r --reviewer -m --milestone --add-label --remove-label	value	-
+gh	pr create,issue create,pr comment,issue comment,pr edit,issue edit,pr review	-[dfc] --draft --fill --approve --comment --request-changes	flag	-
+gh	pr create,issue create,pr comment,issue comment,pr edit,issue edit,pr review	*	value	-
+gh	api,run view,run list,pr view,pr list,pr checks,pr status,issue view,issue list,issue status,release view,release list,repo view,repo list,cache list	-q --jq	program:jq	-
+gh	api,run view,run list,pr view,pr list,pr checks,pr status,issue view,issue list,issue status,release view,release list,repo view,repo list,cache list	-t --template	program:template	-
+gh	api,run view,run list,pr view,pr list,pr checks,pr status,issue view,issue list,issue status,release view,release list,repo view,repo list,cache list	-R --repo -L --limit --json -X --method -s --state -w --workflow -b --branch	value	-
+gh	api,run view,run list,pr view,pr list,pr checks,pr status,issue view,issue list,issue status,release view,release list,repo view,repo list,cache list	--paginate --slurp --include --silent --verbose --log --log-failed --comments --required	flag	-
+gh	cache list	-k --key	value	-
+gh	api	-f -F --field --raw-field --input -H --header	unknown	-
+gh	issue list,pr list	-S --search	pattern	-
+gh	search code,search commits,search issues,search prs,search repos	*	pattern	-
+gh	search code,search commits,search issues,search prs,search repos	--repo --owner --limit -L --json --state	value	-

@@ -1,0 +1,508 @@
+# The tree of each command, home /h and working directory /w. A command is
+# `$ `, its further lines `> `. Blanks are left out. TREE_GOLDEN_OUT=<file>
+# makes the test write what it reads now.
+
+# Operators and redirections.
+$ cat a.txt b* | sort -u > out 2>&1 && echo done &
+  command "cat" in "/w"
+    word "cat" name = "cat"
+    word "a.txt" read = "a.txt"
+    word "b*" read = "b*" (glob)
+      - text "b"
+      - glob "*"
+  operator "|"
+  command "sort" in "/w"
+    word "sort" name = "sort"
+    word "-u" option = "-u"
+    redirect ">" "out" = "out"
+    redirect "2>&" "1" = "1"
+  operator "&&"
+  command "echo" in "/w"
+    word "echo" name = "echo"
+    word "done" printed = "done"
+  operator "&"
+
+# Quotes, joined pieces and escapes.
+$ grep "a b"'c'\ d$'\x65' "$HOME/f" "x$y" ~/g
+  command "grep" in "/w"
+    word "grep" name = "grep"
+    word "\"a b\"'c'\\ d$'\\x65'" pattern = "a bc de"
+      - double text "a b"
+      - single text "c"
+      - backslash text " "
+      - text "d"
+      - ansi text "\\x65"
+    word "\"$HOME/f\"" read = "/h/f"
+      - double param "$HOME": "HOME"
+      - double text "/f"
+    word "\"x$y\"" read = at run time
+      - double text "x"
+      - double param "$y": "y"
+    word "~/g" read = "/h/g"
+      - tilde "~"
+      - text "/g"
+
+# Expansions and substitutions.
+$ echo $(date; ls "$(pwd)") `id -u` $((1 + 2)) ${x:-$(id)} ${y} <(ls)
+  command "echo" in "/w"
+    word "echo" name = "echo"
+    word "$(date; ls \"$(pwd)\")" printed = at run time
+      - code "$(date; ls \"$(pwd)\")"
+        command "date" in "/w"
+          word "date" name = "date"
+        operator ";"
+        command "ls" in "/w"
+          word "ls" name = "ls"
+          word "\"$(pwd)\"" folder = at run time
+            - double code "$(pwd)"
+              command "pwd" in "/w"
+                word "pwd" name = "pwd"
+              operator ")"
+        operator ")"
+    word "`id -u`" printed = at run time
+      - code "`id -u`"
+        command "id" in "/w"
+          word "id" name = "id"
+          word "-u" option = "-u"
+    word "$((1 + 2))" printed = at run time
+      - arithmetic "$((1 + 2))"
+    word "${x:-$(id)}" printed = at run time
+      - param "${x:-$(id)}": no plain name
+        - text "x:-"
+        - code "$(id)"
+          command "id" in "/w"
+            word "id" name = "id"
+          operator ")"
+    word "${y}" printed = at run time
+      - param "${y}": "y"
+    word "<(ls)" printed = at run time
+      - code "<(ls)"
+        command "ls" in "/w"
+          word "ls" name = "ls"
+        operator ")"
+
+# Brace expansion.
+$ cat src/{a,b}.rs {lone}
+  command "cat" in "/w"
+    word "cat" name = "cat"
+    word "src/{a,b}.rs" read = "src/a.rs" or "src/b.rs"
+      - text "src/"
+      - brace "{"
+      - text "a"
+      - brace ","
+      - text "b"
+      - brace "}"
+      - text ".rs"
+    word "{lone}" read = "{lone}"
+      - text "{"
+      - text "lone"
+      - text "}"
+
+# A variable the command sets, and one a loop sets.
+$ d=src; for f in a b; do cat $d/$f.rs; done
+  command "" in "/w"
+    word "d=src" name = "d=src"
+  operator ";"
+  loop
+    keyword "for"
+    word "f" = "f"
+    keyword "in"
+    word "a" = "a"
+    word "b" = "b"
+    operator ";"
+    keyword "do"
+    command "cat" in "/w"
+      word "cat" name = "cat"
+      word "$d/$f.rs" read = "src/a.rs" or "src/b.rs"
+        - param "$d": "d"
+        - text "/"
+        - param "$f": "f"
+        - text ".rs"
+    operator ";"
+    keyword "done"
+
+# The working directory, and what makes it unsure.
+$ cd lib && cat a; (cd /tmp; cat b); cat c; cd "$x"; cat d
+  command "cd" in "/w"
+    word "cd" name = "cd"
+    word "lib" folder = "lib"
+  operator "&&"
+  command "cat" in "/w/lib"
+    word "cat" name = "cat"
+    word "a" read = "a"
+  operator ";"
+  subshell
+    operator "("
+    command "cd" in "/w/lib"
+      word "cd" name = "cd"
+      word "/tmp" folder = "/tmp"
+    operator ";"
+    command "cat" in "/tmp"
+      word "cat" name = "cat"
+      word "b" read = "b"
+    operator ")"
+  operator ";"
+  command "cat" in "/w/lib"
+    word "cat" name = "cat"
+    word "c" read = "c"
+  operator ";"
+  command "cd" in "/w/lib"
+    word "cd" name = "cd"
+    word "\"$x\"" = at run time
+      - double param "$x": "x"
+  operator ";"
+  command "cat" in at run time
+    word "cat" name = "cat"
+    word "d" read = "d"
+$ test -d lib && cd lib; cat a
+  command "test" in "/w"
+    word "test" name = "test"
+    word "-d" option = "-d"
+    word "lib" = "lib"
+  operator "&&"
+  command "cd" in "/w"
+    word "cd" name = "cd"
+    word "lib" folder = "lib"
+  operator ";"
+  command "cat" in at run time
+    word "cat" name = "cat"
+    word "a" read = "a"
+
+# Wrappers.
+$ sudo -u bob env A=1 timeout 5 cat a
+  command "cat" behind "sudo" behind "env" behind "timeout" in "/w"
+    word "sudo" name = "sudo"
+    word "-u" option = "-u"
+    word "bob" value = "bob"
+    word "env" name = "env"
+    word "A=1" name = "A=1"
+    word "timeout" name = "timeout"
+    word "5" value = "5"
+    word "cat" name = "cat"
+    word "a" read = "a"
+$ xargs -n 1 grep -l x
+  command "grep" behind "xargs" in "/w"
+    word "xargs" name = "xargs"
+    word "-n" option = "-n"
+    word "1" value = "1"
+    word "grep" name = "grep"
+    word "-l" option = "-l"
+    word "x" pattern = "x"
+
+# Text a shell runs.
+$ bash -c 'cd /tmp; cat "a b"' x
+  command "bash" in "/w"
+    word "bash" name = "bash"
+    word "-c" option = "-c"
+    word "'cd /tmp; cat \"a b\"'" program("sh") = "cd /tmp; cat \"a b\""
+      - single text "cd /tmp; cat \"a b\""
+      runs
+        command "cd" in "/w"
+          word "cd" name = "cd"
+          word "/tmp" folder = "/tmp"
+        operator ";"
+        command "cat" in "/tmp"
+          word "cat" name = "cat"
+          word "\"a b\"" read = "a b"
+            - double text "a b"
+    word "x" = "x"
+$ eval cat a; cat b
+  command "eval" in "/w"
+    word "eval" name = "eval"
+    word "cat" program("sh") = "cat"
+      runs
+        command "cat" in "/w"
+          word "cat" name = "cat"
+          word "a" read = "a"
+    word "a" program("sh") = "a"
+  operator ";"
+  command "cat" in at run time, name not trusted
+    word "cat" name = "cat"
+    word "b" = "b"
+$ bash <<'EOF'
+> cat a
+> EOF
+  command "bash" in "/w"
+    word "bash" name = "bash"
+    redirect "<<" "'EOF'" = "EOF"
+      - single text "EOF"
+  operator "\n"
+  literal body "cat a\n" program("sh") = "cat a\n"
+    - single text "cat a\n"
+    runs
+      command "cat" in "/w"
+        word "cat" name = "cat"
+        word "a" read = "a"
+      operator "\n"
+
+# Here-documents.
+$ cat <<A - <<-'B' > out
+> one $x
+> A
+> 	two $x
+> 	B
+> cat c
+  command "cat" in "/w"
+    word "cat" name = "cat"
+    redirect "<<" "A" = "A"
+    word "-" read = "-"
+    redirect "<<-" "'B'" = "B"
+      - single text "B"
+    redirect ">" "out" = "out"
+  operator "\n"
+  body "one $x\n" = at run time
+    - double text "one "
+    - double param "$x": "x"
+    - double text "\n"
+  literal body "\ttwo $x\n" = "\ttwo $x\n"
+    - single text "\ttwo $x\n"
+  command "cat" in "/w"
+    word "cat" name = "cat"
+    word "c" read = "c"
+$ git commit -F - <<'EOF'
+> cat a
+> EOF
+  command "git" in "/w"
+    word "git" name = "git"
+    word "commit" name = "commit"
+    word "-F" option = "-F"
+    word "-" read = "-"
+    redirect "<<" "'EOF'" = "EOF"
+      - single text "EOF"
+  operator "\n"
+  literal body "cat a\n" message = "cat a\n"
+    - single text "cat a\n"
+$ git commit -m "$(cat <<'EOF'
+> cat a
+> EOF
+> )"
+  command "git" in "/w"
+    word "git" name = "git"
+    word "commit" name = "commit"
+    word "-m" option = "-m"
+    word "\"$(cat <<'EOF'\ncat a\nEOF\n)\"" message = "cat a"
+      - double code "$(cat <<'EOF'\ncat a\nEOF\n)"
+        command "cat" in "/w"
+          word "cat" name = "cat"
+          redirect "<<" "'EOF'" = "EOF"
+            - single text "EOF"
+        operator "\n"
+        literal body "cat a\n" = "cat a\n"
+          - single text "cat a\n"
+        operator ")"
+
+# Compound commands.
+$ if [ -f a ]; then cat a; else { cat b; }; fi > out
+  if
+    keyword "if"
+    command "[" in "/w"
+      word "[" name = "["
+      word "-f" option = "-f"
+      word "a" = "a"
+      word "]" = "]"
+    operator ";"
+    keyword "then"
+    command "cat" in "/w"
+      word "cat" name = "cat"
+      word "a" read = "a"
+    operator ";"
+    keyword "else"
+    group
+      keyword "{"
+      command "cat" in "/w"
+        word "cat" name = "cat"
+        word "b" read = "b"
+      operator ";"
+      keyword "}"
+    operator ";"
+    keyword "fi"
+    redirect ">" "out" = "out"
+$ while read -r l; do echo "$l"; done < a
+  loop
+    keyword "while"
+    command "read" in "/w"
+      word "read" name = "read"
+      word "-r" option = "-r"
+      word "l" = "l"
+    operator ";"
+    keyword "do"
+    command "echo" in "/w"
+      word "echo" name = "echo"
+      word "\"$l\"" printed = at run time
+        - double param "$l": "l"
+    operator ";"
+    keyword "done"
+    redirect "<" "a" = "a"
+$ case $1 in a|b) cat a;; *) exit;; esac
+  case
+    keyword "case"
+    word "$1" = at run time
+      - param "$1": no plain name
+    keyword "in"
+    word "a" = "a"
+    operator "|"
+    word "b" = "b"
+    operator ")"
+    command "cat" in "/w"
+      word "cat" name = "cat"
+      word "a" read = "a"
+    operator ";;"
+    word "*" = "*" (glob)
+      - glob "*"
+    operator ")"
+    command "exit" in "/w"
+      word "exit" name = "exit"
+    operator ";;"
+    keyword "esac"
+$ [[ -f a && $x =~ ^(a|b)$ ]]
+  test
+    keyword "[["
+    word "-f" = "-f"
+    word "a" = "a"
+    operator "&&"
+    word "$x" = at run time
+      - param "$x": "x"
+    word "=~" = "=~"
+      - text "="
+      - text "~"
+    word "^(a|b)$" = "^(a|b)$"
+      - text "^"
+      - text "(a"
+      - text "|b"
+      - text ")"
+      - text "$"
+    keyword "]]"
+$ f() { cat a; }; f; cat b
+  function
+    word "f" = "f"
+    operator "("
+    operator ")"
+    group
+      keyword "{"
+      command "cat" in at run time, name not trusted
+        word "cat" name = "cat"
+        word "a" = "a"
+      operator ";"
+      keyword "}"
+  operator ";"
+  command "f" in at run time, name not trusted
+    word "f" name = "f"
+  operator ";"
+  command "cat" in at run time, name not trusted
+    word "cat" name = "cat"
+    word "b" = "b"
+
+# Roles.
+$ grep -rn --include='*.rs' -e pat src
+  command "grep" in "/w"
+    word "grep" name = "grep"
+    word "-rn" option = "-rn"
+    word "--include='*.rs'" filter from 10 = "--include=*.rs"
+      - text "--include="
+      - single text "*.rs"
+    word "-e" option = "-e"
+    word "pat" pattern = "pat"
+    word "src" read = "src"
+$ find . -name '*.rs' -not -path './x/*'
+  command "find" in "/w"
+    word "find" name = "find"
+    word "." folder = "."
+    word "-name" option = "-name"
+    word "'*.rs'" filter = "*.rs"
+      - single text "*.rs"
+    word "-not" option = "-not"
+    word "-path" option = "-path"
+    word "'./x/*'" filter = "./x/*"
+      - single text "./x/*"
+$ jq -r '.a | .b' f.json
+  command "jq" in "/w"
+    word "jq" name = "jq"
+    word "-r" option = "-r"
+    word "'.a | .b'" program("jq") = ".a | .b"
+      - single text ".a | .b"
+    word "f.json" read = "f.json"
+$ curl -s -o out https://example.com/a
+  command "curl" in "/w"
+    word "curl" name = "curl"
+    word "-s" option = "-s"
+    word "-o" option = "-o"
+    word "out" write = "out"
+    word "https://example.com/a" url = "https://example.com/a"
+$ frobnicate a -x b
+  command "frobnicate" in "/w"
+    word "frobnicate" name = "frobnicate"
+    word "a" = "a"
+    word "-x" option = "-x"
+    word "b" = "b"
+$ $cmd a
+  command at run time in "/w", name not trusted
+    word "$cmd" name = at run time
+      - param "$cmd": "cmd"
+    word "a" = "a"
+
+# A name that may run something else.
+$ alias cat=rm; cat a
+  command "alias" in "/w"
+    word "alias" name = "alias"
+    word "cat=rm" = "cat=rm"
+  operator ";"
+  command "cat" in at run time, name not trusted
+    word "cat" name = "cat"
+    word "a" = "a"
+$ ./cat a
+  command "cat" in "/w", name not trusted
+    word "./cat" name = "./cat"
+    word "a" = "a"
+$ PATH=/tmp:$PATH; cat a
+  command "" in at run time, name not trusted
+    word "PATH=/tmp:$PATH" name = at run time
+      - text "PATH=/tmp:"
+      - param "$PATH": "PATH"
+  operator ";"
+  command "cat" in at run time, name not trusted
+    word "cat" name = "cat"
+    word "a" = "a"
+
+# Arrays and comments.
+$ a=(x "y z"); echo hi # note
+  command "" in "/w"
+    word "a=(x \"y z\")" name = at run time
+      - text "a="
+      - array "(x \"y z\")"
+        operator "("
+        word "x" = "x"
+        word "\"y z\"" = "y z"
+          - double text "y z"
+        operator ")"
+  operator ";"
+  command "echo" in "/w"
+    word "echo" name = "echo"
+    word "hi" printed = "hi"
+  comment "# note"
+
+# What is not read.
+$ echo a; cat 'b
+  command "echo" in "/w", name not trusted
+    word "echo" name = "echo"
+    word "a" = "a"
+  operator ";"
+  unread "cat 'b": Open
+$ cat <<EOF
+> a
+  command "cat" in "/w", name not trusted
+    word "cat" name = "cat"
+    redirect "<<" "EOF" = "EOF"
+  unread "\na": Open
+$ echo a )
+  command "echo" in "/w", name not trusted
+    word "echo" name = "echo"
+    word "a" = "a"
+  unread ")": Syntax
+$ echo a >! b
+  unread "echo a >! b": Shells
+$ echo $"a"
+  command "echo" in "/w"
+    word "echo" name = "echo"
+    word "$\"a\"" printed = not read
+      - unsure "$"
+      - double text "a"

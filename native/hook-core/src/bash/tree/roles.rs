@@ -1,0 +1,465 @@
+//! What each argument of a command is, as roles.tsv says.
+
+use std::sync::OnceLock;
+
+const TABLE: &str = include_str!("roles.tsv");
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Role {
+    /// The command name, a subcommand or an assignment.
+    Name,
+    Option,
+    Value,
+    Read,
+    Write,
+    Folder,
+    Chdir,
+    Pattern,
+    Filter,
+    Message,
+    Printed,
+    Url,
+    Program(&'static str),
+    Command,
+    Unknown,
+}
+
+fn role_named(name: &'static str) -> Option<Role> {
+    Some(match name {
+        "value" => Role::Value,
+        "read" => Role::Read,
+        "write" => Role::Write,
+        "folder" => Role::Folder,
+        "chdir" => Role::Chdir,
+        "pattern" => Role::Pattern,
+        "filter" => Role::Filter,
+        "message" => Role::Message,
+        "printed" => Role::Printed,
+        "url" => Role::Url,
+        "command" => Role::Command,
+        "unknown" => Role::Unknown,
+        _ => Role::Program(name.strip_prefix("program:")?),
+    })
+}
+
+struct Row {
+    commands: &'static str,
+    under: &'static str,
+    place: &'static str,
+    /// None for options without a value.
+    role: Option<Role>,
+    unless: &'static str,
+}
+
+fn rows() -> &'static [Row] {
+    static ROWS: OnceLock<Vec<Row>> = OnceLock::new();
+    ROWS.get_or_init(|| {
+        TABLE
+            .lines()
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .filter_map(row)
+            .collect()
+    })
+}
+
+fn row(line: &'static str) -> Option<Row> {
+    let mut fields = line.split('\t');
+    let mut field = || fields.next();
+    let (commands, under, place) = (field()?, field()?, field()?);
+    let role = match field()? {
+        "flag" => None,
+        name => Some(role_named(name)?),
+    };
+    Some(Row {
+        commands,
+        under,
+        place,
+        role,
+        unless: field()?,
+    })
+}
+
+fn listed(list: &str, by: char, word: &[u8]) -> bool {
+    list.split(by).any(|item| item.as_bytes() == word)
+}
+
+impl Row {
+    // The letters of its `-[...]`.
+    fn letter(&self, letter: u8) -> bool {
+        self.place.split(' ').any(|item| {
+            item.strip_prefix("-[")
+                .is_some_and(|set| set.as_bytes().contains(&letter) && letter != b']')
+        })
+    }
+
+    fn takes(&self, option: &[u8]) -> bool {
+        listed(self.place, ' ', option) || self.takes_two(option)
+    }
+
+    fn takes_two(&self, option: &[u8]) -> bool {
+        listed(self.place, ' ', &[option, b"/2"].concat())
+    }
+}
+
+/// How an option word reads.
+enum Opt<'a> {
+    Flag,
+    /// Its value starts at this byte of the word, or is the next word.
+    Value(Option<usize>, &'a Row),
+    Unlisted,
+}
+
+fn option<'a>(rows: &[&'a Row], word: &[u8]) -> Opt<'a> {
+    let valued = |option: &[u8]| rows.iter().find(|r| r.role.is_some() && r.takes(option));
+    let flag = |option: &[u8]| rows.iter().any(|r| r.role.is_none() && r.takes(option));
+    let equals = word.iter().position(|b| *b == b'=');
+    if let Some(at) = equals.filter(|_| word.starts_with(b"--")) {
+        return match valued(&word[..at]) {
+            Some(row) => Opt::Value(Some(at + 1), row),
+            None => Opt::Unlisted,
+        };
+    }
+    if flag(word) {
+        return Opt::Flag;
+    }
+    if let Some(row) = valued(word) {
+        return Opt::Value(None, row);
+    }
+    if word.starts_with(b"--") {
+        return Opt::Unlisted;
+    }
+    for (at, letter) in word.iter().enumerate().skip(1) {
+        if let Some(row) = valued(&[b'-', *letter]) {
+            let glued = at + 1 < word.len();
+            return Opt::Value(glued.then_some(at + 1), row);
+        }
+        if !rows.iter().any(|r| r.role.is_none() && r.letter(*letter)) {
+            return Opt::Unlisted;
+        }
+    }
+    Opt::Flag
+}
+
+/// The roles of the words after the command name, each with the place in its
+/// word where it starts. `None` is a word only the running shell knows. After
+/// a `Command` role the list ends: what follows belongs to that command.
+pub(super) fn assign(name: &[u8], words: &[Option<&[u8]>]) -> Vec<(Role, usize)> {
+    let is_option = |word: &[u8]| word.len() > 1 && word[0] == b'-';
+    let unknown = |words: &[Option<&[u8]>]| -> Vec<(Role, usize)> {
+        words
+            .iter()
+            .map(|word| match word {
+                Some(word) if is_option(word) => (Role::Option, 0),
+                _ => (Role::Unknown, 0),
+            })
+            .collect()
+    };
+    let all: Vec<&Row> = rows()
+        .iter()
+        .filter(|row| listed(row.commands, ',', name))
+        .collect();
+    let mut out: Vec<(Role, usize)> = Vec::new();
+    let mut under: Vec<&Row> = all.iter().filter(|r| r.under == "-").copied().collect();
+    if under.len() < all.len() {
+        // The options before the subcommand, and the subcommand.
+        while let Some(Some(word)) = words.get(out.len()) {
+            if !is_option(word) {
+                break;
+            }
+            match option(&under, word) {
+                Opt::Flag => out.push((Role::Option, 0)),
+                // `git -c` can change what the subcommand runs.
+                Opt::Value(None, row)
+                    if out.len() + 1 < words.len() && row.role != Some(Role::Unknown) =>
+                {
+                    out.extend([(Role::Option, 0), (row.role.unwrap_or(Role::Unknown), 0)]);
+                }
+                _ => return unknown(words),
+            }
+        }
+        for len in [2, 1] {
+            let sub: Option<Vec<&[u8]>> = words[out.len()..].iter().take(len).copied().collect();
+            let sub = sub.filter(|sub| sub.len() == len).unwrap_or_default();
+            let found: Vec<&Row> = all
+                .iter()
+                .filter(|r| listed(r.under, ',', &sub.join(&b' ')))
+                .copied()
+                .collect();
+            if !found.is_empty() {
+                under = found;
+                out.extend(vec![(Role::Name, 0); len]);
+                break;
+            }
+        }
+    }
+    let first = out.len();
+    if under.is_empty() || first == 0 && under.len() < all.len() {
+        return unknown(words);
+    }
+    let mut given: Vec<&Row> = Vec::new();
+    // The operands: their places among the words.
+    let mut operands = Vec::new();
+    let mut only_operands = false;
+    while out.len() < words.len() {
+        let word = words[out.len()];
+        // Before the operands have started, it may be any option.
+        if word.is_none() && operands.is_empty() && under.iter().any(|r| r.place == "1") {
+            return unknown(words);
+        }
+        let Some(word) =
+            word.filter(|w| !only_operands && (is_option(w) || option_like(&under, w)))
+        else {
+            if under.iter().any(|r| {
+                r.role == Some(Role::Command) && r.place == (operands.len() + 1).to_string()
+            }) {
+                break;
+            }
+            operands.push(out.len());
+            out.push((Role::Unknown, 0));
+            continue;
+        };
+        if word == b"--" {
+            only_operands = true;
+            out.push((Role::Option, 0));
+            continue;
+        }
+        match option(&under, word) {
+            Opt::Flag => out.push((Role::Option, 0)),
+            Opt::Value(at, row) => {
+                given.push(row);
+                let role = row.role.unwrap_or(Role::Unknown);
+                match at {
+                    Some(at) => out.push((role, at)),
+                    None => {
+                        out.push((Role::Option, 0));
+                        if row.takes_two(word) {
+                            out.push((Role::Value, 0));
+                        }
+                        out.push((role, 0));
+                        out.truncate(words.len());
+                    }
+                }
+            }
+            Opt::Unlisted => return unknown(words),
+        }
+    }
+    let present = |options: &str| {
+        options.split(' ').any(|option| {
+            option != "-"
+                && (given.iter().any(|row| row.takes(option.as_bytes()))
+                    || words[first..]
+                        .iter()
+                        .flatten()
+                        .any(|w| *w == option.as_bytes()))
+        })
+    };
+    let count = operands.len();
+    for (i, at) in operands.into_iter().enumerate() {
+        let place = (i + 1).to_string();
+        let row = under.iter().find(|row| {
+            (row.place == place
+                || row.place == "last" && count > 1 && i + 1 == count
+                || row.place == "*")
+                && !present(row.unless)
+        });
+        // An operand that another option displaced is one of the others.
+        if let Some(role) = row.and_then(|row| row.role) {
+            out[at].0 = role;
+        }
+    }
+    let edited = |row: &&Row| row.role == Some(Role::Message) && present(row.unless);
+    if under.iter().any(edited) {
+        for slot in out.iter_mut().filter(|slot| slot.0 == Role::Message) {
+            *slot = (Role::Unknown, 0);
+        }
+    }
+    if out.len() < words.len() {
+        out.push((Role::Command, 0));
+    }
+    out
+}
+
+// `!` of find has no dash.
+fn option_like(rows: &[&Row], word: &[u8]) -> bool {
+    word == b"!" && rows.iter().any(|r| r.role.is_none() && r.takes(word))
+}
+
+/// The role of what a here-document gives the command.
+pub(super) fn stdin(name: &[u8], words: &[Option<&[u8]>]) -> Option<Role> {
+    let word = |at: usize| words.get(at).copied().flatten().unwrap_or_default();
+    let sub = [word(0), b" ", word(1)].concat();
+    let row = rows().iter().find(|row| {
+        row.place == "stdin"
+            && listed(row.commands, ',', name)
+            && (row.under == "-" || listed(row.under, ',', word(0)) || listed(row.under, ',', &sub))
+    })?;
+    row.role
+}
+
+/// Whether a program in this language could open a file, as far as its text
+/// shows. Only jq filters, Go templates and the plain forms of sed and awk are
+/// known not to.
+pub(super) fn can_open(language: &str, text: &[u8]) -> bool {
+    let holds_any = |words: &[&str]| words.iter().any(|w| crate::holds(text, w.as_bytes()));
+    match language {
+        "jq" => holds_any(&["import", "include"]),
+        "template" => false,
+        "awk" => {
+            holds_any(&[
+                "getline", "system", "ARGV", "ARGC", "SYMTAB", "FUNCTAB", "ENVIRON", "FILENAME",
+                "close", "|", "@", "`",
+            ]) || crate::holds(text, b"print") && text.contains(&b'>')
+        }
+        "sed" => !sed_only_edits(text),
+        _ => true,
+    }
+}
+
+// A script of addresses, `s` and `y` without the flags that write or run, and
+// the commands that print, delete or move lines.
+fn sed_only_edits(script: &[u8]) -> bool {
+    // The seds disagree about a separator between brackets.
+    if script.contains(&b'[') {
+        return false;
+    }
+    let mut at = 0;
+    // The rest of a section that `end` closes, a backslash escaping it.
+    let section = |mut at: usize, end: u8| loop {
+        match script.get(at)? {
+            b'\\' => at += 2,
+            b if *b == end => return Some(at + 1),
+            _ => at += 1,
+        }
+    };
+    while let Some(&c) = script.get(at) {
+        at += 1;
+        let after = match c {
+            b's' | b'y' => {
+                let Some(&end) = script.get(at).filter(|b| b.is_ascii_punctuation()) else {
+                    return false;
+                };
+                let Some(mut after) = section(at + 1, end).and_then(|at| section(at, end)) else {
+                    return false;
+                };
+                while script
+                    .get(after)
+                    .is_some_and(|b| b.is_ascii_digit() || b"gpIiM".contains(b))
+                {
+                    after += 1;
+                }
+                if !matches!(script.get(after), None | Some(b';' | b'\n' | b' ' | b'}')) {
+                    return false;
+                }
+                Some(after)
+            }
+            b'/' => section(at, b'/'),
+            b'0'..=b'9'
+            | b'$'
+            | b','
+            | b'~'
+            | b'+'
+            | b'!'
+            | b';'
+            | b' '
+            | b'\n'
+            | b'{'
+            | b'}'
+            | b'p'
+            | b'd'
+            | b'q'
+            | b'n'
+            | b'N'
+            | b'g'
+            | b'G'
+            | b'h'
+            | b'H'
+            | b'x'
+            | b'D'
+            | b'P'
+            | b'=' => Some(at),
+            _ => None,
+        };
+        match after {
+            Some(after) => at = after,
+            None => return false,
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_line_of_the_table_is_a_row() {
+        let lines = TABLE
+            .lines()
+            .filter(|l| !l.is_empty() && !l.starts_with('#'));
+        for line in lines {
+            assert!(row(line).is_some(), "{line}");
+            assert_eq!(line.split('\t').count(), 5, "{line}");
+        }
+    }
+
+    fn roles(line: &str) -> Vec<Role> {
+        let words: Vec<_> = line.split(' ').map(|w| Some(w.as_bytes())).collect();
+        let name = words[0].unwrap();
+        assign(name, &words[1..]).into_iter().map(|r| r.0).collect()
+    }
+
+    #[test]
+    fn a_command_that_is_not_in_the_table_has_no_known_argument() {
+        use Role::*;
+        assert_eq!(roles("frobnicate a -x b"), [Unknown, Option, Unknown]);
+        // Nor does one with an option, or a subcommand, that is not.
+        assert_eq!(roles("grep --odd a b"), [Option, Unknown, Unknown]);
+        assert_eq!(roles("git odd a"), [Unknown, Unknown]);
+        assert_eq!(roles("gh -x pr"), [Option, Unknown]);
+    }
+
+    #[test]
+    fn options_decide_what_the_operands_are() {
+        use Role::*;
+        for (line, expected) in [
+            ("grep -rn a b c", vec![Option, Pattern, Read, Read]),
+            ("grep -e a b", vec![Option, Pattern, Read]),
+            ("grep -A3 a b", vec![Value, Pattern, Read]),
+            ("grep a -f b", vec![Read, Option, Read]),
+            ("grep -- -a b", vec![Option, Pattern, Read]),
+            ("rg a -g b", vec![Pattern, Option, Filter]),
+            ("cp a b c", vec![Read, Read, Write]),
+            ("find . -name a", vec![Folder, Option, Filter]),
+            ("git -C d commit -m a b", {
+                vec![Option, Chdir, Name, Option, Message, Filter]
+            }),
+            ("git commit -e -m a", vec![Name, Option, Option, Unknown]),
+            ("gh pr create --body=a", vec![Name, Name, Message]),
+            (
+                "gh api a --jq b",
+                vec![Name, Unknown, Option, Program("jq")],
+            ),
+            ("sudo -u a cat b", vec![Option, Value, Command]),
+            ("sh -c a", vec![Option, Program("sh")]),
+        ] {
+            assert_eq!(roles(line), expected, "{line}");
+        }
+    }
+
+    #[test]
+    fn only_sed_scripts_that_edit_lines_open_no_file() {
+        for script in [
+            "s/a/b/g",
+            "1,5p",
+            "/x/d",
+            "s|a|b|;s/c/d/p",
+            "$!N",
+            "/a\\/b/,/c/{p;d}",
+        ] {
+            assert!(sed_only_edits(script.as_bytes()), "{script}");
+        }
+        for script in ["r x", "s/a/b/w x", "s/a/b/e", "1e x", "w x", "s/a/b", "a x"] {
+            assert!(!sed_only_edits(script.as_bytes()), "{script}");
+        }
+    }
+}
