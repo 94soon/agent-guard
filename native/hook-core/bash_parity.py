@@ -229,6 +229,20 @@ def generate(seed_commands, count, seed=SEED):
     return out
 
 
+# The shell engine makes these checks on the text of a command, the core on its tree.
+TREE_REASONS = re.compile(rb"reason=(bash_protected_path_text_match|bash_protected_path_unresolved_operand|"
+                          rb"bash_personal_config_write);")
+
+
+def reviewed(cli, core):
+    """Whether the core may end a call in another way than the CLI, each given as (status, standard
+    output, standard error): it may pass what the CLI blocks for one of these reasons, block it in
+    other words, or block what the CLI passes with a notice that it cannot tell. tests/verdict and the
+    core's own tests say which commands those are."""
+    return bool(TREE_REASONS.search(cli[2])) and (cli[0] == 2 and core[0] == 0
+                                                  or core[0] == 2 and core[2].startswith(b"agent-guard: "))
+
+
 def payload(command, cwd):
     return json.dumps({"session_id": "oracle", "hook_event_name": "PreToolUse", "tool_name": "Bash",
                        "tool_input": {"command": command}, "cwd": cwd},
@@ -263,7 +277,7 @@ def sandbox(base, scanner, jq):
 def workdir_cases(base, env):
     """Make directories under BASE and return (cwd, command, status, to_cli): calls
     whose answer hangs on where the workdir is and what is in it, with the exit
-    status both sides must give (0 allow, 2 block) and whether the core must leave
+    status the launcher must give (0 allow, 2 block) and whether the core must leave
     the call to the CLI. generate() varies only the command."""
     base = os.path.join(os.path.realpath(base), "d")
     repo, other, plain, named, folder = (os.path.join(base, d) for d in ("repo", "other", "plain", "named", "folder"))
@@ -314,8 +328,8 @@ def workdir_cases(base, env):
         (repo + "/link.pem/..", "cat a/demo.pem", 2), (linked + "/changed.pem/..", "cat a/demo.pem", 2),
         (repo + "/closed/..", "cat a/demo.pem", 2),
         (repo + "/a/..", "cat a/demo.pem", 0), (repo + "/a/..", "cat changed.pem", 2),
-        # /.env/ names nothing beside a file .env; it names a directory .env.
-        (named, "awk '/.env/' README.md", 0), (folder, "awk '/.env/' README.md", 2),
+        # A program is text, also beside a directory .env, where the CLI blocks it.
+        (named, "awk '/.env/' README.md", 0), (folder, "awk '/.env/' README.md", 0),
         (named, "cat .env", 2), (named, "cat .env/", 2), (named, "awk '/.env/' .env", 2),
         (named, "awk '/.env/' README.md .env", 2),
     ]

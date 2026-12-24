@@ -536,7 +536,6 @@ fn read_env(host: &str, bash: bool) -> Step<Env> {
                 b"NATIVE_HOOKS"
                 | b"SHELL_INIT_VERSION"
                 | b"HOOK_TIMING"
-                | b"TREE_SHADOW"
                 | b"NATIVE_TRACE"
                 | b"RELEASE_CHECK" => true,
                 // The CLI takes a client path only from the personal settings

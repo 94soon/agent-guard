@@ -469,3 +469,28 @@
 {"command": "find . -maxdepth 1 -name '*.env' -print0 | tr '\\0' '\\n'", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
 {"command": "du -k .env", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
 {"command": "realpath .env", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "ls\ngrep -n '\\.env' list.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "n=1; grep -c .env list.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "x=$(grep -c .env list.txt); echo $x", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "for f in list.txt notes.txt; do grep -n .env $f; done", "opened": false, "exit": {"sh": 1, "zsh": 1}, "how": "sandbox: sh, zsh"}
+{"command": "if grep -q .env list.txt; then echo yes; fi", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "true && jq '.a.key' s.json", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "ls; sed -n '/tls.key/p' list.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "cd g\ngit commit -q --allow-empty -m 'keep .env out'", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "wc -l list.txt; ls -l .env", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "if [ -e .env.local ]; then stat .env.local; fi", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "cd g; git ls-files .env", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "ls; cp -n list.txt .env", "opened": false, "exit": {"sh": 1, "zsh": 1}, "how": "sandbox: sh, zsh"}
+{"command": "ls; cp list.txt .env", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "ls; echo x > .env", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "ls; chmod 600 .env", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "ls; mv .env old.txt", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "ls; ln .env copy.txt", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "ls; rm .env", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": ". ./cmds.txt; grep -c .env list.txt", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo 'see ~/.config/agent-guard/settings' >>notes.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "h=$(mktemp -d); mkdir -p \"$h/.config/agent-guard\"; echo x >\"$h/.config/agent-guard/settings\"", "note": "macOS makes this folder where the sandbox lets nothing be written", "opened": false, "exit": {"sh": 1, "zsh": 1}, "how": "sandbox: sh, zsh"}
+{"command": "mkdir -p /tmp/ag-case/.config/agent-guard && echo x >/tmp/ag-case/.config/agent-guard/settings", "note": "the sandbox lets nothing be written there", "opened": false, "exit": {"sh": 1, "zsh": 1}, "how": "sandbox: sh, zsh"}
+{"command": "mkdir -p ~/.config/agent-guard; echo x >>~/.config/agent-guard/settings", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "mkdir -p \"$HOME/.config/agent-guard\"; echo x >>\"$HOME/.config/agent-guard/settings\"", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "h=$HOME; mkdir -p \"$h/.config/agent-guard\"; echo x >\"$h/.config/agent-guard/settings\"", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}

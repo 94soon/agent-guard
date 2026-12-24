@@ -1,4 +1,4 @@
-<!-- translated-from: README.md; source-blob: 611834f5652e7cf04af7c800b2efa73bd9a53a1a -->
+<!-- translated-from: README.md; source-blob: 0527ca04dc3f90f4b77f428848360aa3a17476e1 -->
 
 <p align="center">
   <a href="https://github.com/94soon/agent-guard/releases"><img src="docs/assets/icon.png" alt="Agent Guard icon" width="128" height="128"></a>
@@ -50,6 +50,21 @@ Agent Guardは、Claude Code、Codex、Git hook、GitHub Actions、直接実行�
 出力マスキングは、認証情報らしいキー名だけではマスクしません。diffの`credential: CredentialSchema,`行のように、値がフィールド名を繰り返す識別子であればそのまま表示します。引用符付き文字列や`password=hunter2`のような裸の値は引き続きマスクします。こうした識別子もマスクするには`AGENT_GUARD_KEY_NAME_REDACT=on`を設定してください（[設定](docs/configuration.md#output-and-prompt-handling)、英語）。
 
 レビューとして示されたセッション（環境に`AGENT_GUARD_SESSION_ROLE=review`があるか、タイプ名にreviewを含むClaude Codeエージェント）は、他のセッションが所有するコンテナに入れません。これらのセッションでは、`$HOME/.config/agent-guard/protected-containers.txt`に書かれたスタックを指す`docker`、`podman`、`nerdctl`コマンドと、コンテナの`exec`でデータベースクライアントを実行するコマンドは拒否されます。それ以外のセッションには影響しません（[設定](docs/configuration.md#containers-other-sessions-own)、英語）。
+
+<a id="protected-files-in-shell-commands"></a>
+
+## shellコマンド内の保護ファイル
+
+`.env` のような保護ファイルの名前を含むshellコマンドは、次のように扱います。
+
+| コマンド | 結果 |
+| --- | --- |
+| ファイルを開く、または外へ送る | ブロック |
+| 検索パターンやコミットメッセージのように、名前が文字列としてだけある | 文字列がどこにあっても通過 |
+| 判断できるところまで読み取れない | ブロック |
+| 検査が答えを返さない | ブロック |
+
+macOS arm64のネイティブコアがBash呼び出しに答えるとき（`AGENT_GUARD_NATIVE_HOOKS=ab`）は、このように判断します。それ以外ではshellエンジンがコマンドの文字列を照合するため、名前が文字列としてだけあるコマンドも一部ブロックします。規則と制限は[設定](docs/configuration.md#protected-names-in-shell-commands)（英語）にあります。
 
 <a id="choose-your-path"></a>
 

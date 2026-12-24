@@ -103,7 +103,7 @@ compare 1 '.differences == {"a_allows_b_blocks not_opened no_reason": 1}' 'a dif
   "exec:$CASE/right" "exec:$CASE/silent" --cases "$CASE/one"
 printf 'a_allows_b_blocks not_opened no_reason\twhy\n' >"$CASE/reviewed"
 if python3 -I "$RUNNER" compare "exec:$CASE/right" "exec:$CASE/silent" --scanner "$CASE/bin/gitleaks" \
-    --cases "$CASE/one" --reviewed "$CASE/reviewed" 2>&1 | grep -q 'judge B gives no reason'; then
+    --cases "$CASE/one" --reviewed "$CASE/reviewed" 2>&1 | grep -q 'the judge that blocks gives no reason'; then
   echo 'ok - the reviewed list cannot hold a difference without a reason'
 else
   failed=1

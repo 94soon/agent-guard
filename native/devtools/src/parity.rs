@@ -1200,6 +1200,8 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
     // silent pass.
     let mut allow_by_tool: BTreeMap<String, usize> = BTreeMap::new();
     let mut allowed_unclean = 0;
+    // Steps the two ended differently, as reviewed() allows.
+    let mut tree_differences = 0;
     // A step that cannot run ends the comparison; the report then says it is
     // incomplete instead of leaving an earlier result in place.
     let mut aborted = Value::Null;
@@ -1216,7 +1218,7 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
             }
         };
         let mut steps = Vec::new();
-        let mut equal = true;
+        let (mut equal, mut moved) = (true, false);
         for (index, (a, b)) in baseline.iter().zip(&candidate).enumerate() {
             let decisions = [decision(a.status, &a.stdout), decision(b.status, &b.stdout)];
             // The lines that decided, without the mark of a helper start.
@@ -1247,7 +1249,10 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                 && a.stdout == b.stdout
                 && a.stderr == b.stderr
                 && compared_state(a, helper_ran) == compared_state(b, helper_ran);
-            equal &= same;
+            let reviewed = !same && reviewed(a, b, moved);
+            moved |= reviewed;
+            tree_differences += usize::from(reviewed);
+            equal &= same || reviewed;
             let matched = a.status == 2 && DENY_MATCH.iter().any(|mark| contains(&a.stderr, mark));
             // true: the native core reaches its protected-path check and
             // defers there (read-deny); a string names an earlier reason.
@@ -1301,8 +1306,9 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
             if decided.iter().any(|line| line == "allow") {
                 let input = &case["steps"][index]["input"];
                 *allow_by_tool.entry(allow_key(input)).or_insert(0) += 1;
-                allowed_unclean +=
-                    usize::from(a.status != 0 || !a.stdout.is_empty() || !a.stderr.is_empty());
+                allowed_unclean += usize::from(
+                    !reviewed && (a.status != 0 || !a.stdout.is_empty() || !a.stderr.is_empty()),
+                );
             }
             for line in &decided {
                 match line.strip_prefix("defer ") {
@@ -1344,6 +1350,7 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
                     .find(|known| case["steps"][index]["args"][0] == **known)
                     .unwrap_or(&"other"),
                 "equal": same,
+                "reviewed": reviewed,
                 "status": [a.status, b.status],
                 "decision": decisions,
                 "stdout": compared(&a.stdout, &b.stdout),
@@ -1428,6 +1435,7 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
         "aborted": aborted,
         "differences": different.len(),
         "different_cases": different,
+        "tree_differences": tree_differences,
         "native": {"allow": native_allow, "block": native_block, "notice": native_notice, "allow_by_tool": allow_by_tool, "allowed_unclean": allowed_unclean, "defer": native_defer},
         "native_expected": {"steps": native_expected, "unexpected": native_unexpected},
         "native_late": {"steps": native_late, "cases": late_cases},
@@ -1565,6 +1573,41 @@ const DENY_MATCH: [&[u8]; 2] = [
     b"agent-guard: deny-read-paths scan failed",
 ];
 
+/// The Bash checks that the shell engine makes on the text of a command and the
+/// native core on its tree.
+const TREE_REASONS: [&[u8]; 3] = [
+    b"reason=bash_protected_path_text_match;",
+    b"reason=bash_protected_path_unresolved_operand;",
+    b"reason=bash_personal_config_write;",
+];
+
+/// Whether the core may end this call in another way than the CLI: it may pass
+/// what the CLI blocks for one of these reasons, block it in other words, or
+/// block what the CLI passes with a notice that it cannot tell. tests/verdict
+/// and the core's own tests say which commands those are. A session gets the
+/// notice once, so after such a difference (MOVED) it may come with a later
+/// call on one side.
+fn reviewed(baseline: &Outcome, candidate: &Outcome, moved: bool) -> bool {
+    let gives = |o: &Outcome| {
+        TREE_REASONS
+            .iter()
+            .any(|reason| contains(&o.stderr, reason))
+    };
+    let silent = |o: &Outcome| o.stdout.is_empty() && o.stderr.is_empty();
+    let answered =
+        !candidate.native.is_empty() && !candidate.native.iter().any(|l| l.starts_with("defer "));
+    answered
+        && match (baseline.status, candidate.status) {
+            (2, 0) | (0 | 2, 2) => gives(baseline),
+            (0, 0) => {
+                moved
+                    && (gives(baseline) && silent(candidate)
+                        || silent(baseline) && gives(candidate))
+            }
+            _ => false,
+        }
+}
+
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|w| w == needle)
 }
@@ -1580,6 +1623,46 @@ mod tests {
             .map(|line| line.replacen("  ", "  aarch64-apple-darwin/", 1))
             .collect();
         assert_eq!(pins.lines().collect::<Vec<_>>(), wanted);
+    }
+    #[test]
+    fn only_a_text_match_the_core_answered_may_end_in_another_way() {
+        let outcome = |status, stderr: &str, native: &[&str]| Outcome {
+            status,
+            stdout: vec![],
+            stderr: stderr.into(),
+            state: vec![],
+            state_helper_excused: vec![],
+            native: native.iter().map(|l| l.to_string()).collect(),
+            calls: vec![],
+        };
+        let path = "agent-guard: reason=bash_protected_path_text_match; x";
+        let notice = "agent-guard: reason=bash_protected_path_unresolved_operand; x";
+        for (row, (cli, core, moved, expected)) in [
+            ((2, path), (0, "", "allow"), false, true),
+            ((2, path), (2, path, "block"), false, true),
+            ((2, path), (0, "", "defer late"), false, false),
+            ((2, path), (1, "", "allow"), false, false),
+            ((2, "agent-guard: blocked"), (0, "", "allow"), false, false),
+            ((0, notice), (2, path, "block"), false, true),
+            ((0, ""), (2, path, "block"), true, false),
+            ((0, ""), (0, notice, "notice"), true, true),
+            ((0, ""), (0, notice, "notice"), false, false),
+            ((0, notice), (0, "", "allow"), true, true),
+            ((0, notice), (0, "", "allow"), false, false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let cli = outcome(cli.0, cli.1, &[]);
+            let core = outcome(core.0, core.1, &["helper", core.2]);
+            assert_eq!(reviewed(&cli, &core, moved), expected, "row {row}");
+        }
+        // Nor may a call the core never saw.
+        assert!(!reviewed(
+            &outcome(2, path, &[]),
+            &outcome(0, "", &[]),
+            false
+        ));
     }
     #[test]
     fn only_late_on_a_step_marked_allow_is_not_unexpected() {

@@ -1,4 +1,4 @@
-<!-- translated-from: README.md; source-blob: 611834f5652e7cf04af7c800b2efa73bd9a53a1a -->
+<!-- translated-from: README.md; source-blob: 0527ca04dc3f90f4b77f428848360aa3a17476e1 -->
 
 <p align="center">
   <a href="https://github.com/94soon/agent-guard/releases"><img src="docs/assets/icon.png" alt="Agent Guard icon" width="128" height="128"></a>
@@ -50,6 +50,21 @@ Agent Guard는 Claude Code, Codex, Git hook, GitHub Actions와 직접 실행하�
 출력 마스킹은 자격 증명처럼 보이는 키 이름만으로는 가리지 않습니다. diff의 `credential: CredentialSchema,` 줄처럼 값이 필드 이름을 되풀이하는 식별자이면 그대로 보입니다. 따옴표 문자열이나 `password=hunter2` 같은 맨 값은 계속 가립니다. 이런 식별자도 가리려면 `AGENT_GUARD_KEY_NAME_REDACT=on`을 설정하세요([설정](docs/configuration.md#output-and-prompt-handling), 영어).
 
 리뷰로 표시된 세션(환경에 `AGENT_GUARD_SESSION_ROLE=review`가 있거나, 타입 이름에 review가 들어간 Claude Code 에이전트)은 다른 세션이 소유한 컨테이너에 들어가지 못합니다. 이런 세션에서는 `$HOME/.config/agent-guard/protected-containers.txt`에 적힌 스택을 가리키는 `docker`, `podman`, `nerdctl` 명령과, 컨테이너 `exec`로 데이터베이스 클라이언트를 실행하는 명령이 거부됩니다. 그 밖의 세션에는 영향이 없습니다([설정](docs/configuration.md#containers-other-sessions-own), 영어).
+
+<a id="protected-files-in-shell-commands"></a>
+
+## shell 명령 속의 보호 파일
+
+`.env` 같은 보호 파일의 이름이 든 shell 명령은 이렇게 처리합니다.
+
+| 명령 | 결과 |
+| --- | --- |
+| 파일을 열거나 밖으로 보낸다 | 차단 |
+| 검색 패턴이나 커밋 메시지처럼 이름이 글로만 있다 | 글이 어디에 있든 통과 |
+| 판단할 만큼 읽어 낼 수 없다 | 차단 |
+| 검사가 답을 주지 않는다 | 차단 |
+
+macOS arm64의 네이티브 코어가 Bash 호출에 답할 때(`AGENT_GUARD_NATIVE_HOOKS=ab`) 이렇게 판단합니다. 그 밖에서는 shell 엔진이 명령의 글자를 맞춰 보므로, 이름이 글로만 있는 명령도 일부 차단합니다. 규칙과 한계는 [설정](docs/configuration.md#protected-names-in-shell-commands)(영어)에 있습니다.
 
 <a id="choose-your-path"></a>
 

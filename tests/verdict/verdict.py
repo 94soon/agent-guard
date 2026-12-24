@@ -280,8 +280,9 @@ def read_reviewed(path):
     with open(path, encoding="utf-8") as f:
         codes = {line.split("\t")[0] for line in f if line.strip() and not line.startswith("#")}
     for code in codes:
-        if code.endswith(" no_reason"):
-            sys.exit("verdict: the reviewed list holds a difference for which judge B gives no reason: " + code)
+        direction, a, b = code.split(" ")
+        if (a if direction == "a_blocks_b_allows" else b) == "no_reason":
+            sys.exit("verdict: the reviewed list holds a difference for which the judge that blocks gives no reason: " + code)
     return codes
 
 

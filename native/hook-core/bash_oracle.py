@@ -54,14 +54,16 @@ ANSWER = (0, 2)
 
 
 def answered_differently(run, cli):
-    """Whatever the core traced: an answer ends as the CLI ends, any other exit says nothing."""
+    """Whatever the core traced: an answer ends as the CLI ends or as bash_parity.reviewed lets it,
+    any other exit says nothing."""
     if run[1] in ANSWER:
-        return run[1:] != cli
+        return run[1:] != cli and not bash_parity.reviewed(cli, run[1:])
     return bool(run[2] or run[3])
 
 
 lock = threading.Lock()
-totals = {"commands": 0, "answered": 0, "compared": 0}
+# passed_text: a protected name that is only text, which the CLI blocks.
+totals = {"commands": 0, "answered": 0, "compared": 0, "passed_text": 0}
 deferred = {}
 violations = []
 workdirs = {"cases": 0, "left_to_cli": 0, "wrong": []}
@@ -115,7 +117,8 @@ def worker(batch, with_workdirs):
             answers = [r[1] in ANSWER for r in (first, second)]
             workdirs["cases"] += 1
             workdirs["left_to_cli"] += to_cli
-            if (cli[0] != status or final != cli or (any(answers) if to_cli else not any(answers))
+            different = final != cli and not bash_parity.reviewed(cli, final)
+            if (final[0] != status or different or (any(answers) if to_cli else not any(answers))
                     or any(answered_differently(r, cli) for r in (first, second))):
                 workdirs["wrong"].append({"cwd": cwd, "command": command, "expected": status, "cli": cli[0],
                                           "launcher": final[0], "core": [first[:2], second[:2]]})
@@ -124,6 +127,7 @@ def worker(batch, with_workdirs):
             with lock:
                 totals["commands"] += 1
                 totals["compared"] += int(any(r[1] in ANSWER for r in (first, second)))
+                totals["passed_text"] += int(first[1] == 0 and bash_parity.reviewed(cli, first[1:]))
                 if first[1] in ANSWER:
                     totals["answered"] += 1
                 else:
