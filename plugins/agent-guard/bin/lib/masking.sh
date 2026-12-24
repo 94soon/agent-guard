@@ -2891,6 +2891,16 @@ mktemp_files() {
   done
 }
 
+# With AGENT_GUARD_MASK_MEASURE=on, notes in $AG_MASK_TAGS that the detector's
+# records so far, past those of an earlier note, came from rule family $1.
+# Empty here, so that an environment variable of that name is not a file the
+# detector writes found values to.
+AG_MASK_TAGS=''
+mask_measure_stage() {
+  [ -z "$AG_MASK_TAGS" ] || printf '{"stage":"%s","upto":%s}\n' "$1" \
+    "$(wc -l <"$detector_records")" >>"$AG_MASK_TAGS" 2>/dev/null || :
+}
+
 # Collect JSON-string records for the literal secrets present in the response
 # JSON ($1): gitleaks findings plus the env-assignment heuristic and compact
 # token rules. The env heuristic scans each string leaf independently so quote
@@ -2981,12 +2991,14 @@ detect_output_secret_records() (
       rm -f "$detector_report"
       detector_report=
   fi
+  mask_measure_stage gitleaks
 
   if [ "$env_records" = yes ]; then
     frame_json_string_leaves <"$detector_input" \
       >"$detector_work_a" 2>/dev/null || detector_fail
     secretish_env_values <"$detector_work_a" \
       >>"$detector_records" 2>/dev/null || detector_fail
+    mask_measure_stage key-name
   elif [ "$env_records" = probe ]; then
     frame_json_string_leaves <"$detector_input" \
       >"$detector_work_a" 2>/dev/null || detector_fail
@@ -3015,11 +3027,14 @@ detect_output_secret_records() (
   case "$detector_status" in 0|1) ;; *) detector_fail ;; esac
   jq -Rc 'select(length > 0)' "$detector_work_a" "$detector_work_b" \
     >>"$detector_records" 2>/dev/null || detector_fail
+  mask_measure_stage token-shape
 
   if known_value_redact_enabled; then
     known_env_value_records "$detector_strings" \
       >>"$detector_records" 2>/dev/null || detector_fail
+    mask_measure_stage known-value
   fi
+  [ -z "$AG_MASK_TAGS" ] || cat "$detector_records" >>"$AG_MASK_TAGS" 2>/dev/null || :
 
   cat "$detector_records"
   detector_status=$?
@@ -4509,6 +4524,9 @@ redact_tool_output() {
 redact_tool_output_response() {
   resp_full=''
   conservative_done=0
+  # The mm_ variables only feed the record of scripts/mask-measure.sh.
+  [ "${AGENT_GUARD_MASK_MEASURE:-}" != on ] \
+    || { secrets='[]' mm_pii_in=null mm_pii_out=null; AG_MASK_TAGS=$(mktemp_file) || AG_MASK_TAGS=; }
   if [ "${1:-}" = conservative ]; then
     WHOLE_MASK_REASON=size WHOLE_MASK_BYTES=${#resp}
     whole_leaf_response=$resp
@@ -4609,6 +4627,7 @@ redact_tool_output_response() {
       WHOLE_MASK_REASON=error
       rewrite_out_conservatively; did_pii=1
     elif [ -n "$r" ] && [ "$r" != "$out" ]; then
+      [ -z "$AG_MASK_TAGS" ] || { mm_pii_in=$out; mm_pii_out=$r; }
       out=$r
       did_pii=1
     fi
@@ -4654,7 +4673,15 @@ redact_tool_output_response() {
   # Policy pack mask rules see only what every pass above left.
   did_pack=0
   if [ -n "${POLICY_PACK_MASK:-}" ] && [ "$conservative_done" -eq 0 ]; then
+    [ -z "$AG_MASK_TAGS" ] || mm_pack_in=$out
     policy_pack_mask_out
+  fi
+
+  if [ -n "$AG_MASK_TAGS" ]; then
+    # The run directory goes when the hook ends, so its file is read here. The
+    # rest is not waited for, and holds none of the descriptors the host reads.
+    mm_records=$(cat "$AG_MASK_TAGS" 2>/dev/null) || mm_records=
+    (. "$ROOT_DIR/scripts/mask-measure.sh" && mask_measure_record) </dev/null >/dev/null 2>&1 6>&- 7>&- &
   fi
 
   [ "$did_secret" -eq 1 ] || [ "$did_pii" -eq 1 ] || [ "$did_pack" -eq 1 ] || return 0

@@ -451,8 +451,8 @@ policy_settings_init
 # each setting without its AGENT_GUARD_ prefix.
 AG_SETTINGS_FILE=${HOME:+$HOME/.config/agent-guard/settings}
 # These name a policy file, an executable, a directory, an endpoint or what a
-# check skips, so only the file sets them.
-AG_SETTINGS_FILE_ONLY='DENY_READ_PATHS DENY_BASH_PATTERNS GITLEAKS_CONFIG GITLEAKS_BIN GITLEAKS_BIN_DIR GITLEAKS_HELPER_TRACE RUST_CORE_BIN PII_PROVIDER PII_REDACT_URL PII_SKIP BIN'
+# check skips, or keep a record of the user's work, so only the file sets them.
+AG_SETTINGS_FILE_ONLY='DENY_READ_PATHS DENY_BASH_PATTERNS GITLEAKS_CONFIG GITLEAKS_BIN GITLEAKS_BIN_DIR GITLEAKS_HELPER_TRACE RUST_CORE_BIN PII_PROVIDER PII_REDACT_URL PII_SKIP BIN MASK_MEASURE'
 # For these an environment value stands when settings_rank finds it at least as
 # strict as the file's value, or as the default without one.
 AG_SETTINGS_RANKED='INFRA_FAILURE_MODE PROMPT_GUARD_MODE OUTPUT_REDACT DENY_READ_MODE KNOWN_VALUE_REDACT TRACKED_FILE_EXCEPTION PII_HOOK_MODE GITLEAKS_HELPER COMMAND_WRAPPING WRITE_SECRET_MODE'
@@ -510,7 +510,7 @@ personal_settings_read() {
       OUTPUT_REDACT:on|OUTPUT_REDACT:off|KNOWN_VALUE_REDACT:on|KNOWN_VALUE_REDACT:off) ;;
       TRACKED_FILE_EXCEPTION:on|TRACKED_FILE_EXCEPTION:off|COMMAND_WRAPPING:on|COMMAND_WRAPPING:off) ;;
       DENY_READ_MODE:block|DENY_READ_MODE:mask|PII_HOOK_MODE:off|PII_HOOK_MODE:block|PII_HOOK_MODE:mask) ;;
-      WRITE_SECRET_MODE:block|WRITE_SECRET_MODE:suggest) ;;
+      WRITE_SECRET_MODE:block|WRITE_SECRET_MODE:suggest|MASK_MEASURE:on|MASK_MEASURE:off) ;;
       PII_PROVIDER:regex|PII_PROVIDER:http|PII_PROVIDER:pleno|PII_REDACT_URL:?*|PII_SKIP:*) ;;
       GITLEAKS_HELPER:off|GITLEAKS_HELPER:/?*) ;;
       DENY_READ_PATHS:/?*|DENY_BASH_PATTERNS:/?*|GITLEAKS_CONFIG:/?*|GITLEAKS_BIN:/?*) ;;
@@ -818,7 +818,7 @@ Usage:
   agent-guard setup [--install --gitleaks-checksum SHA [--gitleaks-version X.Y.Z]]
   agent-guard setup --install-gitleaks-helper
   agent-guard doctor
-  agent-guard logs [status|export [--output FILE]]
+  agent-guard logs [status|export [--output FILE]|masking]
   agent-guard plugin status|install|update|uninstall [--host claude|codex|all] [--scope user|project|local] [--check]
   agent-guard update
   agent-guard smoke-test
@@ -2376,7 +2376,7 @@ audit_export_to_file() (
 )
 
 audit_logs_usage() {
-  printf '%s\n' 'Usage: agent-guard logs [status|export [--output FILE]]' >&2
+  printf '%s\n' 'Usage: agent-guard logs [status|export [--output FILE]|masking]' >&2
 }
 
 audit_logs() {
@@ -2405,6 +2405,12 @@ audit_logs() {
         2) [ "$1" = --output ] || { audit_logs_usage; return 2; }; audit_export_to_file "$2" ;;
         *) audit_logs_usage; return 2 ;;
       esac
+      ;;
+    masking)
+      [ "$#" -eq 1 ] || { audit_logs_usage; return 2; }
+      need_cmd jq
+      . "$ROOT_DIR/scripts/mask-measure.sh"
+      mask_measure_summary
       ;;
     *) audit_logs_usage; return 2 ;;
   esac
