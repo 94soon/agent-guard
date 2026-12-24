@@ -308,8 +308,14 @@ perf
 printf 'threshold_exceeded\n' > "$case_dir/evidence/packaged-performance/verdict.txt"
 jq '.[0].jobs[0].conclusion="failure"' "$case_dir/jobs.json" > "$case_dir/changed"
 mv "$case_dir/changed" "$case_dir/jobs.json"
+: > "$case_dir/evidence/instruction-count/over-limit.txt"
+reject perf
+grep -Fq 'the evidence names no number' "$case_dir/rejected.err" || fail 'a threshold excess without a number blocks'
+echo 'pre (small): +6.00% beyond the script-size share' > "$case_dir/evidence/instruction-count/over-limit.txt"
+cp "$ROOT/tests/fixtures/github-api/release/performance/packaged-performance/"*confirmation.json "$case_dir/evidence/packaged-performance/"
 perf > "$case_dir/warning"
-grep -Fq '::warning' "$case_dir/warning" || fail 'completed threshold excess warns'
+grep -q '^::warning .*(pre (small): +6.00% [^;]*;.*public-default claude/dense-controls: latency +16.6%, CPU +1.7%' "$case_dir/warning" \
+  || fail 'completed threshold excess warns with its numbers'
 cp "$case_dir/jobs.json" "$case_dir/fresh-jobs.json"
 jq '.[0].jobs[0].check_run_url="https://example.invalid/check-runs/201"' "$case_dir/fresh-jobs.json" > "$case_dir/jobs.json"
 reject perf

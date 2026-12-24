@@ -31,6 +31,10 @@ release/
                        (id, name, status, conclusion)
   jobs-<case>.json     gh api 'repos/94soon/agent-guard/actions/runs/<id>/attempts/1/jobs?per_page=100'
                        (job name, conclusion and steps cut to name, conclusion)
+  performance/         run 51530069908, attempt 1, whose measurement was complete and over the
+                       threshold: gh api 'repos/94soon/agent-guard/actions/runs/<id>/attempts/1' and '.../jobs',
+                       and the files release-performance.sh reads of its artifacts (each
+                       confirmation cut to its confirmed rows)
 
 Suites that need other values (a failed or foreign run, a chosen commit) patch
 these rows with jq. A response the real API cannot produce sits beside its
