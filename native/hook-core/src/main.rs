@@ -258,9 +258,7 @@ fn main() {
     let args: Vec<OsString> = std::env::args_os().collect();
     let code = match hook_of(&args).and_then(|hook| run(hook, &args[1])) {
         Ok(verdict) => {
-            let started = *START.get_or_init(std::time::Instant::now);
-            let shadow = bash::tree::shadow::record(started);
-            trace(&format!("{} core-{CORE_BUILD}{shadow}", verdict.word()));
+            trace(&format!("{} core-{CORE_BUILD}", verdict.word()));
             verdict.exit()
         }
         Err(reason) => {

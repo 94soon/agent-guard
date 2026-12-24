@@ -3,16 +3,16 @@
 //! reader cannot follow the text, or where shells read it differently, the rest
 //! of the text is one `Unread` node: a check then falls back to the raw text.
 //!
-//! `facts` adds what the words mean, and `shadow` judges the tree beside the
-//! real check without a say in the answer.
+//! `facts` adds what the words mean, and `judge` decides from them whether a
+//! command may open a protected file.
 
 use super::text::name_len;
 
 mod facts;
+pub(crate) mod judge;
 #[cfg(test)]
 mod lower;
 mod roles;
-pub(crate) mod shadow;
 #[cfg(test)]
 mod tests;
 
@@ -860,8 +860,11 @@ impl<'a> Reader<'a> {
                 b'{' | b',' | b'}' if until == Until::Word => {
                     self.piece(out, 1, Quote::None, Part::Brace)?;
                 }
-                b'~' if shell_word && self.tilde_expands(start) => {
-                    self.piece(out, 1, Quote::None, Part::Tilde)?;
+                b'~' if shell_word && self.tilde_starts(start) => {
+                    // `~+` and `~name` are directories only the shell knows.
+                    let plain = ends_word(next) || next == Some(b'/');
+                    let part = if plain { Part::Tilde } else { Part::Unsure };
+                    self.piece(out, 1, Quote::None, part)?;
                 }
                 _ => {
                     let special: &[u8] = match until {
@@ -899,12 +902,11 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    fn tilde_expands(&self, start: usize) -> bool {
+    fn tilde_starts(&self, start: usize) -> bool {
         let before = &self.text[start..self.at];
         let name = name_len(before);
         let assigns = name > 0 && before.get(name) == Some(&b'=');
-        (before.is_empty() || assigns && matches!(before.last(), Some(b'=' | b':')))
-            && (ends_word(self.peek(1)) || self.peek(1) == Some(b'/'))
+        before.is_empty() || assigns && matches!(before.last(), Some(b'=' | b':'))
     }
 
     fn array(&mut self, out: &mut Vec<Piece>) -> Read<()> {
@@ -931,6 +933,10 @@ impl<'a> Reader<'a> {
         let start = self.at;
         if self.peek(0) == Some(b'`') {
             return self.backquoted(quote, out);
+        }
+        // `$`, a joined line and `'` are `$'`.
+        if self.starts(b"$\\\n") {
+            return Err(Why::Shells);
         }
         let part = match self.peek(1) {
             Some(b'(') if self.peek(2) == Some(b'(') && self.is_arithmetic(2) => {
@@ -964,6 +970,10 @@ impl<'a> Reader<'a> {
             Some(b) if b.is_ascii_digit() || b"@*#?-$!".contains(&b) => {
                 self.at += 2;
                 Part::Param(None, Vec::new())
+            }
+            // zsh reads flags here: `$=x` and `$~x`.
+            Some(b'=' | b'~' | b'^') if quote == Quote::None => {
+                return self.piece(out, 1, quote, Part::Unsure)
             }
             _ => return self.piece(out, 1, quote, Part::Text),
         };

@@ -14,6 +14,8 @@ pub(crate) enum Role {
     Write,
     Folder,
     Chdir,
+    /// A name the command looks up or lists, without opening the file.
+    Look,
     Pattern,
     Filter,
     Message,
@@ -31,6 +33,7 @@ fn role_named(name: &'static str) -> Option<Role> {
         "write" => Role::Write,
         "folder" => Role::Folder,
         "chdir" => Role::Chdir,
+        "look" => Role::Look,
         "pattern" => Role::Pattern,
         "filter" => Role::Filter,
         "message" => Role::Message,
@@ -77,6 +80,10 @@ fn row(line: &'static str) -> Option<Row> {
         role,
         unless: field()?,
     })
+}
+
+pub(super) fn is_listed(name: &[u8]) -> bool {
+    rows().iter().any(|row| listed(row.commands, ',', name))
 }
 
 fn listed(list: &str, by: char, word: &[u8]) -> bool {
@@ -140,10 +147,33 @@ fn option<'a>(rows: &[&'a Row], word: &[u8]) -> Opt<'a> {
     Opt::Flag
 }
 
+/// What is known of a word after the command name.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Arg<'a> {
+    Known(&'a [u8]),
+    /// One word that is no option.
+    One,
+    /// Any number of words, none of them an option.
+    Many,
+    /// Any number of words, options too.
+    Any,
+}
+
+impl<'a> Arg<'a> {
+    fn known(self) -> Option<&'a [u8]> {
+        match self {
+            Arg::Known(word) => Some(word),
+            _ => None,
+        }
+    }
+}
+
 /// The roles of the words after the command name, each with the place in its
-/// word where it starts. `None` is a word only the running shell knows. After
-/// a `Command` role the list ends: what follows belongs to that command.
-pub(super) fn assign(name: &[u8], words: &[Option<&[u8]>]) -> Vec<(Role, usize)> {
+/// word where it starts. After a `Command` role the list ends: what follows
+/// belongs to that command.
+pub(super) fn assign(name: &[u8], args: &[Arg<'_>]) -> Vec<(Role, usize)> {
+    let words: Vec<Option<&[u8]>> = args.iter().map(|arg| arg.known()).collect();
+    let words = &words[..];
     let is_option = |word: &[u8]| word.len() > 1 && word[0] == b'-';
     let unknown = |words: &[Option<&[u8]>]| -> Vec<(Role, usize)> {
         words
@@ -202,9 +232,14 @@ pub(super) fn assign(name: &[u8], words: &[Option<&[u8]>]) -> Vec<(Role, usize)>
     let mut only_operands = false;
     while out.len() < words.len() {
         let word = words[out.len()];
-        // Before the operands have started, it may be any option.
-        if word.is_none() && operands.is_empty() && under.iter().any(|r| r.place == "1") {
-            return unknown(words);
+        // Before the operands have started, it may be any option. The values of
+        // the options before it stay what they are.
+        if args[out.len()] == Arg::Any
+            && operands.is_empty()
+            && under.iter().any(|r| r.place == "1")
+        {
+            out.extend(unknown(&words[out.len()..]));
+            return out;
         }
         let Some(word) =
             word.filter(|w| !only_operands && (is_option(w) || option_like(&under, w)))
@@ -254,7 +289,9 @@ pub(super) fn assign(name: &[u8], words: &[Option<&[u8]>]) -> Vec<(Role, usize)>
         })
     };
     let count = operands.len();
+    let mut positional = vec![false; out.len()];
     for (i, at) in operands.into_iter().enumerate() {
+        positional[at] = true;
         let place = (i + 1).to_string();
         let row = under.iter().find(|row| {
             (row.place == place
@@ -273,6 +310,39 @@ pub(super) fn assign(name: &[u8], words: &[Option<&[u8]>]) -> Vec<(Role, usize)>
             *slot = (Role::Unknown, 0);
         }
     }
+    // A word that may be an option can take the one after it, and `-e` makes a
+    // file of the first operand of grep.
+    let opens = |row: &&Row| {
+        row.role.is_some_and(|role| {
+            !matches!(
+                role,
+                Role::Look | Role::Printed | Role::Value | Role::Command
+            )
+        })
+    };
+    if under.iter().any(opens) {
+        for at in 0..out.len() {
+            let certain = match out[at].0 {
+                Role::Program("sh") => true,
+                Role::Pattern | Role::Program(_) | Role::Filter | Role::Message => {
+                    let (before, after) = (&args[..at], &args[at + 1..]);
+                    !before.contains(&Arg::Any)
+                        && (!positional[at]
+                            || !before.contains(&Arg::Many)
+                                && (before.contains(&Arg::Known(b"--"))
+                                    || !after
+                                        .iter()
+                                        .take_while(|arg| **arg != Arg::Known(b"--"))
+                                        .any(|arg| *arg == Arg::Any)))
+                }
+                Role::Look | Role::Printed => !args[..at].contains(&Arg::Any),
+                _ => true,
+            };
+            if !certain {
+                out[at] = (Role::Unknown, 0);
+            }
+        }
+    }
     if out.len() < words.len() {
         out.push((Role::Command, 0));
     }
@@ -285,8 +355,8 @@ fn option_like(rows: &[&Row], word: &[u8]) -> bool {
 }
 
 /// The role of what a here-document gives the command.
-pub(super) fn stdin(name: &[u8], words: &[Option<&[u8]>]) -> Option<Role> {
-    let word = |at: usize| words.get(at).copied().flatten().unwrap_or_default();
+pub(super) fn stdin(name: &[u8], args: &[Arg<'_>]) -> Option<Role> {
+    let word = |at: usize| args.get(at).and_then(|arg| arg.known()).unwrap_or_default();
     let sub = [word(0), b" ", word(1)].concat();
     let row = rows().iter().find(|row| {
         row.place == "stdin"
@@ -402,10 +472,43 @@ mod tests {
         }
     }
 
-    fn roles(line: &str) -> Vec<Role> {
-        let words: Vec<_> = line.split(' ').map(|w| Some(w.as_bytes())).collect();
-        let name = words[0].unwrap();
-        assign(name, &words[1..]).into_iter().map(|r| r.0).collect()
+    fn roles(line: &'static str) -> Vec<Role> {
+        let mut words = line.split(' ');
+        let name = words.next().unwrap();
+        let arg = |word: &'static str| match word {
+            "ONE" => Arg::One,
+            "MANY" => Arg::Many,
+            "ANY" => Arg::Any,
+            word => Arg::Known(word.as_bytes()),
+        };
+        let args: Vec<_> = words.map(arg).collect();
+        assign(name.as_bytes(), &args)
+            .into_iter()
+            .map(|r| r.0)
+            .collect()
+    }
+
+    #[test]
+    fn a_word_that_may_be_an_option_leaves_the_roles_open() {
+        use Role::*;
+        for (line, expected) in [
+            ("grep a ANY", [Unknown, Read]),
+            ("grep a MANY", [Pattern, Read]),
+            ("grep a ONE", [Pattern, Read]),
+            ("jq MANY .a", [Program("jq"), Read]),
+            ("echo ANY a", [Printed, Printed]),
+            ("ls ANY a", [Look, Look]),
+        ] {
+            assert_eq!(roles(line), expected, "{line}");
+        }
+        for (line, expected) in [
+            ("grep -e a ANY", [Option, Pattern, Unknown]),
+            ("grep -- a ANY", [Option, Pattern, Read]),
+            ("grep a -- ANY", [Pattern, Option, Read]),
+            ("grep ANY -e a", [Unknown, Option, Unknown]),
+        ] {
+            assert_eq!(roles(line), expected, "{line}");
+        }
     }
 
     #[test]

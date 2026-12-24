@@ -1,47 +1,38 @@
-//! Step 5 reads the command in order. A later interpretation may add a
-//! match, but only the event-workdir exceptions can remove a pending block.
+//! Step 5 of the Bash check: whether the command may open a protected file, as
+//! tree::judge says, and what the message tells about the name that blocks it.
 use super::{
-    allow, braces, code,
+    allow,
     deny_path::{self, Mode},
-    exceptions, heredoc, message, operand,
+    exceptions, message, operand,
     patterns::Step3,
     protected::Finding,
-    quote,
     search::{self, Search},
-    text::{captured, has, records_of},
+    text::captured,
+    tree::judge::{self, Advice, Hit, Names, World},
 };
-use crate::{path_lookup, Step, DENY_READ_PATHS};
-use std::{path::Path, process::Command};
+use crate::Step;
+use std::{cell::RefCell, ffi::OsStr, os::unix::ffi::OsStrExt, path::Path};
 
 pub(super) struct Paths<'a> {
     pub step: &'a Step3<'a>,
     pub cwd: &'a Path,
     pub dir: &'a Path,
-    pub state: &'a Path,
-    pub id: &'a str,
     pub workdir_here: bool,
     pub tracked: bool,
+    pub names: RefCell<Names>,
 }
 
-struct Hit {
-    message: String,
-    regex: Vec<u8>,
+// A rewrite of the text, which gives nothing when it could not be made.
+fn kept(next: Vec<u8>, view: Vec<u8>) -> Vec<u8> {
+    let next = captured(next);
+    if next.is_empty() {
+        view
+    } else {
+        next
+    }
 }
-
-type Match = Step<Option<Hit>>;
 
 impl Paths<'_> {
-    fn search(&self, text: &[u8]) -> Search<'_> {
-        let shell = self.step.shell;
-        Search {
-            cwd: self.cwd,
-            dir: self.dir,
-            shell,
-            gh_cache: allow::glob(b"*gh*cache*", text)
-                .then(|| search::gh_cache_builtin(text, shell.home, |key| std::env::var_os(key))),
-        }
-    }
-
     pub(super) fn finding(&self, text: &[u8]) -> Step<Finding> {
         let result = self.report(text).and_then(|hit| {
             if let Some(report) = hit {
@@ -55,201 +46,106 @@ impl Paths<'_> {
         });
         match result {
             Err(deny_path::SCAN) => Ok(Finding::ScanFailed("Bash scan")),
-            Err("bash-brace-scan") => Ok(Finding::ScanFailed("brace expansion")),
             other => other,
         }
     }
 
+    fn judge(&self, text: &[u8]) -> Option<Hit> {
+        let world = World {
+            home: self.step.shell.home,
+            cwd: self.cwd,
+            path: self.step.shell.path,
+            path_is_absolute: self.step.shell.path_entries_absolute(),
+            is_set: &|name| std::env::var_os(OsStr::from_bytes(name)).is_some(),
+        };
+        judge::judge(text, &world, &mut self.names.borrow_mut())
+    }
+
+    // The protected name that blocks `text`, unless all it names is a file
+    // git keeps as it is, or a member of an object in program text.
     fn report(&self, text: &[u8]) -> Step<Option<String>> {
-        let Some(mut hit) = self.scan(text)? else {
+        let Some(mut hit) = self.judge(text) else {
             return Ok(None);
         };
-        if self.workdir_here && !message::reads_as_written(text) {
-            let search = self.search(text);
-            let mut view = text.to_vec();
-            if self.tracked {
-                let next = captured(search.strip_operands(&view, true)?);
-                if !next.is_empty() {
-                    view = next;
-                }
-            }
-            let next = captured(search.strip_program(&view)?);
-            if !next.is_empty() {
-                view = next;
-            }
-            let next = captured(search.empty_calls(&view)?);
-            if !next.is_empty() {
-                view = next;
-            }
-            if view != text {
-                let Some(remaining) = self.scan(&view)? else {
-                    return Ok(None);
-                };
-                hit = remaining;
-            }
-        }
-        self.describe(text, hit).map(Some)
-    }
-
-    fn describe(&self, text: &[u8], mut hit: Hit) -> Step<String> {
-        let location = if hit.regex.is_empty() {
-            None
-        } else {
-            self.step.match_words(text, &hit.regex)?
-        };
-        if let Some(words) = location {
-            hit.message.push_str(&format!(" at {words} of the command (counted over the full command text; operators such as && and ; count as words)"));
-        } else {
-            hit.message.push_str("; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word");
-        }
-        Ok(hit.message)
-    }
-
-    fn scan(&self, text: &[u8]) -> Match {
-        if let Some(hit) = self.scan_text(text)? {
-            return Ok(Some(hit));
-        }
-        if !allow::glob(b"*{*,*}*", text) && !allow::glob(b"*{*..*}*", text) {
-            return Ok(None);
-        }
-        let code = if text.iter().any(|c| b"'\"".contains(c)) {
-            code::shell_code_texts(text, false, 0).map(captured)
-        } else {
-            None
-        };
-        for source in std::iter::once(text).chain(code.as_deref().filter(|s| !s.is_empty())) {
-            let expanded =
-                match braces::expand(source) {
-                    Ok(v) => captured(v),
-                    Err(braces::Failure::TooLarge) => return Ok(Some(Hit {
-                        message:
-                            "brace expansion makes more words than the deny-read path check reads"
-                                .into(),
-                        regex: vec![],
-                    })),
-                    Err(braces::Failure::Scan) => return Err("bash-brace-scan"),
-                };
-            if expanded != source {
-                if let Some(mut hit) = self.scan_text(&expanded)? {
-                    hit.message.push_str(" after brace expansion");
-                    return Ok(Some(hit));
-                }
-            }
-        }
-        Ok(None)
-    }
-
-    fn check(&self, text: &[u8], mode: Mode) -> Match {
-        let cache = deny_path::cache(self.state, self.id, mode);
-        let tool = |name: &str| Ok(Command::new(path_lookup(self.step.shell.path, name)?));
-        let found =
-            deny_path::matching_entry(&tool, DENY_READ_PATHS, text, mode, cache.as_deref())?;
-        // Only public policy text can reach the report.
-        Ok(found.map(|(entry, regex)| Hit {
-            message: format!(
-                "matched deny-read-paths entry '{}'",
-                String::from_utf8_lossy(&entry)
-            ),
-            regex,
-        }))
-    }
-
-    fn expanded(&self, text: &[u8], literal: &[u8]) -> Match {
-        if deny_path::sx_reads_as_literal(DENY_READ_PATHS, text) {
-            if text == literal {
+        let view = self.view(text)?;
+        if view != text {
+            let Some(remaining) = self.judge(&view) else {
                 return Ok(None);
-            }
-            return self.check(text, Mode::Literal);
-        }
-        self.check(text, Mode::ShellExpanded)
-    }
-
-    fn dequoted(&self, cmd: &[u8], neutral: &[u8], words: bool, plain: &[u8]) -> Match {
-        if let Some(hit) = self.check(plain, Mode::Literal)? {
-            return Ok(Some(hit));
-        }
-        let mut sx = Vec::new();
-        if neutral.contains(&b'\\') {
-            sx = captured(quote::escaped_globs(neutral, words).unwrap_or_default());
-        }
-        if sx.is_empty() && neutral != cmd {
-            sx = captured(quote::dequote(neutral, words));
-        }
-        self.expanded(if sx.is_empty() { plain } else { &sx }, plain)
-    }
-
-    fn scan_text(&self, text: &[u8]) -> Match {
-        let search = self.search(text);
-        let shell = self.step.shell;
-        let line = if has(text, "\\\n") {
-            captured(quote::join_lines(text))
-        } else {
-            text.to_vec()
-        };
-        let mut cmd = line.clone();
-        let mut before = Vec::new();
-        if !message::reads_as_written(&line) {
-            let docs = heredoc::Heredocs {
-                shell,
-                input: self.step.input,
             };
-            cmd = captured(docs.strip_bodies(&cmd));
-            cmd = captured(exceptions::echo_text(&cmd));
-            cmd = captured(exceptions::request_sentence_end(&cmd));
-            cmd = captured(search.data_operands(&cmd)?);
-            let fields = captured(search.fields(&cmd)?);
-            let members = captured(search.jq_members(&fields)?);
-            if fields != cmd || members != fields {
-                before = cmd;
+            hit = remaining;
+        }
+        self.message(text, &hit).map(Some)
+    }
+
+    // The command without the names that a language, or git, says are no
+    // protected file.
+    fn view(&self, text: &[u8]) -> Step<Vec<u8>> {
+        let shell = self.step.shell;
+        let search = Search {
+            cwd: self.cwd,
+            dir: self.dir,
+            shell,
+            gh_cache: allow::glob(b"*gh*cache*", text)
+                .then(|| search::gh_cache_builtin(text, shell.home, |key| std::env::var_os(key))),
+        };
+        let mut view = captured(search.runtime_globals(&search.jq_members(text)?)?);
+        view = captured(exceptions::request_sentence_end(&view));
+        view = captured(exceptions::prose(&view, self.cwd, shell));
+        if self.workdir_here && !message::reads_as_written(text) {
+            if self.tracked {
+                view = kept(search.strip_operands(&view, true)?, view);
             }
-            cmd = captured(search.runtime_globals(&members)?);
-            cmd = captured(exceptions::prose(&cmd, self.cwd, shell));
-            cmd = captured(exceptions::exclusions(&cmd, false));
+            view = kept(search.strip_program(&view)?, view);
+            view = kept(search.empty_calls(&view)?, view);
         }
-        cmd = captured(allow::strip_allowed_tokens(&cmd, self.cwd, shell));
-        if let Some(hit) = self.check(&cmd, Mode::Literal)? {
-            return Ok(Some(hit));
-        }
-        let neutral = search.brackets(&cmd, &before)?;
-        if let Some(hit) = self.expanded(&neutral, &cmd)? {
-            return Ok(Some(hit));
-        }
-        let plain = captured(quote::dequote(&cmd, false));
-        if plain == cmd {
-            return Ok(None);
-        }
-        if let Some(hit) = self.dequoted(&cmd, &neutral, false, &plain)? {
-            let records = records_of(&line, false);
-            if records.is_empty() || !heredoc::consumers_inert(shell, &records, false) {
-                return Ok(Some(hit));
-            }
-            let separated = captured(quote::dequote(&cmd, true));
-            if let Some(hit) = self.dequoted(&cmd, &neutral, true, &separated)? {
-                return Ok(Some(hit));
+        search.brackets(&view, b"")
+    }
+
+    // Only public policy text and fixed advice can reach the report.
+    fn message(&self, text: &[u8], hit: &Hit) -> Step<String> {
+        let Some(entry) = Names::entry(&hit.text) else {
+            return Ok("a word of the command can stand for a protected file".into());
+        };
+        let mut message = format!(
+            "matched deny-read-paths entry '{}'",
+            String::from_utf8_lossy(entry)
+        );
+        let mut words = None;
+        for mode in [Mode::Literal, Mode::ShellExpanded] {
+            if words.is_none() {
+                let regex = deny_path::command_regex(entry, mode)?;
+                words = self.step.match_words(text, &regex)?;
             }
         }
-        if !has(&cmd, "$'") {
-            return Ok(None);
+        match words {
+            Some(words) => message.push_str(&format!(" at {words} of the command (counted over the full command text; operators such as && and ; count as words)")),
+            None => message.push_str("; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word"),
         }
-        let decoded = captured(quote::decode_ansi(&cmd));
-        if let Some(hit) = self.check(&decoded, Mode::Literal)? {
-            return Ok(Some(hit));
+        match hit.advice {
+            Some(Advice::CopyNew) => message.push_str("\nagent-guard: to create the file from another one, use `cp -n`, which leaves a file that is there as it is"),
+            Some(Advice::WriteTool) => {
+                let tool = if self.step.host == "codex" { "apply_patch" } else { "the Write tool" };
+                message.push_str(&format!("\nagent-guard: to write the file, use {tool} in place of a redirection"));
+            }
+            None => {}
         }
-        self.expanded(&decoded, &decoded)
+        Ok(message)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        bash::text::Shell,
-        golden::{cases, Outcome},
-        tests::fresh_dir,
-    };
+    use crate::{bash::text::Shell, golden::cases, tests::fresh_dir};
+    use std::collections::BTreeSet;
+
+    // What the shell engine's text scan blocks and the tree passes: names that
+    // are text. Each ran in the sandbox of tests/verdict and opened nothing the
+    // same command without the name would not open.
+    const PASSES: &str = include_str!("tree/passes.jsonl");
 
     #[test]
-    fn path_passes_and_diagnostics_follow_the_shell() {
+    fn the_tree_blocks_what_the_shell_blocks_but_for_the_reviewed_text() {
         let _one = crate::RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let dir = fresh_dir("path-scan");
         // The shell oracle's exception_workdir returns its private cwd,
@@ -271,43 +167,38 @@ mod tests {
             step: &step,
             cwd: &dir,
             dir: &dir,
-            state: &dir,
-            id: "test",
             workdir_here: false,
             tracked: true,
+            names: Default::default(),
         };
-        let mut mismatches = Vec::new();
-        for (i, case) in cases("bash_path_scan")
+        let (mut passes, mut blocks) = (BTreeSet::new(), Vec::new());
+        for case in cases("bash_path_scan")
             .into_iter()
             .chain(cases("bash_fixture_paths"))
-            .enumerate()
         {
             scan.workdir_here = case.mode == "here";
-            let (status, report) = match scan.finding(case.input.as_bytes()).unwrap() {
-                Finding::Text(report) => (0, report),
-                Finding::Clear => (1, String::new()),
-                Finding::Unknown(report) => (3, report),
-                Finding::Resolved(report) => (4, report),
+            let blocked = match scan.finding(case.input.as_bytes()).unwrap() {
+                Finding::Text(report) | Finding::Resolved(report) => {
+                    assert!(report.starts_with("matched deny"), "{}", case.input);
+                    true
+                }
+                Finding::Clear | Finding::Unknown(_) => false,
                 _ => panic!("unexpected scan failure: {:?}", case.input),
             };
-            let mut stdout = report.into_bytes();
-            if !stdout.is_empty() {
-                stdout.push(b'\n');
-            }
-            let got = Outcome {
-                status,
-                stdout,
-                stderr: vec![],
-                globals: vec![],
-            };
-            for (locale, expected) in case.outcomes {
-                if got != expected {
-                    mismatches.push((i + 1, locale, got.status, expected.status));
-                    break;
-                }
+            let expected = matches!(case.outcomes[0].1.status, 0 | 4);
+            if expected && !blocked {
+                passes.insert(serde_json::to_string(&case.input).unwrap());
+            } else if blocked && !expected {
+                blocks.push(case.input);
             }
         }
         std::fs::remove_dir_all(dir).unwrap();
-        assert!(mismatches.is_empty(), "{mismatches:?}");
+        if let Some(path) = std::env::var_os("TREE_PASSES_OUT") {
+            let lines: Vec<_> = passes.iter().map(|line| format!("{line}\n")).collect();
+            std::fs::write(path, lines.concat()).unwrap();
+        }
+        assert!(blocks.is_empty(), "{blocks:?}");
+        let reviewed: BTreeSet<String> = PASSES.lines().map(String::from).collect();
+        assert_eq!(passes, reviewed);
     }
 }

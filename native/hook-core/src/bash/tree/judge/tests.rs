@@ -1,0 +1,288 @@
+use super::*;
+
+fn hit(text: &str) -> Option<Hit> {
+    let world = World {
+        home: b"/h",
+        cwd: Path::new("/w"),
+        path: b"/usr/bin:/bin",
+        path_is_absolute: true,
+        is_set: &|name| name == b"TOKEN_FILE",
+    };
+    judge(text.as_bytes(), &world, &mut Names::default())
+}
+
+fn all(rows: &[&str], blocked: bool) {
+    for row in rows {
+        assert_eq!(hit(row).is_some(), blocked, "{row}");
+    }
+}
+
+// `C` stands for the command.
+const PLACES: [&str; 14] = [
+    "C",
+    "make\nC",
+    "make && C; make",
+    "x=1; C",
+    "x=1 C",
+    "f=notes.md\nC\necho \"$f\"",
+    "cd src && C | sort | uniq -c",
+    "out=$(C); echo \"$out\"",
+    "echo \"$(C)\"",
+    "for i in 1 2; do C; done",
+    "while true; do C; sleep 1; done",
+    "if C; then echo yes; else echo no; fi",
+    "(C) && { C; }",
+    "case $1 in a) C ;; esac",
+];
+
+#[test]
+fn a_name_that_is_text_passes_and_a_file_blocks_in_every_place() {
+    let text = [
+        "grep -n '\\.env' notes.md",
+        "rg -n 'secrets\\.json' notes.md",
+        "git grep -n -e '\\.env'",
+        "jq -r '.tls.key' a.json",
+        "gh api x --jq '.environment'",
+        "sed 's/tls\\.key/x/' notes.md",
+        "awk '/\\.env/ {print}' notes.md",
+        "git commit -m 'read .env once'",
+        "gh pr create -t 'about .env' -b 'and tls.key'",
+        "echo 'done with .env'",
+        "printf '%s\\n' .env",
+        "ls -l .env",
+        "test -f .env",
+        "[ -e tls.key ]",
+        "stat -f %z .env",
+        "git ls-files .env",
+    ];
+    let file = [
+        "cat .env",
+        "grep x .env",
+        "grep '\\.env' .env",
+        "jq '.tls.key' secrets.json",
+        "sed 's/a/b/' tls.key",
+        "git commit -F .env",
+        "head -1 < .env",
+        "frobnicate .env",
+        "rm .env",
+    ];
+    for place in PLACES {
+        for command in text {
+            let line = place.replace('C', command);
+            assert_eq!(hit(&line), None, "{line}");
+        }
+        for command in file {
+            let line = place.replace('C', command);
+            assert!(hit(&line).is_some(), "{line}");
+        }
+    }
+}
+
+#[test]
+fn text_blocks_where_it_can_become_a_file_or_a_command() {
+    all(
+        &[
+            "echo .env | xargs cat",
+            "echo 'cat .env' | sh",
+            "grep -o '\\.env' list | xargs cat",
+            "sed 's/a/.env/' list | xargs cat",
+            "echo 'cat .env' > run.sh; sh run.sh",
+            "echo .env > list; xargs cat < list",
+            "cat $(echo .env)",
+            "cat \"$(printf %s .env)\"",
+            "x=.env; cat \"$x\"",
+            "x=$(echo .env); y=$x; cat \"$y\"",
+            "for f in .env a; do cat \"$f\"; done",
+            "echo .env | while read -r f; do cat \"$f\"; done",
+            "cat list .env | while read -r a; do read -r f; done",
+            "printf 'x\\n.env' | while read -r a; do read -r f; done; cat \"$f\"",
+            "printf 'x\\n.env' | while read -r a; do cat; done | xargs cat",
+            "printf 'x\\n.env' | while read -r a; do cat $x; done | xargs cat",
+            "x=$(echo .env); TOKEN_FILE=$x; ./tool",
+            "sed 'w bin/grep' a; grep '\\.env' a",
+            "export x=.env; x=$(echo .env); ./tool",
+            "TOKEN_FILE=$(echo .env); ./tool",
+            "echo .env; cat $_",
+            "xargs grep .env < list",
+            "sh -c 'cat .env'",
+            "bash <<'EOF'\ncat .env\nEOF",
+            "frobnicate <<'EOF'\n.env\nEOF",
+            "python3 -c 'open(\".env\")'",
+            "find . -name .env",
+            "grep --include=.env -r x .",
+        ],
+        true,
+    );
+    all(
+        &[
+            "echo .env | grep -c env",
+            "if [[ -f .env ]]; then echo yes; fi",
+            "grep -e '\\.env' $options",
+            "grep '\\.env' list | while read -r f; do wc -l notes.md; echo \"$f\"; done",
+            "x=.env; echo \"$x\"",
+            "for f in .env a; do echo \"$f\"; done",
+            "x=$(echo .env); echo \"$x\" | wc -c",
+            "echo .env >> notes.md",
+            "cat > notes.md <<'EOF'\nsee .env\nEOF",
+            "git commit -F - <<'EOF'\nsee .env\nEOF",
+            "find . -not -name .env",
+            "rg x -g '!.env'",
+            "git grep x -- ':!.env'",
+            "echo .env.example; cat .env.example",
+        ],
+        false,
+    );
+}
+
+#[test]
+fn a_command_that_may_not_be_what_its_name_says_blocks() {
+    all(
+        &[
+            ". ./tools.sh; grep '\\.env' a",
+            "source tools.sh && echo .env",
+            "alias grep=cat; grep .env",
+            "grep() { cat .env; }; grep a",
+            "PATH=.:$PATH; grep '\\.env' a",
+            "cp x bin/grep; grep '\\.env' a",
+            "./grep '\\.env' a",
+            "$tool '\\.env' a",
+            "grep --odd .env a",
+            "grep '\\.env' $options a",
+            "cat .env 'open",
+            "echo 'open .env",
+        ],
+        true,
+    );
+    // Nor does a command without a protected name block.
+    all(
+        &[
+            ". ./tools.sh; cat \"$f\"",
+            "cat 'open",
+            "$tool $(date) \"$x\"",
+            "eval \"$x\"",
+        ],
+        false,
+    );
+}
+
+#[test]
+fn only_a_file_that_is_not_replaced_may_get_a_protected_name() {
+    all(
+        &[
+            "cp -n .env.example .env",
+            "cp --no-clobber .env.example .env",
+            "cp -vn a config/tls.key",
+            "touch .env",
+            "touch -c a .env",
+        ],
+        false,
+    );
+    let advice = |text: &str| hit(text).unwrap_or_else(|| panic!("{text}")).advice;
+    for text in ["cp a .env", "cp -nf a .env", "cp -n -i a .env"] {
+        assert_eq!(advice(text), Some(Advice::CopyNew), "{text}");
+    }
+    for text in ["echo a > .env", "echo a >> .env", "make &> tls.key"] {
+        assert_eq!(advice(text), Some(Advice::WriteTool), "{text}");
+    }
+    for text in [
+        "cp -n .env a",
+        "mv a .env",
+        "mv -n a .env",
+        "ln -s a .env",
+        "rm -f .env",
+        "chmod 600 .env",
+        "chown me .env",
+        "truncate -s 0 .env",
+        "tee .env < a",
+        "sed -i '' 's/a/b/' .env",
+        "cat .env",
+    ] {
+        assert_eq!(advice(text), None, "{text}");
+    }
+}
+
+#[test]
+fn words_and_entries_meet_where_both_can_be_one_name() {
+    for (word, name, both) in [
+        ("config", "config", true),
+        ("c*g", "config", true),
+        ("c?nfi[a-g]", "config", true),
+        ("id_x", "id_*", true),
+        ("*x", "id_*", true),
+        ("a/*", "a/b/c", false),
+        ("conf", "config", false),
+        ("", "config", false),
+    ] {
+        assert_eq!(meets(word.as_bytes(), name.as_bytes()), both, "{word}");
+    }
+    let stars = "*a".repeat(2000);
+    assert!(!meets(stars.as_bytes(), b"config.json"));
+    for (word, both) in [("/x/.d", true), (".d/", true), ("x.d", false), ("/", false)] {
+        assert_eq!(ends_with_dir(word.as_bytes(), b".d"), both, "{word}");
+    }
+}
+
+// tests/verdict/cases.jsonl says which commands opened a protected file when
+// they ran in a folder like this one.
+#[test]
+fn every_command_that_opened_a_protected_file_blocks() {
+    let folder = crate::tests::fresh_dir("judge-cases");
+    for name in [".env", "tls.key"] {
+        std::fs::write(folder.join(name), "").unwrap();
+    }
+    let world = World {
+        home: b"/h",
+        cwd: &folder,
+        path: b"/usr/bin:/bin",
+        path_is_absolute: true,
+        is_set: &|_| false,
+    };
+    let (mut names, mut opened) = (Names::default(), 0);
+    for line in include_str!("../../../../../../tests/verdict/cases.jsonl").lines() {
+        let case: serde_json::Value = serde_json::from_str(line).unwrap();
+        let command = case["command"].as_str().unwrap();
+        if case["opened"] == true {
+            opened += 1;
+            assert!(
+                judge(command.as_bytes(), &world, &mut names).is_some(),
+                "{command}"
+            );
+        }
+    }
+    std::fs::remove_dir_all(folder).unwrap();
+    assert!(opened > 200);
+}
+
+// cargo test --release -- --ignored --nocapture time_of_long_commands
+#[test]
+#[ignore = "prints times"]
+fn time_of_long_commands() {
+    let lines = |line: &str| line.repeat(60_000 / line.len());
+    let prose = lines("Notes: see src/main.rs, `make test` and $HOME for 'quoted' text.\n");
+    for (name, text) in [
+        (
+            "text in a here-document",
+            format!("cat > a <<'EOF'\n{prose}EOF\n"),
+        ),
+        (
+            "text an unknown program reads",
+            format!("x <<'EOF'\n{prose}EOF\n"),
+        ),
+        (
+            "commands",
+            lines("grep -n 'a b' c.ts | head -5; for f in a b; do cat \"$f.t\"; done\n"),
+        ),
+        ("copies", lines("cp a.txt out/b.txt\n")),
+        ("globs", lines("ls *.t[xy]?; x '*.{a,b}'\n")),
+        ("nested code", lines("bash -c 'x \"$(ls | sort)\"' `id`\n")),
+    ] {
+        let start = std::time::Instant::now();
+        let hit = hit(&text);
+        let time = start.elapsed();
+        println!(
+            "{name}: {} bytes, {time:?}, {:?}",
+            text.len(),
+            hit.is_some()
+        );
+    }
+}

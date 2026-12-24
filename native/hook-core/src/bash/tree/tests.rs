@@ -12,6 +12,7 @@ fn full(text: &[u8]) -> Script {
         home: b"/h",
         cwd: b"/w",
         path_is_absolute: true,
+        is_set: &|_| false,
     };
     facts::add(&mut script, text, &around);
     script

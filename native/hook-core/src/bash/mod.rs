@@ -191,16 +191,14 @@ impl Check<'_> {
             step: &step,
             cwd: &cwd,
             dir: &crate::rundir()?,
-            state: Path::new(&env.state_dir),
-            id: &crate::deny_path_cache_id(root)?,
             workdir_here,
             tracked: std::env::var_os("AGENT_GUARD_TRACKED_FILE_EXCEPTION")
                 .is_none_or(|v| v == "on"),
+            names: Default::default(),
         };
         let mode = variable(b"AGENT_GUARD_DENY_READ_MODE");
         let infra = variable(b"AGENT_GUARD_INFRA_FAILURE_MODE");
         let finding = paths.finding(cmd)?;
-        tree::shadow::keep(cmd, cwd.as_os_str().as_bytes(), step.shell, &finding);
         let pending = protected::outcome(
             finding,
             host,
