@@ -9940,8 +9940,26 @@
   {
     "id": "grep-folder-itself",
     "rule": "grep_protected_names: a search inside a protected folder is blocked",
-    "old": "  if candidate_matches_deny \"$gex_root\" || candidate_matches_deny \"$gex_named\" \\\n    || candidate_matches_deny",
-    "new": "  if false && candidate_matches_deny",
+    "old": "    for gex_folder in \"$gex_root\" \"$gex_named\"; do",
+    "new": "    for gex_folder in; do",
+    "tests": [
+      "tests/folder-search.sh"
+    ]
+  },
+  {
+    "id": "grep-folder-template-name",
+    "rule": "grep_protected_names: a template name does not make a folder ordinary",
+    "old": "    DENY_READ_PATHS_CUSTOM=1\n    for gex_folder",
+    "new": "    for gex_folder",
+    "tests": [
+      "tests/folder-search.sh"
+    ]
+  },
+  {
+    "id": "grep-path-blanks",
+    "rule": "grep_protected_names: a path with blanks at its start or end is refused",
+    "old": "test(\"\\n|\\\\A[[:space:]\\uFEFF]|[[:space:]\\uFEFF]\\\\z\")",
+    "new": "test(\"\\n\")",
     "tests": [
       "tests/folder-search.sh"
     ]

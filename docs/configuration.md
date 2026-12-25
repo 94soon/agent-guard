@@ -1610,8 +1610,11 @@ replaced the input, the whole result is withheld, also with
 `AGENT_GUARD_OUTPUT_REDACT=off`. A search that cannot be given the exclusions
 is blocked; that includes any on Codex, which takes a changed input only
 together with an approval. So is a search inside a protected folder, also when
-the call names no `path` and only the working directory is in one. Set `path`
-to a folder without protected files, or to one file.
+the call names no `path` and only the working directory is in one. A folder is
+protected when its name matches the list, even if every file in it is
+committed or the name is a template name such as `.env.example`. A `path` with
+blanks at its start or end is blocked too. Set `path` to a folder without
+protected files, or to one file.
 
 What to expect:
 

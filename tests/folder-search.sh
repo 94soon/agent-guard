@@ -85,6 +85,8 @@ Glob|{"pattern":"**/.env*"}
 WebSearch|{"query":"how to load .env"}
 WebFetch|{"url":"https://example.invalid/docs/.env","prompt":"what is id_rsa"}
 WebFetch|{"url":"file:///srv/app/a%2Db.md?name=.env","prompt":"x"}
+WebFetch|{"url":" https://example.invalid/file/server.pem?u=file:///srv/app/.env","prompt":"x"}
+WebFetch|{"url":"view-source:http://example.invalid/profile:x/.env","prompt":"x"}
 EOF
 while IFS='|' read -r tool given; do
   hook pre-tool "$(call "$tool" "$given")"
@@ -102,6 +104,10 @@ WebFetch|{"url":" \tfile:///srv/app/.env ","prompt":"x"}
 WebFetch|{"url":"fi\nle:///srv/app/.e\tnv","prompt":"x"}
 WebFetch|{"url":"view-source:file:///srv/app/.env","prompt":"x"}
 WebFetch|{"url":["https://example.invalid/","file:///srv/app/.env"],"prompt":"x"}
+WebFetch|{"url":"view-source: file:///srv/app/.env","prompt":"x"}
+WebFetch|{"url":"\u00a0file:///srv/app/.env","prompt":"x"}
+WebFetch|{"url":"jar:file:///srv/app/.env","prompt":"x"}
+WebFetch|{"url":"blob:file:///srv/app/.env","prompt":"x"}
 EOF
 
 # --- the search as the host runs it ---------------------------------------------------
@@ -185,7 +191,8 @@ check 'a host that takes no changed input without an approval is blocked' '[ "$s
 # --- the searched folder itself ----------------------------------------------------------
 ln -s "$R/venv/.env/lib" "$CASE/inside"
 ln -s "$R/plain" "$CASE/named.pem"
-mkdir -p "$R/venv/UPPER.PEM"
+mkdir -p "$R/venv/UPPER.PEM" "$CASE/samples/.env.example" "$CASE/elsewhere/deep"
+ln -s "$CASE/elsewhere/deep" "$R/venv/UPPER.PEM/out"
 while IFS='|' read -r given dir; do
   hook pre-tool "$(call Grep "$given" "$dir")"
   check "Grep $given in ${dir#"$CASE"/} is blocked: the folder is protected" '[ "$status" -eq 2 ] && [ ! -s "$CASE/out" ]'
@@ -196,6 +203,21 @@ done <<EOF
 {"pattern":"x"}|$CASE/inside
 {"pattern":"x","path":"inside"}|$CASE
 {"pattern":"x"}|$R/venv/UPPER.PEM
+{"pattern":"x","path":"UPPER.PEM/out/.."}|$R/venv
+{"pattern":"x"}|$CASE/samples/.env.example
+{"pattern":"x","path":".env.example"}|$CASE/samples
+EOF
+hook pre-tool "$(call Grep '{"pattern":"x","path":".env.example"}')"
+check 'one file with a template name is searched' passed
+while IFS='|' read -r given; do
+  hook pre-tool "$(call Grep "$given" "$R/venv/.env")"
+  check "Grep $given is blocked: blanks around the path" '[ "$status" -eq 2 ] && [ ! -s "$CASE/out" ]'
+done <<'EOF'
+{"pattern":"x","path":"lib "}
+{"pattern":"x","path":"\tlib"}
+{"pattern":"x","path":"  "}
+{"pattern":"x","path":"\u00a0lib"}
+{"pattern":"x","path":"lib\ufeff"}
 EOF
 hook pre-tool "$(call Grep '{"pattern":"x"}' "$CASE/named.pem")"
 check 'a link with a protected name to another folder is judged as that folder' passed
@@ -214,7 +236,7 @@ check 'a tab in the path keeps the exclusions' '[ "$(new_glob)" = "!**/.aws/cred
 hook pre-tool "$(jq -nc --arg d "$CASE/odd/end" '{cwd: ($d + "\n"), tool_name: "Grep", tool_input: {pattern: "x"}}')"
 check 'a folder name that ends in a newline is blocked' '[ "$status" -eq 2 ]'
 # By name `out/..` is this folder, through the link it is src's parent.
-mkdir -p "$CASE/links/sub" "$CASE/elsewhere/deep"
+mkdir -p "$CASE/links/sub"
 ln -s "$CASE/elsewhere/deep" "$CASE/links/out"
 hook pre-tool "$(call Grep '{"pattern":"x","path":"out/.."}' "$CASE/links")"
 check 'a path that names two folders leaves out the whole list' 'grep -Fq "including templates" "$CASE/out"'
@@ -234,6 +256,14 @@ check 'a file that reads as a committed one is left out' '[ "$(new_glob)" = "!x?
 # --- together with the other answers ----------------------------------------------------
 hook post-tool "$(ran '{"pattern":"x"}')" AGENT_GUARD_OUTPUT_REDACT=off
 check 'the result is withheld with output masking off too' '[ "$status" -eq 2 ] && ! grep -q MARKERWORD "$CASE/out"'
+# Through the launcher, whose time limit gives an answer with another reason.
+ran '{"pattern":"x"}' | jq -c '.tool_response.content = "MARKERWORD harmless line\n" * 90000' \
+  | "$GUARD" --run sh "$ROOT/plugins/agent-guard/hooks/launch.sh" claude hook-post-tool "$ROOT/plugins/agent-guard" \
+    >"$CASE/out" 2>"$CASE/err"
+status=$?
+check 'a result of two megabytes is withheld for the missing exclusions, within the time limit' \
+  '[ "$status" -eq 2 ] && jq -e ".hookSpecificOutput.updatedToolOutput.content == \"[REDACTED]\"" "$CASE/out" >/dev/null \
+    && grep -Fq "ran without the exclusions" "$CASE/err" && ! grep -Fq "may reject" "$CASE/err"'
 (
   umask 077
   mkdir -p "$HOME/.config/agent-guard/policies"

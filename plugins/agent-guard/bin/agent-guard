@@ -5628,10 +5628,12 @@ check_sensitive_reads() {
     | if type == "object" then
         .file_path, .notebook_path, .path,
         (.glob | if type == "string" then splits("\\s+") | select(startswith("!") | not) else . end),
-        # A URL reader drops blanks around an address and line breaks in it.
-        (.url | .. | strings | gsub("[\\t\\n\\r]"; "") | sub("\\A[[:cntrl:] ]+"; "") | sub("[[:cntrl:] ]+\\z"; "")
-         | select(test("\\A(view-source:)*file:"; "i"))
-         | sub("[?#].*"; "") | gsub("%(?<h>[0-9A-Fa-f]{2})"; .h | hex) | sub("\\A(view-source:)*file:/*"; "/"; "i"))
+        # A URL reader drops blanks around an address and line breaks in it. A
+        # web address, also one behind another scheme, names no file here.
+        (.url | .. | strings | gsub("[\\t\\n\\r]"; "") | gsub("\\A[[:cntrl:][:space:]\uFEFF]+|[[:cntrl:][:space:]\uFEFF]+\\z"; "")
+         | select(test("\\A([a-z][a-z0-9+.-]*:[[:cntrl:][:space:]]*)*https?://"; "i") | not)
+         | select(test("(?<![a-z0-9+.-])file:"; "i")) | sub("\\A.*?(?<![a-z0-9+.-])file:"; "file:"; "i")
+         | sub("[?#].*"; "") | gsub("%(?<h>[0-9A-Fa-f]{2})"; .h | hex) | sub("\\Afile:/*"; "/"; "i"))
       else . end
     | .. | strings'); then
     info "$PROGRAM: deny-read-paths scan failed; refusing to allow the read"
@@ -7622,9 +7624,10 @@ GREP_LIST_AWK='
 # matches one byte. Status 1 when the names could not be worked out.
 grep_protected_names() {
   gex_names='' gex_all=''
+  # The host may drop blanks around the path and then search another folder.
   gex_path=$(private_input "$1" jq -r '
     if (.tool_input | type) != "object" or ([.tool_input | .path, .glob | type] - ["null", "string"]) != []
-      or (.tool_input.path // "" | test("\n")) or (.cwd | tostring | endswith("\n"))
+      or (.tool_input.path // "" | test("\n|\\A[[:space:]\uFEFF]|[[:space:]\uFEFF]\\z")) or (.cwd | tostring | endswith("\n"))
     then error("no path") else .tool_input.path // "" end' 2>/dev/null) || return 1
   gex_given=$gex_path
   gex_path=$(normalize_path "$gex_path") && gex_cwd=$(json_value '.cwd | strings' "$1") || return 1
@@ -7641,9 +7644,16 @@ grep_protected_names() {
   gex_root=$(CDPATH='' cd -P -- "${gex_path:-.}" 2>/dev/null && pwd -P && echo .) && gex_root=${gex_root%??}
   gex_named=$(CDPATH='' cd -L -- "${gex_path:-.}" 2>/dev/null && pwd -P && echo .) && gex_named=${gex_named%??}
   # Inside a protected folder every file is protected, and no name under the
-  # folder says so.
-  if candidate_matches_deny "$gex_root" || candidate_matches_deny "$gex_named" \
-    || candidate_matches_deny "$(printf '%s' "$gex_root" | LC_ALL=C tr '[:upper:]' '[:lower:]')"; then
+  # folder says so. A template name makes a file ordinary, not a folder, so the
+  # list counts as custom here: those entries have no exceptions.
+  if (
+    DENY_READ_PATHS_CUSTOM=1
+    for gex_folder in "$gex_root" "$gex_named"; do
+      candidate_matches_deny "$gex_folder" \
+        || candidate_matches_deny "$(printf '%s' "$gex_folder" | LC_ALL=C tr '[:upper:]' '[:lower:]')" && exit 0
+    done
+    exit 1
+  ); then
     [ -n "$gex_given" ] && (personal_read_exception "$gex_given" "$1" .tool_input.path) || return 1
   fi
   gex_hits=$(mktemp_file) && gex_list=$(mktemp_file) || return 1
@@ -9028,35 +9038,25 @@ withhold_post_tool_output() {
   # The switches that turn the output rewrite off turn this off too; they
   # do not turn off a pack or the protection of a file.
   [ -n "${1:-}" ] || output_redact_enabled || [ "${AGENT_GUARD_PII_HOOK_MODE:-off}" = mask ] || return 0
-  wpo_response=
-  wpo_response=$(extract_post_tool_response_awk "$HOOK_INPUT") || wpo_response=
-  case "$wpo_response" in
-    '')
-      # A readable envelope with no response has no output to withhold.
-      if command -v jq >/dev/null 2>&1 \
-          && { printf '%s' "$HOOK_INPUT"; } 2>/dev/null \
-            | jq -e 'type == "object" and (has("tool_response") | not)' >/dev/null 2>&1; then
-        return 0
-      fi
-      ;;
-    null) return 0 ;;
-  esac
+  # jq reads the response first: the awk parser needs seconds for a megabyte. A
+  # readable envelope with no response, or a null one, prints null.
   wpo_out=
-  if [ -n "$wpo_response" ]; then
-    if command -v jq >/dev/null 2>&1; then
-      wpo_out=$({ printf '%s' "$wpo_response"; } 2>/dev/null \
-        | jq -c "$JQ_SHAPE_SAFE_WALK"'
-          . as $orig | strip_binary_payloads
-          | shape_safe_walk(if type == "string" and length > 0
-                            then "[REDACTED]" else . end)
-          | restore_binary_payloads($orig)
-        ' 2>/dev/null) || wpo_out=
-    fi
-    if [ -z "$wpo_out" ]; then
-      whole_leaf_response=$wpo_response
-      wpo_out=$(redact_response_values_awk_current) || wpo_out=
-    fi
+  if command -v jq >/dev/null 2>&1; then
+    wpo_out=$({ printf '%s' "$HOOK_INPUT"; } 2>/dev/null \
+      | jq -sc "$JQ_SHAPE_SAFE_WALK"'
+        if length == 1 and (.[0] | type) == "object" then .[0].tool_response else error("no event") end
+        | . as $orig | strip_binary_payloads
+        | shape_safe_walk(if type == "string" and length > 0
+                          then "[REDACTED]" else . end)
+        | restore_binary_payloads($orig)
+      ' 2>/dev/null) || wpo_out=
   fi
+  if [ -z "$wpo_out" ]; then
+    whole_leaf_response=$(extract_post_tool_response_awk "$HOOK_INPUT") || whole_leaf_response=
+    [ "$whole_leaf_response" != null ] || return 0
+    [ -z "$whole_leaf_response" ] || wpo_out=$(redact_response_values_awk_current) || wpo_out=
+  fi
+  [ "$wpo_out" != null ] || return 0
   if [ -n "$wpo_out" ]; then
     emit_post_tool_replacement "$wpo_out"
   else
