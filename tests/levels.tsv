@@ -116,6 +116,7 @@ personal-settings.sh	integration	12
 pii-config.sh	integration	5
 pii-hook-request.sh	integration	2
 pii-utf8.sh	integration	9
+plain-address-allowlist.sh	integration	120
 plaintext-framing.sh	unit	2
 plugin-management.sh	e2e	77
 policy-pack-mask.sh	integration	21
