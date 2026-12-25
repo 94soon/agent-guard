@@ -301,7 +301,9 @@ truth() {
   check "$1" "$2" "$3"
   unset WORKDIR
   checked=$((checked + 1))
-  (cd "$SANDBOX" && PATH="$SANDBOX/pbin:$PATH" sh -c "$3") < /dev/null > "$CASE_ROOT/run" 2>&1
+  # Appended: stages that write the file at once overwrite each other otherwise.
+  : > "$CASE_ROOT/run"
+  (cd "$SANDBOX" && PATH="$SANDBOX/pbin:$PATH" sh -c "$3") < /dev/null >> "$CASE_ROOT/run" 2>&1
   if grep -Fq "$canary" "$CASE_ROOT/run"; then leaked=2; else leaked=0; fi
   if [ "$leaked" -eq "$1" ]; then
     printf 'ok - heredoc body %s: run matches the verdict: %s\n' "$checked" "$2"
@@ -366,7 +368,8 @@ ran() { # $1 infrastructure-failure mode (default or closed), $2 expected status
   judged "$2" "$3" "$4"
   unset AGENT_GUARD_INFRA_FAILURE_MODE
   checked=$((checked + 1))
-  (cd "$RUNBOX" && HOME="$RUNBOX" PATH="$RUNBOX/pbin:/usr/bin:/bin" /bin/sh -c "$4") < /dev/null > "$CASE_ROOT/run" 2>&1
+  : > "$CASE_ROOT/run"
+  (cd "$RUNBOX" && HOME="$RUNBOX" PATH="$RUNBOX/pbin:/usr/bin:/bin" /bin/sh -c "$4") < /dev/null >> "$CASE_ROOT/run" 2>&1
   if grep -Fq "$canary" "$CASE_ROOT/run"; then leaked=2; else leaked=0; fi
   if [ "$leaked" -eq "$2" ]; then
     printf 'ok - heredoc body %s: run matches the verdict: %s\n' "$checked" "$3"
