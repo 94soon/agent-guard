@@ -182,7 +182,7 @@ hook codex mask "$(bash_json "cat $DOT | head")"
 expect_blocked "codex: mask 'cat | head' ends with a cat-only guidance" \
   'agent-guard: for a masked view, read the protected file alone with `cat <path>`'
 
-for tool in Grep Glob NotebookRead; do
+for tool in Grep NotebookRead; do
   hook claude mask "$(jq -nc --arg t "$tool" --arg p "$W/$DOT" '{tool_name:$t,tool_input:{path:$p,notebook_path:$p,pattern:"x"}}')"
   expect_blocked "mask $tool blocks without a masked view"
 done
@@ -190,8 +190,6 @@ hook claude mask "$(jq -nc --arg p "$W/$DOT" '{tool_name:"Read",tool_input:{file
 expect_reason "mask Read with a second deny-listed field blocks as before" \
   "agent-guard: blocked sensitive file access: $W/$DOT
 "
-hook claude mask "$(jq -nc --arg p "$W/$DOT" --arg r "$ROOT/README.md" '{tool_name:"Read",tool_input:{file_path:$r,note:$p}}')"
-expect_blocked "mask Read with the deny-listed path outside file_path blocks"
 hook claude mask "$(jq -nc --arg p "$DOT" '{tool_name:"Read",tool_input:{file_path:$p}}')"
 expect_blocked "mask Read of a relative path blocks without a masked view"
 

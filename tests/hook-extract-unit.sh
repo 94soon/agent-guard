@@ -25,7 +25,7 @@ sh "$ROOT/tests/helpers/extract-functions.sh" "$SOURCE" "$CASE/fn" private_input
   handle_git_infrastructure_failure block_failed_output_rewrite finish_post_tool_output \
   rewrite_current_response_conservatively json_value_to hook_input_file_write hook_input_run \
   hook_input_to hook_input_file_release redact_tool_output scan_command_output \
-  personal_config_write_check check_broad_grep_content post_tool_write_target scan_post_tool_write_target || exit 1
+  personal_config_write_check post_tool_write_target scan_post_tool_write_target || exit 1
 for f in "$CASE"/fn/*.sh; do . "$f"; done
 pass=0 fail=0
 ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$*"; }
@@ -223,21 +223,6 @@ check 'control: a patch that lists no file has no target to check' quiet
 fresh
 (json_value_to() { jv_out=/x; }; personal_config_write_check '{}' Write)
 check 'control: a path that was read is checked' test "$(cat "$CASE/info")" = 'target /x'
-
-is_broad_search_path() { :; }
-is_broad_grep_glob() { :; }
-is_secret_search_pattern() { return 1; }
-for dies in output_mode path glob pattern; do
-  fresh
-  (
-    json_value() { case $1 in *".$dies "*) return 5 ;; *) echo content ;; esac; }
-    check_broad_grep_content '{}'
-  )
-  check "a Grep whose $dies could not be read follows the scan policy" test "$(cat "$CASE/info")" = "$unread"
-done
-fresh
-(json_value() { echo content; }; check_broad_grep_content '{}')
-check 'control: a Grep whose fields were read is decided on them' quiet
 
 handle_git_infrastructure_failure() { printf 'files %s\n' "$2" >>"$CASE/info"; }
 post_tool_scan_target() { echo scanned >>"$CASE/info"; }

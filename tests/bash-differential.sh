@@ -83,12 +83,17 @@ oracle_control() {
   cp -R "$out/plugin" "$out/$name"
   printf '#!/bin/sh\n[ -z "${AGENT_GUARD_NATIVE_TRACE:-}" ] || echo "defer %s" >"$AGENT_GUARD_NATIVE_TRACE"\nprintf %%s "%s"\nexit %s\n' \
     "$reason" "$output" "$status" >"$out/$name/libexec/agent-guard-hook"
-  python3 -I native/hook-core/bash_oracle.py "$out/$name" "$scanner" "$jq" 8 >"$out/bash-$name.json" || :
+  python3 -I native/hook-core/bash_oracle.py "$out/$name" "$scanner" "$jq" 8 >"$out/bash-$name.json" 2>"$out/bash-$name.err" || :
   "$jq" -e --argjson expected "$expected" '.commands == 8 and (.violations | length) == $expected
     and (.workdirs | .cases > .left_to_cli and .left_to_cli > 0
       and (.wrong | length) == .cases - (if $expected == 0 then .left_to_cli else 0 end))' \
     "$out/bash-$name.json" >/dev/null \
     || { echo "::error::the $name control did not report $expected violations and the workdir cases it gets wrong"; exit 1; }
+  # The job log names the first ones, without what either side printed.
+  grep -q "^bash_oracle: $expected of 8 commands" "$out/bash-$name.err" \
+    && [ "$(grep -c '^{"command": ' "$out/bash-$name.err")" -eq "$((expected < 5 ? expected : 5))" ] \
+    && ! grep -Eq '"std(out|err)"' "$out/bash-$name.err" \
+    || { echo "::error::the $name control's differing commands are not in the log"; exit 1; }
 }
 oracle_control oracle-must-fail bash-x '{}' 2 8
 oracle_control oracle-must-pass foo '' 3 0

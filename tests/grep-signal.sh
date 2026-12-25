@@ -6,7 +6,8 @@
 # meets the same failure. For each command below, blocked with tools that
 # work, every set of arguments the check gives them is tried in turn, and the
 # command must stay blocked. Where only the grep that finds the place of the
-# match fails, the reason stays and the place is left out.
+# match fails, the reason stays and the place is left out. A Grep over a folder
+# is blocked or leaves the protected files out whichever of its tools fails.
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 CASE=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-grep-signal.XXXXXX") || exit 1
@@ -23,11 +24,18 @@ git -C "$CASE/repo" init -q
 # Each entry is one more grep a call: two stand for the list.
 printf '%s\n' '*.p8' '.env*' >"$CASE/deny-read-paths"
 export AGENT_GUARD_DENY_READ_PATHS="$CASE/deny-read-paths"
+# The folders of the searches: one holds protected files, one is protected in
+# another letter case.
+printf '%s\n' '*.p8' 'held' '.aws/credentials' >"$CASE/deny-search"
+mkdir -p "$CASE/repo/look/.aws" "$CASE/repo/look/HELD"
+: >"$CASE/repo/look/.aws/credentials"
+: >"$CASE/repo/look/a.p8"
+: >"$CASE/repo/look/HELD/notes"
 
 # The tool and its arguments, less the paths of private files, name a call; of
 # a text over several lines, the length and the first line stand for it. Each
 # is logged in the directory W, and the one in W/dies fails as W/how says.
-for tool in awk sed grep jq; do
+for tool in awk sed grep jq tr find git; do
   cat >"$CASE/bin/$tool" <<EOF
 #!/bin/sh
 key=
@@ -74,7 +82,7 @@ blocks() {
   echo signal >"$W/how"
   hook "$b_input" "$b_tool" "$@"
   b_status=$?
-  sort -u "$W/calls" >"$W/keys"
+  grep -E '^(awk|sed|grep|jq) ' "$W/calls" | sort -u >"$W/keys"
   said >"$W/reason"
   if [ "$b_status" -ne 2 ] || [ ! -s "$W/keys" ]; then
     echo "not ok - $b_label: blocked with tools that work (status $b_status)"
@@ -99,6 +107,48 @@ blocks() {
     echo "ok - $b_label: blocked in each of $b_tried failures of an awk, sed, grep or jq"
   else
     echo "not ok - $b_label: a failed tool changed the block ([call]:failure:status):$(printf '%s' "$b_open" | cut -c1-400)"
+  fi
+}
+# left_out NAME...: the last call was blocked, or its search leaves each out;
+# with no name it has to be blocked.
+left_out() {
+  [ "$h_status" -ne 2 ] || return 0
+  [ "$h_status" -eq 0 ] && [ "$#" -gt 0 ] || return 1
+  for l_name do
+    jq -e --arg n "!$l_name" '.hookSpecificOutput.updatedInput.glob
+      | split(" ") | index($n) or index("!*.[pP]8")' "$W/out" >/dev/null 2>&1 || return 1
+  done
+}
+# searches LABEL PATH STATUS NAME...: a Grep over the folder PATH, which ends
+# with STATUS when every tool works.
+searches() {
+  s_label=$1 s_input=$(jq -nc --arg p "$2" '{pattern:"x",path:$p}') s_want=$3
+  shift 3
+  echo >"$W/dies"
+  echo signal >"$W/how"
+  hook "$s_input" Grep AGENT_GUARD_DENY_READ_PATHS="$CASE/deny-search"
+  h_status=$?
+  sort -u "$W/calls" >"$W/keys"
+  if [ "$h_status" -ne "$s_want" ] || ! left_out "$@"; then
+    echo "not ok - $s_label: with tools that work (status $h_status)"
+    return
+  fi
+  s_open= s_tried=0
+  while IFS= read -r s_key; do
+    printf '%s\n' "$s_key" >"$W/dies"
+    for s_how in signal status-2; do
+      echo "$s_how" >"$W/how"
+      hook "$s_input" Grep AGENT_GUARD_DENY_READ_PATHS="$CASE/deny-search"
+      h_status=$?
+      s_tried=$((s_tried + 1))
+      [ -s "$W/died" ] || s_open="$s_open [$s_key]:$s_how:not-reached"
+      left_out "$@" || s_open="$s_open [$s_key]:$s_how:$h_status"
+    done
+  done <"$W/keys"
+  if [ -z "$s_open" ]; then
+    echo "ok - $s_label: in each of $s_tried failures of a tool"
+  else
+    echo "not ok - $s_label: a failed tool let the search through ([call]:failure:status):$(printf '%s' "$s_open" | cut -c1-400)"
   fi
 }
 command_input() { jq -nc --arg c "$1" '{command:$c}'; }
@@ -152,7 +202,9 @@ start blocks 'a container only run time names, in a review session' \
 start blocks 'a commit without its hooks' "$(command_input 'git commit --no-verify -m x')"
 start blocks 'an alias after a change of HOME, closed policy' \
   "$(command_input 'export HOME=/tmp/x; git zzalias')" Bash AGENT_GUARD_INFRA_FAILURE_MODE=closed
-start blocks 'a content search for secrets' '{"pattern":"password","output_mode":"content"}' Grep
+start searches 'a folder search leaves protected files out or is blocked' look 0 a.p8 '**/.aws/credentials'
+start searches 'a search in the folder of a listed path leaves the file out or is blocked' look/.aws 0 credentials
+start searches 'a search in a protected folder is blocked' look/HELD 2
 start blocks 'a protected file in a large input' '{"command":"cat .env","pad":270000}'
 start blocks 'a write to the personal settings in a large input' \
   '{"file_path":"~/.config/agent-guard/settings","content":"x","pad":270000}' Write

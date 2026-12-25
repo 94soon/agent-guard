@@ -175,6 +175,11 @@ the scan at your own gitleaks config instead of the bundled one.
   JSON. Agent Guard does not swap a tool's output after the read instead: that
   path lets the original output through on an error, and the file has already
   been read by then.
+- A Claude `Grep` over a folder runs with the protected files under it excluded
+  through a changed input ([folder searches](configuration.md#folder-searches)).
+  When several hooks change the input of one call, Claude Code uses the answer
+  of the hook that finishes last. If that drops the exclusions, the result is
+  withheld after the search.
 - Shell blocking is pattern-based. Search patterns of plain `grep`,
   `git grep` and `rg` commands (when no ripgrep config file can add options), names a `find` expression or a grep `--exclude` option leaves out, the search words of a `gh` query and new `openssl` key output paths are left out of the path match
   ([operations](operations.md)), but it can still block other benign
