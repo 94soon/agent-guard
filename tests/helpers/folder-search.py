@@ -263,8 +263,10 @@ def main():
                 if stays and size < 327_680:
                     check((status, answer) == (0, {}), f"{label}: the output stays", stderr)
                 else:
-                    hidden = status == 2 and "needle" not in json.dumps(shown or "needle")
-                    check(hidden, f"{label}: the output is withheld", f"{status} {stderr}")
+                    hidden = bool(shown) and "needle" not in json.dumps(shown)
+                    # Over its own limit the CLI hides the output, with status 0.
+                    ok = hidden and status == (0 if stays else 2)
+                    check(ok, f"{label}: the output is withheld", f"{status} {stderr}")
 
         # An input the core cannot read, here a folder, is the CLI's to read. It
         # does not know of exclusions, so with some to check nothing is handed on.
