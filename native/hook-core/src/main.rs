@@ -547,7 +547,20 @@ fn run(hook: Hook, plugin: &OsStr) -> Step<Verdict> {
             .run(text, workdir, *workdir_here)?;
         }
     }
-    commit(&env.state_dir, uid, start, hook, &verdict)?;
+    let mut kept = None;
+    if let Verdict::Rewrite { added, .. } = &verdict {
+        let input = serde_json::from_slice(&input).unwrap_or_default();
+        if !bash::recheck::remember(&env.tmpdir, &input, added, uid) {
+            verdict = bash::protected::exclusions_not_kept();
+        }
+        kept = Some(input);
+    }
+    if let Err(reason) = commit(&env.state_dir, uid, start, hook, &verdict) {
+        if let Some(input) = kept {
+            bash::recheck::forget(&env.tmpdir, &input, uid);
+        }
+        return Err(reason);
+    }
     cleanup();
     if matches!(
         verdict,
@@ -559,8 +572,7 @@ fn run(hook: Hook, plugin: &OsStr) -> Step<Verdict> {
         };
         match &mut verdict {
             Verdict::AllowWithNotice { marker, .. } if !due(marker) => return Ok(verdict),
-            Verdict::Rewrite { added, notice, .. } => {
-                bash::recheck::remember(&env.tmpdir, &input, added, uid);
+            Verdict::Rewrite { notice, .. } => {
                 notice.take_if(|(marker, _)| !due(marker));
             }
             _ => {}

@@ -196,6 +196,163 @@ fn a_name_only_the_shell_works_out_blocks_wherever_it_is_a_file() {
     );
 }
 
+// Every row of roles.tsv as a command, with a name that comes from a file the
+// same command wrote where the row says.
+#[test]
+fn a_name_from_a_written_file_blocks_in_every_place_that_opens() {
+    let word = "\"x$(cat l)\"";
+    let mut open = 0;
+    for line in include_str!("../roles.tsv").lines() {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let fields: Vec<&str> = line.split('\t').collect();
+        let [names, under, place, role, _] = fields[..] else {
+            panic!("{line}");
+        };
+        let Some(role) = roles::named(role) else {
+            assert_eq!(role, "flag", "{line}");
+            continue;
+        };
+        let under = under.split(',').next().unwrap().trim_start_matches('-');
+        for name in names.split(',') {
+            let start = format!("{name} {under}");
+            let commands: Vec<String> = match place {
+                "1" => vec![format!("{start} {word}")],
+                "2" | "last" => vec![format!("{start} a {word}")],
+                "*" => vec![format!("{start} a {word} a")],
+                "stdin" => vec![format!("{start} <<E\n{word}\nE")],
+                options => options
+                    .split(' ')
+                    .map(|option| match option.strip_suffix("/2") {
+                        Some(option) => format!("{start} {option} a {word}"),
+                        None => format!("{start} {option} {word}"),
+                    })
+                    .collect(),
+            };
+            for command in commands {
+                let line = format!("echo .env > l; {command}");
+                open += usize::from(role.opens());
+                assert!(!role.opens() || hit(&line).is_some(), "{line}");
+                // The same text in the command itself is judged by its role.
+                if role == Role::Message || role == Role::Printed || role == Role::Look {
+                    assert_eq!(hit(&line), None, "{line}");
+                }
+            }
+        }
+    }
+    assert!(open > 150, "{open}");
+}
+
+#[test]
+fn a_name_from_a_written_file_blocks_in_every_redirection_that_opens() {
+    for op in REDIRECTIONS {
+        let op = std::str::from_utf8(op).unwrap();
+        let opens = roles::redirect_opens(op.as_bytes());
+        // The word after these is no name of a file, or shells disagree on it.
+        if matches!(op, "<<" | "<<-" | ">!") {
+            assert_eq!(opens, op == ">!");
+            continue;
+        }
+        for word in ["\"$(cat l)\"", "$(<l)", "\"$x\""] {
+            let line = format!("echo .env > l; read -r x < l; cat {op} {word}");
+            assert_eq!(hit(&line).is_some(), opens, "{line}");
+        }
+    }
+}
+
+#[test]
+fn a_written_file_gives_a_name_back_in_every_way_to_read_it() {
+    let written = [
+        "echo .env > l",
+        "echo .env >> l",
+        "ls .env > l",
+        "echo .env | tee l",
+        "{ echo .env; } > l",
+        "cat > l <<'E'\n.env\nE\n:",
+        "cat <<'E' | tee l\n.env\nE\n:",
+        "o=l; echo .env > $o",
+        "o=$PWD/l; echo .env > \"$o\"",
+        "echo .env > m; cp m l",
+    ];
+    let read = [
+        "read -r x < l; C",
+        "read -ra x < l; C",
+        "read -af < l; x=${f[0]}; C",
+        "while read -r x; do C; done < l",
+        "cat l | while read -r x; do C; done",
+        "x=$(<l); C",
+        "x=`sort l | head -1`; C",
+        "y=$(cat l); x=$y; C",
+        "for x in $(cat l); do C; done",
+        "set -- $(cat l); x=$1; C",
+        "x=$(cat ./l*); C",
+        "x=$(grep -rh env . | head -1); C",
+        "x=$(rg -N env | head -1); C",
+        "cp l m; read -r x < m; C",
+        "exec 3< l; read -r x <&3; C",
+        "exec < l; read -r x; C",
+        "{ x=$(cat); C; } < l",
+        ": \"${x:=$(cat l)}\"; C",
+        "printf -v x %s \"$(cat l)\"; C",
+        "n=x; declare \"$n=$(cat l)\"; C",
+        "[[ $(cat l) =~ (.*) ]]; x=${BASH_REMATCH[1]}; C",
+        "g() { x=$1; C; }; g $(cat l)",
+        "for i in 1 2; do C; read -r x < l; done",
+    ];
+    for write in written {
+        for read in read {
+            for command in [
+                "cat < \"$x\"",
+                "git show \":$x\"",
+                "git add \"$x\"",
+                "echo a > \"$x\"",
+            ] {
+                let read = read.replace(" C", &format!(" {command}"));
+                let line = format!("{write}; {read}");
+                assert!(hit(&line).is_some(), "{line}");
+            }
+        }
+    }
+    all(
+        &[
+            // A file that `make` reads by itself, and words an option gives.
+            "echo 'a: ; cat .env' > Makefile; make",
+            "x='1 .env'; head -n $x",
+            "echo '1 .env' > l; head -n $(cat l)",
+            "x='a -F .env'; git commit -m $x",
+            "git commit -m .env; cat \"$(git log -1 --format=%s)\"",
+            "echo .env > l; git diff | xargs cat",
+            "echo .env > l; sh <<E\ncat $(cat l)\nE",
+            "cat > l <<'E'\n.env\nE\nsh <<E\ncat \"$(cat l)\"\nE",
+            "echo .env > l; read -r x <<E\n$(cat l)\nE\ncat < \"$x\"",
+            "sh -c 'echo .env > l; read -r x <<E\n$(cat l)\nE\ncat < \"$x\"'",
+            "[[ a.env =~ (.env) ]]; cat \"${BASH_REMATCH[1]}\"",
+            "read -af <<< .env; cat \"${f[0]}\"",
+        ],
+        true,
+    );
+    // The name cannot come from the file these write.
+    all(
+        &[
+            "cat > a.md <<'E'\nsee .env\nE\ngit push origin \"$B\"",
+            "cat > a.md <<'E'\nsee .env\nE\nb=$(git branch --show-current); git push origin \"$b\"",
+            "cat > a.md <<'E'\nsee .env\nE\nwc -l < \"$D/b.md\"",
+            "cat > a.md <<'E'\nsee .env\nE\nmkdir -p \"$D\"; echo done > \"$D/b.md\"",
+            "cat > a.md <<'E'\nsee .env\nE\nfor f in a b; do wc -l < \"$f\"; done",
+            "cat > a.md <<'E'\nsee .env\nE\nwhile read -r f; do wc -l < \"$f\"; done < list",
+            "cat > a.md <<'E'\nsee .env\nE\nf=$(ls -t | head -1); git add \"$f\"",
+            "cat > a.md <<'E'\nsee .env\nE\nfind . -name '*.md' | xargs wc -l",
+            "echo .env >> .gitignore; curl -s \"$URL\"",
+            "echo .env >> .gitignore; npm test",
+            "grep -n '\\.env' src > \"$D/out\"; cat \"$D/out\"",
+            "echo 'see .env'; head -n $N notes.txt",
+            "git commit -m \"$m\"; echo .env",
+        ],
+        false,
+    );
+}
+
 #[test]
 fn a_variable_the_programs_that_follow_get_blocks() {
     all(

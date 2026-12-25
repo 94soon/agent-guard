@@ -4,6 +4,7 @@
 //! a file operand (`echo NAME | xargs cat`), and a name whose role is not
 //! known, block.
 
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
@@ -11,6 +12,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use super::facts::{self, words_of, Around, Value};
+use super::files::{may_open, Files, Source};
 use super::roles::{self, Role};
 use super::*;
 use crate::bash::deny_path::{command_regex, entries, Mode};
@@ -95,6 +97,8 @@ pub(in crate::bash) fn judge(text: &[u8], world: &World<'_>, names: &mut Names) 
         parts: HashSet::new(),
         globs: Vec::new(),
         uses,
+        whole: (&tree.nodes, text),
+        files: OnceCell::new(),
     };
     let out = if judge.uses.output_moves {
         Out::Loose
@@ -122,6 +126,9 @@ pub(in crate::bash) const PERSONAL: [&[u8]; 3] = [
     b"agent-guard/settings",
     b".config/agent-guard",
 ];
+
+/// Where bash and zsh put the parts of a word that a pattern matched.
+pub(super) const MATCHED: [&[u8]; 3] = [b"BASH_REMATCH", b"match", b"MATCH"];
 
 const TEMPORARY: [&[u8]; 4] = [
     b"/tmp/",
@@ -264,7 +271,7 @@ enum Out {
 struct Uses {
     /// Something may run a file, or read file names from one.
     runs: bool,
-    /// A command opens a file whose name is not in the text.
+    /// An operand is a file whose name is not in the text.
     unnamed: bool,
     /// `exec` or `coproc` gives the output of other commands a new place.
     output_moves: bool,
@@ -565,6 +572,8 @@ struct Judge<'a> {
     parts: HashSet<(Vec<u8>, bool)>,
     // The globs of the files a command reads.
     globs: Vec<Vec<u8>>,
+    whole: (&'a [Node], &'a [u8]),
+    files: OnceCell<Files>,
 }
 
 impl Judge<'_> {
@@ -692,7 +701,7 @@ impl Judge<'_> {
                         _ => self.flows(out, inner, &nodes[i + 1..], text),
                     };
                     let words = match shape {
-                        Shape::Test | Shape::Case => Out::Text,
+                        Shape::Test | Shape::Case => Out::Vars(MATCHED.map(<[u8]>::to_vec).into()),
                         Shape::Loop => loop_words(inner, text),
                         _ => Out::Loose,
                     };
@@ -805,6 +814,12 @@ impl Judge<'_> {
         }
     }
 
+    // What the whole command does with the text it reads from files.
+    fn files(&self) -> &Files {
+        self.files
+            .get_or_init(|| Files::of(self.whole.0, self.whole.1))
+    }
+
     // Whether no other part of the command could run, or take names from, a
     // file these nodes write.
     fn writes_apart(&self, nodes: &[Node], text: &[u8]) -> bool {
@@ -819,17 +834,34 @@ impl Judge<'_> {
         written.all(|word| {
             let Some(path) = facts::literal(word) else {
                 return !self.uses.runs
-                    && !self.uses.unnamed
+                    && self.files().names == Source::None
                     && !word.pieces.iter().any(|p| matches!(p.part, Part::Code(_)));
             };
+            if path == b"/dev/null" {
+                return true;
+            }
             let name = basename(path);
-            let once = || {
-                find(&self.outside, name)
-                    .is_some_and(|at| find(&self.outside[at + name.len()..], name).is_none())
+            // The text names the file here and nowhere else.
+            let is_once = |all: &[u8]| {
+                !name.is_empty()
+                    && find(&text[word.span.clone()], name).is_some()
+                    && find(all, name)
+                        .is_some_and(|at| find(&all[at + name.len()..], name).is_none())
             };
-            path == b"/dev/null"
-                || !self.uses.unnamed
-                    && (!self.uses.runs || !self.interpreter && !name.is_empty() && once())
+            let once = is_once(&self.outside);
+            let comes_back = match self.files().names {
+                Source::None => false,
+                // A here-document can hold commands too.
+                Source::Named => !is_once(self.whole.1),
+                Source::Any => true,
+            };
+            let may_run = self.uses.runs
+                && (self.interpreter
+                    || !once
+                    || self.uses.unnamed
+                    || self.files().unnamed
+                    || !is_kept_text(nodes, text, name));
+            !comes_back && !may_run
         })
     }
 
@@ -918,12 +950,11 @@ impl Judge<'_> {
     fn operand(&mut self, word: &Word, command: &Command, text: &[u8], out: &Out, input: &Out) {
         // A word that may become several is not one pattern or program.
         let several = matches!(&word.value, Fact::Known(_)) && facts::literal(word).is_none();
+        // `git log` gives a message back.
+        let kept = word.role == Role::Message && self.files().names == Source::Any;
         let alone = command.name == Fact::Known(Vec::new());
         match word.role {
-            Role::Message if self.uses.fed_shell => self.text(word, text, &Out::Loose),
-            Role::Message | Role::Look | Role::Printed => self.text(word, text, out),
-            Role::Pattern if !several => self.text(word, text, out),
-            Role::Pattern => {
+            Role::Pattern if several => {
                 // `{a,b}`: a is the pattern, b a file.
                 let Fact::Known(values) = &word.value else {
                     return;
@@ -932,6 +963,11 @@ impl Judge<'_> {
                 if later || !values[0].globs.is_empty() {
                     self.text(word, text, &Out::Loose);
                 }
+            }
+            _ if kept || !word.role.opens() && may_open(word) => self.text(word, text, &Out::Loose),
+            Role::Message if self.uses.fed_shell => self.text(word, text, &Out::Loose),
+            Role::Message | Role::Look | Role::Printed | Role::Pattern => {
+                self.text(word, text, out)
             }
             Role::Program("sh") if word.script.is_some() => {
                 self.script(word.script.as_ref(), text, out);
@@ -1312,7 +1348,7 @@ fn printed_into<'o>(word: &Word, text: &[u8], input: &'o Out) -> &'o Out {
 }
 
 // The x of `${x=...}` and `${x:=...}`.
-fn sets_variable(raw: &[u8]) -> Option<&[u8]> {
+pub(super) fn sets_variable(raw: &[u8]) -> Option<&[u8]> {
     let name = raw.strip_prefix(b"${")?;
     let (name, rest) = name.split_at(name_len(name));
     let sets = rest.starts_with(b"=") || rest.starts_with(b":=") || rest.starts_with(b"::=");
@@ -1364,6 +1400,15 @@ fn variables_of(command: &Command) -> Out {
     words.next();
     while let Some(word) = words.next() {
         match facts::literal(word) {
+            // `-af` puts an array into f, and some shells know other letters.
+            Some([b'-', letters @ ..])
+                if letters.len() > 1
+                    && letters[..letters.len() - 1]
+                        .iter()
+                        .any(|b| b"aA".contains(b)) =>
+            {
+                return Out::Loose
+            }
             // The value of `-d` and the like is the next word, but in zsh some
             // of these take none and a name follows.
             Some([b'-', .., b'd' | b'n' | b'N' | b'p' | b't' | b'u' | b'i']) => {
@@ -1390,6 +1435,20 @@ fn loop_words(nodes: &[Node], text: &[u8]) -> Out {
         _ => None,
     });
     Out::Vars(name.into_iter().collect())
+}
+
+// Whether a program that runs without naming the file would take it for text:
+// `make` reads a Makefile. The shell engine lets a here-document or the output
+// of a search go to a file of any name.
+fn is_kept_text(nodes: &[Node], text: &[u8], name: &[u8]) -> bool {
+    let fed = nodes.iter().any(|n| match &n.kind {
+        Kind::Redirect(r) => matches!(&text[r.op.clone()], b"<<" | b"<<-"),
+        Kind::Word(word) => word.role == Role::Pattern,
+        _ => false,
+    });
+    let ends = |end: &&str| name.ends_with(end.as_bytes());
+    let mut kept = "ignore .md .txt .log .rst .csv .out .patch .diff".split(' ');
+    fed || name != b"CMakeLists.txt" && kept.any(|end| ends(&end))
 }
 
 // `cp -n`, which leaves a file that is there as it is.
@@ -1487,7 +1546,7 @@ fn live(value: &Value) -> Vec<u8> {
     value.bytes.iter().enumerate().map(byte).collect()
 }
 
-fn opens_files(language: &str, word: &Word) -> bool {
+pub(super) fn opens_files(language: &str, word: &Word) -> bool {
     facts::literal(word).is_none_or(|text| roles::can_open(language, &text[word.from..]))
 }
 

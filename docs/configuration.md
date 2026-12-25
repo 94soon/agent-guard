@@ -1704,8 +1704,10 @@ The native core reads the command as a tree and gives each word its role:
 - Text is a search pattern, a `jq`, `sed` or `awk` program that opens no file, a
   commit or pull request message, an echoed string and a here-document body
   that is written to an ordinary file. Text that is passed on to a program that
-  may open it (`echo .env | xargs cat`, a variable that a later command takes a
-  file name from, or that is exported) blocks.
+  may open it (`echo .env | xargs cat`) blocks. The core follows a name through
+  the variables, substitutions and exports of the same command, and through a
+  file that the command writes and reads again. It takes the content of files
+  that were there before, and what programs do on their own, as unknown.
 - `ls`, `test -f`, `[ -e ]`, `stat` and `git ls-files` may name a protected
   file, because they do not open it.
 - A file that does not exist yet can be made with `cp -n FILE .env`, which keeps
@@ -1737,7 +1739,9 @@ folder holds one, the core changes the command before it runs:
   folder with a protected file blocks and one without passes.
 - The changed command goes to Claude Code without a permission decision, so its
   own permission prompt still applies. Another hook can put the first command
-  back. When the core sees that after the tool ran, it withholds the output.
+  back. When the core sees that after the tool ran, it withholds the output. It
+  needs a note of the exclusions for that: a search for which it cannot write
+  the note is blocked.
 
 Limits:
 
@@ -1749,7 +1753,8 @@ Limits:
 - The output of a search that failed cannot be withheld when another hook
   removed the exclusions, because Claude Code does not let a hook change it.
 - Only the search programs above are covered, and only in the files of the
-  folder: not other programs that go through many files, and not the Git history.- Without the core, a folder search runs as it was written and reads the
+  folder: not other programs that go through many files, and not the Git history.
+- Without the core, a folder search runs as it was written and reads the
   protected files in that folder. That is the case on every other platform, in
   Codex, without `ab`, and for a call the core leaves to the shell engine.
 - The core answers Bash calls only on macOS arm64 with

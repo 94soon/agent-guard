@@ -143,6 +143,16 @@ agent-guard: if the content of a protected file is needed, {LIMITS}"),
     }
 }
 
+/// A search whose exclusions could not be noted for the check after it ran.
+pub(crate) fn exclusions_not_kept() -> Verdict {
+    Verdict::Block {
+        stderr: "agent-guard: blocked folder search that could read a protected file\n\
+agent-guard: reason=bash_protected_path_unresolved_operand; the guard could not write down which protected files it leaves out of the search, so it could not check afterwards that they were left out; command was not executed\n\
+agent-guard: ask the user to check that the disk is not full and that the folder agent-guard-warnings-UID in the temporary directory (or AGENT_GUARD_WARNING_DIR) is their own with mode 0700\n".into(),
+        reason: Some("bash_protected_path_unresolved_operand"),
+    }
+}
+
 /// What the agent is told about a search that ran with exclusions.
 pub(super) fn left_out(names: Option<BTreeSet<String>>) -> String {
     let Some(names) = names else {

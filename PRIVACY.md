@@ -50,7 +50,8 @@ keeps the exclusion words it added, which hold the names of those files, in
 `search-<tool call id>` (mode 0600) in the warning directory
 `agent-guard-warnings-<uid>` inside the operating system temporary directory.
 The check after the tool ran removes the file. One that was left behind, because
-the call was denied or failed, is removed by a later search once it is a day old.
+the call was denied or failed or its output was over 10 MiB and withheld without
+a look at the file, is removed by a later search once it is a day old.
 
 ## Local support log
 

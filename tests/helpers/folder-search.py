@@ -252,6 +252,19 @@ def main():
         status, answer, stderr, _ = core.after(new, folder, "app.ts:needle", "toolu_2")
         check((status, answer) == (0, {}), "no late hook: the output stays", stderr)
 
+        # Without a record of the exclusions that check could not be made.
+        records = next((home / "tmp").glob("agent-guard-warnings-*"))
+        core.before(command, folder, "toolu_6")
+        (records / "search-toolu_6").write_text("")
+        status, answer, stderr, _ = core.after(command, folder, ".env:needle", "toolu_6")
+        hidden = answer and "needle" not in json.dumps(answer)
+        check(status == 2 and hidden, "an empty record: the output is withheld", stderr)
+        records.chmod(0o500)
+        status, answer, stderr, _ = core.before(command, folder, "toolu_7")
+        records.chmod(0o700)
+        check(status == 2 and "could not write down" in stderr, "no record: blocked", stderr)
+        check(not list(records.glob("*toolu_7*")), "no record: nothing is left")
+
         # Nor where the input is one the core leaves to the CLI for its size.
         for size in (270_000, 400_000):
             for name, last, stays in (("late", command, False), ("no late", new, True)):

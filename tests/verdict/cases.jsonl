@@ -541,3 +541,35 @@
 {"command": "rg KEY sub/.env.example", "tools": ["rg"], "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
 {"command": "grep -rn KEY src sub/.env.example", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
 {"command": "grep -rn PORT src/env.ts", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "ls .env > l; while read -r x; do cat < \"$x\"; done < l", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "ls .env > l; read -r x < l; cat < \"$x\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "ls .env > l; x=$(<l); cat < \"$x\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo .env > l; cat l | while read -r x; do cat < \"$x\"; done", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo .env | tee l; cat < \"$(cat l)\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "printf '.env\\nlist.txt\\n' > l; while read -r f; do cat < \"$f\"; done < l", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cat > l <<'E'\n.env\nlist.txt\nE\nwhile read -r f; do wc -l < \"$f\"; done < l", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo .env > l; sort < \"$(cat l)\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo .env > l; read -r x < l; git -C g add -- \"$x\"", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "echo .env > l; echo a > \"$(cat l)\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo .env > l; echo a | tee \"$(cat l)\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo .env > l; rm -f \"$(cat l)\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo .env > l; curl -s \"file://$PWD/$(cat l)\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo .env > l; set -- $(cat l); cat < \"$1\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo .env > l; cp l m; x=$(head -1 m); cat < \"$x\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "f=l; echo .env > $f; xargs cat < $f", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "for i in 1 2; do [ -f l ] && read -r x < l; [ -n \"$x\" ] && cat < \"$x\"; echo .env > l; done", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cat > l <<'E'\n.env\nE\nsh <<E\ncat \"$(cat l)\"\nE", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "x='1 .env'; head -n $x", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo '1 .env' > l; head -n $(cat l)", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "x='VALUE .env'; grep -e $x", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "printf 'a:\\n\\tcat .env\\n' > Makefile; make", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "[[ x.env =~ (.env) ]]; cat \"${BASH_REMATCH[1]}\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "read -ra x <<< .env; cat < \"${x[0]}\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "read -af <<< .env; cat \"${f[0]}\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cat > a.md <<'E'\nsee .env\nE\nwc -l < \"src/a.ts\"; mkdir -p \"$TMPDIR/d\"", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "cat > a.md <<'E'\nsee .env\nE\nfor f in list.txt notes.txt; do wc -l < \"$f\"; done", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "cat > a.md <<'E'\nsee .env\nE\nwhile read -r f; do echo \"$f\"; done < notes.txt; echo done > \"$TMPDIR/b.md\"", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "echo .env >> .gitignore; wc -l < \"$TMPDIR/../w/notes.txt\"", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "echo .env > l; x=$(cat l); echo \"$x\"; test -f \"$x\"", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "grep -n '\\.env' list.txt > \"$TMPDIR/out\"; cat \"$TMPDIR/out\"", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "echo 'see .env'; N=1; head -n $N notes.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}

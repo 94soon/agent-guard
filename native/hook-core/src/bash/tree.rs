@@ -9,6 +9,7 @@
 use super::text::name_len;
 
 mod facts;
+mod files;
 pub(crate) mod folders;
 pub(crate) mod judge;
 #[cfg(test)]
@@ -170,6 +171,12 @@ const MAX_DEPTH: usize = 40;
 const MAX_NODES: usize = 100_000;
 
 type Read<T> = Result<T, Why>;
+
+/// The operators of a redirection, each before those it starts with.
+/// `roles::redirect_opens` says which open a file.
+const REDIRECTIONS: [&[u8]; 13] = [
+    b"&>>", b"<<<", b"<<-", b"&>", b"<<", b">>", b">&", b"<&", b">|", b">!", b"<>", b">", b"<",
+];
 
 /// The tree of `text`. It always covers the whole text.
 pub(crate) fn read(text: &[u8]) -> Script {
@@ -672,15 +679,10 @@ impl<'a> Reader<'a> {
             _ => rest.iter().take_while(|b| b.is_ascii_digit()).count(),
         };
         let rest = &rest[fd..];
-        const OPS: [&[u8]; 14] = [
-            b"&>>", b"<<<", b"<<-", b"&>", b"<<", b">>", b">&", b"<&", b">|", b">!", b"<>", b">",
-            b"<", b"",
-        ];
-        let op = OPS
-            .iter()
-            .find(|op| rest.starts_with(op))
-            .unwrap_or(&OPS[13]);
-        if op.is_empty() || op.len() == 1 && rest.get(1) == Some(&b'(') {
+        let Some(op) = REDIRECTIONS.iter().find(|op| rest.starts_with(op)) else {
+            return Ok(false);
+        };
+        if op.len() == 1 && rest.get(1) == Some(&b'(') {
             return Ok(false);
         }
         // `>!` is csh and zsh; other shells write a file whose name starts so.

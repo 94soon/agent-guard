@@ -26,7 +26,42 @@ pub(crate) enum Role {
     Unknown,
 }
 
-fn role_named(name: &'static str) -> Option<Role> {
+impl Role {
+    /// Whether a command may open, change or run what this word names when the
+    /// name is not in the text. The judge and `files` both ask here; a role
+    /// without an answer does not compile.
+    pub(super) fn opens(self) -> bool {
+        match self {
+            Role::Read | Role::Write | Role::Folder | Role::Chdir => true,
+            // The files that `git add` or `grep --include` takes.
+            Role::Filter => true,
+            // `file://`
+            Role::Url => true,
+            // It can hold the name in its text, or be a name to run.
+            Role::Program(_) | Role::Command => true,
+            Role::Option | Role::Unknown => true,
+            // Text, or a name nothing opens. One of these that becomes several
+            // words is another question: `files::may_open`.
+            Role::Name | Role::Value | Role::Look => false,
+            Role::Pattern | Role::Message | Role::Printed => false,
+        }
+    }
+}
+
+/// The same for the target of a redirection.
+pub(super) fn redirect_opens(op: &[u8]) -> bool {
+    match op {
+        b"<" | b"<>" | b">" | b">>" | b">|" | b">!" | b"&>" | b"&>>" => true,
+        // A descriptor, or in some shells a file.
+        b">&" | b"<&" => true,
+        // Text. A shell that reads it as commands gives it the role of a
+        // program.
+        b"<<<" | b"<<" | b"<<-" => false,
+        _ => unreachable!("not in REDIRECTIONS"),
+    }
+}
+
+pub(super) fn named(name: &'static str) -> Option<Role> {
     Some(match name {
         "value" => Role::Value,
         "read" => Role::Read,
@@ -71,7 +106,7 @@ fn row(line: &'static str) -> Option<Row> {
     let (commands, under, place) = (field()?, field()?, field()?);
     let role = match field()? {
         "flag" => None,
-        name => Some(role_named(name)?),
+        name => Some(named(name)?),
     };
     Some(Row {
         commands,
