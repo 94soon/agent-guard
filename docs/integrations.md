@@ -123,6 +123,12 @@ managed rollout, replace it with the exact release tag you reviewed, written as
 `@vX.Y.Z`, and advance that pin through a reviewed pull request. A commit SHA
 provides an even tighter immutable pin when your organization requires it.
 
+The Action runs `agent-guard scan-path` and fails the job on any nonzero
+[exit status](verification.md#read-results-correctly). It needs neither `jq`
+nor `git` on the runner. To install gitleaks it needs `curl`, `tar`, and
+`shasum`. Without `jq`, the integrity values in `package-lock.json` are
+scanned like any other text and may be reported as findings.
+
 The shown checksum is for gitleaks 8.30.1 on `linux/x64`; refresh the version
 and checksum together when changing either one. Generate a matching value with
 `agent-guard checksum`. `require-checksum` is `true` by default. Set it to

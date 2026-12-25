@@ -1,4 +1,4 @@
-<!-- translated-from: docs/verification.md; source-blob: ffba073623796dd75d09e82d3e1eb5f637bfd4d3 -->
+<!-- translated-from: docs/verification.md; source-blob: 444bb924a7e1d73eb50fca540cc1e8d973fa36a2 -->
 
 <a id="verification"></a>
 
@@ -114,8 +114,8 @@ Code ModeではClaudeがJavaScriptを書き、1回で複数のツールを呼び
 | --- | --- |
 | `0` | 検査した入力では何も検出されませんでした。 |
 | `1` | 秘密情報らしい値を検出しました。検出結果はマスクされるため、メッセージは値ではなく検査した入力を示します。 |
-| `2` | `scan-path` の引数やパスの不足などの使用法エラー、または `scan-staged`・`scan-path` 中のgitleaksエラーです。 |
-| `3` | 検査を実行できませんでした。gitleaksやその設定がない、Gitリポジトリではない、`git diff` が失敗した、入力が検査予算を超えた、などの状態です。 |
+| `2` | `scan-path` の引数やパスの不足などの使用法エラーです。 |
+| `3` | 検査を実行または完了できませんでした。gitleaksやその設定がない、gitleaksがエラーになった、Gitリポジトリではない、`git diff` が失敗した、入力が検査予算を超えた、などの状態です。 |
 
 `2` と `3` は「未検査」と扱い、正常とは扱わないでください。
 
