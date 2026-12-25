@@ -57,12 +57,14 @@ errors=$(mktemp "${TMPDIR:-/tmp}/agent-guard-release.XXXXXX")
 trap 'rm -f "$errors"' EXIT
 trap 'exit 130' HUP INT TERM
 
-# ask ARGS...: run gh. The hourly API limit is shared with everything else that
-# uses the account, so a refusal for it means "ask again later", not a failure.
-ask() {
+ask() { patiently gh "$@"; }
+# patiently COMMAND...: run a command that asks GitHub. The hourly API limit is
+# shared with everything else that uses the account, so a refusal for it means
+# "ask again later", not a failure.
+patiently() {
   while :; do
     status=0
-    answer=$(gh "$@" 2>"$errors") || status=$?
+    answer=$("$@" 2>"$errors") || status=$?
     [ "$status" -ne 0 ] && grep -qi 'rate limit' "$errors" || break
     echo 'release: the GitHub API limit is used up; asking again later' >&2
     sleep $((POLL * 5))
@@ -186,8 +188,11 @@ check_bump() {
 }
 
 # pass_candidates: wait until every run that release.yml dispatched on the
-# release branch passes, and rerun those that failed from a runner shortage.
+# release branch passes, and rerun those that failed from a runner shortage. A
+# complete measurement over the performance threshold is a warning, as it is in
+# release.yml.
 pass_candidates() {
+  over_threshold=0
   # The candidate runs the workflows of this checkout; one made from another
   # main is never merged.
   collecting=$(awk -f scripts/collecting-steps.awk .github/workflows/*.yml | jq -Rsc 'split("\n")')
@@ -198,11 +203,18 @@ pass_candidates() {
     unfinished=$(ask run list -R "$REPO" --branch "$branch" --event workflow_dispatch --limit 100 \
       --json databaseId,headSha,workflowName,status,conclusion --jq "
         map(select(.headSha == \"$head\")) | group_by(.workflowName) | map(max_by(.databaseId)) | .[]
-        | select(.conclusion != \"success\") | \"\(.databaseId) \(.status)\"") \
+        | select(.conclusion != \"success\" and .databaseId != $over_threshold)
+        | \"\(.databaseId) \(.status) \(.workflowName)\"") \
       || unread "the candidate runs of $branch"
     [ -n "$unfinished" ] || return 0
-    while read -r id status; do
+    while read -r id status workflow; do
       [ "$status" = completed ] || continue
+      if [ "$workflow" = 'Performance evidence' ] \
+        && evidence=$(patiently env GITHUB_REPOSITORY="$REPO" sh .github/scripts/release-performance.sh "$head" 0); then
+        say "warning: ${evidence##*::}"
+        over_threshold=$id
+        continue
+      fi
       # A job that never got a runner ends cancelled with no steps, and the
       # jobs that count it fail in the one step that reads its result. Anything
       # else is a real failure.

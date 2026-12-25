@@ -68,13 +68,33 @@ fi
 
 # The merge takes exactly the fields of the reports above, so holding those to
 # the ones cli-differential writes holds the merge to them too. An object that
-# is not written out on its field's line is one value here.
+# is not written out on its field's line is one value here. After the literal,
+# up to the write, each statement is an assignment or an insert; any other
+# prints as a field of its own, which no report has.
 PARITY="$ROOT/native/devtools/src/parity.rs"
 written_fields() { # $1 parity.rs
   awk '
-    /^    let report = json!\(\{$/ { on = 1; next }
-    /^    }\);$/ { on = 0 }
-    /^    full\["[a-z_]+"\] = / { split($0, part, "\""); print part[2] }
+    /^    let (mut )?report = json!\(\{$/ { on = 1; next }
+    on && /^    }\);$/ { on = 0; after = 1; next }
+    after && !/^ *\/\// {
+      gsub(/ /, "")
+      rest = rest $0
+      while (after && (i = index(rest, ";"))) {
+        statement = substr(rest, 1, i - 1)
+        rest = substr(rest, i + 1)
+        if (statement ~ /^write_json\(out_path,/) { after = 0; continue }
+        if (statement == "letmutfull=report.clone()") continue
+        sub(/^(report|full)/, "", statement)
+        path = ""
+        while (match(statement, /^\["[A-Za-z0-9_]+"\]/)) {
+          path = path "." substr(statement, 3, RLENGTH - 4)
+          statement = substr(statement, RLENGTH + 1)
+        }
+        if (match(statement, /\.insert\("[A-Za-z0-9_]+"/)) path = path "." substr(statement, RSTART + 9, RLENGTH - 10)
+        else if (statement !~ /^=/) path = path "." statement
+        print substr(path, 2)
+      }
+    }
     on {
       outer = ""
       while (match($0, /"[A-Za-z0-9_]+": /)) {
@@ -101,7 +121,15 @@ else
 fi
 # Each change to the writer that the check above must see.
 for change in 's/"native": {/&"new": 1, /' 's/"notice": native_notice, //' 's/^        "aborted": aborted,$/&\
-        "new": 1,/'; do
+        "new": 1,/' 's/^    let mut full = report.clone();$/    report["new"] = json!(1);\
+&/' 's/^    full\["cases"\] = .*/&\
+    full["native"]["new"] = json!(1);/' 's/^    full\["cases"\] = .*/&\
+    full.as_object_mut()\
+        .unwrap()\
+        .insert("new".into(), json!(1));/' 's/^    full\["cases"\] = .*/&\
+    if native {\
+        full["new"] = json!(1);\
+    }/'; do
   sed "$change" "$PARITY" >"$CASE/parity.rs"
   written_fields "$CASE/parity.rs" >"$CASE/changed"
   if cmp -s "$PARITY" "$CASE/parity.rs" || cmp -s "$CASE/changed" "$CASE/fields"; then
