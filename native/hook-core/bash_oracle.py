@@ -63,7 +63,8 @@ def answered_differently(run, cli):
 
 lock = threading.Lock()
 # passed_text: a protected name that is only text, which the CLI blocks.
-totals = {"commands": 0, "answered": 0, "compared": 0, "passed_text": 0}
+# unread: a block bash_parity.unread allows.
+totals = {"commands": 0, "answered": 0, "compared": 0, "passed_text": 0, "unread": 0}
 deferred = {}
 violations = []
 workdirs = {"cases": 0, "left_to_cli": 0, "wrong": []}
@@ -124,7 +125,10 @@ def worker(batch, with_workdirs):
                                           "launcher": final[0], "core": [first[:2], second[:2]]})
         for command in batch:
             first, cli, second = ask_both(payload(command, work), work)
+            wrong = [r for r in (first, second) if answered_differently(r, cli)]
+            unread = bool(wrong) and all(bash_parity.unread(command, cli, r[1:]) for r in wrong)
             with lock:
+                totals["unread"] += unread
                 totals["commands"] += 1
                 totals["compared"] += int(any(r[1] in ANSWER for r in (first, second)))
                 totals["passed_text"] += int(first[1] == 0 and bash_parity.reviewed(cli, first[1:]))
@@ -132,12 +136,10 @@ def worker(batch, with_workdirs):
                     totals["answered"] += 1
                 else:
                     deferred[first[0]] = deferred.get(first[0], 0) + 1
-                for result in (first, second):
-                    if answered_differently(result, cli):
-                        violations.append({"command": command, "core": result[0], "status": cli[0],
-                                           "stdout": cli[1].decode(errors="replace")[:300],
-                                           "stderr": cli[2].decode(errors="replace")[:300]})
-                        break
+                if wrong and not unread:
+                    violations.append({"command": command, "core": wrong[0][0], "status": cli[0],
+                                       "stdout": cli[1].decode(errors="replace")[:300],
+                                       "stderr": cli[2].decode(errors="replace")[:300]})
     finally:
         if with_workdirs:  # One of its directories is closed to rmtree too.
             subprocess.run(["chmod", "-R", "u+rwx", base])

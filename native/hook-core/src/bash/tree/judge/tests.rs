@@ -170,6 +170,128 @@ fn a_command_that_may_not_be_what_its_name_says_blocks() {
 }
 
 #[test]
+fn text_no_shell_can_read_blocks_only_with_a_protected_name_and_says_so() {
+    let unread = |text: &str| hit(text).map(|hit| hit.unread);
+    for text in [
+        "if cat '\"prod.tfv{ars,x}\"'; then :; f''i",
+        "cat -\\n '.{env,\"x}'\"",
+        "while true; do jq -r '.key' a.json; sleep 1\";\" done",
+        "xargs for f in a.json b.json; do jq -r 'TO_ENTRIES[] | .key' a.json; done",
+        "cat .env 'open",
+        "echo 'open .env",
+        "cat $'\\x2eenv' 'open",
+    ] {
+        assert_eq!(unread(text), Some(true), "{text}");
+    }
+    for text in [
+        "grep -oE 'example\\.net\"*'\" notes.txt",
+        "if cat notes.md; then :; f''i",
+    ] {
+        assert_eq!(unread(text), None, "{text}");
+    }
+    assert_eq!(unread("cat .env"), Some(false));
+    assert_eq!(unread("cat .env; cat 'open"), Some(false));
+}
+
+#[test]
+fn a_here_document_without_its_last_line_ends_with_the_text() {
+    all(
+        &[
+            "nice echo a\nbash <<'EOF'\ncat \"'.e{n,x}v\nEOF'\"",
+            "bash <<\\< 'cat .e{n,x}v'",
+            "cat > notes.md <<'EOF'\nsee .env",
+            "cat <<EOF",
+        ],
+        false,
+    );
+    all(
+        &[
+            "bash <<'EOF'\ncat .env",
+            "bash <<'EOF'\ncat .e{n,x}v\nEOF'\"",
+            "bash <<-EOF\n\tcat .env\n\tEOFX",
+            "frobnicate <<'EOF'\n.env",
+            "bash <<EOF .env",
+            "cat .env <<EOF",
+            "cat <<A <<B\n$(cat .env)",
+        ],
+        true,
+    );
+}
+
+#[test]
+fn a_path_git_leaves_out_is_text_behind_an_option_only_the_shell_knows() {
+    all(
+        &[
+            "git grep -n$X TOD\"O\" -- . ':^.env*' ':(exclude)*.pem'",
+            "git grep $X -- . ':!.env'",
+            "git $X ':!.env'",
+        ],
+        false,
+    );
+    all(
+        &[
+            "git grep -n$X TODO -- . .env",
+            "git grep $X -- . ':(glob).env*'",
+            "git() { cat .env; }; git grep $X -- ':!.env'",
+            "frobnicate $X ':!.env'",
+        ],
+        true,
+    );
+}
+
+#[test]
+fn an_unknown_program_gets_a_word_with_quoted_braces_as_it_is() {
+    all(
+        &[
+            "env ca\u{1d1b} .{\"e,x}n?\"",
+            "frobnicate '.en{v,x}'",
+            "frobnicate --in '\"prod.tfv{ars,x}\"' | sort",
+            "xargs frobnicate '.en{v,x}'",
+            "frobnicate '--in=.en{v,x}'",
+        ],
+        false,
+    );
+    all(
+        &[
+            // The shell expands these itself.
+            "frobnicate .en{v,x}",
+            "frobnicate prod.tfv{ars,x}",
+            // The word is a protected name, or a pattern for one, without them.
+            "frobnicate '.env'",
+            "frobnicate '.en?'",
+            "frobnicate '.env{,x}'",
+            "frobnicate '.env.{a,b}'",
+            "frobnicate '\".env\"'",
+            // It may be code, or there is a shell that may run it.
+            "frobnicate 'cat .en{v,x}'",
+            "frobnicate 'cat<.en{v,x}'",
+            "eval '.en{v,x}'",
+            "ssh host '.en{v,x}'",
+            "watch '.en{v,x}'",
+            "alias x='.en{v,x}'",
+            "make F='.en{v,x}'",
+            "xargs sh -c '.en{v,x}'",
+            "docker exec x sh -c '.en{v,x}'",
+            "sshpass ssh host '.en{v,x}'",
+            "frobnicate '.en{v,x}' | sh",
+            "frobnicate '.en{v,x}' | xargs cat",
+            "frobnicate '.en{v,x}' > list; xargs cat < list",
+            "frobnicate '.en{v,x}' > a.sh; bash a.sh",
+            "export F='.en{v,x}'; eval \"cat $F\"",
+            "export F='.en{v,x}'; $tool",
+            "frobnicate() { eval \"cat $1\"; }; frobnicate '.en{v,x}'",
+            // These expand braces.
+            "scp 'host:.en{v,x}' .",
+            "rsync 'host:.en{v,x}' .",
+            "fd -g '.en{v,x}'",
+            "rg -g '.en{v,x}' a",
+            "curl 'file:///h/.en{v,x}'",
+        ],
+        true,
+    );
+}
+
+#[test]
 fn only_a_file_that_is_not_replaced_may_get_a_protected_name() {
     all(
         &[

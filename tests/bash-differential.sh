@@ -92,5 +92,34 @@ oracle_control() {
 }
 oracle_control oracle-must-fail bash-x '{}' 2 8
 oracle_control oracle-must-pass foo '' 3 0
+# The one block the oracle allows where the CLI passes: the core says it could
+# not read the command, and every shell says its syntax is wrong. Neither the
+# other direction, nor a command one shell reads, nor another reason will do.
+python3 -I - "$ROOT/native/hook-core" <<'EOF'
+import sys
+sys.path.insert(0, sys.argv[1])
+import bash_parity
+passes, blocks = (0, b"", b""), (2, b"", b"agent-guard: blocked" + bash_parity.UNREAD)
+for command, cli, core, allowed in [
+    ("if echo a; then echo b", passes, blocks, True),
+    ("echo 'a", passes, blocks, True),
+    ("echo a", passes, blocks, False),
+    ("cat <<EOF\na", passes, blocks, False),
+    ("for i (1 2) echo $i", passes, blocks, False),  # zsh
+    ("function f-g { echo a; }", passes, blocks, False),  # bash and zsh
+    ("echo 'a", blocks, passes, False),
+    ("echo 'a", blocks, blocks, False),
+    ("echo 'a", passes, (2, b"", b"agent-guard: blocked"), False),
+    ("echo 'a", passes, passes, False),
+]:
+    if bash_parity.unread(command, cli, core) != allowed:
+        sys.exit("::error::bash_parity.unread answers wrong for %r, CLI %d, core %d" % (command, cli[0], core[0]))
+bash_parity.SHELLS += ("/bin/no-such-shell",)
+try:
+    bash_parity.unread("echo 'a", passes, blocks)
+except FileNotFoundError:
+    sys.exit(0)
+sys.exit("::error::bash_parity.unread went on without one of its shells")
+EOF
 python3 -I native/hook-core/bash_oracle.py "$out/plugin" "$scanner" "$jq" "$oracle" "${ORACLE_INDEX:-0}" "${ORACLE_PARTS:-1}" >"$out/bash-oracle.json"
 "$jq" -c 'del(.violations)' "$out/bash-oracle.json"

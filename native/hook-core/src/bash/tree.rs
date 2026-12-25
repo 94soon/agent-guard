@@ -197,27 +197,8 @@ fn read_at(text: &[u8], depth: usize) -> Script {
             break;
         }
     }
-    if !reader.pending.is_empty() {
-        // The here-document never starts: its command is not read either.
-        let at = nodes
-            .iter()
-            .position(|n| holds_redirect(n, reader.pending[0].id))
-            .unwrap_or(0);
-        let start = nodes.get(at).map_or(0, |n| n.span.start);
-        nodes.truncate(at);
-        nodes.push(node(start..text.len(), Kind::Unread(Why::Open)));
-    }
+    // A here-document still pending has no line: it is empty, and has no `Body`.
     Script { text: None, nodes }
-}
-
-fn holds_redirect(node: &Node, id: usize) -> bool {
-    match &node.kind {
-        Kind::Redirect(r) => r.body == Some(id),
-        Kind::Command(Command { nodes, .. }) | Kind::Compound(_, nodes) => {
-            nodes.iter().any(|n| holds_redirect(n, id))
-        }
-        _ => false,
-    }
 }
 
 fn node(span: Span, kind: Kind) -> Node {
@@ -366,8 +347,9 @@ impl<'a> Reader<'a> {
             let start = self.at;
             let mut line = start;
             let (body, end) = loop {
+                // Without its last line it goes on to the end of the text.
                 if line >= self.end {
-                    return Err(Why::Open);
+                    break (start..self.end, self.end..self.end);
                 }
                 let rest = &self.text[line..self.end];
                 let len = rest.iter().position(|b| *b == b'\n').unwrap_or(rest.len());

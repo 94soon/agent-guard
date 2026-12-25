@@ -479,6 +479,14 @@ $ a=(x "y z"); echo hi # note
     word "echo" name = "echo"
     word "hi" printed = "hi"
   comment "# note"
+$ cat <<EOF
+> a
+  command "cat" in "/w"
+    word "cat" name = "cat"
+    redirect "<<" "EOF" = "EOF"
+  operator "\n"
+  body "a" = "a"
+    - double text "a"
 
 # What is not read.
 $ echo a; cat 'b
@@ -487,12 +495,6 @@ $ echo a; cat 'b
     word "a" = "a"
   operator ";"
   unread "cat 'b": Open
-$ cat <<EOF
-> a
-  command "cat" in "/w", name not trusted
-    word "cat" name = "cat"
-    redirect "<<" "EOF" = "EOF"
-  unread "\na": Open
 $ echo a )
   command "echo" in "/w", name not trusted
     word "echo" name = "echo"

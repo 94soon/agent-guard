@@ -495,7 +495,12 @@ impl Records {
             }
             self.plain(at..body.text.span.end, text);
             self.end();
-            self.record(b'3', if open == b'[' { b"]" } else { b")" });
+            if open == b'[' {
+                self.record(b'3', b"]");
+            } else if !body.end.is_empty() {
+                // Only the last line of the body closes this one.
+                self.record(b'3', b")");
+            }
             self.out.extend(self.body_code.take().unwrap_or_default());
         }
         if text[body.end.clone()].ends_with(b"\n") {

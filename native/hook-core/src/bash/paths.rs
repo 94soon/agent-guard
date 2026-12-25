@@ -22,6 +22,9 @@ pub(super) struct Paths<'a> {
     pub names: RefCell<Names>,
 }
 
+// bash_parity.py looks for the first line's opening words.
+const UNREAD: &str = "\nagent-guard: the guard could not read this command to its end, and a protected name in what it could not read blocks the command: a quote, a bracket or a compound command such as `if` does not end, or the syntax is not one the guard follows";
+
 // A rewrite of the text, which gives nothing when it could not be made.
 fn kept(next: Vec<u8>, view: Vec<u8>) -> Vec<u8> {
     let next = captured(next);
@@ -97,8 +100,11 @@ impl Paths<'_> {
 
     // Only public policy text and fixed advice can reach the report.
     fn message(&self, text: &[u8], hit: &Hit) -> Step<String> {
+        let unread = if hit.unread { UNREAD } else { "" };
         let Some(entry) = Names::entry(&hit.text) else {
-            return Ok("a word of the command can stand for a protected file".into());
+            return Ok(format!(
+                "a word of the command can stand for a protected file{unread}"
+            ));
         };
         let mut message = format!(
             "matched deny-read-paths entry '{}'",
@@ -115,6 +121,7 @@ impl Paths<'_> {
             Some(words) => message.push_str(&format!(" at {words} of the command (counted over the full command text; operators such as && and ; count as words)")),
             None => message.push_str("; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word"),
         }
+        message.push_str(unread);
         match hit.advice {
             Some(Advice::CopyNew) => message.push_str("\nagent-guard: to create the file from another one, use `cp -n`, which leaves a file that is there as it is"),
             Some(Advice::WriteTool) => {

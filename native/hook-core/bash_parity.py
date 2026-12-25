@@ -269,6 +269,21 @@ def reviewed(cli, core):
     return cli[0] == 0 and core[0] == 2 and notice in cli[2] and bool(TREE_REASONS.search(core[2]))
 
 
+UNREAD = b"\nagent-guard: the guard could not read this command to its end, "
+SHELLS = ("/bin/bash", "/bin/dash", "/bin/zsh")
+
+
+def unread(command, cli, core):
+    """Whether the core blocks, because it could not read it, a command the CLI passes and no shell runs:
+    each of SHELLS, asked with -n, which runs nothing, says its syntax is wrong. One that is missing
+    raises, for the others alone do not answer."""
+    if cli[0] != 0 or core[0] != 2 or UNREAD not in core[2]:
+        return False
+    checks = [subprocess.run([shell, "-n", "-c", command], stdin=subprocess.DEVNULL, capture_output=True,
+                             env={"PATH": "/usr/bin:/bin"}, timeout=10) for shell in SHELLS]
+    return all(check.returncode > 0 and check.stderr for check in checks)
+
+
 def payload(command, cwd):
     return json.dumps({"session_id": "oracle", "hook_event_name": "PreToolUse", "tool_name": "Bash",
                        "tool_input": {"command": command}, "cwd": cwd},

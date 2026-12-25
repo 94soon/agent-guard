@@ -61,6 +61,8 @@ pub(in crate::bash) struct Hit {
     /// The text that holds it.
     pub text: Vec<u8>,
     pub advice: Option<Advice>,
+    /// It stands in text this reader could not follow.
+    pub unread: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -172,6 +174,14 @@ impl Names {
     // Whether text holds a protected name, as it is or as some other shell or
     // program would read it: without its quotes, or as a pattern.
     fn held(&mut self, text: &[u8]) -> bool {
+        self.held_as_written(text)
+            || text.contains(&b'{')
+                && braces::expand(&unquoted(text))
+                    .is_ok_and(|all| self.literal(&all) || self.globs(&all))
+    }
+
+    // The same without the names only a brace expansion would make.
+    fn held_as_written(&mut self, text: &[u8]) -> bool {
         if self.literal(text) {
             return true;
         }
@@ -179,10 +189,7 @@ impl Names {
             return false;
         }
         let joined = unquoted(text);
-        self.literal(&joined)
-            || self.globs(&joined)
-            || joined.contains(&b'{')
-                && braces::expand(&joined).is_ok_and(|all| self.literal(&all) || self.globs(&all))
+        self.literal(&joined) || self.globs(&joined)
     }
 
     /// The first entry of the deny list that `text` names.
@@ -265,6 +272,10 @@ struct Uses {
     reads_variables: bool,
     /// A shell runs what it reads from a pipe.
     fed_shell: bool,
+    /// Something may run a word, a variable or a file as shell code.
+    runs_text: bool,
+    /// How many commands `xargs` runs.
+    by_xargs: usize,
     /// `$_` stands for the last word of the command before.
     last_word: bool,
     /// How many commands could read the standard input.
@@ -294,6 +305,7 @@ impl Uses {
                 Kind::Unread(_) => {
                     self.runs = true;
                     self.reads_variables = true;
+                    self.runs_text = true;
                 }
                 Kind::Keyword => self.output_moves |= &text[node.span.clone()] == b"coproc",
                 _ => {}
@@ -333,11 +345,18 @@ impl Uses {
             let redirect = |n: &Node| matches!(n.kind, Kind::Redirect(_));
             command.nodes.iter().any(redirect)
         };
+        self.by_xargs += usize::from(runs_by_xargs(command));
+        // Also `docker exec x sh -c ...`.
+        self.runs_text |= words_of(command)
+            .filter_map(facts::literal)
+            .any(|word| is_shell(basename(word)));
         let Fact::Known(name) = &command.name else {
             self.reads_variables = true;
             self.unnamed = true;
+            self.runs_text = true;
             return;
         };
+        self.runs_text |= !command.trusted || runs_files(name) || runs_words(name);
         for word in words_of(command)
             .filter(|w| name.is_empty() && command.trusted && facts::assigns(w, text))
         {
@@ -453,6 +472,41 @@ fn runs_files(name: &[u8]) -> bool {
     )
 }
 
+fn runs_by_xargs(command: &Command) -> bool {
+    command.wrappers.iter().any(|w| w == b"xargs")
+}
+
+fn is_one_of(name: &[u8], names: &str) -> bool {
+    names.split(' ').any(|n| n.as_bytes() == name)
+}
+
+fn is_shell(name: &[u8]) -> bool {
+    is_one_of(
+        name,
+        "sh bash dash zsh ksh ash csh tcsh fish mksh yash rbash ssh",
+    )
+}
+
+// Programs, besides the shells, that run their words as shell code, there and
+// then or later.
+fn runs_words(name: &[u8]) -> bool {
+    is_one_of(
+        name,
+        "eval alias trap watch parallel su script flock entr hyperfine tmux screen mosh at batch \
+         crontab expect make gmake just busybox",
+    )
+}
+
+// Programs without a line in the table that expand braces in their words, or
+// hand them to a shell on another machine.
+fn expands_braces(name: &[u8]) -> bool {
+    is_one_of(
+        name,
+        "scp sftp rsync lftp fd fdfind npx pnpx bunx npm pnpm yarn prettier eslint stylelint \
+         rimraf jest vitest mocha",
+    )
+}
+
 // Commands without a line in the table that open and run nothing.
 fn is_quiet(name: &[u8]) -> bool {
     facts::is_inert(name)
@@ -523,6 +577,7 @@ impl Judge<'_> {
             self.hit = glob.map(|glob| Hit {
                 text: glob.clone(),
                 advice: None,
+                unread: false,
             });
         }
         // The shell runs what stands in the prompt of `set -x`, and a program
@@ -566,6 +621,7 @@ impl Judge<'_> {
         split.iter().find(both).map(|(dir, name)| Hit {
             text: [dir, &b"/"[..], name].concat(),
             advice: None,
+            unread: false,
         })
     }
 
@@ -600,7 +656,11 @@ impl Judge<'_> {
 
     // A protected name in text that goes to `out`.
     fn found(&mut self, out: &Out, text: Vec<u8>, advice: Option<Advice>) {
-        let hit = Hit { text, advice };
+        let hit = Hit {
+            text,
+            advice,
+            unread: false,
+        };
         match out {
             Out::Text => {}
             Out::Vars(names) => self.held.push((names.clone(), hit)),
@@ -648,17 +708,19 @@ impl Judge<'_> {
     // What this reader could not follow is read as one text, quoted or not.
     fn unread(&mut self, raw: &[u8]) {
         let line = quote::join_lines(raw);
-        let readings = [
-            raw.to_vec(),
-            quote::dequote(&line, false),
-            quote::decode_ansi(&line),
-        ];
+        let mut readings = vec![raw.to_vec(), quote::dequote(&line, false)];
+        // This one puts a byte that ends a name in place of a backslash.
+        if find(&line, b"$'").is_some() {
+            readings.push(quote::decode_ansi(&line));
+        }
         self.dirs.clear();
         self.part(raw);
-        for text in readings {
-            if self.names.held(&text) {
-                return self.found(&Out::Loose, text, None);
-            }
+        if let Some(text) = readings.into_iter().find(|text| self.names.held(text)) {
+            self.hit.get_or_insert(Hit {
+                text,
+                advice: None,
+                unread: true,
+            });
         }
     }
 
@@ -787,7 +849,7 @@ impl Judge<'_> {
             let out = if xargs || kept { &Out::Loose } else { out };
             let is_not = |word: Option<&[u8]>| matches!(word, Some(b"-not" | b"!"));
             let not = is_not(before[1]) && !is_not(before[0]);
-            if leaves_out(word) && whole {
+            if leaves_out(word, command) && whole {
                 // No output holds a name that is left out.
                 self.text(word, text, &Out::Text);
             } else if word.role == Role::Filter && not && whole {
@@ -855,6 +917,9 @@ impl Judge<'_> {
                 self.path(word, Some(command), text, None, read);
             }
             Role::Write => self.written(word, command, text),
+            Role::Unknown | Role::Option if self.is_taken_as_written(word, command) => {
+                self.keep_parts(word, text);
+            }
             // What follows may write there by a relative name.
             Role::Folder | Role::Chdir
                 if self.names.personal
@@ -877,6 +942,26 @@ impl Judge<'_> {
             }
             _ => self.text(word, text, &Out::Loose),
         }
+    }
+
+    // Whether a program that is not in the table gets this one word, which holds
+    // no protected name unless something expands its braces once more: a shell
+    // that reads it as code, or a program known to expand them.
+    fn is_taken_as_written(&mut self, word: &Word, command: &Command) -> bool {
+        let (Some(value), Fact::Known(name)) = (facts::literal(word), &command.name) else {
+            return false;
+        };
+        command.trusted
+            && !self.uses.runs_text
+            // What it prints may be the words of another command.
+            && self.uses.by_xargs == usize::from(runs_by_xargs(command))
+            && !self.names.personal
+            && !roles::is_listed(name)
+            && !expands_braces(name)
+            && !value
+                .iter()
+                .any(|b| b.is_ascii_whitespace() || b";&|()<>$`".contains(b))
+            && !self.names.held_as_written(value)
     }
 
     fn written(&mut self, word: &Word, command: &Command, text: &[u8]) {
@@ -1329,11 +1414,15 @@ fn shown(pieces: &[Piece], text: &[u8]) -> Vec<u8> {
 
 // `!name` for rg, `:!name` and its other forms for git, and the options of
 // grep and ag in one word with their value.
-fn leaves_out(word: &Word) -> bool {
+fn leaves_out(word: &Word, command: &Command) -> bool {
+    let is_git = command.trusted && command.name == Fact::Known(b"git".to_vec());
     let (from, marks): (usize, &[&[u8]]) = match word.role {
         Role::Filter => (word.from, &[b"!", b":!", b":^", b":(exclude"]),
         // git ls-files
         Role::Look => (0, &[b":!", b":^", b":(exclude"]),
+        // An option only the shell knows hides the place of the word, but no
+        // place in a git command makes this the name of the file it leaves out.
+        Role::Unknown if is_git => (0, &[b":!", b":^", b":(exclude"]),
         Role::Pattern if word.from > 0 => (0, &[b"--exclude", b"--ignore"]),
         _ => return false,
     };
