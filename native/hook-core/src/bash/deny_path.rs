@@ -447,6 +447,7 @@ mod tests {
     fn bash_matches_deny_path_mode_gives_what_the_shell_gives() {
         // Holds CHILD, which grep runs through.
         let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        crate::TEST_LIMIT.set(std::time::Duration::from_secs(60));
         let dir = fresh_dir("match");
         for case in cases("bash_matches_deny_path_mode") {
             let mode = mode_of(&case.mode);
@@ -495,7 +496,26 @@ mod tests {
                 );
             }
         }
+        crate::TEST_LIMIT.set(crate::SCAN_LIMIT);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_late_grep_answers_only_a_test_that_raises_the_limit() {
+        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let found_after = |seconds: &str| {
+            let script = format!("sleep {seconds}; exec /usr/bin/grep \"$@\"");
+            let tool = |_: &str| {
+                let mut command = Command::new("/bin/sh");
+                command.args(["-c", &script, "sh"]);
+                Ok(command)
+            };
+            finds(&tool, b"x", b"x")
+        };
+        assert_eq!(found_after("30"), Err("bash-path-timeout"));
+        crate::TEST_LIMIT.set(std::time::Duration::from_secs(60));
+        assert_eq!(found_after("1.2"), Ok(true));
+        crate::TEST_LIMIT.set(crate::SCAN_LIMIT);
     }
 
     #[test]

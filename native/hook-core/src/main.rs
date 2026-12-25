@@ -235,6 +235,11 @@ static CHILD: Mutex<Option<c_int>> = Mutex::new(None);
 // test that starts a child through run_limited holds this.
 #[cfg(test)]
 static RUNDIR_TEST: Mutex<()> = Mutex::new(());
+// The limit run_limited holds a test's children to. A test that compares
+// answers, not time, raises its own and puts it back, so a slow runner cannot
+// fail it.
+#[cfg(test)]
+thread_local!(static TEST_LIMIT: std::cell::Cell<Duration> = const { std::cell::Cell::new(SCAN_LIMIT) });
 
 fn main() {
     START.get_or_init(std::time::Instant::now);
@@ -2652,6 +2657,10 @@ fn run_limited(
         started(&mut child);
         child
     };
+    #[cfg(not(test))]
+    let limit = SCAN_LIMIT;
+    #[cfg(test)]
+    let limit = TEST_LIMIT.get();
     let begun = std::time::Instant::now();
     loop {
         {
@@ -2663,7 +2672,7 @@ fn run_limited(
                     *guard = None;
                     return Ok(status);
                 }
-                Ok(None) if begun.elapsed() < SCAN_LIMIT => {}
+                Ok(None) if begun.elapsed() < limit => {}
                 _ => {
                     unsafe { kill(-(child.id() as c_int), SIGKILL) };
                     let _ = child.wait();

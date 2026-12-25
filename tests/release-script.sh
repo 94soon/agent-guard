@@ -15,7 +15,7 @@ mkdir -p "$repo/scripts" "$repo/native/hook-core" "$repo/plugins/agent-guard/bin
   "$repo/plugins/agent-guard/.claude-plugin" "$case_dir/bin"
 cp "$ROOT/scripts/release.sh" "$ROOT/scripts/collecting-steps.awk" "$repo/scripts/"
 mkdir "$repo/.github"
-cp -R "$ROOT/.github/workflows" "$repo/.github/"
+cp -R "$ROOT/.github/workflows" "$ROOT/.github/scripts" "$repo/.github/"
 printf 'cli\n' >"$repo/plugins/agent-guard/bin/agent-guard"
 (cd "$repo" && shasum -a 256 plugins/agent-guard/bin/agent-guard >native/hook-core/reviewed-cli.sha256 && git init -q)
 # main_at VERSION: the checkout and main are at a commit of this version.
@@ -70,7 +70,7 @@ case " $* " in
   *"commits/main"*)
     if [ -n "${STUB_MOVE:-}" ] && has approved; then echo '{"sha":"moved"}'; else printf '{"sha":"%s"}' "$STUB_MAIN"; fi | emit ;;
   # The release commit sits on the main of the dispatch.
-  *"commits/headsha "*) printf '{"parents":[{"sha":"%s"}]}' "$(cat "$STUB_STATE/dispatched")" | emit ;;
+  *"commits/ba6a52e87793467257599610d5baa60e4de039d0 "*) printf '{"parents":[{"sha":"%s"}]}' "$(cat "$STUB_STATE/dispatched")" | emit ;;
   *"branches/main"*)
     jq --argjson names "${STUB_REQUIRED:-null}" '.protection.required_status_checks.contexts |= ($names // .)' \
       "$FIXTURES/main-branch.json" | emit ;;
@@ -86,7 +86,14 @@ case " $* " in
     if has merged && [ "${STUB_PUBLISH:-1}" = 1 ]; then echo "[$(look 2001)]"; else echo '[]'; fi | emit ;;
   *" run list "*" --branch "*)
     { for id in 1101 1102; do look "$id"; done; echo '{"databaseId":1100,"status":"completed","conclusion":"failure","old":1}'; } \
-      | jq -sc 'map(. + {headSha: (if .old then "older" else "headsha" end), workflowName: "workflow \(.databaseId)"})' | emit ;;
+      | jq -sc 'map(. + {headSha: (if .old then "older" else "ba6a52e87793467257599610d5baa60e4de039d0" end), workflowName: (if .databaseId == 1101 then env.STUB_WORKFLOW else null end // "workflow \(.databaseId)")})' | emit ;;
+  # The recorded measurement; $STUB_VERDICT replaces the verdict it left.
+  *"/performance.yml/runs?"*) emit <"$FIXTURES/performance/runs.json" ;;
+  *"/jobs?filter=all"*) emit <"$FIXTURES/performance/jobs.json" ;;
+  *" run download "*)
+    while [ "$1" != --name ]; do shift; done
+    cp -R "$FIXTURES/performance/$2" "$4"
+    [ -z "${STUB_VERDICT:-}" ] || printf '%s\n' "$STUB_VERDICT" >"$4/verdict.txt" ;;
   *" run view "*)
     case " $* " in
       *" attempt "*) printf '{"attempt":%s}' "$(cat "$STUB_STATE/attempt-$3" 2>/dev/null || echo 1)" | emit ;;
@@ -112,14 +119,14 @@ case " $* " in
       900) jq --arg absent "${STUB_ABSENT:-}" 'map(select(.name != $absent))' "$FIXTURES/required-checks.json" ;;
       *) echo '[{"name":"audit","bucket":"pass"}]' ;;
     esac | emit ;;
-  *" pr view "*) echo '{"headRefOid":"headsha"}' | emit ;;
+  *" pr view "*) echo '{"headRefOid":"ba6a52e87793467257599610d5baa60e4de039d0"}' | emit ;;
   *" pr merge 900 "*) touch "$STUB_STATE/merged" ;;
   *" pr merge "*) touch "$STUB_STATE/tapped" ;;
   *" pr list "*homebrew-tap*)
     if has released && ! has tapped; then echo '[{"number":120,"headRefOid":"tapsha"}]'; else echo '[]'; fi | emit ;;
   *" pr list "*)
     if has dispatched && ! has merged; then
-      echo '[{"number":900,"headRefName":"release/v3.22.2","headRefOid":"headsha","author":{"login":"app/github-actions"}}]'
+      echo '[{"number":900,"headRefName":"release/v3.22.2","headRefOid":"ba6a52e87793467257599610d5baa60e4de039d0","author":{"login":"app/github-actions"}}]'
     else echo '[]'; fi | emit ;;
   *) echo "unexpected gh call: $*" >&2; exit 99 ;;
 esac
@@ -209,8 +216,26 @@ sed -n 's|.*/runs/\([0-9]*\)/approve$|\1|p' "$STUB_CALLS" | while read -r id; do
 done | sort >"$case_dir/approved"
 expect 'every held run with a required check is approved' cmp -s "$case_dir/want" "$case_dir/approved"
 
+# A complete measurement over the performance threshold is a warning that names
+# its numbers, and is not measured again.
+export STUB_WORKFLOW='Performance evidence'
+forbidden='^run rerun 1101'
+reset_state 'completed failure' real-failure
+check 'a performance threshold warns with its numbers' 0 \
+  'warning: Threshold exceeded .*runs/51530069908 (.*legacy claude/small-clean: latency +11.9%, CPU +0.3%' sh "$release" patch
+expect 'and the release goes on after the warning' grep -q '^pr merge 120 ' "$STUB_CALLS"
+reset_state 'completed failure' real-failure
+check 'the API limit during the look at the numbers is waited for' 0 'tag: v3.22.2' \
+  env STUB_LIMIT='*/performance.yml/runs*' sh "$release" patch
+
 # Anything else halts, and the candidate is not rerun.
 forbidden='^(run rerun|pr merge)'
+reset_state 'completed failure' real-failure
+check 'a broken measurement halts' 1 'HALT: candidate run 1101 ' env STUB_VERDICT=measurement_error sh "$release" patch
+reset_state 'completed failure' real-failure
+check 'a measurement that GitHub does not return halts' 1 'HALT: candidate run 1101 ' \
+  env STUB_FAIL='run download *' STUB_FAIL_AT=1 sh "$release" patch
+unset STUB_WORKFLOW
 reset_state 'completed failure' real-failure
 check 'a failure without a missing runner halts' 1 'HALT: candidate run 1101 .*no job was cancelled without a runner' sh "$release" patch
 reset_state 'completed failure' shards
@@ -279,7 +304,7 @@ lookups_1=$!
 1 api */branches/main *
 1 pr checks 900 *
 1 pr view 900 *
-1 api */commits/headsha *
+1 api */commits/ba6a52e87793467257599610d5baa60e4de039d0 *
 2 api */commits/main *
 LOOKUPS
 lookups_2=$!

@@ -59,6 +59,33 @@ real-failure 50994461457
 release $RELEASE_RUN
 RUNS
 
+# A complete measurement over the performance threshold, on release v3.22.6.
+# Artifacts expire: with these gone, choose another such run.
+PERFORMANCE_RUN=51530069908
+mkdir -p "$OUT/release/performance"
+gh api "repos/$REPO/actions/runs/$PERFORMANCE_RUN/attempts/1" \
+  --jq '{workflow_runs: [{id, head_sha, event, status, conclusion}]}' | jq . >"$OUT/release/performance/runs.json"
+gh api "repos/$REPO/actions/runs/$PERFORMANCE_RUN/attempts/1/jobs?per_page=100" \
+  --jq '[{jobs: [.jobs[] | {id, name, run_id, run_attempt, head_sha, status, conclusion, check_run_url}]}]' \
+  | jq . >"$OUT/release/performance/jobs.json"
+zip=$(mktemp)
+while read -r name id; do
+  gh api "repos/$REPO/actions/artifacts/$id/zip" >"$zip"
+  mkdir -p "$OUT/release/performance/$name"
+  for file in $(unzip -Z1 "$zip" | grep -E '^(verdict\.txt|source\.json|over-limit\.txt|.*confirmation\.json)$'); do
+    unzip -p "$zip" "$file" >"$OUT/release/performance/$name/$file"
+    case $file in *confirmation.json)
+      jq '{complete, passed, confirmed: [.confirmed[] | {host, name, latency_change_percent, cpu_change_percent}]}' \
+        "$OUT/release/performance/$name/$file" >"$zip.json"
+      mv "$zip.json" "$OUT/release/performance/$name/$file" ;;
+    esac
+  done
+done <<ARTIFACTS
+packaged-performance 17746237886
+instruction-count 17745056859
+ARTIFACTS
+rm -f "$zip"
+
 cat >"$OUT/README.txt" <<README
 Recorded GitHub API responses
 
@@ -93,6 +120,10 @@ release/
                        (id, name, status, conclusion)
   jobs-<case>.json     gh api 'repos/$REPO/actions/runs/<id>/attempts/1/jobs?per_page=100'
                        (job name, conclusion and steps cut to name, conclusion)
+  performance/         run $PERFORMANCE_RUN, attempt 1, whose measurement was complete and over the
+                       threshold: gh api 'repos/$REPO/actions/runs/<id>/attempts/1' and '.../jobs',
+                       and the files release-performance.sh reads of its artifacts (each
+                       confirmation cut to its confirmed rows)
 
 Suites that need other values (a failed or foreign run, a chosen commit) patch
 these rows with jq. A response the real API cannot produce sits beside its
