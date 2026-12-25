@@ -1564,6 +1564,13 @@ default policy. Do not loosen them only to silence a false positive; first
 confirm whether the operation is actually benign and use a structurally clear
 alternative where possible.
 
+The bundled gitleaks configuration passes a plain `http://` or `https://`
+address of a host, port and path (`http://api:<port>/<path>`), which
+`generic-api-key` would otherwise report as an API key when the host name ends
+like a key name. The same text without the scheme, and an address with
+userinfo, a query, a fragment, or a path segment longer than 16 letters or
+mixing letters and digits like a token, are judged as before.
+
 Hooks need each of the three policy files, bundled or replaced, to exist and to
 hold at least one line that is neither blank nor a comment. Otherwise `check`
 fails, the hooks report degraded protection and the
