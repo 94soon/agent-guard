@@ -196,7 +196,7 @@ With `AGENT_GUARD_NATIVE_HOOKS=ab` as well (an A/B measurement of the native
 core below; without timing it is the same as `on`), each record adds two
 fields: the arm (`n` when the core ran, `s` when the call was picked to skip
 it, `-` when no arm was picked) and the core's answer (its word, `allow`,
-`notice`, `rewrite`, `block`, `withhold`, `stopped` and an exit status when it ran out of time, or
+`notice`, `rewrite`, `block`, `withhold`, `stopped` and an exit status when it ended without an answer, or
 `defer` and a reason such as `defer scan-finding`, then `core-` and the short commit the core was built from, all after `helper`
 when the gitleaks helper ran), at most 128 bytes holding only lowercase
 letters, digits, spaces and `-`, or `-` when there is none. A core that the

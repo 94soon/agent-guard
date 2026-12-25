@@ -1726,9 +1726,11 @@ folder holds one, the core changes the command before it runs:
   exclusions, after the options the command already has, so that
   `--include='*'` or `-g '*'` does not bring them back. The agent is told which
   names were left out.
-- When the folder is only known at run time (`grep -r x "$DIR"`), is too large
-  to look through or holds more than 60 such names, every protected name is left
-  out. That includes templates and modules such as `.env.example` and `env.ts`.
+- When the folder is only known at run time (`grep -r x "$DIR"`), could not be
+  looked through to its end or holds more than 60 such names, every protected
+  name is left out. That includes templates and modules such as `.env.example`
+  and `env.ts`. A folder inside it that you may not read does not count, because
+  the search cannot read it either.
 - When the core cannot tell where the exclusions belong
   (`find . | xargs grep x`, `sh -c "$SEARCH"`, an option it does not know), a
   folder with a protected file blocks and one without passes.

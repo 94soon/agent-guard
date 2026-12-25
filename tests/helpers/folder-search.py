@@ -252,6 +252,27 @@ def main():
         status, answer, stderr, _ = core.after(new, folder, "app.ts:needle", "toolu_2")
         check((status, answer) == (0, {}), "no late hook: the output stays", stderr)
 
+        # An input the core cannot read, here a folder, is the CLI's to read. It
+        # does not know of exclusions, so with some to check nothing is handed on.
+        def unreadable(hook):
+            environment = {**core.environment, "AGENT_GUARD_NATIVE_HOOKS": "ab"}
+            stdin = os.open(folder, os.O_RDONLY)
+            try:
+                program = [core.binary, plugin, "claude", hook]
+                done = subprocess.run(
+                    program, stdin=stdin, capture_output=True, env=environment, timeout=60
+                )
+            finally:
+                os.close(stdin)
+            return done.returncode, done.stdout, done.stderr
+
+        check(unreadable("hook-post-tool") == (3, b"", b""), "an input not read is handed on")
+        core.before(command, folder, "toolu_4")
+        got = unreadable("hook-post-tool")
+        check(got == (1, b"", b""), "an input not read, with exclusions to check, fails", str(got))
+        got = unreadable("hook-pre-tool")
+        check(got == (3, b"", b""), "an input not read before the tool is handed on", str(got))
+
         # The launcher hands on what the core says, on the calls it gives it.
         direct = core.before(command, folder, "toolu_3")
         calls = (core.before(command, folder, f"toolu_l{n}", launcher=True) for n in range(40))

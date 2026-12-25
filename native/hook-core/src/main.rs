@@ -402,20 +402,27 @@ fn run(hook: Hook, plugin: &OsStr) -> Step<Verdict> {
     }
     let start = now()?;
 
+    let uid = unsafe { geteuid() };
+    let tmpdir = std::env::var("TMPDIR").unwrap_or_default();
+    let tmpdir = if tmpdir.is_empty() { "/tmp" } else { &tmpdir };
     let mut input = Vec::new();
-    std::io::stdin()
+    let read = std::io::stdin()
         .take(INPUT_LIMIT as u64 + 1)
-        .read_to_end(&mut input)
-        .map_err(|_| "stdin")?;
+        .read_to_end(&mut input);
+    if read.is_err() {
+        // The CLI reads its own copy, but does not know of the exclusions a
+        // search was given: with some to check, this is a check that failed.
+        if hook.command == "hook-post-tool" && bash::recheck::pending(tmpdir, uid) {
+            stop(1);
+        }
+        return Err("stdin");
+    }
     if input.is_empty() || input.len() > INPUT_LIMIT {
         return Err("input-size");
     }
-    let uid = unsafe { geteuid() };
     if hook.command == "hook-post-tool" {
         // Before any check that could leave the call to the CLI, which does
         // not know of the exclusions.
-        let tmpdir = std::env::var("TMPDIR").unwrap_or_default();
-        let tmpdir = if tmpdir.is_empty() { "/tmp" } else { &tmpdir };
         if let Some(verdict) = bash::recheck::withheld(tmpdir, &input, uid) {
             if let Ok(env) = read_env(hook.host, false) {
                 let _ = commit(&env.state_dir, uid, start, hook, &verdict);

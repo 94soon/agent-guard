@@ -206,3 +206,38 @@ fn links_and_protected_folders_are_seen() {
         "rg -L x in --iglob='!env.d' --iglob='!plain' --iglob='!server.key'"
     );
 }
+
+#[test]
+fn a_folder_not_looked_through_to_its_end_leaves_out_every_name() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let _one = crate::RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
+    let repo = Repo::new(&["a.ts", "b.pem", "shut/c.key", "deep/d.key"]);
+    let at = |name: &str| repo.0.join(name);
+    // Links that lead nowhere, and a folder this user may not read.
+    symlink("nothing", at("gone.key")).unwrap();
+    symlink("round.key", at("round.key")).unwrap();
+    symlink("a.ts/x", at("through.key")).unwrap();
+    fs::set_permissions(at("shut"), fs::Permissions::from_mode(0o000)).unwrap();
+    let reads_all = fs::read_dir(at("shut")).is_ok();
+    let search = "grep -r x . --exclude-dir=deep";
+    let found = repo.rewritten(search);
+    fs::set_permissions(at("shut"), fs::Permissions::from_mode(0o700)).unwrap();
+    if !reads_all {
+        let names = " --exclude='b.pem' --exclude='d.key'";
+        assert_eq!(found, format!("{search}{names}"));
+    }
+    // Deeper than a path may be long: a search that goes down a folder at a
+    // time still reads the file there.
+    for _ in 0..25 {
+        fs::create_dir(at("next")).unwrap();
+        fs::rename(at("deep"), at("next").join("x".repeat(200))).unwrap();
+        fs::rename(at("next"), at("deep")).unwrap();
+    }
+    let all = repo.rewritten("grep -r x .");
+    assert!(all.contains(" --exclude='*.[pP][eE][mM]'"), "{all}");
+    assert!(all.contains(" --exclude='*.[kK][eE][yY]'"), "{all}");
+    assert_eq!(
+        repo.plan("find deep -type f | xargs grep x"),
+        Answer::Blocked(None)
+    );
+}

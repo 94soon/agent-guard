@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::OsStr;
+use std::io::ErrorKind;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -793,8 +794,10 @@ impl Disk<'_> {
     // The names that keep `search` from the protected files in `folder`. None
     // where not all of it was looked through.
     fn names(&mut self, folder: &Path, search: &Search) -> Option<BTreeSet<(Vec<u8>, bool)>> {
-        let Ok(root) = folder.canonicalize() else {
-            return Some(BTreeSet::new());
+        let root = match folder.canonicalize() {
+            Ok(root) => root,
+            Err(e) if leads_nowhere(&e) => return Some(BTreeSet::new()),
+            Err(_) => return None,
         };
         let key = (root, search.follows, search.flat);
         let held = match self.seen.get(&key) {
@@ -826,20 +829,33 @@ impl Disk<'_> {
         Some(held.iter().map(|h| (h.name.clone(), h.dir)).collect())
     }
 
+    // None where the walk did not reach the end: only a folder this user may
+    // not read is passed over, as the search cannot read it either.
     fn walk(&mut self, root: &Path, follows: bool, flat: bool) -> Option<Vec<Held>> {
-        if !root.is_dir() {
-            return Some(Vec::new());
+        match root.metadata() {
+            Ok(root) if root.is_dir() => {}
+            Ok(_) => return Some(Vec::new()),
+            Err(e) if leads_nowhere(&e) => return Some(Vec::new()),
+            Err(_) => return None,
         }
         let mut out = Vec::new();
         let mut entered = HashSet::from([root.to_path_buf()]);
         let mut left: Vec<(PathBuf, Option<Vec<u8>>, Rc<Path>)> =
             vec![(root.to_path_buf(), None, root.into())];
         while let Some((dir, owner, mut repository)) = left.pop() {
-            // What this process cannot read, the search cannot either.
-            let Ok(entries) = std::fs::read_dir(&dir) else {
-                continue;
+            let listed = match std::fs::read_dir(&dir) {
+                Ok(listed) => listed,
+                Err(e) if e.kind() == ErrorKind::PermissionDenied => continue,
+                Err(_) => return None,
             };
-            let entries: Vec<_> = entries.flatten().collect();
+            let mut entries = Vec::new();
+            for entry in listed {
+                match entry {
+                    Ok(entry) => entries.push(entry),
+                    Err(e) if e.kind() == ErrorKind::PermissionDenied => break,
+                    Err(_) => return None,
+                }
+            }
             if dir != root && entries.iter().any(|entry| entry.file_name() == ".git") {
                 repository = dir.as_path().into();
             }
@@ -850,15 +866,16 @@ impl Disk<'_> {
                 }
                 let (path, name) = (entry.path(), entry.file_name().as_bytes().to_vec());
                 let kind = entry.file_type().ok()?;
-                let target = if kind.is_symlink() {
-                    let Ok(target) = path.canonicalize() else {
-                        continue;
-                    };
-                    Some(target)
+                let (target, is_dir) = if kind.is_symlink() {
+                    let end = path.canonicalize();
+                    match end.and_then(|end| Ok((end.metadata()?.is_dir(), end))) {
+                        Ok((is_dir, end)) => (Some(end), is_dir),
+                        Err(e) if leads_nowhere(&e) => continue,
+                        Err(_) => return None,
+                    }
                 } else {
-                    None
+                    (None, kind.is_dir())
                 };
-                let is_dir = target.as_ref().map_or(kind.is_dir(), |t| t.is_dir());
                 let hit = is_protected(&path, is_dir)
                     || target.as_ref().is_some_and(|t| is_protected(t, is_dir));
                 let linked = target.is_some();
@@ -882,6 +899,18 @@ impl Disk<'_> {
         }
         Some(out)
     }
+}
+
+// Whether a path has nothing at its end that the search could open.
+fn leads_nowhere(e: &std::io::Error) -> bool {
+    #[cfg(target_os = "macos")]
+    const ELOOP: i32 = 62;
+    #[cfg(not(target_os = "macos"))]
+    const ELOOP: i32 = 40;
+    let gone = [ErrorKind::NotFound, ErrorKind::NotADirectory];
+    gone.contains(&e.kind())
+        || e.kind() == ErrorKind::PermissionDenied
+        || e.raw_os_error() == Some(ELOOP)
 }
 
 // Disks that do not tell the cases apart open `.ENV` as `.env`.

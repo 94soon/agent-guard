@@ -42,7 +42,13 @@ pub(crate) fn remember(tmpdir: &str, input: &Value, added: &[String], uid: u32) 
     }
 }
 
-/// The answer to a call whose command ran without them.
+/// Whether a call that was given exclusions may still have to be checked.
+pub(crate) fn pending(tmpdir: &str, uid: u32) -> bool {
+    markers(&warning::dir(tmpdir, uid)).next().is_some()
+}
+
+/// The answer to a call whose command ran without them, or for which they
+/// cannot be read.
 pub(crate) fn withheld(tmpdir: &str, input: &[u8], uid: u32) -> Option<Verdict> {
     let dir = warning::dir(tmpdir, uid);
     markers(&dir).next()?;
@@ -51,15 +57,19 @@ pub(crate) fn withheld(tmpdir: &str, input: &[u8], uid: u32) -> Option<Verdict> 
     }
     let input: Value = serde_json::from_slice(input).ok()?;
     let path = dir.join(marker(&input)?);
-    let added = fs::read_to_string(&path).ok()?;
+    let added = match fs::read_to_string(&path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return None,
+        added => added,
+    };
     let _ = fs::remove_file(&path);
     let mut rest = input["tool_input"]["command"].as_str().unwrap_or_default();
-    let mut in_order = added.lines().map(|word| {
-        let at = rest.find(word)?;
-        rest = &rest[at + word.len()..];
-        Some(())
+    let in_order = added.is_ok_and(|added| {
+        added.lines().all(|word| {
+            let at = rest.find(word);
+            at.inspect(|at| rest = &rest[at + word.len()..]).is_some()
+        })
     });
-    if in_order.all(|word| word.is_some()) {
+    if in_order {
         return None;
     }
     let mut output = input["tool_response"].clone();
@@ -115,7 +125,11 @@ mod tests {
         }
         // Each file is read once, and a call without one is not looked at.
         assert!(withheld(tmpdir, call("rg x").to_string().as_bytes(), uid).is_none());
-        assert_eq!(markers(&warning::dir(tmpdir, uid)).count(), 0);
+        assert!(!pending(tmpdir, uid));
+        // Exclusions that cannot be read were not shown to have run.
+        fs::create_dir(warning::dir(tmpdir, uid).join("search-toolu_1")).unwrap();
+        assert!(pending(tmpdir, uid));
+        assert!(withheld(tmpdir, call("rg x").to_string().as_bytes(), uid).is_some());
         fs::remove_dir_all(dir).unwrap();
     }
 }
