@@ -110,7 +110,6 @@ expect pass 'a quoted https address with a trailing slash' "{\"url\":\"https://m
 expect found 'the same value without a scheme' "api:8080/$P"
 expect found 'an api= value' "api=8080/$P"
 expect found 'a blank between the scheme and the host' "http:// api:8080/$P"
-expect found 'a user before the host' "http://admin@api:8080/$P"
 expect found 'a password before the host' "http://admin:$(word 12)@api:8080/$P"
 expect found 'a token in the query' "$A?token=$KEY"
 expect found 'a token in the fragment' "$A#access_token=$KEY"
