@@ -302,17 +302,19 @@ PLACE_RETRIES = 5
 
 
 def place_lost(cli, core, again):
-    """Whether both block with the same message, but for the place of the match, which one of them lacks:
-    macOS grep dies by signal 11 now and then, on either side alone. AGAIN asks both once more and returns
-    (cli, core). They must end alike within PLACE_RETRIES, and every difference until then must be this one."""
+    """Whether both block with the same message, but for the place of the match, which one of them lacks, or
+    both: macOS grep dies by signal 11 now and then, on either side. Only the CLI's shell reports the signal,
+    so it must have when both lack the place. AGAIN asks both once more and returns (cli, core). They must end
+    alike, no signal reported, within PLACE_RETRIES, and every difference until then must be this one."""
     for retries in range(PLACE_RETRIES + 1):
         if retries:
             cli, core = again()
-            if cli == core:
+            if cli == core and not CRASH.search(cli[2]):
                 return True
         plain = [PLACE.sub(b"", CRASH.sub(b"", side[2])) for side in (cli, core)]
+        placed = [bool(PLACE.search(side[2])) for side in (cli, core)]
         if not (cli[0] == core[0] == 2 and cli[1] == core[1] and plain[0] == plain[1]
-                and bool(PLACE.search(cli[2])) != bool(PLACE.search(core[2]))):
+                and (placed[0] != placed[1] or not any(placed) and CRASH.search(cli[2]))):
             return False
     return False
 

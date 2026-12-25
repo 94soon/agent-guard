@@ -103,9 +103,10 @@ oracle_control oracle-must-pass foo '' 3 0
 # another reason will do. And both block: the CLI under closed as it cannot tell
 # what runs, the core for a protected path. No other reason of either will do,
 # nor a call one of them passes. The third: one side lacks the place of the
-# match, as its grep died, and a repeat ends alike. A block of one side alone or
-# another reason fails without a repeat, and a place that is always missing on
-# one side fails after the last.
+# match, as its grep died, or both do and the CLI reports the signal, and a
+# repeat ends alike with no signal. A block of one side alone or another reason
+# fails without a repeat, and a place that is always missing, or a signal that
+# is always reported, fails after the last.
 python3 -I - "$ROOT/native/hook-core" <<'EOF'
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -154,7 +155,14 @@ for name, cli, core, later, allowed, asked in [
     ("the core's place lost once", whole, lost, [alike], True, 1),
     ("the CLI's place lost once", crashed, whole, [alike], True, 1),
     ("a place lost until the last repeat", whole, lost, [(crashed, whole)] * (limit - 1) + [alike], True, limit),
+    ("both places lost once", crashed, lost, [alike], True, 1),
+    ("both places lost in a repeat", whole, lost, [(crashed, lost), alike], True, 2),
     ("a place always lost on one side", whole, lost, [(whole, lost)] * limit + [alike], False, limit),
+    ("both places always lost", crashed, lost, [(crashed, lost)] * limit + [alike], False, limit),
+    ("a signal always reported by both", crashed, crashed, [(crashed, crashed)] * limit + [alike], False, limit),
+    ("no place, no signal, another text", lost, (2, b"", lost[2] + b"agent-guard: x\n"), [alike], False, 0),
+    ("no place, a signal, another reason", crashed, reason, [alike], False, 0),
+    ("no place, a signal from the core alone", lost, crashed, [alike], False, 0),
     ("only the CLI blocks", whole, passes, [alike], False, 0),
     ("only the core blocks", passes, lost, [alike], False, 0),
     ("another reason", whole, reason, [alike], False, 0),
