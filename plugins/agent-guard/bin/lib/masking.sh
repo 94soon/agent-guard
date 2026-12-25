@@ -4465,8 +4465,11 @@ redact_tool_output() {
   fi
   ag_known_value_base=
   if [ "$secrets_on" -eq 1 ] && known_value_redact_enabled; then
-    ag_known_value_base=$(hook_input_run jq -r '.cwd // empty' 2>/dev/null) \
-      || ag_known_value_base=
+    # Without it the values would come from the hook's own directory.
+    ag_known_value_base=$(hook_input_run jq -r '.cwd // empty' 2>/dev/null) || {
+      hook_input_file_release
+      block_failed_output_rewrite
+    }
   fi
   [ "$secrets_on" -eq 0 ] || personal_output_scope
 

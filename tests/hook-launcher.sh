@@ -1379,6 +1379,21 @@ for shell in $shells; do
   else
     bad "$shell: a core past its time is recorded as stopped, and its trace file is removed:$late_records"
   fi
+  # What such a core starts after TERM ends with it.
+  rm -f "$CL.pids"
+  native restart on claude hook-post-tool
+  status=$?
+  for i in 1 2 3 4 5; do
+    left=
+    for pid in $(cat "$CL.pids"); do ! kill -0 "$pid" 2>/dev/null || left="$left $pid"; done
+    [ -n "$left" ] || break
+    sleep 1
+  done
+  if [ "$status" -eq 0 ] && [ "$(wc -l <"$CL.pids")" -ge 2 ] && [ -z "$left" ]; then
+    ok "$shell: a core past its time ends with every process it started"
+  else
+    bad "$shell: a core past its time ends with every process it started (status $status, left:$left)"
+  fi
   # The binary the core left the call to has its own limit.
   native defer on claude hook-pre-tool BIN_SLEEP=20
   status=$?

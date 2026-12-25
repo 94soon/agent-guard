@@ -1,5 +1,5 @@
 #!/bin/sh
-# An awk, sed or grep that fails never turns a block into a pass, whether it
+# An awk, sed, grep or jq that fails never turns a block into a pass, whether it
 # dies by a signal (macOS /usr/bin/grep can die by SIGSEGV on some patterns and
 # texts) or ends with status 2, as on an error of its own. Stubs on PATH fail
 # whenever they get one chosen set of arguments, so the check that runs again
@@ -27,7 +27,7 @@ export AGENT_GUARD_DENY_READ_PATHS="$CASE/deny-read-paths"
 # The tool and its arguments, less the paths of private files, name a call; of
 # a text over several lines, the length and the first line stand for it. Each
 # is logged in the directory W, and the one in W/dies fails as W/how says.
-for tool in awk sed grep; do
+for tool in awk sed grep jq; do
   cat >"$CASE/bin/$tool" <<EOF
 #!/bin/sh
 key=
@@ -49,13 +49,16 @@ EOF
 done
 
 # hook TOOL_INPUT_JSON TOOL [ENV...]: one call with the tool in $W/dies failing.
+# A pad in the input stands for that many characters: past 262144 the hook
+# reads each field with a jq of its own.
 hook() {
   h_input=$1 h_tool=$2
   shift 2
   : >"$W/calls"
   : >"$W/died"
   jq -nc --argjson i "$h_input" --arg t "$h_tool" --arg d "$CASE/repo" \
-    '{hook_event_name:"PreToolUse",tool_name:$t,tool_input:$i,cwd:$d}' \
+    '{hook_event_name:"PreToolUse",tool_name:$t,cwd:$d,
+      tool_input:($i | if type == "object" and .pad then .pad |= "x" * . else . end)}' \
     | env HOME="$W/home" XDG_STATE_HOME="$W/state" PATH="$CASE/bin:$PATH" "$@" \
       "$ROOT/tests/helpers/agent-guard-personal" hook-pre-tool >"$W/out" 2>"$W/err"
 }
@@ -93,7 +96,7 @@ blocks() {
     done
   done <"$W/keys"
   if [ -z "$b_open" ]; then
-    echo "ok - $b_label: blocked in each of $b_tried failures of an awk, sed or grep"
+    echo "ok - $b_label: blocked in each of $b_tried failures of an awk, sed, grep or jq"
   else
     echo "not ok - $b_label: a failed tool changed the block ([call]:failure:status):$(printf '%s' "$b_open" | cut -c1-400)"
   fi
@@ -117,6 +120,22 @@ report() { # report LABEL TEXT COMMAND [DYING_GREP]
   got=$(sed -n "s/^agent-guard: matched deny-read-paths entry '[^']*'//p" "$W/err")
   case $got in "$2"*) echo "ok - $1" ;; *) echo "not ok - $1: $got" ;; esac
 }
+# A tool_input that is no object and holds none has no field to check.
+shapes() {
+  : >"$W/dies"
+  for s_tool in Bash Grep; do
+    s_open=
+    for s_input in 7 '["ls"]' '"ls -la"' true; do
+      hook "$s_input" "$s_tool"
+      [ "$?" -eq 2 ] || s_open="$s_open $s_input"
+    done
+    if [ -z "$s_open" ]; then
+      echo "ok - $s_tool: a tool_input of another shape is blocked"
+    else
+      echo "not ok - $s_tool: a tool_input of another shape passed:$s_open"
+    fi
+  done
+}
 reports() {
   report 'a match in the command as written has its place' ' at word 2 of the command' 'cat .env'
   report 'a failed search for the place says so' "$unread" 'cat .env' "$(command grep -e ' -o ' "$W/calls")"
@@ -134,9 +153,13 @@ start blocks 'a commit without its hooks' "$(command_input 'git commit --no-veri
 start blocks 'an alias after a change of HOME, closed policy' \
   "$(command_input 'export HOME=/tmp/x; git zzalias')" Bash AGENT_GUARD_INFRA_FAILURE_MODE=closed
 start blocks 'a content search for secrets' '{"pattern":"password","output_mode":"content"}' Grep
+start blocks 'a protected file in a large input' '{"command":"cat .env","pad":270000}'
+start blocks 'a write to the personal settings in a large input' \
+  '{"file_path":"~/.config/agent-guard/settings","content":"x","pad":270000}' Write
+start shapes
 start reports
 wait
-cat "$CASE"/[0-9]/result
-fail=$(cat "$CASE"/[0-9]/result | grep -c '^not ok')
-printf 'passed: %s\nfailed: %s\n' "$(cat "$CASE"/[0-9]/result | grep -c '^ok')" "$fail"
-[ "$fail" -eq 0 ] && [ "$(cat "$CASE"/[0-9]/result | wc -l)" -eq "$((jobs + 2))" ]
+cat "$CASE"/*/result
+fail=$(cat "$CASE"/*/result | grep -c '^not ok')
+printf 'passed: %s\nfailed: %s\n' "$(cat "$CASE"/*/result | grep -c '^ok')" "$fail"
+[ "$fail" -eq 0 ] && [ "$(cat "$CASE"/*/result | wc -l)" -eq "$((jobs + 3))" ]

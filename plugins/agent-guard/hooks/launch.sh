@@ -925,7 +925,8 @@ native_run() {
       for n in 1 2 3; do
         sleep 1
         kill -0 "$stopping" || break
-        [ "$n" -lt 3 ] || kill -KILL "$stopping"
+        # With whatever it has started since TERM.
+        [ "$n" -lt 3 ] || { child=$stopping; stop_tree KILL; }
       done
       [ -z "$nti" ] || rm -f "$ntf"
     ) >/dev/null 2>&1 </dev/null 3<&- 4<&- 5<&- 6<&- 7<&- &

@@ -24,7 +24,8 @@ sh "$ROOT/tests/helpers/extract-functions.sh" "$SOURCE" "$CASE/fn" private_input
   gitleaks_clean_cache_sums text_pipe producer_signal_mark hook_post_tool hook_pre_tool \
   handle_git_infrastructure_failure block_failed_output_rewrite finish_post_tool_output \
   rewrite_current_response_conservatively json_value_to hook_input_file_write hook_input_run \
-  hook_input_to hook_input_file_release redact_tool_output scan_command_output || exit 1
+  hook_input_to hook_input_file_release redact_tool_output scan_command_output \
+  personal_config_write_check check_broad_grep_content post_tool_write_target scan_post_tool_write_target || exit 1
 for f in "$CASE"/fn/*.sh; do . "$f"; done
 pass=0 fail=0
 ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$*"; }
@@ -201,6 +202,54 @@ resolve_path() { return 139; }
 DENY_SCAN_FAILED=0; matches_deny_path .env
 check 'a path that could not be resolved is a match that did not run' test "$?:$DENY_SCAN_FAILED" = 0:1
 
+# --- fields a check decides on: a reader that failed is not an empty field ------
+HOOK_FIELD_UNREAD='a field could not be read;' SCAN_STATUS_UNAVAILABLE=3 JV_PATH=.path JV_WORKDIR=.workdir
+unread='policy a field could not be read;|scan'
+personal_config_target() { printf 'target %s\n' "$1" >>"$CASE/info"; return 1; }
+for c in Write:.path Write:.workdir NotebookEdit:path apply_patch:patch; do
+  tool=${c%%:*} dies=${c#*:}
+  fresh
+  (
+    json_value_to() { jv_out=x; [ "$1" != "$dies" ] || { jv_out=; return 5; }; }
+    tool_write_path() { return 5; }
+    tool_patch_text() { return 5; }
+    personal_config_write_check '{}' "$tool"
+  )
+  check "a $tool whose $dies could not be read follows the scan policy" test "$(cat "$CASE/info")" = "$unread"
+done
+fresh
+(tool_patch_text() { echo text; }; personal_config_write_check '{}' apply_patch)
+check 'control: a patch that lists no file has no target to check' quiet
+fresh
+(json_value_to() { jv_out=/x; }; personal_config_write_check '{}' Write)
+check 'control: a path that was read is checked' test "$(cat "$CASE/info")" = 'target /x'
+
+is_broad_search_path() { :; }
+is_broad_grep_glob() { :; }
+is_secret_search_pattern() { return 1; }
+for dies in output_mode path glob pattern; do
+  fresh
+  (
+    json_value() { case $1 in *".$dies "*) return 5 ;; *) echo content ;; esac; }
+    check_broad_grep_content '{}'
+  )
+  check "a Grep whose $dies could not be read follows the scan policy" test "$(cat "$CASE/info")" = "$unread"
+done
+fresh
+(json_value() { echo content; }; check_broad_grep_content '{}')
+check 'control: a Grep whose fields were read is decided on them' quiet
+
+handle_git_infrastructure_failure() { printf 'files %s\n' "$2" >>"$CASE/info"; }
+post_tool_scan_target() { echo scanned >>"$CASE/info"; }
+fresh
+(jq() { return 5; }; scan_post_tool_write_target '{}' Write /)
+check 'a written path whose characters could not be checked is not scanned as read' \
+  sh -c 'grep -q "^files .*could not be determined" "$1" && ! grep -q scanned "$1"' _ "$CASE/info"
+fresh
+(scan_post_tool_write_target '{"tool_input":{"file_path":"a.txt"}}' Write /)
+check 'control: a written path that was read is scanned' test "$(cat "$CASE/info")" = scanned
+. "$CASE/fn/handle_git_infrastructure_failure.sh"
+
 # --- Tier-2 PII in mask mode reads from the private file -------------------------
 unset -f private_input
 . "$CASE/fn/private_input.sh"
@@ -357,6 +406,12 @@ fresh
 check 'a large input file is written again for the output check' \
   test "$?|$(tr '\n' '|' <"$CASE/info")" = '0|output read from the file|'
 check 'the output check lets it go once the output is read' emptied
+fresh
+(output_redact_enabled() { :; }; known_value_redact_enabled() { :; }; personal_output_scope() { :; }
+  block_failed_output_rewrite() { printf 'withheld\n' >>"$CASE/info"; exit 0; }
+  hook_input_run() { case $* in *.cwd*) return 5 ;; esac; }; input='{}'; redact_tool_output '{}' Bash)
+check 'an output whose project directory could not be read is withheld' \
+  sh -c 'grep -q withheld "$1"' _ "$CASE/info"
 fresh
 (output_redact_enabled() { return 1; }; input=$big_quiet; hook_input_file_write; redact_tool_output "$big_quiet" Write
   [ -z "$HOOK_INPUT_FILE" ] && emptied && printf 'no copy\n' >>"$CASE/info")

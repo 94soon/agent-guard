@@ -3941,8 +3941,8 @@
   {
     "id": "bash-container-other-agent-type-passes",
     "rule": "container boundary: another agent type is not held",
-    "old": "      || return 0\n  fi\n  cb_runtime=",
-    "new": "      || :\n  fi\n  cb_runtime=",
+    "old": "      1|4) return 0 ;;\n",
+    "new": "      1|4) ;;\n",
     "tests": [
       "tests/container-session-boundary.sh"
     ]
@@ -7163,8 +7163,8 @@
   {
     "id": "check-bash-command-unread",
     "rule": "check_bash_command: a command its reader could not read, killed by a signal, is checked again, never an empty command",
-    "old": "  # A reader killed by a signal is recorded, and the command is checked again.\n  producer_signal_mark \"$?\" || return 0\n",
-    "new": "",
+    "old": "  json_value_to \"$JV_COMMAND\" \"$input\" || { producer_signal_mark 255; return 0; }\n",
+    "new": "  json_value_to \"$JV_COMMAND\" \"$input\"\n",
     "tests": [
       "tests/hook-extract-signal.sh"
     ]

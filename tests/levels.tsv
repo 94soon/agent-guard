@@ -58,7 +58,7 @@ gitleaks-probe-completion.sh	integration	17
 gitleaks-probe-zombie.sh	integration	17
 gitleaks-resolution.sh	integration	113
 gitleaksignore-scope.sh	integration	197
-grep-signal.sh	integration	60
+grep-signal.sh	integration	90
 handback-values.sh	integration	30
 heavy-scope.sh	meta	3
 heredoc-body-text.sh	integration	95
