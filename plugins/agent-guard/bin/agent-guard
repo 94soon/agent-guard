@@ -349,7 +349,7 @@ STABLE_BIN=$SELF_BIN
 # rarely, an embedded quote) survives being baked into an emitted snippet.
 sh_squote() {
   printf "'"
-  printf '%s' "$1" | sed "s/'/'\\\\''/g" || producer_signal_mark 255
+  printf '%s' "$1" | sed "s/'/'\\\\''/g"
   printf "'"
 }
 

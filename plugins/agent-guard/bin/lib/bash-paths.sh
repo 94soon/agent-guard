@@ -7293,7 +7293,10 @@ bash_unresolved_read_operand_scan() (
       V*)
         # The full path policy, with its template and tracked-file exceptions;
         # it prints its own report. ${input-} is the hook event, when set.
-        bash_matches_deny_path "cat $(sh_squote "${uo_record#V}")" "${input-}" && exit 0
+        uo_word=$(sh_squote "${uo_record#V}")
+        # The quotes alone: the sed that quotes the value failed.
+        [ "$uo_word" != "''" ] || [ "$uo_record" = V ] || producer_signal_mark 255
+        bash_matches_deny_path "cat $uo_word" "${input-}" && exit 0
         ;;
       C*)
         uo_body=$(printf '%s' "${uo_record#C}" | tr '\034' '\n')
