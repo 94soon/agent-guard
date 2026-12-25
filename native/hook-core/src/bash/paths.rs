@@ -110,15 +110,19 @@ impl Paths<'_> {
             "matched deny-read-paths entry '{}'",
             String::from_utf8_lossy(entry)
         );
-        let mut words = None;
+        let (mut words, mut failed) = (None, false);
         for mode in [Mode::Literal, Mode::ShellExpanded] {
             if words.is_none() {
                 let regex = deny_path::command_regex(entry, mode)?;
-                words = self.step.match_words(text, &regex)?;
+                match self.step.match_words(text, &regex)? {
+                    Some(place) => words = place,
+                    None => failed = true,
+                }
             }
         }
         match words {
             Some(words) => message.push_str(&format!(" at {words} of the command (counted over the full command text; operators such as && and ; count as words)")),
+            None if failed => message.push_str("; no word number: the search for its place in the command failed"),
             None => message.push_str("; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word"),
         }
         message.push_str(unread);
@@ -148,7 +152,6 @@ mod tests {
     #[test]
     fn the_tree_blocks_what_the_shell_blocks_but_for_the_reviewed_text() {
         let _one = crate::RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
-        crate::TEST_LIMIT.set(std::time::Duration::from_secs(60));
         let dir = fresh_dir("path-scan");
         // The shell oracle's exception_workdir returns its private cwd,
         // including when a here-document writer asks where its target is.
@@ -194,7 +197,15 @@ mod tests {
                 blocks.push(case.input);
             }
         }
-        crate::TEST_LIMIT.set(crate::SCAN_LIMIT);
+        // step.grep runs only for the place of the match here.
+        let grep = dir.join("dead-grep");
+        crate::tests::script(&grep, "#!/bin/sh\nkill -SEGV $$\n");
+        let dead = Step3 { grep, ..step };
+        scan.step = &dead;
+        assert!(matches!(
+            scan.finding(b"cat .env").unwrap(),
+            Finding::Text(report) if report == "matched deny-read-paths entry '.env*'; no word number: the search for its place in the command failed"
+        ));
         std::fs::remove_dir_all(dir).unwrap();
         if let Some(path) = std::env::var_os("TREE_PASSES_OUT") {
             let lines: Vec<_> = passes.iter().map(|line| format!("{line}\n")).collect();

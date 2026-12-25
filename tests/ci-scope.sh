@@ -726,6 +726,46 @@ run_parts=$(sed -n 's/^if in_part \([0-9]*\); then$/\1/p' "$ROOT/tests/run.sh" |
 [ "$run_parts" = '1 2 3 ' ] || fail "run.sh parts: $run_parts"
 grep -Fxq "          AGENT_GUARD_TEST_PART: '1'" "$ROOT/.github/workflows/native-redaction.yml" || fail 'the contracts job runs part 1'
 grep -Fxq '        part: [2, 3]' "$ROOT/.github/workflows/native-redaction.yml" || fail 'the scanner partition matrix runs parts 2 and 3'
+# The macOS hook core comparison runs in parts: the merge expects as many as
+# the matrix has, a release requires each of them and the merge, and the gate
+# reads the result of every other job.
+macos_parts_required() { # WORKFLOW CHECKS
+  parts=$(awk '$0 == "  developer-tools:" { on = 1; next } on && /^  [^ ]/ { exit } on' "$1" | sed -n 's/^        part: \[\(.*\)\]$/\1/p' | tr -d ,)
+  # shellcheck disable=SC2086
+  set -- "$1" "$2" $parts
+  [ "$#" -gt 3 ] && grep -Fq "tests/fixtures/native-hook-differential.json $(($# - 2)) " "$1" || return 1
+  for part in $parts; do
+    grep -Fxq "$(printf 'native-redaction.yml\tDeveloper tools (macos-latest, part %s)' "$part")" "$2" || return 1
+  done
+  grep -Fxq "$(printf 'native-redaction.yml\tNative hook core differential (macos-latest)')" "$2" || return 1
+  # A merge step that is skipped reads as a comparison that passed.
+  awk '$0 == "  hook-core-differential:" { on = 1; next } on && /^  [^ ]/ { exit } on' "$1" \
+    | sed -n '/^      - name: The parts compared every corpus case once$/{n;p;}' \
+    | grep -Fxq "        if: needs.developer-tools.outputs.built != 'false'" || return 1
+  gate=$(awk '$0 == "  gate:" { on = 1; next } on && /^  [^ ]/ { exit } on' "$1")
+  for job in $(awk '/^jobs:$/ { on = 1; next } on && /^  [a-z0-9-]+:$/ { sub(/:$/, ""); print $1 }' "$1"); do
+    [ "$job" = gate ] || { printf '%s\n' "$gate" | sed -n 's/^    needs: //p' | tr -c 'a-z0-9-' '\n' | grep -Fxq -- "$job" \
+      && printf '%s\n' "$gate" | grep -Fq "needs.$job.result"; } || return 1
+  done
+}
+macos_parts_required "$native_redaction" "$ROOT/.github/release-checks.tsv" \
+  || fail 'the gate, the merge and the release require every part of the macOS hook core comparison'
+# Must fail: each of them with one part or job left out.
+macos_parts_tmp=$(mktemp -d)
+trap 'rm -rf "$macos_parts_tmp"' 0
+for change in 's/part: \[1, 2\]/part: [1]/' 's/part: \[1, 2\]/part: [1, 2, 3]/' 's/ \${{ needs.hook-core-differential.result }}//' \
+  's/, developer-tools, hook-core-differential\]/, developer-tools]/' \
+  "s/built != 'false'\$/built == 'true'/"; do
+  sed "$change" "$native_redaction" >"$macos_parts_tmp/workflow"
+  if macos_parts_required "$macos_parts_tmp/workflow" "$ROOT/.github/release-checks.tsv"; then fail "control: not seen: $change"; fi
+done
+for row in 'part 1)' 'part 2)' 'Native hook core differential'; do
+  grep -Fv "$row" "$ROOT/.github/release-checks.tsv" >"$macos_parts_tmp/checks"
+  if macos_parts_required "$native_redaction" "$macos_parts_tmp/checks"; then fail "control: a release without '$row' is not seen"; fi
+done
+rm -rf "$macos_parts_tmp"
+trap - 0
+pass=$((pass + 1))
 # The release PR and the native core test after a bump run the same script.
 grep -Fxq '        run: sh scripts/bump-release-version.sh "$RELEASE_VERSION"' "$ROOT/.github/workflows/release.yml" \
   || fail 'release bumps the version with scripts/bump-release-version.sh'
@@ -752,7 +792,7 @@ pass=$((pass + 4))
 rules_driver="$ROOT/tests/real-gitleaks-rules.sh"
 rule_suites=$(sed -n "s/^run_suite '.*' \([a-z0-9-]*[.]sh\)\$/\1/p" "$rules_driver" | LC_ALL=C sort)
 expected_rule_suites=$(printf '%s\n' figma-file-key.sh force-with-lease-sha.sh \
-  gitleaks-contract.sh personal-exceptions-gitleaks.sh prefixed-uuid-key.sh prompt-issue-reference.sh prompt-prose-reference.sh prompt-route-reference.sh \
+  gitleaks-contract.sh personal-exceptions-gitleaks.sh plain-address-allowlist.sh prefixed-uuid-key.sh prompt-issue-reference.sh prompt-prose-reference.sh prompt-route-reference.sh \
   redaction-doc-prose.sh reference-id-allowlist.sh search-key-path-operand.sh secret-probes-contract.sh secret-probes.sh \
   write-content-object-id.sh write-suggest-placeholder.sh)
 [ "$rule_suites" = "$expected_rule_suites" ] || fail "the rule suite driver runs exactly the real-gitleaks suites: $(printf '%s ' $rule_suites)"
@@ -835,7 +875,7 @@ rules_run() { # arguments: environment assignments for the driver
   env "$@" sh "$rules_tmp/tree/tests/real-gitleaks-rules.sh" >"$rules_tmp/out" 2>&1
 }
 rules_run CI= AGENT_GUARD_TEST_REAL_GITLEAKS="$rules_tmp/bin/gitleaks" || fail 'the rule suite driver passes when every suite passes'
-[ "$(grep -c '^ok - ' "$rules_tmp/out")" -eq 15 ] || fail 'the rule suite driver reports each suite'
+[ "$(grep -c '^ok - ' "$rules_tmp/out")" -eq 16 ] || fail 'the rule suite driver reports each suite'
 printf 'echo "not ok - stand-in"\nexit 1\n' >"$rules_tmp/tree/tests/prefixed-uuid-key.sh"
 if rules_run CI= AGENT_GUARD_TEST_REAL_GITLEAKS="$rules_tmp/bin/gitleaks"; then fail 'a failing rule suite fails the driver'; fi
 grep -q '^not ok - .*(prefixed-uuid-key[.]sh, exit 1' "$rules_tmp/out" || fail 'the driver names the failing rule suite'
@@ -843,7 +883,7 @@ grep -Fxq '  not ok - stand-in' "$rules_tmp/out" || fail "the driver shows a fai
 printf 'echo "skip - real gitleaks is not installed"\n' >"$rules_tmp/tree/tests/prefixed-uuid-key.sh"
 printf 'echo "skip - could not run"\nexit 3\n' >"$rules_tmp/tree/tests/secret-probes.sh"
 rules_run CI= AGENT_GUARD_TEST_REAL_GITLEAKS= || fail 'outside Linux CI a suite may skip without a real gitleaks'
-[ "$(grep -c '^ok - ' "$rules_tmp/out")" -eq 13 ] || fail 'without a real gitleaks the other suites still run'
+[ "$(grep -c '^ok - ' "$rules_tmp/out")" -eq 14 ] || fail 'without a real gitleaks the other suites still run'
 grep -q '^skip - .*(prefixed-uuid-key[.]sh)$' "$rules_tmp/out" || fail 'the driver reports the skipped rule suite'
 if rules_run CI=true PATH="$rules_tmp/linux:$PATH" AGENT_GUARD_TEST_REAL_GITLEAKS="$rules_tmp/bin/gitleaks"; then
   fail 'on Linux CI a skipped rule suite fails the driver'

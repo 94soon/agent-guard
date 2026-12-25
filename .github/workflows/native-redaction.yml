@@ -44,7 +44,7 @@ jobs:
     # passed, or when the scope skipped them all; a skipped job alone looks
     # the same as one skipped by a failure before it.
     name: Native redactor gate
-    needs: [scope, contracts, scanner-partitions, hook-core-linux-arm, developer-tools]
+    needs: [scope, contracts, scanner-partitions, hook-core-linux-arm, developer-tools, hook-core-differential]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -56,7 +56,9 @@ jobs:
         env:
           SCOPE_RESULT: ${{ needs.scope.result }}
           RUN: ${{ needs.scope.outputs.run }}
-          RESULTS: ${{ needs.contracts.result }} ${{ needs.scanner-partitions.result }} ${{ needs.hook-core-linux-arm.result }} ${{ needs.developer-tools.result }}
+          RESULTS: >-
+            ${{ needs.contracts.result }} ${{ needs.scanner-partitions.result }} ${{ needs.hook-core-linux-arm.result }}
+            ${{ needs.developer-tools.result }} ${{ needs.hook-core-differential.result }}
         run: sh .github/scripts/heavy-gate.sh
   contracts:
     name: Native redactor contracts
@@ -206,31 +208,40 @@ jobs:
           cargo +1.85.1 test --manifest-path native/hook-core/Cargo.toml --locked
 
   developer-tools:
-    name: Developer tools (${{ matrix.os }})
+    name: Developer tools (${{ matrix.os }}, part ${{ matrix.part }})
     needs: scope
     if: needs.scope.outputs.run == 'true'
     runs-on: ${{ matrix.os }}
-    # The job took 30 to 34 minutes on 2026-12-22, 25 to 28 of them the macOS
-    # native hook differential; a slower runner exceeded the earlier limit of 35.
-    # The differential now also checks 4,000 cold and warm Bash answers
-    # against the CLI (~12 minutes locally, up to 2x on runners).
+    # One job took 54 to over 60 minutes on 2026-12-25, 51 to 55 of them the
+    # native hook differential. Each part compares half of its corpus and of its
+    # Bash commands; the developer tool checks (part 1) weigh about as much as
+    # the policy packs (part 2), so a part should take about 30.
+    # native-platforms.yml compares on macos-15 and for other changes, so
+    # neither workflow stands in for the other.
     timeout-minutes: 60
+    outputs:
+      # Every part builds the same commit, so they agree.
+      built: ${{ steps.differential.outputs.built }}
     strategy:
       fail-fast: false
       matrix:
         # Linux developer tools are already built and tested by the contracts job.
         os: [macos-latest]
+        part: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Build and verify developer tools
+      - name: Build developer tools
         run: |
           rustup toolchain install 1.85.1 --profile minimal --component rustfmt --component clippy
+          cargo +1.85.1 build --manifest-path native/devtools/Cargo.toml --release --locked
+      - name: Verify developer tools
+        if: matrix.part == 1
+        run: |
           cargo +1.85.1 fmt --manifest-path native/devtools/Cargo.toml --check
           cargo +1.85.1 clippy --manifest-path native/devtools/Cargo.toml --locked --all-targets -- -D warnings
           cargo +1.85.1 test --manifest-path native/devtools/Cargo.toml --locked
-          cargo +1.85.1 build --manifest-path native/devtools/Cargo.toml --release --locked
           sh tests/devtools.sh "$PWD/native/devtools/target/release/agent-guard-devtools"
       - name: Pin real scanner and reference jq for macOS core contracts
         if: runner.os == 'macOS'
@@ -256,7 +267,7 @@ jobs:
           chmod +x "$RUNNER_TEMP/native-bin/jq" "$RUNNER_TEMP/native-bin/gitleaks"
           echo "$RUNNER_TEMP/native-bin" >> "$GITHUB_PATH"
       - name: macOS Rust core differential, real host and fallback contracts
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && matrix.part == 1
         run: |
           cargo +1.85.1 build --manifest-path native/redaction-core/Cargo.toml --release --locked
           export AGENT_GUARD_RUST_CORE_BIN="$PWD/native/redaction-core/target/release/agent-guard-redact"
@@ -264,7 +275,10 @@ jobs:
           native/devtools/target/release/agent-guard-devtools native-integration --core "$AGENT_GUARD_RUST_CORE_BIN" --scanner "$RUNNER_TEMP/native-bin/gitleaks"
           sh tests/native-suite.sh audit
       - name: macOS native hook core differential (AGENT_GUARD_NATIVE_HOOKS)
+        id: differential
         if: runner.os == 'macOS'
+        env:
+          AGENT_GUARD_DIFFERENTIAL_SHARD: ${{ matrix.part }}/${{ strategy.job-total }}
         run: |
           # A CLI change not yet reviewed for the core (exit 3) builds no core,
           # so there is nothing to compare; any other failure fails the job.
@@ -272,8 +286,39 @@ jobs:
           sh scripts/build-hook-core.sh aarch64-apple-darwin plugins/agent-guard/libexec || status=$?
           if [ "$status" -eq 3 ]; then
             echo '::warning::bin/agent-guard or bin/lib changed since the native hook core was reviewed; no core built, differential skipped'
+            echo 'built=false' >> "$GITHUB_OUTPUT"
             exit 0
           fi
           [ "$status" -eq 0 ]
+          echo 'built=true' >> "$GITHUB_OUTPUT"
           sh tests/native-hook-differential.sh "$PWD/native/devtools/target/release/agent-guard-devtools" \
             "$RUNNER_TEMP/native-bin/gitleaks" "$RUNNER_TEMP/native-bin/jq" "$RUNNER_TEMP"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.differential.outputs.built == 'true'
+        with:
+          name: hook-core-part-${{ matrix.part }}
+          path: ${{ runner.temp }}/native-hook-*.json
+          if-no-files-found: error
+
+  hook-core-differential:
+    # Runs only when every part passed; no core built is the one case with
+    # nothing to merge. A lost output downloads nothing, and the merge fails.
+    name: Native hook core differential (macos-latest)
+    needs: [scope, developer-tools]
+    if: needs.scope.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: needs.developer-tools.outputs.built == 'true'
+        with:
+          pattern: hook-core-part-*
+          path: ${{ runner.temp }}/parts
+      - name: The parts compared every corpus case once
+        if: needs.developer-tools.outputs.built != 'false'
+        run: |
+          mkdir "$RUNNER_TEMP/merged"
+          sh .github/scripts/merge-hook-core-parts.sh tests/fixtures/native-hook-differential.json 2 "$RUNNER_TEMP/parts" "$RUNNER_TEMP/merged"

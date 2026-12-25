@@ -175,6 +175,11 @@ the scan at your own gitleaks config instead of the bundled one.
   JSON. Agent Guard does not swap a tool's output after the read instead: that
   path lets the original output through on an error, and the file has already
   been read by then.
+- A Claude `Grep` over a folder runs with the protected files under it excluded
+  through a changed input ([folder searches](configuration.md#folder-searches)).
+  When several hooks change the input of one call, Claude Code uses the answer
+  of the hook that finishes last. If that drops the exclusions, the result is
+  withheld after the search.
 - Shell blocking is pattern-based. Search patterns of plain `grep`,
   `git grep` and `rg` commands (when no ripgrep config file can add options), names a `find` expression or a grep `--exclude` option leaves out, the search words of a `gh` query and new `openssl` key output paths are left out of the path match
   ([operations](operations.md)), but it can still block other benign
@@ -261,7 +266,7 @@ ends the check itself:
 
 | Event | Host timeout | Own limit |
 | --- | --- | --- |
-| `PreToolUse` | 60 s | - |
+| `PreToolUse` | 60 s | 20 s for the native core, then 31 s for the CLI when the core left the call to it; none without a core, or for a tool that is not offered to it |
 | `PostToolUse` | 20 s | 12 s |
 | `PostToolUseFailure` (Claude only) | 20 s | - |
 | `Stop` | 20 s | - |
@@ -269,11 +274,15 @@ ends the check itself:
 | `UserPromptSubmit` | 10 s | 7 s |
 
 At its own limit a hook stops the check with every process it started. A
-prompt is then blocked with the reason. A tool output is masked whole, with
+prompt or a `PreToolUse` call is then blocked with a reason that names the
+check, not the call. So is a call whose native core dies or ends without an
+answer, also when the system kills it the moment it starts: the CLI does not
+check it a second time. A tool output is masked whole, with
 the replacement and the note that an output over the size cap gets; when the
 hook input is over 1 MiB, the replacement is a fixed one in the shape of that
 tool's output. The time this takes does not grow with the output, and it has a
-limit of its own (6 s, and 1 s for a prompt). A tool output that cannot be
+limit of its own (6 s, and 1 s for a prompt). It starts when the limit is
+reached, whether or not the core has ended by then. A tool output that cannot be
 saved for its check, as on a full disk, is masked whole as well.
 
 After a tool that can change files (`Bash`, `Write`, `Edit`, `apply_patch`, an

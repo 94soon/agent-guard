@@ -48,6 +48,10 @@ leaves_time() {
 }
 check "the prompt limit is within the host's" leaves_time hook-user-prompt UserPromptSubmit
 check "the tool output limit is within the host's" leaves_time hook-post-tool PostToolUse
+# A PreToolUse call may take the core's wait and three seconds to end it, then the
+# binary's two numbers.
+limit_of() { sed -n "s/^core_wait=\([0-9]*\)\$/\1 + 3 + /p; s/^after_core='\([0-9]*\) \([0-9]*\)'\$/\1 + \2/p" "$PLUGIN/hooks/launch.sh" | tr -d '\n'; }
+check "the PreToolUse limits are within the host's" leaves_time hook-pre-tool PreToolUse
 
 cp -R "$PLUGIN" "$CASE/plugin"
 rm -rf "$CASE/plugin/libexec"
@@ -211,6 +215,9 @@ masked_unsaved() {
   files_unchecked && jq -e '.hookSpecificOutput.updatedToolOutput
     | .stdout == "[REDACTED]" and .interrupted == false and .isImage == false' "$CASE/out" >/dev/null
 }
+masked_failed() {
+  masked_unsaved && grep -q 'masked the whole Bash output because its native check ended without an answer, so no secret was necessarily found' "$CASE/err"
+}
 whole_answer() {
   [ "$status" -eq 2 ] && jq -e '.hookSpecificOutput.updatedToolOutput.lines
     | length == 1500 and all(. == "[REDACTED]")' "$CASE/out" >/dev/null
@@ -258,6 +265,11 @@ for shell in sh $other; do
   # A personal settings file, as the scanner's would be, leaves the core out.
   hook '' claude hook-post-tool PATH="$CASE/bin:$PATH"
   check "$shell: a slow native core ends in a whole mask and a block" masked_unchecked
+  check "$shell: and leaves nothing behind" nothing_left
+  printf '#!/bin/sh\nkill -SEGV "$$"\n' >"$CASE/plugin/libexec/agent-guard-hook"
+  (cd "$CASE/plugin/libexec" && { sha256sum agent-guard-hook || shasum -a 256 agent-guard-hook; } 2>/dev/null >agent-guard-hook.sha256)
+  hook '' claude hook-post-tool PATH="$CASE/bin:$PATH"
+  check "$shell: a native core that crashes ends in a whole mask and a block" masked_failed
   check "$shell: and leaves nothing behind" nothing_left
   post "$LONG"
   blocks=2

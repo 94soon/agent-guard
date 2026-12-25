@@ -61,7 +61,7 @@ fn heredocs() -> Heredocs<'static> {
     }
 }
 
-// Held by every test here that runs grep, which goes through run_limited.
+// Held by every test here that runs grep, which goes through run_child.
 fn one_child() -> std::sync::MutexGuard<'static, ()> {
     crate::RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -174,7 +174,8 @@ fn a_match_is_placed_where_the_shell_places_it() {
         }
         let got = step(INPUT, b"", "claude")
             .match_words(case.input.as_bytes(), case.mode.as_bytes())
-            .unwrap();
+            .unwrap()
+            .flatten();
         for (locale, expected) in &case.outcomes {
             let shell = (expected.status == 0).then(|| String::from_utf8_lossy(&expected.stdout));
             assert_eq!(
@@ -269,6 +270,42 @@ fn a_pattern_grep_rejects_refuses_the_command() {
         got.unwrap().stderr,
         "agent-guard: deny-bash-patterns scan failed; refusing to allow command\n"
     );
+}
+
+// As tests/grep-signal.sh holds the shell to.
+#[test]
+fn a_grep_that_dies_by_a_signal_keeps_the_block() {
+    let _one = one_child();
+    let dir = crate::tests::fresh_dir("dead-grep");
+    let refused = |role: &[u8], command: &str, dies: &str| {
+        let grep = dir.join("grep");
+        let body = format!(
+            "#!/bin/sh\ncase \" $* \" in {dies}) kill -SEGV $$ ;; esac\nexec /usr/bin/grep \"$@\"\n"
+        );
+        crate::tests::script(&grep, &body);
+        Step3 {
+            grep,
+            ..step(INPUT, role, "claude")
+        }
+        .check(command.as_bytes(), b"/r")
+        .unwrap()
+        .map(|r| r.stderr)
+    };
+    let whole = refusal("ls && printenv", "claude").unwrap();
+    let (head, rest) = whole.split_once(" at word 3 ").unwrap();
+    let (_, tail) = rest.split_once('\n').unwrap();
+    assert_eq!(
+        refused(b"", "ls && printenv", "*' -o '*").unwrap(),
+        format!("{head}\n{tail}")
+    );
+    assert_eq!(
+        refused(b"", "ls && printenv", "*").unwrap(),
+        "agent-guard: deny-bash-patterns scan failed; refusing to allow command\n"
+    );
+    // Only the grep that prints the exec lines dies.
+    let exec = refused(b"review", "docker exec \"$DB\" ls /", "' -E -e '*").unwrap();
+    assert!(exec.contains("reason=bash_container_unresolved_target;"));
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

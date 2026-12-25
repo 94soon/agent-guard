@@ -6,6 +6,7 @@
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 
 use super::code::{neutralize_search_words, shell_code_texts, strip_safe_env_lookups};
@@ -73,28 +74,26 @@ impl Step3<'_> {
             .stderr(std::process::Stdio::null());
         let input = input.to_vec();
         let mut reader = None;
-        let status = crate::run_limited(
-            &mut command,
-            ["bash-grep-start", "bash-grep-timeout"],
-            |child| {
-                if let Some(mut stdin) = child.stdin.take() {
-                    // A grep that quits early closes the pipe.
-                    std::thread::spawn(move || stdin.write_all(&input));
-                }
-                if let Some(mut stdout) = child.stdout.take() {
-                    reader = Some(std::thread::spawn(move || {
-                        let mut out = Vec::new();
-                        stdout.read_to_end(&mut out).map(|_| out)
-                    }));
-                }
-            },
-        )?;
+        let status = crate::run_child(&mut command, "bash-grep-start", |child| {
+            if let Some(mut stdin) = child.stdin.take() {
+                // A grep that quits early closes the pipe.
+                std::thread::spawn(move || stdin.write_all(&input));
+            }
+            if let Some(mut stdout) = child.stdout.take() {
+                reader = Some(std::thread::spawn(move || {
+                    let mut out = Vec::new();
+                    stdout.read_to_end(&mut out).map(|_| out)
+                }));
+            }
+        })?;
         let out = reader
             .ok_or("bash-grep-status")?
             .join()
             .map_err(|_| "bash-grep-status")?
             .map_err(|_| "bash-grep-status")?;
-        Ok((status.code().ok_or("bash-grep-status")?, out))
+        // A grep a signal ended has the shell's status for it: a failed one.
+        let code = status.code().or(status.signal().map(|n| 128 + n));
+        Ok((code.ok_or("bash-grep-status")?, out))
     }
 
     pub(crate) fn grep_quiet(&self, input: &[u8], pattern: &str) -> Step<i32> {
@@ -144,12 +143,14 @@ impl Step3<'_> {
         })
     }
 
-    // bash_match_words: where the entry matches, as `word N` or `words N, M`.
-    pub(crate) fn match_words(&self, text: &[u8], pattern: &[u8]) -> Step<Option<String>> {
+    // bash_match_words: where the entry matches, as `word N` or `words N, M`;
+    // Some(None) when the text as written holds no match, None when the search
+    // for one failed.
+    pub(crate) fn match_words(&self, text: &[u8], pattern: &[u8]) -> Step<Option<Option<String>>> {
         let input = [text, b"\n"].concat();
         let (status, found) = self.grep(&[b"-n", b"-o", b"-E", b"-e", pattern], &input)?;
         if status != 0 {
-            return Ok(None);
+            return Ok((status == 1).then_some(None));
         }
         let text_lines = lines(text);
         let mut base = vec![0];
@@ -202,11 +203,11 @@ impl Step3<'_> {
             }
         }
         let list: Vec<String> = words.iter().map(usize::to_string).collect();
-        Ok(match list.len() {
+        Ok(Some(match list.len() {
             0 => None,
             1 => Some(format!("word {}", list[0])),
             _ => Some(format!("words {}", list.join(", "))),
-        })
+        }))
     }
 
     // The lines a match of the deny list prints, for the host's wording.
@@ -230,7 +231,7 @@ impl Step3<'_> {
             let at = if where_text.is_empty() {
                 " in quoted text that a shell runs".to_string()
             } else {
-                self.match_words(where_text, line)?.map_or(String::new(), |words| {
+                self.match_words(where_text, line)?.flatten().map_or(String::new(), |words| {
                     format!(" at {words} of the command (counted over the full command text; operators such as && and ; count as words)")
                 })
             };

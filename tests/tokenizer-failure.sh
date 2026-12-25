@@ -4,10 +4,9 @@
 # When git_command_records cannot run, no reader takes its empty output as a
 # command with nothing in it. The tracked-file and env-template exceptions
 # read a relative name from the event workdir only when the records show that
-# the command keeps it, so they close: a command that changes directory
-# before reading stays blocked, while an absolute tracked path and a command
-# with no protected name pass. The git commit/push gate reads such a command
-# as one whose git only run time knows, which its failure policy decides.
+# the command keeps it, so they close, and the git commit/push gate reads such
+# a command as one whose git only run time knows. A check that fails the same
+# way when it runs again blocks the command, whatever the command holds.
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 GUARD=${AGENT_GUARD_TEST_BINARY:-$ROOT/plugins/agent-guard/bin/agent-guard}
@@ -97,14 +96,14 @@ check 2 broken "cd ; read stays blocked without records" 'cd sub; cat ./fixture.
 check 2 broken "cd && grep stays blocked without records" 'cd sub && grep x fixture.pem'
 check 2 broken "the template symlink stays blocked without records" 'cd tpl && cat .env.example'
 check 2 broken "a relative tracked name is not excepted without records" 'cat fixture.pem'
-check 0 broken "an absolute tracked path keeps its exception" "cat $REPO/fixture.pem"
-check 0 broken "a command with no protected name passes" 'ls -la'
+twice='a process of the Bash command check failed twice'
+check 2 broken "an absolute tracked path is blocked without records" "cat $REPO/fixture.pem" "$twice"
+check 2 broken "a command with no protected name is blocked without records" 'ls -la' "$twice"
 
 unresolved='could not be resolved safely'
 check 2 working "a commit that skips hooks is blocked" 'git commit --no-verify -m msg'
 check 0 working "a plain commit passes" 'git commit -m msg'
-check 0 broken "an unread commit follows the open failure policy with a notice" \
-  'git commit -m msg' "$unresolved"
+check 2 broken "an unread commit is blocked" 'git commit -m msg' "$twice"
 export AGENT_GUARD_INFRA_FAILURE_MODE=closed
 check 2 broken "an unread commit that skips hooks is blocked by the closed failure policy" \
   'git commit --no-verify -m msg' "$unresolved"

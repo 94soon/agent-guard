@@ -99,7 +99,7 @@ git_gate_body_records() {
         else if (r == "3]") { body--; continue }
         if (!body) print r
       }
-    }'
+    }' || { [ "$?" -ne 3 ] || return 3; return 255; }
 }
 
 # git_gate_records without its here-document decision, which needs the whole
@@ -140,13 +140,14 @@ git_gate_code_records() (
       if gate_code=$(printf '%s' "$gate_code" | LC_ALL=C awk '{ sub(/\034+$/, ""); gsub(/\034/, "\n"); print } END { if (!NR) exit 200; printf "x" }'); then
         gate_sub=$(git_gate_code_records "${gate_code%x}")
       else
-        producer_signal_mark "$?"
+        producer_signal_mark 255
         gate_sub=2
       fi
       if printf '%s\n' "$gate_sub" \
         | LC_ALL=C awk '$0 == "2" { exit 1 } $0 == "3(" { d++ } $0 == "3)" && --d < 0 { exit 1 } END { if (d) exit 1 }'; then
         printf '%s\n' "$gate_sub"
       else
+        [ "$?" -le 1 ] || producer_signal_mark 255
         printf '3(\n1$\n3)\n'
       fi
     fi
@@ -253,11 +254,15 @@ mentions_git_target_env() {
 }
 
 # Succeed when word $2 names a variable matching ERE $1 other than in an
-# expansion that only reads it.
+# expansion that only reads it, or when awk fails.
 mentions_env_name() {
-  printf '%s\n' "$2" \
-    | sed -E 's/\$[A-Za-z_][A-Za-z0-9_]*//g; s/\$\{#?[A-Za-z_][A-Za-z0-9_]*([}#%\/^,?+-]|:[^=])//g' \
-    | grep -Eq "(^|[^A-Za-z0-9_])($1)([^A-Za-z0-9_]|\$)"
+  printf '%s\n' "$2" | LC_ALL=C awk -v names="(^|[^A-Za-z0-9_])($1)([^A-Za-z0-9_]|\$)" '
+    {
+      gsub(/\$[A-Za-z_][A-Za-z0-9_]*/, "")
+      gsub(/\$\{#?[A-Za-z_][A-Za-z0-9_]*([}#%\/^,?+-]|:[^=])/, "")
+      if ($0 ~ names) named = 1
+    }
+    END { exit NR && !named }' || [ "$?" -gt 1 ]
 }
 
 # Git runs a subcommand that has no built-in as an external git-<name>
@@ -268,8 +273,10 @@ git_is_builtin() {
     status|log|diff|show|add|stage|rm|mv|rev-parse|config|remote|branch|tag|ls-files|describe|shortlog|blame|grep|fetch|pull|checkout|switch|restore|reset|stash|merge|rebase|cherry-pick|revert|init|clone|worktree|submodule|apply|am|format-patch|ls-tree|ls-remote|cat-file|rev-list|for-each-ref|show-ref|symbolic-ref|reflog|clean|bisect|notes|gc|fsck|version|help|var|merge-base|update-index) return 0 ;;
   esac
   if [ -z "${git_builtin_names+x}" ]; then
-    git_builtin_names=$(git --list-cmds=builtins 2>/dev/null) || git_builtin_names=
-    git_deprecated_names=$(git --list-cmds=deprecated 2>/dev/null) || git_deprecated_names=
+    # Without both lists no name is a built-in, so its alias is looked up.
+    git_builtin_names=$(git --list-cmds=builtins 2>/dev/null) \
+      && git_deprecated_names=$(git --list-cmds=deprecated 2>/dev/null) \
+      || git_builtin_names= git_deprecated_names=
   fi
   case "
 $git_deprecated_names
@@ -342,7 +349,7 @@ git_alias_lookup() (
         }
         END {
           if (!ended) exit 200
-          if (failed || (found && bare)) exit 2
+          if (failed || (found && bare)) exit 4
           if (found) { print value; exit 0 }
           if (autocorrect == "" || autocorrect ~ /^(0|false|off|no|show|never)$/) exit 1
           exit 3
@@ -351,6 +358,8 @@ git_alias_lookup() (
   )
   alias_status=$?
   case "$alias_status:$alias_value" in
+    4:*) exit 2 ;;
+    2:*) exit 255 ;;
     0:|0:!*|0:*[!A-Za-z0-9_./=:,+@%^~?*\'\"\ \	-]*) exit 2 ;;
   esac
   [ "$alias_status" -ne 0 ] || printf '%s\n' "$alias_value"
@@ -1659,7 +1668,7 @@ shell_command_code() {
           *)
             case "$git_args_set" in
               *" $code_var "*)
-                code_word=$(printf '%s\n' "$git_command_vars" | sed -n "s/^A	$code_var	//p")
+                code_word=$(printf '%s\n' "$git_command_vars" | sed -n "s/^A	$code_var	//p") || producer_signal_mark 255
                 code_kind=0
                 ;;
             esac
@@ -2002,7 +2011,7 @@ is_git_commit_or_push() {
     case "$cmd" in
       *'$'*)
         git_command_vars=$(git_gate_command_vars "$cmd" "$words") \
-          || { producer_signal_mark "$?"; git_command_vars=; git_vars_failed=1; }
+          || { producer_signal_mark 255; git_command_vars=; git_vars_failed=1; }
         ;;
     esac
     # The resolvable variables whose assignment the scan has passed.
@@ -2192,7 +2201,7 @@ is_git_commit_or_push() {
             if [ "$shell_cd_count" -eq 0 ]; then
               shell_cd_dirs=
             else
-              shell_cd_dirs=$(text_pipe "$shell_cd_dirs" sed -n "1,${shell_cd_count}p") || producer_signal_mark "$?"
+              shell_cd_dirs=$(text_pipe "$shell_cd_dirs" sed -n "1,${shell_cd_count}p") || producer_signal_mark 255
             fi
           fi
           ;;
@@ -2263,7 +2272,7 @@ ${2#?}
       esac
       case "$git_args_set" in
         *" ${git_arg#??} "*)
-          git_arg=0$(text_pipe "$git_command_vars" sed -n "s/^A	${git_arg#??}	//p") || producer_signal_mark "$?"
+          git_arg=0$(text_pipe "$git_command_vars" sed -n "s/^A	${git_arg#??}	//p") || producer_signal_mark 255
           ;;
       esac
     }
@@ -2372,7 +2381,7 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
           git_var_value=
           case "$git_vars_set" in
             *" $git_var "*)
-              git_var_value=$(text_pipe "$git_command_vars" sed -n "s/^R	$git_var	//p") || producer_signal_mark "$?"
+              git_var_value=$(text_pipe "$git_command_vars" sed -n "s/^R	$git_var	//p") || producer_signal_mark 255
               ;;
           esac
           if [ -n "$git_var_value" ]; then
@@ -2530,14 +2539,14 @@ $effective_c_dirs" "$git_config_args" "$git_env_args"
                 # empty records: no line means it died.
                 printf '%s\n' "$shell_code_records" \
                   | LC_ALL=C awk 'END { if (!NR) exit 200 } $0 == "3(" { d++ } $0 == "3)" && --d < 0 { exit 1 } END { if (d) exit 1 }' \
-                  || { producer_signal_mark "$?"; shell_cd_untrusted=1; }
+                  || { [ "$?" -le 1 ] || producer_signal_mark 255; shell_cd_untrusted=1; }
                 # env -C and --chdir start the shell in their directory.
                 shell_code_chdir=
                 if [ -n "$effective_c_dirs" ]; then
                   # printf writes a line even for an empty value: no line means it died.
                   shell_code_chdir=$(printf '%s\n' "$effective_c_dirs" \
                     | LC_ALL=C awk '{ print "0cd"; print "0--"; print "0" $0; print "0;" } END { if (!NR) exit 200 }') \
-                    || producer_signal_mark "$?"
+                    || producer_signal_mark 255
                 fi
                 [ "$effective_c_dynamic$git_wrapper_dynamic" = 00 ] || shell_code_chdir="$shell_code_chdir
 0cd
@@ -3124,13 +3133,21 @@ check_git_command() {
   fi
   producer_signal_mark "$git_command_status"
   if [ "$git_command_status" -eq 0 ]; then
-    if is_git_hook_bypass "$cmd" || text_pipe "$git_c_records" grep -qx N; then
+    # Read by the shell, not a grep that can fail.
+    git_c_marks="
+$git_c_records
+"
+    case $git_c_marks in
+      *'
+N
+'*) git_c_bypass=1 ;;
+      *) if is_git_hook_bypass "$cmd"; then git_c_bypass=1; else git_c_bypass=; fi ;;
+    esac
+    if [ -n "$git_c_bypass" ]; then
       info "$PROGRAM: blocked git command that disables hooks/signing"
       exit 2
     fi
-    case "
-$git_c_records
-" in
+    case $git_c_marks in
       *'
 S
 '*)
@@ -3145,14 +3162,21 @@ S
     fi
     # A group with U cannot be scanned. The closed policy blocks the whole
     # command; the open policy still scans every other group.
-    if text_pipe "$git_c_records" grep -qx F; then
-      handle_hook_infrastructure_failure PreToolUse "${HOOK_INPUT:-}" \
-        "$PROGRAM: awk failed while reading the command variables of this command, so a git commit or push it may run could not be resolved;"
-    elif text_pipe "$git_c_records" grep -qx U; then
-      git_c_reason=$(printf '%s\n' "$git_c_records" | sed -n 's/^Y//p' | head -n 1)
-      handle_hook_infrastructure_failure PreToolUse "${HOOK_INPUT:-}" \
-        "$PROGRAM: a git commit or push may run in a working directory, or with arguments, a git alias or shell code, that could not be resolved safely (${git_c_reason:-unresolved}); run that git command as its own Bash call, as git -C <absolute path> with literal arguments;"
-    fi
+    case $git_c_marks in
+      *'
+F
+'*)
+        handle_hook_infrastructure_failure PreToolUse "${HOOK_INPUT:-}" \
+          "$PROGRAM: awk failed while reading the command variables of this command, so a git commit or push it may run could not be resolved;"
+        ;;
+      *'
+U
+'*)
+        git_c_reason=$(printf '%s\n' "$git_c_records" | sed -n 's/^Y//p' | head -n 1)
+        handle_hook_infrastructure_failure PreToolUse "${HOOK_INPUT:-}" \
+          "$PROGRAM: a git commit or push may run in a working directory, or with arguments, a git alias or shell code, that could not be resolved safely (${git_c_reason:-unresolved}); run that git command as its own Bash call, as git -C <absolute path> with literal arguments;"
+        ;;
+    esac
     (
       set -f
       git_scan_status=0
@@ -3275,4 +3299,4 @@ GIT_DIR='*|'
   scan_commit_candidate "$group_stage_all" "$group_untracked" "$@"
 )
 
-AG_LIB_VERSION=3.22.6
+AG_LIB_VERSION=3.22.7

@@ -103,7 +103,7 @@ for i, rule in enumerate(rules):
 cases.append({"name": "shell-init-marker-read-protected", "env": {"AGENT_GUARD_SHELL_INIT_VERSION": "3.0.0"},
               "steps": [warm, {"args": ["hook-pre-tool"], "input": ev({"file_path": "{{REPO}}/.env"})}]})
 deny_cases = {"warm-pre-read-protected-path", "shell-init-marker-read-protected", "warm-unicode-pre-read-protected-path",
-              "read-ssh-config", "read-key-file", "read-array-leaf", "read-newline-path",
+              "read-ssh-config", "read-key-file", "read-newline-path",
               "read-parent-dots", "read-under-pem-dir", "read-under-missing-pem-dir",
               "read-twice-then-protected"}
 named = {c["name"]: c for c in cases}
@@ -114,6 +114,9 @@ for name in deny_cases:
 # protected-path check.
 for name in ("warm-unicode-pre-read-protected-path", "read-newline-path"):
     named[name]["steps"][-1]["deny"] = "leaf-bytes"
+# A protected name outside the fields that name a path: the CLI lets it pass,
+# and the core, which compares every leaf, leaves the call to it.
+named["read-array-leaf"]["steps"][-1]["native"] = "defer read-deny"
 # Write and Edit: the core answers a clean scan of the bytes the CLI scans,
 # and defers anything else; each step names the line the core must trace.
 def wr(content, path="{{REPO}}/notes.txt", tool="Write", key="content", extra=None):
@@ -363,7 +366,7 @@ post_cases = [
     ("post-read-65537", po(read_out("{{TEXT_65537}}")), "allow", {}),
     ("post-read-250000", po(read_out("{{TEXT_250000}}")), "allow", {}),
     ("post-grep", po({"mode": "files_with_matches", "filenames": ["{{REPO}}/src/lib.js"], "numFiles": 1},
-                     "Grep", {"pattern": "f1", "path": "{{REPO}}"}), "allow", {}),
+                     "Grep", {"pattern": "f1", "path": "{{REPO}}"}), "defer grep-exclusions", {}),
     ("post-glob", po({"filenames": ["{{REPO}}/src/app.js", "{{REPO}}/src/lib.js"], "durationMs": 2,
                       "numFiles": 2, "truncated": False}, "Glob", {"pattern": "src/*.js"}), "allow", {}),
     ("post-webfetch", po({"bytes": 1200, "code": 200, "codeText": "OK", "result": "The page describes the release.",

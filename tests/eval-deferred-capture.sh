@@ -70,8 +70,10 @@ done
 truth() {
   n=$((n + 1))
   rm -f "$W/ids.txt" "$W/helper.sh"
+  # Appended: stages that write the file at once overwrite each other otherwise.
+  : >"$CASE/out"
   PATH="$CASE/stub:$PATH" AG_CANARY_SECRET=$canary n=AG_CANARY_SECRET m=G_CANARY_SECRET \
-    bash -c 'cd "$0" && eval "$1"' "$W" "$2" >"$CASE/out" 2>&1 </dev/null
+    bash -c 'cd "$0" && eval "$1"' "$W" "$2" >>"$CASE/out" 2>&1 </dev/null
   case $1 in
     ids)
       if grep -qF -- "$sid" "$CASE/out" && ! grep -qF -- "$canary" "$CASE/out"; then

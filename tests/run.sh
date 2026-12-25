@@ -307,6 +307,7 @@ for file in \
   "$ROOT/tests/scan-input-signal.sh" \
   "$ROOT/tests/producer-signal-unit.sh" \
   "$ROOT/tests/gate-producer-signal.sh" \
+  "$ROOT/tests/grep-signal.sh" \
   "$ROOT/tests/hook-input-unit.sh" \
   "$ROOT/tests/hook-input-signal.sh" \
   "$ROOT/tests/hook-extract-unit.sh" \
@@ -2211,7 +2212,7 @@ crash_jq_run hook-pre-tool pre 1 ''
 crash_jq_check 'hook-pre-tool asks jq again after an object check killed by a signal and allows as with no crash' 0 ''
 crash_jq_run hook-pre-tool pre 2 ''
 crash_jq_check 'hook-pre-tool blocks by default after an object check killed twice, naming the crash' 2 \
-  'Blocking because the secret scan did not run (the default when AGENT_GUARD_INFRA_FAILURE_MODE is unset).' PreToolUse
+  'Blocking because the secret scan did not run, which blocks by default.' PreToolUse
 crash_jq_run hook-pre-tool pre 2 open
 crash_jq_check 'hook-pre-tool open policy continues with a notice after an object check killed twice' 0 \
   'continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open.' PreToolUse
@@ -4865,6 +4866,8 @@ run_expect 0 "a deny-read rule matches whole characters on the hook path under e
   sh "$ROOT/tests/deny-rule-characters.sh"
 run_expect 0 "the failed-process record belongs to one hook call and keeps a marked run out of the caches" \
   sh "$ROOT/tests/producer-signal-unit.sh"
+run_expect 0 "a grep that dies by a signal never turns a block into a pass" \
+  sh "$ROOT/tests/grep-signal.sh"
 run_expect 0 "a hook input lost to a killed reader, a killed git repository check and a killed PII check follow the policy" \
   sh "$ROOT/tests/hook-input-unit.sh"
 run_expect 0 "a hook process that dies by a signal reads the event again or follows the policy, for Claude and Codex" \
@@ -4919,6 +4922,8 @@ run_expect 0 "plugin hook launcher selects a complete root and applies the infra
 # of suites. tests/partition-membership.sh keeps them here.
 run_expect 0 "a committed file is not blocked by its name; untracked, linked, outside and remote paths stay blocked" \
   sh "$ROOT/tests/tracked-file-exception.sh"
+run_expect 0 "tools outside Bash are judged by the paths they name, and a folder search leaves protected files out or shows nothing" \
+  sh "$ROOT/tests/folder-search.sh"
 run_expect 0 "program text of known tools is not a path operand; operands, literals that name a file and shell code stay blocked" \
   sh "$ROOT/tests/path-operands-only.sh"
 run_expect 0 "bracketed values mask whole and spaced angle placeholders are judged as one value on both hosts" \

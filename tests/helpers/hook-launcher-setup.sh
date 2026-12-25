@@ -75,7 +75,7 @@ else
   bad "launcher is a regular file that declares the frozen v1 interface"
 fi
 
-DEFAULT_BLOCK='blocking because the secret scan did not run (the default when AGENT_GUARD_INFRA_FAILURE_MODE is unset)'
+DEFAULT_BLOCK='blocking because the secret scan did not run, which blocks by default'
 TEXT_SUBS='hook-pre-tool hook-user-prompt hook-post-tool hook-post-tool-failure'
 # A stand-in binary that records its PID, then waits until a TERM arrives.
 term_body=$(cat <<'EOF'

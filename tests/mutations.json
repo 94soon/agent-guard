@@ -2190,7 +2190,7 @@
     "id": "bash-unresolved-operand-value-unmatched",
     "rule": "bash_unresolved_read_operand: a resolved assignment value is matched against the deny list",
     "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
-    "old": "        bash_matches_deny_path \"cat $(sh_squote \"${uo_record#V}\")\" \"${input-}\" && exit 0\n",
+    "old": "        bash_matches_deny_path \"cat $uo_word\" \"${input-}\" && exit 0\n",
     "new": "",
     "tests": [
       "tests/unresolved-read-operand.sh"
@@ -2281,7 +2281,7 @@
     "id": "bash-unresolved-operand-no-join",
     "rule": "bash_unresolved_read_operand: line continuations are joined before reading words",
     "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
-    "old": "\"*) uo_text=$(shell_join_line_continuations \"$uo_text\") ;;",
+    "old": "\"*) uo_text=$(shell_join_line_continuations \"$uo_text\") || producer_signal_mark 255 ;;",
     "new": "\"*) ;;",
     "tests": [
       "tests/unresolved-read-operand.sh"
@@ -3941,8 +3941,8 @@
   {
     "id": "bash-container-other-agent-type-passes",
     "rule": "container boundary: another agent type is not held",
-    "old": "      || return 0\n  fi\n  cb_runtime=",
-    "new": "      || :\n  fi\n  cb_runtime=",
+    "old": "      1|4) return 0 ;;\n",
+    "new": "      1|4) ;;\n",
     "tests": [
       "tests/container-session-boundary.sh"
     ]
@@ -6554,6 +6554,16 @@
     ]
   },
   {
+    "id": "producer-signal-awk-error-no-mark",
+    "rule": "git_command_records: an awk that ends with an error marks the check as failed",
+    "file": "plugins/agent-guard/bin/lib/shell-words.sh",
+    "old": "  ' || producer_signal_mark 255\n}\n",
+    "new": "  '\n}\n",
+    "tests": [
+      "tests/tokenizer-failure.sh"
+    ]
+  },
+  {
     "id": "producer-signal-stuck-unset",
     "rule": "producer_signal_reset: a record this call did not write reads as marked",
     "old": "    elif [ -e \"$ag_psr\" ] || [ -L \"$ag_psr\" ]; then\n      PRODUCER_SIGNAL_STUCK=1\n",
@@ -7153,8 +7163,8 @@
   {
     "id": "check-bash-command-unread",
     "rule": "check_bash_command: a command its reader could not read, killed by a signal, is checked again, never an empty command",
-    "old": "  # A reader killed by a signal is recorded, and the command is checked again.\n  producer_signal_mark \"$?\" || return 0\n",
-    "new": "",
+    "old": "  json_value_to \"$JV_COMMAND\" \"$input\" || { producer_signal_mark 255; return 0; }\n",
+    "new": "  json_value_to \"$JV_COMMAND\" \"$input\"\n",
     "tests": [
       "tests/hook-extract-signal.sh"
     ]
@@ -7665,7 +7675,7 @@
   {
     "id": "policy-pack-withhold-switch",
     "rule": "policy packs: the built-in masking switch does not stop a pack refusal from withholding the output",
-    "old": "  [ \"${1:-}\" = pack ] || output_redact_enabled",
+    "old": "  [ -n \"${1:-}\" ] || output_redact_enabled",
     "new": "  output_redact_enabled",
     "tests": [
       "tests/policy-pack-mask.sh"
@@ -7959,8 +7969,8 @@
     "id": "bash-deny-report-no-word-reason",
     "rule": "deny_path_report_print: a report without a word number says why",
     "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
-    "old": "    deny_path_report=\"$deny_path_report; no word number:",
-    "new": "    deny_path_report_x=\"$deny_path_report; no word number:",
+    "old": "    deny_path_report=\"$deny_path_report; no word number: the match was not found",
+    "new": "    deny_path_report_x=\"$deny_path_report; no word number: the match was not found",
     "tests": [
       "tests/bash-path-text-data.sh"
     ]
@@ -9850,7 +9860,7 @@
     "id": "late-answer-whole-mask",
     "rule": "redact_tool_output_response: the answer at the hook time limit masks the whole output",
     "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "  case \"$WHOLE_MASK_REASON\" in late|unsaved) rewrite_out_conservatively ;; esac\n",
+    "old": "  case \"$WHOLE_MASK_REASON\" in late|failed|unsaved) rewrite_out_conservatively ;; esac\n",
     "new": "",
     "tests": [
       "tests/hook-time-limit.sh"
@@ -9908,6 +9918,87 @@
     "new": "",
     "tests": [
       "tests/hook-time-limit.sh"
+    ]
+  },
+  {
+    "id": "read-tools-glob-exclusion-word",
+    "rule": "check_sensitive_reads: a glob word that starts with ! names no file to read",
+    "old": "splits(\"\\\\s+\") | select(startswith(\"!\") | not) else . end),",
+    "new": "splits(\"\\\\s+\") else . end),",
+    "tests": [
+      "tests/folder-search.sh"
+    ]
+  },
+  {
+    "id": "grep-exclusions-last",
+    "rule": "GREP_MISSING_JQ: an exclusion before a glob that selects files does not count",
+    "old": " - $words[$last + 1:]) as $missing",
+    "new": " - $words) as $missing",
+    "tests": [
+      "tests/folder-search.sh"
+    ]
+  },
+  {
+    "id": "grep-exclusions-held",
+    "rule": "hook_post_tool: a Grep that ran without its exclusions shows no result",
+    "old": "  if [ \"$tool\" = Grep ] && ! grep_exclusions_held \"$input\"; then\n",
+    "new": "  if false; then\n",
+    "tests": [
+      "tests/folder-search.sh"
+    ]
+  },
+  {
+    "id": "grep-folder-itself",
+    "rule": "grep_protected_names: a search inside a protected folder is blocked",
+    "old": "    for gex_folder in \"$gex_root\" \"$gex_named\"; do",
+    "new": "    for gex_folder in; do",
+    "tests": [
+      "tests/folder-search.sh"
+    ]
+  },
+  {
+    "id": "grep-folder-template-name",
+    "rule": "grep_protected_names: a template name does not make a folder ordinary",
+    "old": "    DENY_READ_PATHS_CUSTOM=1\n    for gex_folder",
+    "new": "    for gex_folder",
+    "tests": [
+      "tests/folder-search.sh"
+    ]
+  },
+  {
+    "id": "grep-folder-name-unread",
+    "rule": "grep_protected_names: a folder name that could not be read in lower case is no ordinary folder",
+    "old": "env LC_ALL=C tr '[:upper:]' '[:lower:]') || exit 2\n",
+    "new": "env LC_ALL=C tr '[:upper:]' '[:lower:]')\n",
+    "tests": [
+      "tests/grep-signal.sh"
+    ]
+  },
+  {
+    "id": "grep-root-unread",
+    "rule": "grep_protected_names: a search whose folder could not be written out is blocked",
+    "old": "env LC_ALL=C tr '\\001-\\037\\177' '[?*32]') || return 1\n",
+    "new": "env LC_ALL=C tr '\\001-\\037\\177' '[?*32]')\n",
+    "tests": [
+      "tests/grep-signal.sh"
+    ]
+  },
+  {
+    "id": "grep-path-blanks",
+    "rule": "grep_protected_names: a path with blanks at its start or end is refused",
+    "old": "test(\"\\n|\\\\A[[:space:]\\uFEFF]|[[:space:]\\uFEFF]\\\\z\")",
+    "new": "test(\"\\n\")",
+    "tests": [
+      "tests/folder-search.sh"
+    ]
+  },
+  {
+    "id": "grep-shared-path-untracked",
+    "rule": "GREP_TRACKED_AWK: a path two files share counts as not tracked",
+    "old": "(path[i] in tracked && files[path[i]] == 1)",
+    "new": "(path[i] in tracked)",
+    "tests": [
+      "tests/folder-search.sh"
     ]
   }
 ]

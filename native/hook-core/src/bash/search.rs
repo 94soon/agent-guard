@@ -76,13 +76,8 @@ impl Search<'_> {
             cmd.env(key, OsStr::from_bytes(value));
         }
         cmd.arg(program);
-        let (status, out) = filter_output(
-            &mut cmd,
-            self.dir,
-            input,
-            OUTPUT_LIMIT,
-            ["bash-path-start", "bash-path-timeout"],
-        )?;
+        let (status, out) =
+            filter_output(&mut cmd, self.dir, input, OUTPUT_LIMIT, "bash-path-start")?;
         match status {
             Some(0) => Ok(Some(out)),
             Some(1) => Ok(None),

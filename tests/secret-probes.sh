@@ -104,7 +104,8 @@ git -C "$T/repo" init -q || could_not_run 'cannot create a temporary repository'
 
 # gitleaks' generic rule passes over a value without a digit, with low entropy
 # or with a stopword, which a few random values are: a row would then answer by
-# chance.
+# chance. Its default stopwords are some 1,400 words, so random_value keeps
+# letters apart in values that have digits instead of listing them here.
 steady() {
   printf '%s' "$1" | awk '{
     if ($0 !~ /[0-9]/ || $0 !~ /[A-Za-z]/) exit 1
@@ -112,6 +113,13 @@ steady() {
     for (i = 1; i <= length($0); i++) seen[substr($0, i, 1)]++
     for (c in seen) { p = seen[c] / length($0); bits -= p * log(p) / log(2) }
     exit bits < 3.6 }'
+}
+
+# $1 characters of the set $2. A bounded read, cut in the shell: where SIGPIPE is
+# ignored, as on GitHub runners, `tr </dev/urandom | head` prints errors or
+# never ends.
+run_of() {
+  printf "%.${1}s" "$(head -c 4096 /dev/urandom | LC_ALL=C tr -dc "$2")"
 }
 
 # $1 charset:lengths[:separator], one run of random characters per length.
@@ -123,17 +131,21 @@ EOF
     upper) charset='A-Z' ;;
     lower) charset='a-z' ;;
     mixed) charset='A-Za-z' ;;
-    alnum) charset='A-Za-z0-9' ;;
-    upnum) charset='A-Z0-9' ;;
+    alnum) charset='A-Za-z' ;;
+    upnum) charset='A-Z' ;;
     hex) charset='0-9a-f' ;;
     HEX) charset='0-9A-F' ;;
     *) return 1 ;;
   esac
   value='' joint=''
   for length in $(printf '%s' "$lengths" | tr ',' ' '); do
-    # A bounded read, cut in the shell: where SIGPIPE is ignored, as on GitHub
-    # runners, `tr </dev/urandom | head` prints errors or never ends.
-    piece=$(printf "%.${length}s" "$(head -c 4096 /dev/urandom | LC_ALL=C tr -dc "$charset")")
+    piece=$(run_of "$length" "$charset")
+    # Every second character a digit, so no two letters can spell a stopword.
+    case $1 in
+      alnum:*|upnum:*)
+        piece=$(printf '%s\n%s\n' "$piece" "$(run_of "$length" 0-9)" |
+          awk 'NR == 1 { a = $0 } NR == 2 { for (i = 1; i <= length($0); i++) printf "%s", substr(i % 2 ? a : $0, i, 1) }') ;;
+    esac
     [ "${#piece}" -eq "$length" ] || return 1
     value=$value$joint$piece
     joint=$separator
