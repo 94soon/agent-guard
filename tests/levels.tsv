@@ -37,6 +37,7 @@ exec-raw-probe-failure.sh	integration	2
 exit-trap-cleanup.sh	e2e	2
 fake-github-tools.sh	unit	2
 figma-file-key.sh	integration	120
+folder-search.sh	integration	120
 force-with-lease-sha.sh	integration	120
 framed-leaves.sh	unit	2
 gate-git-words.sh	integration	55

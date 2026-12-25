@@ -160,7 +160,7 @@ post codex "$(event Read "$(jq -nc --arg p "$READ_PATH" '{type:"CUST-123456",fil
   "$(jq -nc --arg p "$READ_PATH" '{file_path:$p}')")"
 check 'codex checks no shape: the same field is masked there' \
   '[ "$status" -eq 0 ] && jq -e ".decision == \"block\"" "$CASE/out" >/dev/null && out_has "[REDACTED]" && ! out_has CUST-'
-post claude "$(event Grep "$(jq -nc --arg p "$W/CUST-123456.txt" '{mode:"files_with_matches",filenames:[$p],numFiles:1}')" '{"pattern":"x"}')"
+post claude "$(event Grep "$(jq -nc --arg p "$W/CUST-123456.txt" '{mode:"files_with_matches",filenames:[$p],numFiles:1}')" '{"pattern":"x","path":"/dev/null"}')"
 check 'Grep: mode keeps its value while a file name is masked' \
   '[ "$status" -eq 0 ] && replaced | jq -e ".mode == \"files_with_matches\" and (.filenames[0] | contains(\"CUST-\") | not)" >/dev/null &&
    ! err_has "host may reject"'

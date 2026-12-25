@@ -7665,7 +7665,7 @@
   {
     "id": "policy-pack-withhold-switch",
     "rule": "policy packs: the built-in masking switch does not stop a pack refusal from withholding the output",
-    "old": "  [ \"${1:-}\" = pack ] || output_redact_enabled",
+    "old": "  [ -n \"${1:-}\" ] || output_redact_enabled",
     "new": "  output_redact_enabled",
     "tests": [
       "tests/policy-pack-mask.sh"
@@ -9908,6 +9908,69 @@
     "new": "",
     "tests": [
       "tests/hook-time-limit.sh"
+    ]
+  },
+  {
+    "id": "read-tools-glob-exclusion-word",
+    "rule": "check_sensitive_reads: a glob word that starts with ! names no file to read",
+    "old": "splits(\"\\\\s+\") | select(startswith(\"!\") | not) else . end),",
+    "new": "splits(\"\\\\s+\") else . end),",
+    "tests": [
+      "tests/folder-search.sh"
+    ]
+  },
+  {
+    "id": "grep-exclusions-last",
+    "rule": "GREP_MISSING_JQ: an exclusion before a glob that selects files does not count",
+    "old": " - $words[$last + 1:]) as $missing",
+    "new": " - $words) as $missing",
+    "tests": [
+      "tests/folder-search.sh"
+    ]
+  },
+  {
+    "id": "grep-exclusions-held",
+    "rule": "hook_post_tool: a Grep that ran without its exclusions shows no result",
+    "old": "  if [ \"$tool\" = Grep ] && ! grep_exclusions_held \"$input\"; then\n",
+    "new": "  if false; then\n",
+    "tests": [
+      "tests/folder-search.sh"
+    ]
+  },
+  {
+    "id": "grep-folder-itself",
+    "rule": "grep_protected_names: a search inside a protected folder is blocked",
+    "old": "    for gex_folder in \"$gex_root\" \"$gex_named\"; do",
+    "new": "    for gex_folder in; do",
+    "tests": [
+      "tests/folder-search.sh"
+    ]
+  },
+  {
+    "id": "grep-folder-template-name",
+    "rule": "grep_protected_names: a template name does not make a folder ordinary",
+    "old": "    DENY_READ_PATHS_CUSTOM=1\n    for gex_folder",
+    "new": "    for gex_folder",
+    "tests": [
+      "tests/folder-search.sh"
+    ]
+  },
+  {
+    "id": "grep-path-blanks",
+    "rule": "grep_protected_names: a path with blanks at its start or end is refused",
+    "old": "test(\"\\n|\\\\A[[:space:]\\uFEFF]|[[:space:]\\uFEFF]\\\\z\")",
+    "new": "test(\"\\n\")",
+    "tests": [
+      "tests/folder-search.sh"
+    ]
+  },
+  {
+    "id": "grep-shared-path-untracked",
+    "rule": "GREP_TRACKED_AWK: a path two files share counts as not tracked",
+    "old": "(path[i] in tracked && files[path[i]] == 1)",
+    "new": "(path[i] in tracked)",
+    "tests": [
+      "tests/folder-search.sh"
     ]
   }
 ]
