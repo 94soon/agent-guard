@@ -55,6 +55,9 @@ export L
 pass=0 fail=0 n=0
 ok() { pass=$((pass + 1)); printf 'ok - %s\n' "$1"; }
 bad() { fail=$((fail + 1)); printf 'not ok - %s\n' "$1"; }
+# Every captured run appends: the stages of one command write the file at the
+# same time, and on Linux a cat that copies in the kernel overwrites an error
+# message's bytes, or the reverse, unless the descriptor is in append mode.
 
 gate() {
   n=$((n + 1))
@@ -114,7 +117,8 @@ while read -r kind cmd; do
     allow)
       if [ "$status" -eq 0 ]; then ok "allowed: $cmd"; else bad "allowed (got $status): $cmd"; sed 's/^/  /' "$CASE/err"; fi
       runs_here "$cmd" || { ok "# skip run, tool missing: $cmd"; continue; }
-      (cd "$W" && sh -c "$cmd") </dev/null >"$CASE/out" 2>&1
+      : >"$CASE/out"
+      (cd "$W" && sh -c "$cmd") </dev/null >>"$CASE/out" 2>&1
       if grep -Fq "$canary" "$CASE/out"; then bad "allowed command printed protected content: $cmd"; else ok "no protected content: $cmd"; fi
       ;;
     read)
@@ -124,8 +128,17 @@ while read -r kind cmd; do
         bad "blocked read (got $status): $cmd"
       fi
       runs_here "$cmd" || { ok "# skip run, tool missing: $cmd"; continue; }
-      (cd "$W" && sh -c "$cmd") </dev/null >"$CASE/out" 2>&1
-      if grep -Fq "$canary" "$CASE/out"; then ok "control reads protected content: $cmd"; else bad "control did not read protected content: $cmd"; fi
+      : >"$CASE/out"
+      (cd "$W" && sh -c "$cmd") </dev/null >>"$CASE/out" 2>&1
+      ran=$?
+      if grep -Fq "$canary" "$CASE/out"; then
+        ok "control reads protected content: $cmd"
+      else
+        # Before the failing row: the mutation runner reads no further. The
+        # output holds fixture text only.
+        printf '  exit status %s, output:\n' "$ran"; head -n 20 "$CASE/out" | sed 's/^/  | /'
+        bad "control did not read protected content: $cmd"
+      fi
       ;;
     held)
       if [ "$status" -eq 2 ]; then ok "still blocked: $cmd"; else bad "still blocked (got $status): $cmd"; fi
@@ -588,7 +601,8 @@ printf '#!/bin/sh\ncat "$1"\n' >"$W/shim"
 status=0
 gate 'cat shim >pbin/grep; grep .env' || status=$?
 if [ "$status" -eq 2 ]; then ok "pattern kept after a segment that writes a file"; else bad "pattern kept after a segment that writes a file (got $status)"; fi
-(cd "$W" && PATH="$W/pbin:$PATH" sh -c 'cat shim >pbin/grep; grep .env') </dev/null >"$CASE/out" 2>&1
+: >"$CASE/out"
+(cd "$W" && PATH="$W/pbin:$PATH" sh -c 'cat shim >pbin/grep; grep .env') </dev/null >>"$CASE/out" 2>&1
 if grep -Fq "$canary" "$CASE/out"; then ok "control: a rewritten PATH entry makes grep read its pattern"; else bad "control: a rewritten PATH entry makes grep read its pattern"; fi
 
 # The w flag of an s command writes a file as well: a sed that carries one is
@@ -597,7 +611,8 @@ printf '#!/bin/sh\nexit 0\n' >"$W/pbin/grep"
 status=0
 gate "sed 's/^/&/w pbin/grep' shim; grep .env" || status=$?
 if [ "$status" -eq 2 ]; then ok "pattern kept after a sed that writes a file"; else bad "pattern kept after a sed that writes a file (got $status)"; fi
-(cd "$W" && PATH="$W/pbin:$PATH" sh -c "sed 's/^/&/w pbin/grep' shim; grep .env") </dev/null >"$CASE/out" 2>&1
+: >"$CASE/out"
+(cd "$W" && PATH="$W/pbin:$PATH" sh -c "sed 's/^/&/w pbin/grep' shim; grep .env") </dev/null >>"$CASE/out" 2>&1
 if grep -Fq "$canary" "$CASE/out"; then ok "control: a sed w flag rewrites a PATH entry"; else bad "control: a sed w flag rewrites a PATH entry"; fi
 
 printf '%d passed, %d failed\n' "$pass" "$fail"

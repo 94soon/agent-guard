@@ -738,6 +738,10 @@ macos_parts_required() { # WORKFLOW CHECKS
     grep -Fxq "$(printf 'native-redaction.yml\tDeveloper tools (macos-latest, part %s)' "$part")" "$2" || return 1
   done
   grep -Fxq "$(printf 'native-redaction.yml\tNative hook core differential (macos-latest)')" "$2" || return 1
+  # A merge step that is skipped reads as a comparison that passed.
+  awk '$0 == "  hook-core-differential:" { on = 1; next } on && /^  [^ ]/ { exit } on' "$1" \
+    | sed -n '/^      - name: The parts compared every corpus case once$/{n;p;}' \
+    | grep -Fxq "        if: needs.developer-tools.outputs.built != 'false'" || return 1
   gate=$(awk '$0 == "  gate:" { on = 1; next } on && /^  [^ ]/ { exit } on' "$1")
   for job in $(awk '/^jobs:$/ { on = 1; next } on && /^  [a-z0-9-]+:$/ { sub(/:$/, ""); print $1 }' "$1"); do
     [ "$job" = gate ] || { printf '%s\n' "$gate" | sed -n 's/^    needs: //p' | tr -c 'a-z0-9-' '\n' | grep -Fxq -- "$job" \
@@ -750,7 +754,8 @@ macos_parts_required "$native_redaction" "$ROOT/.github/release-checks.tsv" \
 macos_parts_tmp=$(mktemp -d)
 trap 'rm -rf "$macos_parts_tmp"' 0
 for change in 's/part: \[1, 2\]/part: [1]/' 's/part: \[1, 2\]/part: [1, 2, 3]/' 's/ \${{ needs.hook-core-differential.result }}//' \
-  's/, developer-tools, hook-core-differential\]/, developer-tools]/'; do
+  's/, developer-tools, hook-core-differential\]/, developer-tools]/' \
+  "s/built != 'false'\$/built == 'true'/"; do
   sed "$change" "$native_redaction" >"$macos_parts_tmp/workflow"
   if macos_parts_required "$macos_parts_tmp/workflow" "$ROOT/.github/release-checks.tsv"; then fail "control: not seen: $change"; fi
 done
