@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Guard: AI 에이전트의 비밀 키 유출 방지</title>
+<meta name="description" content="위험한 .env 읽기를 차단하고, 출력에 섞인 키를 가리고, 커밋 전에 검사하는 Claude Code·Codex용 오픈소스 플러그인.">
+<link rel="canonical" href="https://agent-guard.94soon.dev/">
+<link rel="alternate" hreflang="ko" href="https://agent-guard.94soon.dev/">
+<link rel="alternate" hreflang="ja" href="https://agent-guard.94soon.dev/ja/">
+<link rel="alternate" hreflang="en" href="https://agent-guard.94soon.dev/en/">
+<link rel="alternate" hreflang="x-default" href="https://agent-guard.94soon.dev/en/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Agent Guard">
+<meta property="og:description" content="AI 에이전트가 비밀 키를 흘리기 전에 막습니다">
+<meta property="og:url" content="https://agent-guard.94soon.dev/">
+<meta property="og:image" content="https://agent-guard.94soon.dev/assets/social-preview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="/assets/icon.png">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;family=Geist+Mono:wght@400;500&amp;family=Noto+Sans+KR:wght@400;500;600;700&amp;display=swap">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/site.js"></script>
+</head>
+<body>
+<header class="wrap top">
+<a class="brand" href="/"><img src="/assets/icon.png" alt="" width="32" height="32">Agent Guard</a>
+<nav class="langs" aria-label="언어"><a href="/" lang="ko" aria-current="page">한국어</a><a href="/ja/" lang="ja">日本語</a><a href="/en/" lang="en">English</a></nav>
+<a class="star" href="https://github.com/94soon/agent-guard" aria-label="GitHub에서 별 주기"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 .9l2.2 4.5 4.9.7-3.6 3.5.9 4.9L8 12.2l-4.4 2.3.9-4.9L.9 6.100l4.900-.7z"/></svg>Star<span data-stars hidden></span></a>
+</header>
+
+<main>
+<section class="wrap hero split">
+<h1>AI 에이전트가 비밀 키를 흘리기 전에 막습니다</h1>
+<p>위험한 <code>.env</code> 읽기를 차단하고, 출력에 섞인 키를 가리고, 커밋 전에 변경 내용을 검사합니다. Claude Code와 Codex에서 바로 쓰는 오픈소스 플러그인입니다.</p>
+</section>
+
+<section class="ground">
+<div class="wrap start">
+<div class="env" role="img" aria-label="값이 모두 검은 막대로 가려진 .env 파일">
+<div class="note"># .env</div>
+<div><span>DATABASE_URL=</span><b style="--w:62%;--d:.1s"></b></div>
+<div><span>AWS_SECRET_ACCESS_KEY=</span><b style="--w:44%;--d:.22s"></b></div>
+<div><span>GITHUB_TOKEN=</span><b class="named" style="--w:50%;--d:.34s">[REDACTED]</b></div>
+<div><span>STRIPE_SECRET_KEY=</span><b style="--w:36%;--d:.46s"></b></div>
+<div><span>SESSION_SECRET=</span><b style="--w:56%;--d:.58s"></b></div>
+</div>
+<div class="install" id="install">
+<div class="tabs"><button type="button" data-tab="claude" aria-pressed="true">Claude Code</button><button type="button" data-tab="codex" aria-pressed="false">Codex</button><button type="button" data-tab="brew" aria-pressed="false">Homebrew CLI</button></div>
+<pre data-panel="claude">claude plugin marketplace add 94soon/agent-guard --scope user
+claude plugin install agent-guard@agent-guard --scope user</pre>
+<pre data-panel="codex" hidden>codex plugin marketplace add 94soon/agent-guard
+codex plugin add agent-guard@agent-guard</pre>
+<pre data-panel="brew" hidden>brew tap JeongJaeSoon/tap
+brew install JeongJaeSoon/tap/agent-guard</pre>
+<button type="button" class="copy" aria-live="polite" data-ok="복사했습니다" data-fail="직접 선택해 복사하세요">설치 명령 복사</button>
+<p class="thanks" hidden>써 보고 도움이 됐다면 <a href="https://github.com/94soon/agent-guard">GitHub에 별을 남겨 주세요</a>.</p>
+<div class="fine">
+<p data-panel="claude">터미널에 붙여 넣으면 GitHub에서 바로 설치됩니다</p>
+<p data-panel="codex" hidden>터미널에 붙여 넣으면 GitHub에서 바로 설치됩니다</p>
+<p data-panel="brew" hidden>CLI만 설치됩니다. 에이전트를 보호하려면 플러그인도 설치하세요</p>
+<p>macOS(Apple silicon), Linux(x64·arm64). MIT 라이선스, 무료.</p>
+</div>
+</div>
+</div>
+</section>
+
+<section class="wrap section">
+<h2>키가 새어 나가는 길목마다 검사합니다</h2>
+<div class="checks">
+<div><h3>도구 실행 전</h3><p>보호 경로를 읽으려는 명령을 실행하기 전에 막습니다.</p><p class="result"><code>cat .env</code> <b>차단</b></p></div>
+<div><h3>모델이 출력을 보기 전</h3><p>지원하는 도구의 출력에서 비밀 정보로 보이는 값을 가립니다.</p><p class="result"><code>password=hunter2</code> <b>가림</b></p></div>
+<div><h3>파일을 고친 뒤</h3><p>에이전트가 바꾼 파일을 gitleaks로 다시 검사합니다.</p><p class="result"><code>Edit, Write</code> <b>검사</b></p></div>
+<div><h3>Git에 들어가기 전</h3><p>스테이징된 줄을 검사하고, 검사를 건너뛰려는 옵션은 거부합니다.</p><p class="result"><code>git commit --no-verify</code> <b>거부</b></p></div>
+</div>
+</section>
+
+<section class="demo">
+<div class="wrap section">
+<div class="split">
+<h2>Claude Code에서 실제로 막는 모습</h2>
+<p>에이전트가 <code>.env</code>를 두 번 열려다 모두 차단됩니다. 마지막은 사용자가 직접 실행한 명령입니다. 셸 연동을 켜 두면 여기서도 키가 가려집니다.</p>
+</div>
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="/demo-still.png"><img src="/assets/demo.gif" width="1280" height="865" loading="lazy" alt="Claude Code 화면 녹화. .env 읽기가 두 번 차단되고, 직접 실행한 출력의 키는 [REDACTED]로 표시됩니다"></picture>
+</div>
+</section>
+
+<section class="wrap section">
+<h2>설치한 다음 할 일</h2>
+<div class="steps">
+<div><h3>안내에 따라 설정합니다</h3><p>에이전트를 다시 시작하고 아래 명령을 입력하세요. <code>jq</code>나 <code>gitleaks</code>가 없으면 허락을 받은 뒤 설치합니다.</p><pre># Claude Code
+/agent-guard:setup-agent-guard
+# Codex
+$setup-agent-guard</pre></div>
+<div><h3>정말 막는지 확인합니다</h3><p>에이전트에게 이 무해한 명령을 실행해 달라고 하세요. 글자가 출력되기 전에 차단되면 정상입니다.</p><pre>printf '%s\n' \
+  'AGENT_GUARD_LIVE_PRE_TOOL_PROBE'</pre></div>
+</div>
+<div class="more">
+<p><b>사람의 커밋과 CI까지 지키려면</b> pre-commit hook과 GitHub Action을 더하세요. 플러그인을 거치지 않은 커밋도 검사합니다.</p>
+<div class="links"><a href="https://github.com/94soon/agent-guard/blob/main/docs/integrations.md#native-git-hook">Git hook 설치</a><a href="https://github.com/94soon/agent-guard/blob/main/docs/integrations.md#github-actions">GitHub Action 추가</a></div>
+</div>
+</section>
+
+<section class="ground">
+<div class="wrap scope">
+<div>
+<h2>검사는 내 컴퓨터 안에서 끝납니다</h2>
+<p>계정을 만들 필요가 없고 사용 기록을 수집하지 않습니다. 기본 설정에서는 모든 처리가 로컬에서 이루어집니다.</p>
+<p>비밀 검사를 실행하지 못하면 안전하다고 넘기지 않습니다. 기본으로 차단하고, 무엇이 실패했고 어떻게 고치는지 알려 줍니다.</p>
+</div>
+<div>
+<h2>이것까지 대신하지는 않습니다</h2>
+<p>여러 방어 수단 중 하나입니다. GitHub Secret Scanning과 Push Protection, 코드 리뷰는 그대로 유지하세요. 비밀 저장소나 키 교체 도구도 아닙니다.</p>
+<p>Windows와 Intel Mac은 지원하지 않습니다. 검사가 닿지 않는 경로는 <a href="https://github.com/94soon/agent-guard/blob/main/docs/integrations.md#limits-and-backstops">알려진 한계</a>에 정리되어 있습니다.</p>
+</div>
+</div>
+</section>
+</main>
+
+<footer>
+<div class="wrap">
+<div class="last"><h2>다음 세션부터 맡겨 보세요</h2><a href="#install">설치 명령 보기</a></div>
+<nav class="links" aria-label="문서"><span>Agent Guard</span><a href="https://github.com/94soon/agent-guard/blob/main/docs/installation.ko.md">설치 문서</a><a href="https://github.com/94soon/agent-guard/blob/main/PRIVACY.md">개인정보</a><a href="https://github.com/94soon/agent-guard/blob/main/SECURITY.md">보안 정책</a><a href="https://github.com/94soon/agent-guard/releases">릴리스</a></nav>
+</div>
+</footer>
+</body>
+</html>
