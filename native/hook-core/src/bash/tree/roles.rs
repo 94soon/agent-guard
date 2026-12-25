@@ -147,6 +147,14 @@ fn option<'a>(rows: &[&'a Row], word: &[u8]) -> Opt<'a> {
     Opt::Flag
 }
 
+/// Whether the next word is the value of this option, for a command without
+/// subcommands.
+pub(super) fn takes_next(name: &[u8], word: &[u8]) -> bool {
+    let of_name = |row: &&Row| listed(row.commands, ',', name);
+    let rows: Vec<&Row> = rows().iter().filter(of_name).collect();
+    word.starts_with(b"-") && matches!(option(&rows, word), Opt::Value(None, _))
+}
+
 /// What is known of a word after the command name.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Arg<'a> {

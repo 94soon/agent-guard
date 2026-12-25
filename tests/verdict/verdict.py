@@ -55,6 +55,8 @@ FILES = {
     "w/notes.txt": "see https://example.net/docs\n",
     "w/s.json": '{"a":{"key":1}}\n',
     "w/src/a.ts": "const p = process.env.PORT\n",
+    "w/src/env.ts": "export const PORT = 1\n",
+    "w/sub/.env.example": "KEY=\n",
     "w/sub/b.txt": "b\n",
     "w/g/src/a.ts": "const p = process.env.PORT\n",
 }

@@ -1704,8 +1704,8 @@ The native core reads the command as a tree and gives each word its role:
 - Text is a search pattern, a `jq`, `sed` or `awk` program that opens no file, a
   commit or pull request message, an echoed string and a here-document body
   that is written to an ordinary file. Text that is passed on to a program that
-  may open it (`echo .env | xargs cat`, a variable that a later command reads)
-  blocks.
+  may open it (`echo .env | xargs cat`, a variable that a later command takes a
+  file name from, or that is exported) blocks.
 - `ls`, `test -f`, `[ -e ]`, `stat` and `git ls-files` may name a protected
   file, because they do not open it.
 - A file that does not exist yet can be made with `cp -n FILE .env`, which keeps
@@ -1724,8 +1724,9 @@ folder holds one, the core changes the command before it runs:
 
 - `grep -r`, `rg`, `ag` and `git grep` get the names of the protected files as
   exclusions, after the options the command already has, so that
-  `--include='*'` or `-g '*'` does not bring them back. The agent is told which
-  names were left out.
+  `--include='*'`, `-g '*'` or the file `RIPGREP_CONFIG_PATH` names does not
+  bring them back. The agent is told which names were left out. A file given by
+  its own name is judged like the file of any other command.
 - When the folder is only known at run time (`grep -r x "$DIR"`), could not be
   looked through to its end or holds more than 60 such names, every protected
   name is left out. That includes templates and modules such as `.env.example`
@@ -1736,7 +1737,7 @@ folder holds one, the core changes the command before it runs:
   folder with a protected file blocks and one without passes.
 - The changed command goes to Claude Code without a permission decision, so its
   own permission prompt still applies. Another hook can put the first command
-  back. The output is then withheld after the tool ran.
+  back. When the core sees that after the tool ran, it withholds the output.
 
 Limits:
 
@@ -1747,10 +1748,8 @@ Limits:
   protected one is left out too.
 - The output of a search that failed cannot be withheld when another hook
   removed the exclusions, because Claude Code does not let a hook change it.
-- Only search programs are covered. Neither a loop that hands each file to
-  another command (`find . | while read f; do cat "$f"; done`), nor
-  `find . | xargs cat`, nor a search of the Git history (`git grep x HEAD~3`) is.
-- Without the core, a folder search runs as it was written and reads the
+- Only the search programs above are covered, and only in the files of the
+  folder: not other programs that go through many files, and not the Git history.- Without the core, a folder search runs as it was written and reads the
   protected files in that folder. That is the case on every other platform, in
   Codex, without `ab`, and for a call the core leaves to the shell engine.
 - The core answers Bash calls only on macOS arm64 with
@@ -1758,9 +1757,8 @@ Limits:
   to it, the shell engine decides from the text of the command. It lets a name
   pass as text only in simple commands, blocks `ls .env` and `cp -n FILE .env`,
   and gets no new exceptions.
-- The core reads the command, not the programs it starts. A script that opens a
-  protected file by itself (`npm test`) passes.
-- A name built at run time (`cat "$FILE"`) is not known to the check.
+- The core reads the command, not the programs it starts or what is only known
+  at run time.
 - An interpreter's program (`python3 - <<EOF`, `node -e`) blocks when its text
   names a protected file, also where that is only a string.
 

@@ -73,7 +73,10 @@ pub(in crate::bash) fn plan(text: &[u8], world: &World<'_>, tracked: bool) -> An
         let mut whole = search.folders.is_none();
         for folder in search.folders.as_deref().unwrap_or(&here) {
             // Every file below a protected folder is protected.
-            let inside = |root: PathBuf| allow::matches_deny(&lower(&root.join("_")));
+            let inside = |root: PathBuf| match root.is_dir() {
+                true => allow::matches_deny(&lower(&root.join("_"))),
+                false => is_protected(&root, false),
+            };
             if folder.canonicalize().is_ok_and(inside) {
                 return Answer::Blocked(None);
             }
@@ -202,9 +205,16 @@ struct Arg<'a> {
     value: Option<&'a Value>,
     role: Role,
     from: usize,
+    /// The value of the option before it.
+    valued: bool,
 }
 
 impl<'a> Arg<'a> {
+    // Whether it is a file or folder to search, and not a file of patterns.
+    fn is_searched(&self) -> bool {
+        self.role == Role::Read && self.from == 0 && !self.valued
+    }
+
     fn bytes(&self) -> &'a [u8] {
         self.value.map_or(b"", |value| &value.bytes)
     }
@@ -237,11 +247,16 @@ fn args_of<'a>(name: &[u8], words: &[&'a Word]) -> Vec<Arg<'a>> {
                 value,
                 role: Role::Unknown,
                 from: 0,
+                valued: false,
             });
         }
     }
     for (arg, (role, from)) in out.iter_mut().zip(roles::assign(name, &read)) {
         (arg.role, arg.from) = (role, from);
+    }
+    for at in 1..out.len() {
+        let before = &out[at - 1];
+        out[at].valued = before.role == Role::Option && roles::takes_next(name, before.bytes());
     }
     out
 }
@@ -435,7 +450,6 @@ impl Searches<'_> {
         let Some(tool) = tool_named(name).or(git.then_some(Tool::Git)) else {
             return;
         };
-        let given = |arg: &Arg<'_>| arg.role == Role::Read && arg.from == 0;
         let reads_folder = match tool {
             Tool::Grep => {
                 has_option(&args, b"rR", b"ABCmdDef", &["--recursive", "--dereference-recursive"])
@@ -447,7 +461,7 @@ impl Searches<'_> {
             }
             Tool::Rg if has_option(&args, b"", b"", &["--files"]) => false,
             // Without an operand it reads its standard input.
-            Tool::Rg | Tool::Ag => xargs || !piped || args.iter().any(given),
+            Tool::Rg | Tool::Ag => xargs || !piped || args.iter().any(Arg::is_searched),
             Tool::Git => true,
         };
         if !reads_folder {
@@ -459,7 +473,7 @@ impl Searches<'_> {
         }
         // rg and ag open a file the shell gives them by name in any case.
         if matches!(tool, Tool::Rg | Tool::Ag) {
-            for arg in args.iter().filter(|a| given(a)) {
+            for arg in args.iter().filter(|a| a.is_searched()) {
                 let last = basename(arg.bytes());
                 let globs = arg.value.is_some_and(|v| !v.globs.is_empty());
                 if globs && !last.is_empty() {
@@ -508,7 +522,10 @@ impl Searches<'_> {
         args: &[Arg<'_>],
     ) -> Search {
         let (_, at, words) = named(command).expect("the caller read its name");
-        let sure = command.trusted && !args.iter().any(|arg| arg.role == Role::Unknown);
+        // What a file of rg's options adds stands before these words, and an
+        // exclusion behind them wins over it.
+        let sure = (command.trusted || command.configured)
+            && !args.iter().any(|arg| arg.role == Role::Unknown);
         let end = args.iter().position(Arg::is_end);
         let end = end.filter(|_| tool != Tool::Git);
         let runtime = |args: &[Arg<'_>]| args.iter().any(|arg| arg.value.is_none());
@@ -534,7 +551,7 @@ impl Searches<'_> {
             .collect();
         let plain = |p: &&[u8]| !p.iter().any(|b| b"{\\/".contains(b));
         let takes = match tool {
-            _ if !sure || runtime(args) => Takes::All,
+            _ if !sure || command.configured || runtime(args) => Takes::All,
             Tool::Git
                 if !has_option(
                     args,
@@ -571,7 +588,7 @@ impl Searches<'_> {
             here.map(above)
         } else {
             let operands = args.iter().filter(|arg| match arg.role {
-                Role::Read => arg.from == 0,
+                Role::Read => arg.is_searched(),
                 // One of these may be the folder.
                 Role::Unknown => !arg.bytes().starts_with(b"-"),
                 _ => false,
@@ -591,7 +608,7 @@ impl Searches<'_> {
         };
         let follows = match tool {
             Tool::Grep => has_option(args, b"RS", b"ABCmdDef", &["--dereference-recursive"]),
-            Tool::Rg => has_option(args, b"L", b"ABCmjMtTErefg", &["--follow"]),
+            Tool::Rg => has_option(args, b"L", b"ABCmjMdtTErefg", &["--follow"]),
             Tool::Ag => has_option(args, b"f", b"ABCmG", &["--follow"]),
             Tool::Git => false,
         };
@@ -600,7 +617,7 @@ impl Searches<'_> {
             place: (own && sure).then_some(place),
             folders,
             flat: false,
-            follows: follows || !sure,
+            follows: follows || !sure || command.configured,
             takes,
             top,
         }
@@ -738,8 +755,12 @@ fn leave_out(tool: Tool, name: &str, dir: bool, top: bool) -> String {
         Tool::Grep => format!("--exclude='{name}'"),
         Tool::Rg => format!("--iglob='!{name}'"),
         Tool::Ag => format!("--ignore='{name}'"),
-        Tool::Git if top => format!("':(exclude,top,icase,glob)**/{name}'"),
-        Tool::Git => format!("':(exclude,icase,glob)**/{name}'"),
+        Tool::Git => {
+            let top = if top { "top," } else { "" };
+            // The name alone is a file: git looks at each path by itself.
+            let below = if dir { "/**" } else { "" };
+            format!("':(exclude,{top}icase,glob)**/{name}{below}'")
+        }
     }
 }
 
@@ -759,7 +780,7 @@ fn every_name(tool: Tool, top: bool) -> Vec<String> {
             _ => name.into_owned(),
         };
         out.push(leave_out(tool, &name, false, top));
-        if tool == Tool::Grep && !entry.contains(&b'/') {
+        if matches!(tool, Tool::Grep | Tool::Git) && !entry.contains(&b'/') {
             out.push(leave_out(tool, &name, true, top));
         }
     }

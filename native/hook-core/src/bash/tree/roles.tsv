@@ -54,14 +54,17 @@ grep,egrep,fgrep	-	-[EFGPHhilLnoqsvwxcrRSOpaIUzZbTy0123456789] --recursive --ign
 grep,egrep,fgrep	-	-A -B -C -m -d -D --max-count --context --after-context --before-context --binary-files --color --colour --label --directories --devices	value	-
 grep,egrep,fgrep	-	-e --regexp	pattern	-
 grep,egrep,fgrep	-	-f --file	read	-
+grep,egrep,fgrep	-	--exclude-from	read	-
 grep,egrep,fgrep	-	--include	filter	-
 grep,egrep,fgrep	-	--exclude --exclude-dir	pattern	-
 grep,egrep,fgrep	-	1	pattern	-e --regexp -f --file
 grep,egrep,fgrep	-	*	read	-
 rg	-	-[iISsnNlcovwxFUuHLPazqbp0.] --hidden --unrestricted --no-ignore --no-ignore-vcs --no-ignore-parent --no-ignore-global --no-ignore-dot --column --vimgrep --trim --stats --null --count-matches --crlf --line-regexp --passthru --line-buffered --one-file-system --glob-case-insensitive --multiline-dotall --binary --pretty --ignore-case --smart-case --case-sensitive --line-number --no-line-number --count --files-with-matches --files-without-match --only-matching --fixed-strings --word-regexp --invert-match --no-filename --with-filename --no-heading --heading --multiline --pcre2 --follow --text --no-messages --quiet --json --no-config --files	flag	-
-rg	-	-A -B -C -m -j -M -t -T -E -r --type --type-not --max-count --max-depth --context --after-context --before-context --color --colors --encoding --replace --sort --sortr --max-columns --threads	value	-
+rg	-	--debug --trace --mmap --no-mmap --search-zip --block-buffered --null-data --include-zero --stop-on-nonmatch --auto-hybrid-regex --max-columns-preview --no-max-columns-preview --ignore --ignore-dot --ignore-vcs --ignore-file-case-insensitive --no-ignore-exclude --no-ignore-files --no-ignore-messages --no-require-git --messages --no-hidden --no-follow --no-binary --no-text --no-column --no-context-separator --no-crlf --no-fixed-strings --no-glob-case-insensitive --no-json --no-multiline --no-pcre2 --no-stats --no-trim --no-unicode	flag	-
+rg	-	-A -B -C -m -j -M -d -t -T -E -r --type --type-not --type-add --type-clear --max-count --max-depth --maxdepth --max-filesize --context --after-context --before-context --color --colors --encoding --engine --replace --sort --sortr --max-columns --threads --context-separator --field-context-separator --field-match-separator --path-separator --hyperlink-format --regex-size-limit --dfa-size-limit	value	-
 rg	-	-e --regexp	pattern	-
 rg	-	-f --file	read	-
+rg	-	--ignore-file	read	-
 rg	-	-g --glob --iglob	filter	-
 rg	-	1	pattern	-e --regexp -f --file --files
 rg	-	*	read	-
@@ -190,8 +193,8 @@ git	commit	-[aqsvn] --all --quiet --verbose --signoff --no-signoff --no-edit --a
 git	commit	-e --edit	flag	-
 git	commit	stdin	message	-
 git	commit	*	filter	-
-git	grep	-[nhHiIawvlLocEGPFzqprW0123456789] --recursive --exclude-standard --full-name --show-function --function-context --null --quiet --color --no-color --column --heading --break --and --or --not --cached --untracked --no-index --ignore-case --word-regexp --line-number --name-only --files-with-matches --only-matching --count --extended-regexp --fixed-strings --perl-regexp	flag	-
-git	grep	-A -B -C -m --max-depth --max-count --context	value	-
+git	grep	-[nhHiIawvlLocEGPFzqprW0123456789] --recursive --exclude-standard --full-name --show-function --function-context --null --quiet --color --no-color --column --heading --break --and --or --not --cached --untracked --no-index --ignore-case --word-regexp --line-number --name-only --files-with-matches --only-matching --count --extended-regexp --fixed-strings --perl-regexp --basic-regexp --text --files-without-match --invert-match --all-match --no-line-number --no-recursive --no-textconv --no-exclude-standard	flag	-
+git	grep	-A -B -C -m --max-depth --max-count --context --after-context --before-context --threads	value	-
 git	grep	-e	pattern	-
 git	grep	-f	read	-
 git	grep	1	pattern	-e -f

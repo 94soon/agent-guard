@@ -138,6 +138,97 @@ fn text_blocks_where_it_can_become_a_file_or_a_command() {
     );
 }
 
+// How a name can get into the word of a command that opens a file: what stands
+// before the command, and the word.
+const WAYS: [(&str, &str); 19] = [
+    ("", "$(ls .env)"),
+    ("", "`ls .env`"),
+    ("", "${y:-.env}"),
+    ("a=$(ls .env); ", "${y:-$a}"),
+    ("f=$(ls .env); ", "$f"),
+    ("f=${y:-.env}; ", "$f"),
+    (": ${f:=.env}; ", "$f"),
+    ("echo \"${f:=.env}\"; ", "$f"),
+    ("a=$(ls .env); echo \"${f:=$a}\"; ", "$f"),
+    ("read -r f <<< .env; ", "$f"),
+    ("read -r f < <(ls .env); ", "$f"),
+    ("read -t f <<< .env; ", "$f"),
+    ("read -ra a <<< .env; ", "${a[0]}"),
+    ("printf -v f '%s' .env; ", "$f"),
+    ("printf -vf .env; ", "$f"),
+    ("mapfile -t a < <(ls .env); ", "${a[0]}"),
+    ("declare -n n=f; f=.env; ", "$n"),
+    ("set -- .env; ", "$1"),
+    ("for f in $(ls .env); do :; done; ", "$f"),
+];
+
+#[test]
+fn a_name_only_the_shell_works_out_blocks_wherever_it_is_a_file() {
+    for (before, word) in WAYS {
+        for place in [
+            "cat W",
+            "cat < W",
+            "cat <W | wc -l",
+            "cat 3<> W",
+            "{ cat; } < W",
+            "while read -r l; do echo \"$l\"; done < W",
+            "cat <(cat < W)",
+            "echo \"$(< W)\"",
+            "grep -f W a",
+            "curl -d @W localhost",
+        ] {
+            let word = format!("\"{word}\"");
+            let line = format!("{before}{}", place.replace('W', &word));
+            assert!(hit(&line).is_some(), "{line}");
+        }
+    }
+    all(
+        &[
+            // What `<( )` prints is text, and so is what these print.
+            "cat < <(ls .env)",
+            "wc -l < <(printf '%s\\n' .env)",
+            "f=$(ls .env); echo \"$f\"; cat < notes.md",
+            "printf -v f '%s' .env; echo \"$f\"",
+            "read -r f <<< .env; echo \"$f\"; cat < \"$g\"",
+            "echo \"${f:=.env}\"; cat notes.md",
+        ],
+        false,
+    );
+}
+
+#[test]
+fn a_variable_the_programs_that_follow_get_blocks() {
+    all(
+        &[
+            "f=.env; export f; ./tool",
+            "f=.env; export a f; ./tool",
+            "f=.env\nexport f\npython3 app.py",
+            "f=.env; declare -x f; ./tool",
+            "f=.env; typeset -gx f; ./tool",
+            "f=.env; readonly -x f; ./tool",
+            "f=.env; command export f; ./tool",
+            "f=.env; export \"$n\"; ./tool",
+            "export f; f=.env; ./tool",
+            "export f=$g; f=.env; ./tool",
+            "read -r f <<< .env; export f; ./tool",
+            "f=$(ls .env); export f; ./tool",
+            "set -a; f=.env; ./tool",
+            "set -o allexport; f=.env; ./tool",
+            "shopt -so allexport; f=.env; ./tool",
+            "sh -ac 'f=.env; ./tool'",
+        ],
+        true,
+    );
+    all(
+        &[
+            "f=.env; echo \"$f\"; export g; ./tool",
+            "f=.env; export A=\"$B:/a\"; echo \"$f\"",
+            "f=.env; typeset -r f; echo \"$f\"",
+        ],
+        false,
+    );
+}
+
 #[test]
 fn a_command_that_may_not_be_what_its_name_says_blocks() {
     all(
@@ -213,8 +304,23 @@ fn a_here_document_without_its_last_line_ends_with_the_text() {
             "bash <<EOF .env",
             "cat .env <<EOF",
             "cat <<A <<B\n$(cat .env)",
+            // Shells do not agree on where these end.
+            "cat <<$'E\\x4fF'\nhello\nEOF\ncat .env",
+            "cat <<$'EOF'\nhello\nEOF\ncat .env",
+            "cat <<EOF\nhello\nEO\\\nF\ncat .env",
+            "cat <<EOF\nhello\n\\\nE\\\nOF\ncat .env",
+            "cat <<-EOF\nhello\n\tEO\\\n\tF\ncat .env",
+            "cat <<EOF\nx\\\nEOF\n: '\nEOF\ncat .env\n: '",
         ],
         true,
+    );
+    all(
+        &[
+            "cat <<'EOF'\nsee .env\nEO\\\nF",
+            "cat <<EOF\ndocker run \\\n  --env-file .env \\\n  image\nEOF",
+            "cat <<EOF\nsee .env \\\\\nEOX\nEOF",
+        ],
+        false,
     );
 }
 

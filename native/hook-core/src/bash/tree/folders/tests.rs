@@ -115,6 +115,86 @@ fn the_exclusions_stand_at_the_end_of_the_search() {
 }
 
 #[test]
+fn a_file_given_by_name_is_no_folder() {
+    let _one = crate::RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
+    let repo = Repo::new(&[
+        ".env.example",
+        "env.py",
+        "src/env.ts",
+        "src/env.d.ts",
+        ".env",
+    ]);
+    std::os::unix::fs::symlink(".env", repo.0.join("notes.md")).unwrap();
+    for file in [".env.example", "env.py", "src/env.ts", "src/env.d.ts"] {
+        for search in [
+            "rg KEY F",
+            "rg -n -uu KEY F",
+            "grep -rn KEY F",
+            "grep -rn KEY src F",
+        ] {
+            let text = search.replace('F', file);
+            assert_eq!(repo.plan(&text), Answer::Unchanged, "{text}");
+        }
+    }
+    assert_eq!(repo.plan("rg KEY notes.md"), Answer::Blocked(None));
+    // Nor is the file of an option what the command searches.
+    for text in ["rg -f a.txt", "rg --ignore-file a.txt x"] {
+        let new = format!("{text} --iglob='!.env' --iglob='!notes.md'");
+        assert_eq!(repo.rewritten(text), new);
+    }
+    for text in ["grep -r -f a.txt", "grep -r --exclude-from a.txt x"] {
+        let new = format!("{text} --exclude='.env' --exclude='notes.md'");
+        assert_eq!(repo.rewritten(text), new);
+    }
+}
+
+#[test]
+fn options_from_a_file_of_the_program_come_before_the_exclusions() {
+    let _one = crate::RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
+    let repo = Repo::new(&["a.ts", "src/b.ts", ".env"]);
+    let elsewhere = Repo::new(&["a.key"]);
+    std::os::unix::fs::symlink(&elsewhere.0, repo.0.join("src/link")).unwrap();
+    let plan = |text: &str| {
+        let world = World {
+            home: b"/h",
+            cwd: &repo.0,
+            path: b"/usr/bin:/bin",
+            path_is_absolute: true,
+            is_set: &|name| name == b"RIPGREP_CONFIG_PATH",
+        };
+        match plan(text.as_bytes(), &world, true) {
+            Answer::Rewritten(new) => String::from_utf8(new.text).unwrap(),
+            other => panic!("{text}: {other:?}"),
+        }
+    };
+    // The file can say `--follow`, and take more names than the words do.
+    for text in ["rg x", "rg -g '*.ts' x"] {
+        let new = format!("{text} --iglob='!.env' --iglob='!a.key'");
+        assert_eq!(plan(text), new);
+    }
+    let set = "RIPGREP_CONFIG_PATH=a rg x src";
+    assert_eq!(repo.rewritten(set), format!("{set} --iglob='!a.key'"));
+}
+
+#[test]
+fn git_leaves_out_what_is_in_a_protected_folder() {
+    let _one = crate::RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
+    let repo = Repo::new(&["a.ts", "src/certs.pem/a.txt"]);
+    let below = "':(exclude,icase,glob)**/certs.pem/**'";
+    for text in [
+        "git grep --untracked x",
+        "git grep --threads 2 --no-index x",
+    ] {
+        assert_eq!(repo.rewritten(text), format!("{text} {below}"));
+    }
+    let all = every_name(Tool::Git, false);
+    for name in ["*.pem", "*.pem/**"] {
+        let word = format!("':(exclude,icase,glob)**/{name}'");
+        assert!(all.contains(&word), "{word}");
+    }
+}
+
+#[test]
 fn a_search_without_a_sure_place_blocks_where_a_protected_file_is() {
     let _one = crate::RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
     let with = Repo::new(&["a.ts", "src/b.ts", "src/server.key"]);

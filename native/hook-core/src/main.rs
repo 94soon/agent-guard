@@ -405,24 +405,27 @@ fn run(hook: Hook, plugin: &OsStr) -> Step<Verdict> {
     let uid = unsafe { geteuid() };
     let tmpdir = std::env::var("TMPDIR").unwrap_or_default();
     let tmpdir = if tmpdir.is_empty() { "/tmp" } else { &tmpdir };
+    // The CLI reads its own copy of the input, but does not know of the
+    // exclusions a search was given. With some to check, what the CLI would
+    // take is read here too, and not reading it is a check that failed.
+    let recheck = hook.command == "hook-post-tool" && bash::recheck::pending(tmpdir, uid);
+    let limit = if recheck {
+        SCAN_INPUT_LIMIT
+    } else {
+        INPUT_LIMIT
+    };
     let mut input = Vec::new();
     let read = std::io::stdin()
-        .take(INPUT_LIMIT as u64 + 1)
+        .take(limit as u64 + 1)
         .read_to_end(&mut input);
+    if recheck && (read.is_err() || input.len() > limit) {
+        stop(1);
+    }
     if read.is_err() {
-        // The CLI reads its own copy, but does not know of the exclusions a
-        // search was given: with some to check, this is a check that failed.
-        if hook.command == "hook-post-tool" && bash::recheck::pending(tmpdir, uid) {
-            stop(1);
-        }
         return Err("stdin");
     }
-    if input.is_empty() || input.len() > INPUT_LIMIT {
-        return Err("input-size");
-    }
-    if hook.command == "hook-post-tool" {
-        // Before any check that could leave the call to the CLI, which does
-        // not know of the exclusions.
+    if recheck {
+        // Before any check that could leave the call to the CLI.
         if let Some(verdict) = bash::recheck::withheld(tmpdir, &input, uid) {
             if let Ok(env) = read_env(hook.host, false) {
                 let _ = commit(&env.state_dir, uid, start, hook, &verdict);
@@ -430,6 +433,9 @@ fn run(hook: Hook, plugin: &OsStr) -> Step<Verdict> {
             verdict.emit(hook);
             return Ok(verdict);
         }
+    }
+    if input.is_empty() || input.len() > INPUT_LIMIT {
+        return Err("input-size");
     }
     let call = match hook.command {
         "hook-pre-tool" => parse_call(&input)?,

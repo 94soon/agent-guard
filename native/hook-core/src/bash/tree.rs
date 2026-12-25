@@ -88,6 +88,8 @@ pub(crate) struct Command {
     pub wrappers: Vec<Vec<u8>>,
     /// Nothing before this command can have changed what the name runs.
     pub trusted: bool,
+    /// It would be trusted, but takes more options from a file of rg's.
+    pub configured: bool,
     pub cwd: Fact<Vec<u8>>,
 }
 
@@ -346,6 +348,9 @@ impl<'a> Reader<'a> {
         for heredoc in std::mem::take(&mut self.pending) {
             let start = self.at;
             let mut line = start;
+            // An unquoted here-document joins the lines a backslash ends, and
+            // not every shell looks for the last line at the same point then.
+            let mut joined: Vec<u8> = Vec::new();
             let (body, end) = loop {
                 // Without its last line it goes on to the end of the text.
                 if line >= self.end {
@@ -358,7 +363,22 @@ impl<'a> Reader<'a> {
                 } else {
                     0
                 };
-                if rest[tabs.min(len)..len] == heredoc.delimiter {
+                let is_last = rest[tabs.min(len)..len] == heredoc.delimiter;
+                if !heredoc.quoted {
+                    let apart = joined.is_empty();
+                    joined.extend(rest[..len].iter().filter(|b| **b != b'\t'));
+                    let goes_on = joined.last() == Some(&b'\\');
+                    let end = heredoc.delimiter.iter().filter(|b| **b != b'\t');
+                    if !apart && (is_last || !goes_on && end.eq(&joined)) {
+                        return Err(Why::Shells);
+                    }
+                    if goes_on {
+                        joined.pop();
+                    } else {
+                        joined.clear();
+                    }
+                }
+                if is_last {
                     let newline = usize::from(rest.len() > len);
                     break (start..line, line..line + len + newline);
                 }
@@ -627,6 +647,7 @@ impl<'a> Reader<'a> {
             name: Fact::Unread,
             wrappers: Vec::new(),
             trusted: false,
+            configured: false,
             cwd: Fact::Unread,
         };
         nodes.push(node(start..self.at, Kind::Command(command)));
@@ -675,10 +696,11 @@ impl<'a> Reader<'a> {
         let mut body = None;
         if matches!(*op, b"<<" | b"<<-") {
             let quoted = target.pieces.iter().any(|p| p.quote != Quote::None);
+            // What `$'...'` stands for depends on the shell.
             if target
                 .pieces
                 .iter()
-                .any(|p| !matches!(p.part, Part::Mark | Part::Text))
+                .any(|p| !matches!(p.part, Part::Mark | Part::Text) || p.quote == Quote::Ansi)
             {
                 return Err(Why::Shells);
             }

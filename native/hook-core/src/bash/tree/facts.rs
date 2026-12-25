@@ -300,11 +300,16 @@ impl State<'_> {
             let lower = name.to_ascii_lowercase();
             command.trusted &= !self.written.borrow().iter().any(|w| glob(w, &lower));
             // Options from the environment can make a search run a program.
-            command.trusted &= match name.as_slice() {
-                b"rg" => !(self.around.is_set)(b"RIPGREP_CONFIG_PATH"),
-                b"grep" | b"egrep" | b"fgrep" => !(self.around.is_set)(b"GREP_OPTIONS"),
-                _ => true,
+            let options: &[u8] = match name.as_slice() {
+                b"rg" => b"RIPGREP_CONFIG_PATH",
+                b"grep" | b"egrep" | b"fgrep" => b"GREP_OPTIONS",
+                _ => b"",
             };
+            if !options.is_empty() && ((self.around.is_set)(options) || crate::holds(text, options))
+            {
+                command.configured = command.trusted && name == b"rg";
+                command.trusted = false;
+            }
             if name == b"env" {
                 while words.get(at + 1).is_some_and(|w| assigns(w, text)) {
                     at += 1;

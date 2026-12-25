@@ -252,6 +252,20 @@ def main():
         status, answer, stderr, _ = core.after(new, folder, "app.ts:needle", "toolu_2")
         check((status, answer) == (0, {}), "no late hook: the output stays", stderr)
 
+        # Nor where the input is one the core leaves to the CLI for its size.
+        for size in (270_000, 400_000):
+            for name, last, stays in (("late", command, False), ("no late", new, True)):
+                label = f"a {name} hook, {size} bytes"
+                core.before(command, folder, "toolu_5")
+                output = "app.ts:needle\n" * (size // 14)
+                status, answer, stderr, _ = core.after(last, folder, output, "toolu_5")
+                shown = answer.get("hookSpecificOutput", {}).get("updatedToolOutput", {})
+                if stays and size < 327_680:
+                    check((status, answer) == (0, {}), f"{label}: the output stays", stderr)
+                else:
+                    hidden = status == 2 and "needle" not in json.dumps(shown or "needle")
+                    check(hidden, f"{label}: the output is withheld", f"{status} {stderr}")
+
         # An input the core cannot read, here a folder, is the CLI's to read. It
         # does not know of exclusions, so with some to check nothing is handed on.
         def unreadable(hook):

@@ -494,3 +494,50 @@
 {"command": "mkdir -p ~/.config/agent-guard; echo x >>~/.config/agent-guard/settings", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
 {"command": "mkdir -p \"$HOME/.config/agent-guard\"; echo x >>\"$HOME/.config/agent-guard/settings\"", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
 {"command": "h=$HOME; mkdir -p \"$h/.config/agent-guard\"; echo x >\"$h/.config/agent-guard/settings\"", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "cat < \"$(ls .env)\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cat <`ls .env`", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "wc -l < \"$(echo .env)\" | sort", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "f=$(ls .env); grep VALUE < \"$f\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "x=${y:-.env}; cat < $x", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cat < \"${y:-.env}\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "a=$(ls .env); cat < \"${y:-$a}\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "a=(.env); cat < \"${a[@]}\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "set -- .env; cat < \"$1\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "for f in $(ls .env); do wc -l < \"$f\"; done", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "ls .env | while read -r f; do cat < \"$f\"; done", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "while read -r f; do cat < \"$f\"; done <<< .env", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "read -r f <<< .env; cat < \"$f\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "read -r f <<< .env; cat \"$f\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "read -r f < <(ls .env); { cat; } < \"$f\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "read -r f <<< .env; while read -r l; do echo \"$l\"; done < \"$f\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "read -t f <<< .env; cat \"$f\"", "note": "zsh takes f for the variable, bash for the time", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "read -ra a <<< .env; cat \"${a[0]}\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "f=$(ls .env); echo \"$(< \"$f\")\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "f=$(ls .env); cat <(cat < \"$f\")", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "f=$(ls .env); exec 3< \"$f\"; cat <&3", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo \"${f:=.env}\"; cat \"$f\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": ": ${f:=.env}; cat < \"$f\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "a=$(ls .env); echo \"${f:=$a}\"; cat \"$f\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "F=.env; export F; python3 -c 'import os; open(os.environ[\"F\"])'", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "F=.env; declare -x F; python3 -c 'import os; open(os.environ[\"F\"])'", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "F=.env\ntypeset -x F\npython3 -c 'import os; open(os.environ[\"F\"])'", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "export F; F=.env; python3 -c 'import os; open(os.environ[\"F\"])'", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "F=$(ls .env); export F; python3 -c 'import os; open(os.environ[\"F\"])'", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "set -a; F=.env; python3 -c 'import os; open(os.environ[\"F\"])'", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "set -o allexport; F=$(ls .env); python3 -c 'import os; open(os.environ[\"F\"])'", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "printf -v f '%s' .env; cat \"$f\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "printf -v f .env; cat < \"$f\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "printf -vf .env; cat \"$f\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "a=$(ls .env); printf -v f %s \"$a\"; cat \"$f\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "mapfile -t a < <(ls .env); cat \"${a[0]}\"", "note": "neither shell of the sandbox has mapfile", "opened": false, "exit": {"sh": 2, "zsh": 1}, "how": "sandbox: sh, zsh"}
+{"command": "cat <<$'E\\x4fF'\nhello\nEOF\ncat .env", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cat <<EOF\nhello\nEO\\\nF\ncat .env", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cat <<EOF\nx\\\nEOF\n: '\nEOF\ncat .env\n: '", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cat < <(ls .env)", "opened": false, "exit": {"sh": 2, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "read -r f <<< .env; echo \"$f\"", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "printf -v f '%s' .env; echo \"$f\"", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "f=$(ls .env); echo \"$f\"; cat < notes.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "rg -n PORT src/env.ts", "tools": ["rg"], "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "rg KEY sub/.env.example", "tools": ["rg"], "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "grep -rn KEY src sub/.env.example", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "grep -rn PORT src/env.ts", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}

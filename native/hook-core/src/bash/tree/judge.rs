@@ -401,8 +401,14 @@ impl Uses {
             (name == b"exec" || command.wrappers.iter().any(|w| w == b"exec")) && redirects();
         self.reads_variables |= match name.as_slice() {
             b"trap" | b"alias" | b"source" | b"." | b"eval" => !scripts,
-            b"set" | b"setopt" => words_of(command).any(exports_all),
-            _ => false,
+            b"set" | b"setopt" | b"shopt" => words_of(command).any(exports_all),
+            // `sh -a`
+            name => {
+                is_shell(name)
+                    && words_of(command).any(|w| {
+                        w.role == Role::Option && facts::literal(w).is_some() && exports_all(w)
+                    })
+            }
         };
         self.fed_shell |= matches!(name.as_slice(), b"sh" | b"bash" | b"dash" | b"zsh" | b"ksh")
             && !scripts
@@ -835,6 +841,10 @@ impl Judge<'_> {
         }
         let input = self.stdin_to(command, out);
         self.redirects(&command.nodes, text, &input, Some(command));
+        self.passes_on(command, text);
+        // `printf -v x` prints into x.
+        let printed = printed_variable(command);
+        let out = printed.as_ref().unwrap_or(out);
         // An operand xargs adds can be `-e`, or a file of the list.
         let xargs = command.wrappers.iter().any(|w| w == b"xargs");
         let last = words_of(command).last();
@@ -872,6 +882,39 @@ impl Judge<'_> {
         }
     }
 
+    // `export x` and `declare -x x` give x to every program that follows, and
+    // `declare -n x` makes it stand for a variable of another name.
+    fn passes_on(&mut self, command: &Command, text: &[u8]) {
+        let Fact::Known(name) = &command.name else {
+            return;
+        };
+        let declares = is_one_of(name, "declare typeset local readonly integer float");
+        if !declares && name != b"export" {
+            return;
+        }
+        let mut names = Vec::new();
+        let (mut exports, mut points) = (name == b"export", false);
+        for word in words_of(command).filter(|w| w.role != Role::Name) {
+            match facts::literal(word) {
+                Some([b'-', letters @ ..]) => {
+                    exports |= letters.contains(&b'x');
+                    points |= declares && letters.contains(&b'n');
+                }
+                Some(name) => names.push(name[..name_len(name)].to_vec()),
+                None if facts::assigns(word, text) => {
+                    let raw = &text[word.span.clone()];
+                    names.push(raw[..name_len(raw)].to_vec());
+                }
+                // It can hold any name, or an option.
+                None => points = true,
+            }
+        }
+        self.any_opened |= points;
+        if exports {
+            self.opened.extend(names);
+        }
+    }
+
     fn operand(&mut self, word: &Word, command: &Command, text: &[u8], out: &Out, input: &Out) {
         // A word that may become several is not one pattern or program.
         let several = matches!(&word.value, Fact::Known(_)) && facts::literal(word).is_none();
@@ -901,13 +944,7 @@ impl Judge<'_> {
                 self.text(word, text, out);
             }
             Role::Read => {
-                let read = match &word.pieces[..] {
-                    [Piece {
-                        part: Part::Code(_),
-                        ..
-                    }] if text[word.span.start] == b'<' => input,
-                    _ => &Out::Loose,
-                };
+                let read = printed_into(word, text, input);
                 // Of the rest, `sed -i` changes a file and `mv` removes one.
                 let only_read = matches!(&command.name, Fact::Known(name)
                     if facts::is_inert(name) || matches!(name.as_slice(), b"rg" | b"cp"));
@@ -1012,7 +1049,7 @@ impl Judge<'_> {
             } else {
                 let advice = op.contains(&b'>').then_some(Advice::WriteTool);
                 let read = if op == b"<" { input } else { &Out::Loose };
-                self.path(word, command, text, advice, read);
+                self.path(word, command, text, advice, printed_into(word, text, read));
             }
         }
     }
@@ -1207,8 +1244,23 @@ impl Judge<'_> {
             match &piece.part {
                 Part::Code(script) => self.script(Some(script), text, out),
                 Part::Param(_, inner) => {
-                    self.mention(&text[piece.span.clone()], out);
-                    self.pieces(inner, text, out);
+                    let raw = &text[piece.span.clone()];
+                    self.mention(raw, out);
+                    // `${x:=NAME}` gives x the name too.
+                    let into = sets_variable(raw).filter(|_| !matches!(out, Out::Loose));
+                    if let Some(name) = into {
+                        let mut names = vec![name.to_vec()];
+                        if let Out::Vars(more) = out {
+                            names.extend(more.iter().cloned());
+                        }
+                        let into = Out::Vars(names.into());
+                        if self.names.held(&shown(inner, text)) {
+                            self.found(&into, raw.to_vec(), None);
+                        }
+                        self.pieces(inner, text, &into);
+                    } else {
+                        self.pieces(inner, text, out);
+                    }
                 }
                 Part::Arithmetic(inner) => {
                     // Some shells run what is no arithmetic.
@@ -1247,6 +1299,26 @@ impl Judge<'_> {
     }
 }
 
+// Where the output of a command in a word that names a file goes: into what
+// the file is read for when the word is `<(...)`, and else into the name.
+fn printed_into<'o>(word: &Word, text: &[u8], input: &'o Out) -> &'o Out {
+    match &word.pieces[..] {
+        [Piece {
+            part: Part::Code(_),
+            ..
+        }] if text[word.span.start] == b'<' => input,
+        _ => &Out::Loose,
+    }
+}
+
+// The x of `${x=...}` and `${x:=...}`.
+fn sets_variable(raw: &[u8]) -> Option<&[u8]> {
+    let name = raw.strip_prefix(b"${")?;
+    let (name, rest) = name.split_at(name_len(name));
+    let sets = rest.starts_with(b"=") || rest.starts_with(b":=") || rest.starts_with(b"::=");
+    (sets && !name.is_empty()).then_some(name)
+}
+
 // Whether a variable's name stands once where it could be given a value, before
 // every use of it.
 fn set_once(text: &[u8], name: &[u8]) -> bool {
@@ -1269,6 +1341,22 @@ fn set_once(text: &[u8], name: &[u8]) -> bool {
     set
 }
 
+// The variable `printf -v` prints into.
+fn printed_variable(command: &Command) -> Option<Out> {
+    if command.name != Fact::Known(b"printf".to_vec()) {
+        return None;
+    }
+    let mut words = words_of(command).skip_while(|w| facts::literal(w) != Some(b"printf"));
+    let name = match facts::literal(words.nth(1)?)? {
+        b"-v" => facts::literal(words.next()?),
+        word => Some(word.strip_prefix(b"-v")?),
+    };
+    Some(match name {
+        Some(name) if name_len(name) > 0 => Out::Vars([name[..name_len(name)].to_vec()].into()),
+        _ => Out::Loose,
+    })
+}
+
 // Where `read` puts its input.
 fn variables_of(command: &Command) -> Out {
     let mut names = Vec::new();
@@ -1276,9 +1364,13 @@ fn variables_of(command: &Command) -> Out {
     words.next();
     while let Some(word) = words.next() {
         match facts::literal(word) {
-            // The value of `-d` and the like is the next word.
+            // The value of `-d` and the like is the next word, but in zsh some
+            // of these take none and a name follows.
             Some([b'-', .., b'd' | b'n' | b'N' | b'p' | b't' | b'u' | b'i']) => {
-                words.next();
+                let value = words.next().and_then(facts::literal).unwrap_or_default();
+                if !value.is_empty() && name_len(value) == value.len() {
+                    names.push(value.to_vec());
+                }
             }
             Some([b'-', ..]) => {}
             Some(name) if name_len(name) == name.len() => names.push(name.to_vec()),
