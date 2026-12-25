@@ -61,6 +61,9 @@ for scan in scan-path scan-staged scan-working-tree; do
   expect 3 "$scan reports missing policy as unavailable" \
     env AGENT_GUARD_GITLEAKS_BIN="$SCANNER" \
       AGENT_GUARD_GITLEAKS_CONFIG="$CASE_ROOT/missing-policy" "$GUARD" "$scan" .
+  expect 3 "$scan reports a failed scanner as unavailable" \
+    env AGENT_GUARD_GITLEAKS_BIN="$CASE_ROOT/scanner-crash" \
+      AGENT_GUARD_GITLEAKS_CONFIG="$POLICY" "$GUARD" "$scan" .
   expect 0 "$scan recovers to clean when dependencies return" \
     env AGENT_GUARD_GITLEAKS_BIN="$SCANNER" \
       AGENT_GUARD_GITLEAKS_CONFIG="$POLICY" "$GUARD" "$scan" .
@@ -75,9 +78,12 @@ done
 expect 3 'native Git hook retains unavailable status' \
   env AGENT_GUARD_GITLEAKS_BIN="$CASE_ROOT/missing-scanner" \
     AGENT_GUARD_GITLEAKS_CONFIG="$POLICY" "$ROOT/githooks/pre-commit"
-expect 2 'scanner crash remains a scanner error' \
-  env AGENT_GUARD_GITLEAKS_BIN="$CASE_ROOT/scanner-crash" \
-    AGENT_GUARD_GITLEAKS_CONFIG="$POLICY" "$GUARD" scan-path .
+commit() {
+  env AGENT_GUARD_GITLEAKS_BIN="$1" AGENT_GUARD_GITLEAKS_CONFIG="$POLICY" \
+    git -c core.hooksPath="$ROOT/githooks" -c user.name=t -c user.email=t@example.invalid commit -q -m note
+}
+expect 1 'native Git hook blocks a commit when the scanner fails' commit "$CASE_ROOT/scanner-crash"
+expect 0 'control: the same commit passes with a working scanner' commit "$SCANNER"
 expect 2 'explicit exec retains its fail-closed dependency status' \
   env AGENT_GUARD_OUTPUT_REDACT=mask \
     AGENT_GUARD_GITLEAKS_BIN="$CASE_ROOT/missing-scanner" \

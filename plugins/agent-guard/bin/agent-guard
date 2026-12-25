@@ -1830,8 +1830,8 @@ AG_AUDIT_FILE=
 AG_AUDIT_ID=
 AG_AUDIT_START=0
 AG_LIVE_PROBE_MARKER=
-# Set once, AG_UID at startup and AG_OS by audit_begin; the audit helpers
-# otherwise start uname and id on every ownership check.
+# Set once by audit_begin; the audit helpers otherwise start uname and id on
+# every ownership check.
 AG_OS=
 AG_UID=
 # The private directory audit_begin validated, or empty. With logging off it is
@@ -2241,7 +2241,7 @@ audit_begin() {
   AG_AUDIT_START=$(date +%s 2>/dev/null) || AG_AUDIT_START=0
   case "$AG_AUDIT_START" in ''|*[!0-9]*) AG_AUDIT_START=0 ;; esac
   AG_OS=$(uname -s 2>/dev/null) || AG_OS=
-  [ -n "${AG_UID:-}" ] || AG_UID=$(id -u 2>/dev/null) || AG_UID=
+  AG_UID=$(id -u 2>/dev/null) || AG_UID=
   ag_candidate=
   ag_dir=$(audit_directory create) || ag_dir=
   if [ "$ag_log" = off ]; then
@@ -2320,17 +2320,19 @@ audit_export() {
     | jq -Rcn --arg run_id_re "$AUDIT_RUN_ID_JQ_REGEX" --arg commands "$AUDIT_COMMANDS" \
         --arg notes "$AUDIT_NOTES" --arg reasons "$AUDIT_REASONS" '
       def words($list): $list | split(" ")[];
+      # jq prints a number with the digits it was written with, however many.
+      def digits: type == "number" and (tostring | test("^[0-9]{1,10}$"));
       [inputs | fromjson?
       | select(type == "object" and .schema == 1)
       | select(.run_id | type == "string" and test($run_id_re))
-      | select(.time | type == "number" and . >= 0 and . <= 9999999999 and floor == .)
+      | select(.time | digits)
       | select(.version | type == "string" and test("^[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}$"))
       | select(.command | IN(words($commands)))
       | select(.host | IN("claude", "codex", "cli"))
       | select(.phase | IN("started", "finished"))
       | select(.outcome | IN("pending", "pass", "interrupted", words($notes)))
-      | select(.exit_code == null or (.exit_code | type == "number" and . >= 0 and . <= 255 and floor == .))
-      | select(.duration_seconds | type == "number" and . >= 0 and . <= 9999999999 and floor == .)
+      | select(.exit_code == null or (.exit_code | digits and . <= 255))
+      | select(.duration_seconds | digits)
       | select(.reason == null or (.reason | IN(words($reasons))))
       | {schema,run_id,time,version,command,host,phase,outcome,exit_code,duration_seconds,reason}]
       | sort_by(.run_id)[]
@@ -3224,7 +3226,7 @@ degraded_missing_components() {
 # still ran its protected-path and deny-pattern checks.
 degraded_hook_message() {
   case "${AGENT_GUARD_HOOK_HOST:-claude}" in
-    codex) setup_ref='$setup-agent-guard' ;;
+    codex) setup_ref='$agent-guard:setup-agent-guard' ;;
     *) setup_ref='/agent-guard:setup-agent-guard' ;;
   esac
   degraded_missing_components
@@ -4545,8 +4547,8 @@ filter_lockfile_hashes() {
 scan_lockfiles_under() {
   root=$1
   label=$2
-  blob=$(mktemp_file) || die "failed to create temp file"
-  list=$(mktemp_file) || { rm -f "$blob"; die "failed to create temp file"; }
+  blob=$(mktemp_file) || die_with_status "$SCAN_STATUS_UNAVAILABLE" "failed to create temp file"
+  list=$(mktemp_file) || { rm -f "$blob"; die_with_status "$SCAN_STATUS_UNAVAILABLE" "failed to create temp file"; }
   set --
   for ag_slu_name in $LOCKFILE_NAMES; do
     set -- "$@" -o -name "$ag_slu_name"
@@ -4575,7 +4577,8 @@ scan_lockfiles_under() {
     rm -f "$blob"
     return 0
   fi
-  run_gitleaks_stdin "$label lockfile content" repo <"$blob"
+  # A subshell, so that an exit in the scan becomes a status for scan-path.
+  (run_gitleaks_stdin "$label lockfile content" repo) <"$blob"
   status=$?
   rm -f "$blob"
   return "$status"
@@ -5152,13 +5155,13 @@ merge_scan_status() {
   esac
 }
 
-# scan-path's documented exits differ: a scanner error is 2 and outranks a
-# finding, so the caller sees that part of the tree went unscanned.
+# scan-path ranks them the other way: a scan that failed outranks a finding, so
+# the caller sees that part of the tree went unscanned.
 merge_scan_path_status() {
   case "$1" in
     0) ;;
     1) [ "$result" -eq 0 ] && result=1 ;;
-    *) result=2 ;;
+    *) result=$SCAN_STATUS_UNAVAILABLE ;;
   esac
 }
 
@@ -5170,7 +5173,10 @@ scan_staged() {
   [ "$status" -eq 0 ] || return "$status"
   narrow_merge_added 0 || return $?
   [ -n "$added" ] || return 0
+  result=0
   scan_text_direct "staged added lines" "$added" repo
+  merge_scan_status "$?"
+  return "$result"
 }
 
 # What a `git commit` records: the index, plus tracked work-tree changes that
@@ -8703,7 +8709,19 @@ emit_post_tool_replacement() {
       ;;
     *)
       claude_post_tool_shape
-      emit_answer '{"hookSpecificOutput":{"hookEventName":"PostToolUse","updatedToolOutput":%s}}\n' "$replacement"
+      # The model sees neither stderr nor why an output past a size limit is a
+      # bare placeholder, and reads it as a found secret. The clause is fixed
+      # text and numbers, so it needs no JSON escaping. A replacement the host
+      # may reject gets no notice: the model would then have the output.
+      ept_notice=
+      case "$POST_TOOL_SHAPE_KEPT:$WHOLE_MASK_REASON" in
+        0:*) ;;
+        *:size|*:large)
+          whole_mask_cause
+          ept_notice="\"additionalContext\":\"Agent Guard masked this whole output $wm_cause. For a file, read it in ranges instead (for Read: offset and limit).\","
+          ;;
+      esac
+      emit_answer '{"hookSpecificOutput":{"hookEventName":"PostToolUse",%s"updatedToolOutput":%s}}\n' "$ept_notice" "$replacement"
       ;;
   esac
 }
@@ -11504,8 +11522,12 @@ hook_session_start() {
     fi
   fi
 
-  # The hint is for the user, so Codex's model context does not get it.
+  # The next two are for the user, so Codex's model context does not get them.
   user_message=$message
+  # Only the settings file can set open here (personal_settings_apply).
+  if [ "${AGENT_GUARD_INFRA_FAILURE_MODE:-}" = open ]; then
+    user_message="${user_message:+$user_message }agent-guard: the next stable release removes AGENT_GUARD_INFRA_FAILURE_MODE=open, so delete that line from ~/.config/agent-guard/settings or change it to closed."
+  fi
   if session_start_helper_hint; then
     if [ -n "$user_message" ]; then user_message="$user_message $GITLEAKS_HELPER_HINT"; else user_message=$GITLEAKS_HELPER_HINT; fi
   fi
@@ -11741,15 +11763,22 @@ exec_mask_all() {
   [ -n "$WHOLE_MASK_REASON" ] || WHOLE_MASK_REASON=$1
 }
 
+exec_usage() {
+  cat >&2 <<EOF
+Usage: $PROGRAM exec [--] <cmd> [args...]
+Runs <cmd>, captures its stdout and stderr together, masks secret-like values
+and PII, prints the result, and exits with the status of <cmd>. The output
+appears only after <cmd> ends, so use it for non-interactive commands.
+EOF
+}
+
 do_exec() {
-  [ "${1:-}" = "--" ] && shift
+  case "${1:-}" in
+    -h|--help) exec_usage; exit 0 ;;
+    --) shift ;;
+  esac
   if [ "$#" -eq 0 ]; then
-    {
-      printf '%s\n' "Usage: $PROGRAM exec [--] <cmd> [args...]"
-      printf '%s\n' "Runs <cmd>, captures combined stdout+stderr (BUFFERED; for"
-      printf '%s\n' "non-interactive info commands), masks secret-like values and"
-      printf '%s\n' "PII, prints the redacted output, then exits with <cmd>'s status."
-    } >&2
+    exec_usage
     exit 2
   fi
 
@@ -12807,7 +12836,10 @@ AG_RUNDIR_RELATIVE=
 case "$AGENT_GUARD_RUNDIR" in ''|/*) ;; *) AG_RUNDIR_RELATIVE=1; AGENT_GUARD_RUNDIR=$PWD/$AGENT_GUARD_RUNDIR ;; esac
 AG_EXIT_TMP_DIR=
 # Saved once so rundir_temp_file can restore it without a process per file.
-AG_UMASK=$(umask 2>/dev/null) || AG_UMASK=
+# Through a file, which costs no process either.
+AG_UMASK=
+[ -z "$AGENT_GUARD_RUNDIR" ] || { umask >"$AGENT_GUARD_RUNDIR/umask" && IFS= read -r AG_UMASK <"$AGENT_GUARD_RUNDIR/umask"; } 2>/dev/null || :
+[ -n "$AG_UMASK" ] || AG_UMASK=$(umask 2>/dev/null) || AG_UMASK=
 case "${1:-}:${2:-}" in check:--record-unmasked) AG_RECORD_UNMASKED=1 ;; *) AG_RECORD_UNMASKED= ;; esac
 # The second rm is for one that hooks/launch.sh killed at the time limit.
 # Logging is independent of stdout and never changes the guard's exit status.
@@ -12817,12 +12849,12 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# In the foreground, not in $(...): a caller may start this process with
-# SIGCHLD blocked, and dash's wait would then never see a child end. dash
-# clears its signal mask after a command it runs in the foreground, and later
-# children inherit that. true is for an id that could not run.
-{ id -u >"${AGENT_GUARD_RUNDIR:-/dev/null}${AGENT_GUARD_RUNDIR:+/uid}"; } 2>/dev/null || /usr/bin/true 2>/dev/null || :
-[ -z "$AGENT_GUARD_RUNDIR" ] || { IFS= read -r AG_UID <"$AGENT_GUARD_RUNDIR/uid"; } 2>/dev/null || AG_UID=
+# A caller may start this process with SIGCHLD blocked, and dash's wait would
+# then never see a child end. dash clears its signal mask once it has forked
+# for a command in the foreground, not for $(...), and later children inherit
+# that. The command need not exist: nothing can be below /dev/null, so this
+# starts no program. bash waits without the signal.
+[ -n "${BASH_VERSION:-}" ] || /dev/null/none 2>/dev/null || :
 
 # A bin/lib file that could not be used leaves no check able to run. A hook
 # takes the rule hooks/launch.sh applies to a missing binary: the four hooks
@@ -12933,7 +12965,7 @@ case "$cmd" in
     export AGENT_GUARD_CLI_REF
     exec sh "$ROOT_DIR/scripts/gitleaks-checksum.sh" "$@"
     ;;
-  version) printf '%s %s\n' "$PROGRAM" "$VERSION" ;;
+  version|--version) printf '%s %s\n' "$PROGRAM" "$VERSION" ;;
   ''|-h|--help|help) usage; exit 0 ;;
   *) usage; exit 2 ;;
 esac

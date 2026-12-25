@@ -195,13 +195,23 @@ jobs:
           # git describe on main no longer sees it; its merge base with main
           # is the release commit (or the tag itself for older releases).
           last=$(git merge-base "v$PREVIOUS_VERSION" HEAD 2>/dev/null || git rev-list --max-parents=0 HEAD)
+          # The release notes are cut from this entry, so it takes over the text
+          # of a "## Unreleased" section above the newest version (part 1 here).
+          part='/^## / { part = (part < 2 && /^## Unreleased[ \t]*$/) ? 1 : 2; if (part == 1) next }'
+          notes=
+          if [ -f CHANGELOG.md ]; then
+            notes=$(awk "$part"' part == 1 && (NF || text) { text = 1; print }' CHANGELOG.md)
+          fi
           {
             echo "## v${v} - $(date -u +%F)"
             echo
+            if [ -n "$notes" ]; then
+              printf '%s\n\n' "$notes"
+            fi
             git log "${last}..HEAD" --pretty='- %s' || true
             echo
             if [ -f CHANGELOG.md ]; then
-              cat CHANGELOG.md
+              awk "$part"' part != 1' CHANGELOG.md
             fi
           } > CHANGELOG.new
           mv CHANGELOG.new CHANGELOG.md

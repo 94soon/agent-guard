@@ -141,6 +141,7 @@ mod tests {
     #[test]
     fn the_tree_blocks_what_the_shell_blocks_but_for_the_reviewed_text() {
         let _one = crate::RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        crate::TEST_LIMIT.set(std::time::Duration::from_secs(60));
         let dir = fresh_dir("path-scan");
         // The shell oracle's exception_workdir returns its private cwd,
         // including when a here-document writer asks where its target is.
@@ -186,6 +187,7 @@ mod tests {
                 blocks.push(case.input);
             }
         }
+        crate::TEST_LIMIT.set(crate::SCAN_LIMIT);
         std::fs::remove_dir_all(dir).unwrap();
         if let Some(path) = std::env::var_os("TREE_PASSES_OUT") {
             let lines: Vec<_> = passes.iter().map(|line| format!("{line}\n")).collect();

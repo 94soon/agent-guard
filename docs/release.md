@@ -16,6 +16,10 @@ script. Run it from a checkout of the current `main`, with `gh` signed in to an
 account that can approve workflow runs and merge pull requests in this
 repository and in `JeongJaeSoon/homebrew-tap`. It also needs `jq` and `shasum`.
 
+Write notes for the next release under a `## Unreleased` heading at the top of
+`CHANGELOG.md`: the release moves them into its version entry, above the list
+of commits, and into the release notes.
+
 ## How long it takes, and how to continue
 
 The candidate checks alone take up to 105 minutes when macOS runners are free.
@@ -62,10 +66,18 @@ the checkout first. `--preflight` says which release would be continued.
    - Require the jobs the scope selected
    - Require the jobs the selection chose
 
-   `tests/repo-rules.sh` fails when this list and the workflows differ. Before
-   you add a step here, check that it can fail only because of another job's
-   result: the script does not halt for a failure in it when a runner was
-   missing. Move anything else the step does into a step of its own.
+   `tests/repo-rules.sh` fails when this list and the workflows differ, when
+   the text of one of these steps changes, or when another step takes its name.
+   Before you add or change a step here, check that it can fail only because of
+   another job's result: the script does not halt for a failure in it when a
+   runner was missing. Move anything else the step does into a step of its own.
+
+   A complete performance measurement over its threshold is a warning here, as
+   it is in `release.yml`: the script prints the numbers and goes on. A
+   measurement that is missing, unfinished or invalid halts it. If the
+   threshold also fails a required check of the release pull request (the shell
+   instruction count), the script halts in step 4, because `main` does not
+   accept the merge.
 4. **Release pull request.** The workflow runs of the bot's pull request wait in
    `action_required`. The script approves those that hold a required check of
    `main` (CI, HOL Plugin Scanner, Plugin Validation, PR ticket and Performance
@@ -100,8 +112,8 @@ It halts when:
 - the checkout is not the current `main`, the `main` CI run is not a success,
   or a pinned hash does not match;
 - a stable release was already published today;
-- a candidate run failed for any reason other than a missing runner. The
-  message names the job;
+- a candidate run failed for any reason other than a missing runner or a
+  performance threshold. The message names the job;
 - a run still fails after its last attempt, or the release run fails anywhere
   but in the wait of its `verify` job;
 - there is not exactly one open release pull request, it was not opened by the

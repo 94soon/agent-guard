@@ -800,5 +800,28 @@ check 'status counts blocked calls by reason' test "$(cat "$CASE/counts")" = '  
   1 bash_container_protected_stack
   1 no reason recorded'
 
+# jq prints a number with the digits it was written with, so an edited record
+# could carry anything after the point.
+for field in time exit_code duration_seconds; do
+  (umask 077; sed "s/\"$field\":[0-9]*/&.00000000000000000000271828/" "$CASE/blocked" \
+    >"$XDG_STATE_HOME/agent-guard/event-1000000000-$field")
+done
+export_logs
+check 'export drops a record whose number has digits after the point' sh -c \
+  '[ "$(cat "$2"/event-* | grep -c 271828)" -eq 3 ] && [ "$(grep -c bash_container_protected_stack "$1")" -eq 1 ]' \
+  _ "$CASE/export" "$XDG_STATE_HOME/agent-guard"
+
+# A state directory that takes no record: the block and its message stay.
+new_case
+mkdir -p "$XDG_STATE_HOME/agent-guard"
+chmod 500 "$XDG_STATE_HOME/agent-guard"
+jq -nc '{session_id:"reason",hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"cat .env"}}' \
+  | "$GUARD" hook-pre-tool >"$CASE/out" 2>"$CASE/err"
+block_status=$?
+check 'a Bash block without a place for its record still blocks and names its reason' sh -c \
+  '[ "$1" -eq 2 ] && grep -Fq "reason=bash_protected_path_text_match;" "$2" && [ -z "$(ls "$3")" ]' \
+  _ "$block_status" "$CASE/err" "$XDG_STATE_HOME/agent-guard"
+chmod 700 "$XDG_STATE_HOME/agent-guard"
+
 printf '%s audit log checks passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

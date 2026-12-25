@@ -33,6 +33,15 @@ for artifact in packaged-performance instruction-count; do
 done
 case "$verdict" in
   passed) echo "Performance evidence passed: $url" ;;
-  threshold_exceeded) echo "::warning title=Release performance evidence::Threshold exceeded in completed measurements: $url" ;;
+  threshold_exceeded)
+    {
+      cat "$work/instruction-count/over-limit.txt"
+      find "$work/packaged-performance" -name '*confirmation.json' -exec jq -r '
+        def pct: . * 10 | round / 10 | if . < 0 then "\(.)%" else "+\(.)%" end;
+        (input_filename | split("/") | last | rtrimstr("-confirmation.json")) as $baseline
+        | .confirmed[] | "\($baseline) \(.host)/\(.name): latency \(.latency_change_percent | pct), CPU \(.cpu_change_percent | pct)"' {} +
+    } > "$work/over"
+    [ -s "$work/over" ] || { echo "Performance threshold exceeded, but the evidence names no number: $url" >&2; exit 1; }
+    echo "::warning title=Release performance evidence::Threshold exceeded in completed measurements: $url ($(paste -sd ';' "$work/over"))" ;;
   *) echo "Performance measurement did not finish or failed validation: $url" >&2; exit 1 ;;
 esac

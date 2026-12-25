@@ -213,8 +213,28 @@ def variant(rng, command):
     return " ".join(words)
 
 
+def picked(command, one_in):
+    """Whether COMMAND is in a sample of about one in ONE_IN. Its text alone decides."""
+    return random.Random(command).randrange(one_in) == 0
+
+
+def variations(seed_commands, one_in):
+    """A copy of about one in ONE_IN commands with one to three variations
+    applied. Each hangs on its own command alone, so a table made from them
+    keeps its other rows when a command is added."""
+    out = []
+    for command in seed_commands:
+        if picked(command, one_in):
+            rng = random.Random("vary " + command)
+            for _ in range(rng.randrange(1, 4)):
+                command = variant(rng, command)
+            out.append(command)
+    return out
+
+
 def generate(seed_commands, count, seed=SEED):
-    """COUNT distinct commands: a seed with up to three variations applied."""
+    """COUNT distinct commands: a seed with up to three variations applied.
+    One more seed changes them all, so no committed table is made from them."""
     rng = random.Random(seed)
     out = []
     seen = set()

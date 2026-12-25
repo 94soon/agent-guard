@@ -3,6 +3,7 @@
 # fixture. Only the download is mocked; archive and checksum checks are real.
 # require-checksum takes true or false only; any other value fails the step
 # before it downloads anything, even when gitleaks is already installed.
+# The last cases run every step of the Action without jq and git.
 set -u
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
@@ -132,5 +133,46 @@ for value in True TRUE yes 1 on False no 0 ' true' 'true '; do
 done
 run_case invalid-preinstalled 2 "$checksum" success yes "$invalid" "$CASE_ROOT/preinstalled:"
 
-printf '%s Action cleanup checks, %s failed\n' "$checked" "$failed"
+# Every step of the Action, in order, on a runner that has neither jq nor git:
+# it scans with a gitleaks already on PATH and returns the scan's status.
+mkdir "$CASE_ROOT/steps" "$CASE_ROOT/runner-bin" "$CASE_ROOT/clean" "$CASE_ROOT/dirty"
+awk -v dir="$CASE_ROOT/steps" '
+  /^    - name:/ { script=0 }
+  /^      run: \|$/ { script=1; steps++; next }
+  script { print substr($0,9) >(dir "/" steps ".sh") }
+' "$ROOT/action.yml"
+for dep in sh env bash dirname basename pwd readlink realpath uname tr mktemp mkdir rmdir mv chmod rm cp cat head \
+  tail cut sort sed grep awk find xargs wc od id date stat sleep ls ln ps kill perl setsid shasum sha256sum; do
+  dep_path=$(command -v "$dep") || continue
+  case $dep_path in /*) ln -s "$dep_path" "$CASE_ROOT/runner-bin/$dep" ;; esac
+done
+cp "$ROOT/tests/fixtures/mock-gitleaks" "$CASE_ROOT/runner-bin/gitleaks"
+printf 'plain text\n' >"$CASE_ROOT/clean/note.txt"
+{ printf 'PRIVATE'; printf ' KEY\n'; } >"$CASE_ROOT/dirty/note.txt"
+
+run_action() {
+  expected=$1
+  scanned=$2
+  actual=0
+  for step in "$CASE_ROOT"/steps/*.sh; do
+    (cd "$CASE_ROOT/$scanned" && env -i PATH="$CASE_ROOT/runner-bin" HOME="$CASE_ROOT" TMPDIR="$CASE_ROOT" \
+      RUNNER_TEMP="$CASE_ROOT" GITHUB_PATH="$CASE_ROOT/github-path" GITHUB_ACTION_PATH="$ROOT" \
+      AGENT_GUARD_LOG_MODE=off AGENT_GUARD_REQUIRE_CHECKSUM=true AGENT_GUARD_GITLEAKS_CONFIG= AGENT_GUARD_PATHS=. \
+      "$BASH_BIN" "$step") >"$CASE_ROOT/action.out" 2>&1
+    actual=$?
+    [ "$actual" -eq 0 ] || break
+  done
+  checked=$((checked + 1))
+  if [ "$actual" -eq "$expected" ]; then
+    printf 'ok - without jq and git the Action exits %s for %s files\n' "$expected" "$scanned"
+  else
+    printf 'not ok - without jq and git the Action exits %s for %s files (got %s)\n' "$expected" "$scanned" "$actual"
+    sed 's/^/  /' "$CASE_ROOT/action.out"
+    failed=$((failed + 1))
+  fi
+}
+run_action 0 clean
+run_action 1 dirty
+
+printf '%s Action checks, %s failed\n' "$checked" "$failed"
 [ "$failed" -eq 0 ]

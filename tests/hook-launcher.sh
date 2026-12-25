@@ -1180,9 +1180,9 @@ for shell in $shells; do
     || ab_bad="$ab_bad (a record without 10 fields)"
   ab_case 'second line' 010 allow native 0 n allow CORE_TRACE='allow\ndefer late\n'
   ab_case '128 bytes' 012 allow native 0 n "$(printf '%0128d' 0)" CORE_TRACE="$(printf '%0140d' 0)\n"
-  # The longest line of the tree shadow fits behind a helper line.
-  ab_case 'tree shadow' 024 allow native 0 n 'helper notice core-0123456789ab path-unknown near-redirect wide-redirect' \
-    CORE_TRACE='helper\nnotice core-0123456789ab path-unknown near-redirect wide-redirect\n'
+  # The build of the core stays behind its word and a helper line.
+  ab_case 'core build' 024 allow native 0 n 'helper rewrite core-0123456789ab' \
+    CORE_TRACE='helper\nrewrite core-0123456789ab\n'
   # A trace the user set is left alone: the core writes there, and the record
   # has no reason.
   : >"$CASE/native-user-trace-$shell"

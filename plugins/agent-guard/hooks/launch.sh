@@ -62,9 +62,8 @@
 # fields: the arm (n when the core ran, s when the call was picked to skip
 # it, - when no arm was picked) and the core's answer from the first 128 bytes
 # of its trace: the first line that is not helper (the core's word, allow,
-# notice, block, or defer and a reason code, then core- and the short commit
-# it was built from, then with AGENT_GUARD_TREE_SHADOW=on the three words of
-# native/hook-core/src/bash/tree/shadow.rs), after "helper " when helper lines
+# notice, rewrite, block, withhold, or defer and a reason code, then core- and
+# the short commit it was built from), after "helper " when helper lines
 # came before it (the gitleaks helper ran), keeping only a-z, 0-9, space and
 # -. The reason is -
 # when the core did not run (arm s), wrote nothing, or

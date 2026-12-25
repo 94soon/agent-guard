@@ -4681,7 +4681,7 @@ redact_tool_output_response() {
     # The run directory goes when the hook ends, so its file is read here. The
     # rest is not waited for, and holds none of the descriptors the host reads.
     mm_records=$(cat "$AG_MASK_TAGS" 2>/dev/null) || mm_records=
-    (. "$ROOT_DIR/scripts/mask-measure.sh" && mask_measure_record) </dev/null >/dev/null 2>&1 6>&- 7>&- &
+    (. "$ROOT_DIR/scripts/mask-measure.sh" && mask_measure_limited) </dev/null >/dev/null 2>&1 6>&- 7>&- &
   fi
 
   [ "$did_secret" -eq 1 ] || [ "$did_pii" -eq 1 ] || [ "$did_pack" -eq 1 ] || return 0

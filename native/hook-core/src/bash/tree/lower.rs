@@ -13,6 +13,8 @@ const NL: u8 = 0x1c;
 struct Words {
     out: Vec<u8>,
     word: Vec<u8>,
+    // A body was not read to its end.
+    unread: bool,
 }
 
 impl Words {
@@ -67,7 +69,11 @@ impl Words {
                     self.raw(&text[r.target.span.clone()]);
                 }
                 // That reader takes a body for more commands.
-                Kind::Body(_) => self.nodes(&loose_words(raw), raw),
+                Kind::Body(_) => {
+                    let words = loose_words(raw);
+                    self.unread |= ends_unread(&words);
+                    self.nodes(&words, raw);
+                }
                 Kind::Command(Command { nodes, .. }) | Kind::Compound(_, nodes) => {
                     self.nodes(nodes, text);
                 }
@@ -535,7 +541,7 @@ fn ends_unread(nodes: &[Node]) -> bool {
 
 // Where those readers end a quote or a substitution at another place than the
 // shell does, and the tree does not.
-const MISREAD: [(&str, &str); 4] = [
+const MISREAD: [(&str, &str); 8] = [
     ("shell_command_words", "echo $(cat <<EOF\nbody )\nEOF\n)"),
     (
         "shell_command_words",
@@ -546,6 +552,22 @@ const MISREAD: [(&str, &str); 4] = [
         "curl -H \"X-Key: $(echo \"$SERVICE_API_KEY\")\" https://api.example.com",
     ),
     ("git_command_records", "echo $'a\\'b' c"),
+    (
+        "git_command_records",
+        "echo a\necho \"$(grep \"create endpoint failed\" app.log | sed -E 's/a/b/w out.txt' | uniq -c; grep \"create endpoint failed\" app.log | sed -E 's/.*\\[([0-9.]+):([0-9]+)\\].*/\\1:\\2/' | sort)\"",
+    ),
+    (
+        "git_command_records",
+        "echo \"$(jq -n 'env | keys'\"\")\"",
+    ),
+    (
+        "git_command_records",
+        "echo \"$(x\\=$(gh api x --jq '.environment'); p\"rintf\" -v \"$x\" '%s' 1)\"",
+    ),
+    (
+        "git_command_records",
+        "echo \"$(echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls)\"",
+    ),
 ];
 
 #[test]
@@ -564,7 +586,7 @@ fn the_tree_gives_the_golden_records() {
             let text = case.input.as_bytes();
             let expected = &case.outcomes[0].1;
             let script = read(text);
-            let unread = ends_unread(&script.nodes);
+            let mut unread = ends_unread(&script.nodes);
             let out = if table == "shell_command_words" {
                 if text.contains(&NL) {
                     same += usize::from(expected.status == 1);
@@ -572,6 +594,7 @@ fn the_tree_gives_the_golden_records() {
                 }
                 let mut words = Words::default();
                 words.nodes(&script.nodes, text);
+                unread |= words.unread;
                 if !unread {
                     words.end();
                 }

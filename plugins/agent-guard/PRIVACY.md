@@ -71,8 +71,9 @@ command keeps the name its message prints after `reason=`:
 `bash_container_text_unreadable`, `bash_container_session_role_invalid`,
 `bash_container_policy_unreadable`, `bash_container_protected_stack`,
 `bash_container_db_client`, or `bash_container_unresolved_target`. A block
-whose message prints no name is recorded without a reason. The code names the
-check that stopped the call, never the command, value, path, or rule text.
+that has none of the fixed codes above is recorded without a reason. The code
+names the check that stopped the call, never the command, value, path, or rule
+text.
 
 The default retention target is 1,000 invocations and seven days. Cleanup runs
 once at invocation start, examines at most 2,000 top-level entries, and only
@@ -112,15 +113,18 @@ With `AGENT_GUARD_MASK_MEASURE=on` in the personal settings file (off by
 default; the environment cannot turn it on), `masking.jsonl` in the same
 directory gets one line for each tool output the `PostToolUse` hook checked
 and one for each value it masked, whatever `AGENT_GUARD_LOG_MODE` says. Every
-line holds the time, the host, the tool (`mcp` for every MCP tool, `other` for
+line holds the time, the host (`claude` or `codex`), the tool (`mcp` for every MCP tool, `other` for
 one the host does not ship) and a guess at the kind of text (`source`, `diff`,
 `log`, `json`, `env`, `prose`, `search` or `unknown`). The line of an output adds whether nothing,
 single values or the whole output was masked, and a fixed word for why it was
-whole. The line of a value adds the rule family, a length range, the classes
+whole; `other` stands for a mask that no line of a value describes, such as
+that of an output with a NUL character. The line of a value adds the rule family, a length range, the classes
 of its characters, whether it looks like a word, an identifier or a random
 string, how many places it was replaced in, and before how many of those no
 key name stands. It never holds the value, the key name, a path, output text,
-a command, a digest or an exact length. The file has mode 0600 and moves to
+a command, a digest or an exact length. A background process writes the lines
+after the hook has answered; one still running after 20 seconds is stopped,
+and the lines it had not written are lost. The file has mode 0600 and moves to
 `masking.jsonl.1` past 16 MiB, replacing the previous one. `agent-guard logs
 masking` prints both as tables; `agent-guard logs export` does not include
 them. Nothing is sent anywhere. Delete both files when the measurement is done.
@@ -192,8 +196,8 @@ With `AGENT_GUARD_NATIVE_HOOKS=ab` as well (an A/B measurement of the native
 core below; without timing it is the same as `on`), each record adds two
 fields: the arm (`n` when the core ran, `s` when the call was picked to skip
 it, `-` when no arm was picked) and the core's answer (its word, `allow`,
-`notice`, `block`, or `defer` and a reason such as `defer scan-finding`,
-then `core-` and the short commit the core was built from, all after `helper`
+`notice`, `rewrite`, `block`, `withhold`, or `defer` and a reason such as
+`defer scan-finding`, then `core-` and the short commit the core was built from, all after `helper`
 when the gitleaks helper ran), at most 128 bytes holding only lowercase
 letters, digits, spaces and `-`, or `-` when there is none. To read the answer
 the launcher creates one more file in `TMPDIR` (`agent-guard-trace.<random>`,

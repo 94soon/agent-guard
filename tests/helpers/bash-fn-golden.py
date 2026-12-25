@@ -10,8 +10,8 @@ stdout, stderr, exit status and the globals it leaves, from /bin/sh with the
 function bodies cut out of bin/agent-guard and bin/lib by extract-functions.sh
 and the system awk and grep (PATH is /usr/bin:/bin). A line holds "out" when
 every locale in LOCALES gave one result, and "by_locale" otherwise. A field
-that is not UTF-8 is written as <field>_hex. Inputs are bash_parity.seeds and
-GENERATED variations of them, or the row's own. Adding a function is adding a row to FUNCTIONS;
+that is not UTF-8 is written as <field>_hex. Inputs are bash_parity.seeds,
+variations of some of them and EDGES, or the row's own. Adding a function is adding a row to FUNCTIONS;
 tests/bash-fn-golden.sh compares a fresh run with tests/fixtures/bash-fn.
 """
 import concurrent.futures
@@ -30,7 +30,7 @@ sys.path.insert(0, os.path.join(root, "native", "hook-core"))
 import bash_parity  # noqa: E402
 
 LOCALES = ["unset", "C", "en_US.UTF-8", "ko_KR.UTF-8"]
-GENERATED = 200
+VARIED = 12  # one seed in so many gets a varied copy
 
 # Input classes the seeds and their variations do not hold.
 EDGES = [
@@ -60,6 +60,13 @@ EDGES += [head % (CODE + line + CODE) for line in ("`cat .env`\n", "`git commit 
                        "cat > tool <<'EOF'\n%sEOF\n./tool")]
 EDGES += ["tool " + "y " * n + "git commit -n; ls" for n in (28, 29, 30, 31, 60)]
 EDGES += ["{git" + ",{a,b}" * n + "} commit; ls" for n in (5, 6, 12)] + ["{ " + "a; " * 40 + "git push; }"]
+# Every form of a variation, whichever the sample holds, on two commands of which
+# each row that takes only some inputs takes one.
+FORMS = []
+for command in ('echo "$X" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls', "cat <<EOF\n$(git push)\nEOF\nls"):
+    FORMS += [form.format(command) for form in bash_parity.WRAPPERS + bash_parity.SEPARATORS]
+    FORMS += [command.replace("push", "pu%ssh" % dollar) for dollar in bash_parity.DOLLARS]
+    FORMS += [bash_parity.variant(random.Random(i), command) for i in range(60)]
 
 # Inputs of the deny-pattern step's functions, beside the ones above.
 STEP_INPUTS = [
@@ -667,8 +674,7 @@ def deny_names():
 
 def seeds_and_variations():
     seeds = bash_parity.seeds(root)
-    known = set(seeds)
-    return seeds + [c for c in bash_parity.generate(seeds, GENERATED) if c not in known]
+    return list(dict.fromkeys(seeds + bash_parity.variations(seeds, VARIED) + FORMS))
 
 
 # One text for each way a command names, or hides, a change of directory.
@@ -800,10 +806,7 @@ def main():
         return
     out_dir = sys.argv[1]
     functions = {name: FUNCTIONS[name] for name in sys.argv[2:] or FUNCTIONS}
-    seeds = bash_parity.seeds(root)
-    known = set(seeds)
-    inputs = seeds + [c for c in bash_parity.generate(seeds, GENERATED) if c not in known]
-    inputs += [c for c in EDGES if c not in set(inputs)]
+    inputs = list(dict.fromkeys(seeds_and_variations() + EDGES))
     own = {name: spec["inputs"](inputs) if "inputs" in spec else inputs for name, spec in functions.items()}
     if out_dir == "--stale":
         for name, spec in functions.items():
