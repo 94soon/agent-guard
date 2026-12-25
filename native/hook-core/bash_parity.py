@@ -284,6 +284,17 @@ def unread(command, cli, core):
     return all(check.returncode > 0 and check.stderr for check in checks)
 
 
+UNRESOLVED_BLOCK = re.compile(rb"could not be resolved safely [^\n]* Blocking because "
+                              rb"AGENT_GUARD_INFRA_FAILURE_MODE=closed\.\n\Z")
+
+
+def blocked_first(cli, core):
+    """Whether both block, the CLI under closed because it cannot tell what runs and the core for one of
+    TREE_REASONS: what reviewed lets the core block where the default mode has the CLI give a notice."""
+    return (cli[0] == core[0] == 2 and cli[1] == core[1] and bool(UNRESOLVED_BLOCK.search(cli[2]))
+            and bool(TREE_REASONS.search(core[2])))
+
+
 def payload(command, cwd):
     return json.dumps({"session_id": "oracle", "hook_event_name": "PreToolUse", "tool_name": "Bash",
                        "tool_input": {"command": command}, "cwd": cwd},

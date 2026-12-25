@@ -92,9 +92,12 @@ oracle_control() {
 }
 oracle_control oracle-must-fail bash-x '{}' 2 8
 oracle_control oracle-must-pass foo '' 3 0
-# The one block the oracle allows where the CLI passes: the core says it could
-# not read the command, and every shell says its syntax is wrong. Neither the
-# other direction, nor a command one shell reads, nor another reason will do.
+# Two differences the oracle allows and counts. The CLI passes and the core
+# blocks: it says it could not read the command, and every shell says its syntax
+# is wrong. Neither the other direction, nor a command one shell reads, nor
+# another reason will do. And both block: the CLI under closed as it cannot tell
+# what runs, the core for a protected path. No other reason of either will do,
+# nor a call one of them passes.
 python3 -I - "$ROOT/native/hook-core" <<'EOF'
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -114,6 +117,25 @@ for command, cli, core, allowed in [
 ]:
     if bash_parity.unread(command, cli, core) != allowed:
         sys.exit("::error::bash_parity.unread answers wrong for %r, CLI %d, core %d" % (command, cli[0], core[0]))
+closed = b" Blocking because AGENT_GUARD_INFRA_FAILURE_MODE=closed.\n"
+cannot_tell = (2, b"", b"agent-guard: a git commit or push could not be resolved safely (x); run it alone;" + closed)
+path = (2, b"", b"agent-guard: blocked\nagent-guard: reason=bash_protected_path_text_match; x\n")
+other = (2, b"", b"agent-guard: blocked risky shell command by deny pattern\n")
+for cli, core, allowed in [
+    (cannot_tell, path, True),
+    (cannot_tell, passes, False),
+    (passes, path, False),
+    (other, path, False),
+    ((2, b"", b"agent-guard: gitleaks is missing;" + closed), path, False),
+    ((2, b"", cannot_tell[2].replace(b"=closed", b"=open")), path, False),
+    ((2, b"", cannot_tell[2] + b"agent-guard: more\n"), path, False),
+    (cannot_tell, other, False),
+    (cannot_tell, (2, b"", b""), False),
+    (cannot_tell, (2, b"{}", path[2]), False),
+    (path, cannot_tell, False),
+]:
+    if bash_parity.blocked_first(cli, core) != allowed:
+        sys.exit("::error::bash_parity.blocked_first answers wrong for CLI %r, core %r" % (cli, core))
 bash_parity.SHELLS += ("/bin/no-such-shell",)
 try:
     bash_parity.unread("echo 'a", passes, blocks)
