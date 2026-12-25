@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Agent Guard: AIエージェントの秘密鍵漏えいを防ぐ</title>
+<title>Agent Guard: AIエージェントの秘密情報漏えいを防ぐ</title>
 <meta name="description" content="危険な.envの読み取りをブロックし、出力に混ざった鍵をマスクし、コミット前に検査するClaude Code・Codex向けのオープンソースプラグイン。">
 <link rel="canonical" href="https://agent-guard.94soon.dev/ja/">
 <link rel="alternate" hreflang="ko" href="https://agent-guard.94soon.dev/">
@@ -12,7 +12,7 @@
 <link rel="alternate" hreflang="x-default" href="https://agent-guard.94soon.dev/en/">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Agent Guard">
-<meta property="og:description" content="AIエージェントが秘密鍵を漏らす前に止めます">
+<meta property="og:description" content="AIエージェントが秘密情報を漏らす前に止めます">
 <meta property="og:url" content="https://agent-guard.94soon.dev/ja/">
 <meta property="og:image" content="https://agent-guard.94soon.dev/assets/social-preview.png">
 <meta name="twitter:card" content="summary_large_image">
@@ -31,7 +31,7 @@
 
 <main>
 <section class="wrap hero split">
-<h1>AIエージェントが<wbr>秘密鍵を漏らす前に<wbr>止めます</h1>
+<h1>AIエージェントが<wbr>秘密情報を<wbr>漏らす前に<wbr>止めます</h1>
 <p>危険な <code>.env</code> の読み取りをブロックし、出力に混ざった鍵をマスクし、コミット前に変更を検査します。Claude CodeとCodexですぐに使えるオープンソースのプラグインです。</p>
 </section>
 
@@ -58,6 +58,7 @@ brew install JeongJaeSoon/tap/agent-guard</pre>
 <div class="fine">
 <p data-panel="claude">ターミナルに貼り付けると、GitHubから直接インストールされます</p>
 <p data-panel="codex" hidden>ターミナルに貼り付けると、GitHubから直接インストールされます</p>
+<p data-panel="codex" hidden>Codexは、hookを確認して信頼した後にのみ実行します。</p>
 <p data-panel="brew" hidden>CLIのみ入ります。エージェントの保護にはプラグインも必要です</p>
 <p>macOS（Apple silicon）、Linux（x64・arm64）対応。MITライセンス、無料。</p>
 </div>
@@ -66,11 +67,11 @@ brew install JeongJaeSoon/tap/agent-guard</pre>
 </section>
 
 <section class="wrap section">
-<h2>鍵が漏れる経路ごとに<wbr>検査します</h2>
+<h2>鍵が漏れる主な経路で<wbr>検査します</h2>
 <div class="checks">
 <div><h3>ツールの実行前</h3><p>保護されたパスを読もうとするコマンドを、実行前に止めます。</p><p class="result"><code>cat .env</code> <b>ブロック</b></p></div>
 <div><h3>モデルが出力を見る前</h3><p>対応するツールの出力から、秘密情報らしい値をマスクします。</p><p class="result"><code>password=hunter2</code> <b>マスク</b></p></div>
-<div><h3>ファイルの変更後</h3><p>エージェントが変更したファイルをgitleaksで検査します。</p><p class="result"><code>Edit, Write</code> <b>検査</b></p></div>
+<div><h3>ファイルの変更後</h3><p>エージェントが変更したファイルをgitleaksで検査します。</p><p class="result"><code>Edit, Write, apply_patch</code> <b>検査</b></p></div>
 <div><h3>Gitに入る前</h3><p>ステージングされた行を検査し、検査を飛ばすオプションは拒否します。</p><p class="result"><code>git commit --no-verify</code> <b>拒否</b></p></div>
 </div>
 </section>
@@ -91,7 +92,7 @@ brew install JeongJaeSoon/tap/agent-guard</pre>
 <div><h3>ガイドに沿って設定する</h3><p>エージェントを再起動し、次のコマンドを入力してください。<code>jq</code> や <code>gitleaks</code> がなければ、許可を得てからインストールします。</p><pre># Claude Code
 /agent-guard:setup-agent-guard
 # Codex
-$setup-agent-guard</pre></div>
+$agent-guard:setup-agent-guard</pre></div>
 <div><h3>本当に止まるか確かめる</h3><p>この無害なコマンドの実行をエージェントに頼んでください。文字が出力される前にブロックされれば正常です。</p><pre>printf '%s\n' \
   'AGENT_GUARD_LIVE_PRE_TOOL_PROBE'</pre></div>
 </div>

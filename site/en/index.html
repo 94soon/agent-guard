@@ -58,6 +58,7 @@ brew install JeongJaeSoon/tap/agent-guard</pre>
 <div class="fine">
 <p data-panel="claude">Paste it into a terminal to install straight from GitHub</p>
 <p data-panel="codex" hidden>Paste it into a terminal to install straight from GitHub</p>
+<p data-panel="codex" hidden>Codex runs the hooks only after you have reviewed and trusted them.</p>
 <p data-panel="brew" hidden>This installs the CLI only. Protecting an agent also needs the plugin</p>
 <p>macOS (Apple silicon) and Linux (x64, arm64). MIT licensed and free.</p>
 </div>
@@ -66,11 +67,11 @@ brew install JeongJaeSoon/tap/agent-guard</pre>
 </section>
 
 <section class="wrap section">
-<h2>A check at each point where a key can escape</h2>
+<h2>Checks at the main points where a key can escape</h2>
 <div class="checks">
 <div><h3>Before a tool runs</h3><p>Commands that try to read a protected path are stopped before they execute.</p><p class="result"><code>cat .env</code> <b>Blocked</b></p></div>
 <div><h3>Before the model sees output</h3><p>Secret-like values are masked in the output of supported tools.</p><p class="result"><code>password=hunter2</code> <b>Masked</b></p></div>
-<div><h3>After a file changes</h3><p>Files the agent has edited are scanned with gitleaks.</p><p class="result"><code>Edit, Write</code> <b>Scanned</b></p></div>
+<div><h3>After a file changes</h3><p>Files the agent has edited are scanned with gitleaks.</p><p class="result"><code>Edit, Write, apply_patch</code> <b>Scanned</b></p></div>
 <div><h3>Before it reaches Git</h3><p>Staged lines are scanned, and options that skip the checks are refused.</p><p class="result"><code>git commit --no-verify</code> <b>Refused</b></p></div>
 </div>
 </section>
@@ -91,7 +92,7 @@ brew install JeongJaeSoon/tap/agent-guard</pre>
 <div><h3>Run the guided setup</h3><p>Restart your agent and enter the command below. If <code>jq</code> or <code>gitleaks</code> is missing, it asks before installing it.</p><pre># Claude Code
 /agent-guard:setup-agent-guard
 # Codex
-$setup-agent-guard</pre></div>
+$agent-guard:setup-agent-guard</pre></div>
 <div><h3>Check that it really blocks</h3><p>Ask your agent to run this harmless command. It should be blocked before the text is printed.</p><pre>printf '%s\n' \
   'AGENT_GUARD_LIVE_PRE_TOOL_PROBE'</pre></div>
 </div>
