@@ -127,6 +127,11 @@ rm -f "$CASE/info"
 check 'control: a malformed failed tool event with no killed reader passes through' \
   sh -c '[ "$1" = " status=0" ] && grep -Fq "not a JSON object" "$2"' _ \
   "$(lost_read hook_post_tool_failure)" "$CASE/info"
+part=' '
+rm -f "$CASE/info"
+check 'a blank failed tool event is a malformed one whatever jq says' \
+  sh -c '[ "$1" = " status=0" ] && grep -Fq "not a JSON object" "$2"' _ \
+  "$(hook_input_run() { return 0; }; lost_read hook_post_tool_failure)" "$CASE/info"
 
 # git rev-parse: 0 is a repository, 128 is not one, a signal is unknown.
 git() { return "$git_status"; }
@@ -195,7 +200,7 @@ private_input() {
   pi_next=$(sed -n "$(($(wc -l <"$CASE/asked")))p" "$CASE/statuses")
   return "${pi_next:-0}"
 }
-asked() { echo "$(($(wc -l <"$CASE/asked")))"; }
+asked() { echo "$(($(cat "$CASE/asked" 2>/dev/null | wc -l)))"; }
 object_lost() {
   printf '%s' "agent-guard: a process checking the $1 hook input died by a signal twice, so the input could not be checked;"
 }
@@ -230,7 +235,13 @@ check 'a PostToolUse check killed twice follows the scan policy' \
   test "$(object_case PostToolUse 137 139)" = "returned 1|exit 0|asked 2|policy PostToolUse|$object_text|$(object_lost PostToolUse)|scan"
 check 'with no private file jq reads the text through a pipe, and its answer stands' \
   test "$(object_case Stop 255)" = 'returned 0|exit 0|asked 1|'
-object_text='[]'
+for object_text in '' ' ' '
+	'; do
+  check 'a blank input is a malformed one without asking jq' \
+    sh -c '[ "$1" = "|exit 2|asked 0|" ] && grep -Fq "the PostToolUse hook input was not a JSON object" "$2"' _ \
+    "$(object_case PostToolUse 0)" "$CASE/info"
+done
+object_text='[{}]'
 check 'control: with no private file a malformed input is still refused' \
   sh -c '[ "$1" = "|exit 2|asked 1|" ] && grep -Fq "the Stop hook input was not a JSON object" "$2"' _ \
   "$(object_case Stop 255)" "$CASE/info"

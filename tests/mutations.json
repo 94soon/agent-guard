@@ -6721,12 +6721,30 @@
     ]
   },
   {
-    "id": "post-tool-nothing-read",
-    "rule": "post_tool_unchecked: an empty input is not a whole one, whatever jq says",
-    "old": "  if case $input in *'{'*) hook_input_object \"$input\" ;; *) false ;; esac; then",
-    "new": "  if hook_input_object \"$input\"; then",
+    "id": "hook-object-blank",
+    "rule": "hook_input_object: a blank input is no object, whatever jq says",
+    "old": "  case $1 in *'{'*) ;; *) return 4 ;; esac\n",
+    "new": "",
     "tests": [
-      "tests/hook-time-limit.sh"
+      "tests/hook-input-unit.sh"
+    ]
+  },
+  {
+    "id": "post-tool-failure-blank",
+    "rule": "hook_post_tool_failure: a blank input is no object, whatever jq says",
+    "old": "    case $input in\n      *'{'*)\n        hook_input_run jq -e",
+    "new": "    case $input in\n      *)\n        hook_input_run jq -e",
+    "tests": [
+      "tests/hook-input-unit.sh"
+    ]
+  },
+  {
+    "id": "grep-walk-stopped",
+    "rule": "grep_protected_names: a permission error that names no path is a walk that stopped",
+    "old": "!/^find: (\\.(\\/.*)?|\\047\\.(\\/.*)?\\047): (Permission",
+    "new": "!/: (Permission",
+    "tests": [
+      "tests/folder-search.sh"
     ]
   },
   {
