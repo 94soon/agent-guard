@@ -726,6 +726,41 @@ run_parts=$(sed -n 's/^if in_part \([0-9]*\); then$/\1/p' "$ROOT/tests/run.sh" |
 [ "$run_parts" = '1 2 3 ' ] || fail "run.sh parts: $run_parts"
 grep -Fxq "          AGENT_GUARD_TEST_PART: '1'" "$ROOT/.github/workflows/native-redaction.yml" || fail 'the contracts job runs part 1'
 grep -Fxq '        part: [2, 3]' "$ROOT/.github/workflows/native-redaction.yml" || fail 'the scanner partition matrix runs parts 2 and 3'
+# The macOS hook core comparison runs in parts: the merge expects as many as
+# the matrix has, a release requires each of them and the merge, and the gate
+# reads the result of every other job.
+macos_parts_required() { # WORKFLOW CHECKS
+  parts=$(awk '$0 == "  developer-tools:" { on = 1; next } on && /^  [^ ]/ { exit } on' "$1" | sed -n 's/^        part: \[\(.*\)\]$/\1/p' | tr -d ,)
+  # shellcheck disable=SC2086
+  set -- "$1" "$2" $parts
+  [ "$#" -gt 3 ] && grep -Fq "tests/fixtures/native-hook-differential.json $(($# - 2)) " "$1" || return 1
+  for part in $parts; do
+    grep -Fxq "$(printf 'native-redaction.yml\tDeveloper tools (macos-latest, part %s)' "$part")" "$2" || return 1
+  done
+  grep -Fxq "$(printf 'native-redaction.yml\tNative hook core differential (macos-latest)')" "$2" || return 1
+  gate=$(awk '$0 == "  gate:" { on = 1; next } on && /^  [^ ]/ { exit } on' "$1")
+  for job in $(awk '/^jobs:$/ { on = 1; next } on && /^  [a-z0-9-]+:$/ { sub(/:$/, ""); print $1 }' "$1"); do
+    [ "$job" = gate ] || { printf '%s\n' "$gate" | sed -n 's/^    needs: //p' | tr -c 'a-z0-9-' '\n' | grep -Fxq -- "$job" \
+      && printf '%s\n' "$gate" | grep -Fq "needs.$job.result"; } || return 1
+  done
+}
+macos_parts_required "$native_redaction" "$ROOT/.github/release-checks.tsv" \
+  || fail 'the gate, the merge and the release require every part of the macOS hook core comparison'
+# Must fail: each of them with one part or job left out.
+macos_parts_tmp=$(mktemp -d)
+trap 'rm -rf "$macos_parts_tmp"' 0
+for change in 's/part: \[1, 2\]/part: [1]/' 's/part: \[1, 2\]/part: [1, 2, 3]/' 's/ \${{ needs.hook-core-differential.result }}//' \
+  's/, developer-tools, hook-core-differential\]/, developer-tools]/'; do
+  sed "$change" "$native_redaction" >"$macos_parts_tmp/workflow"
+  if macos_parts_required "$macos_parts_tmp/workflow" "$ROOT/.github/release-checks.tsv"; then fail "control: not seen: $change"; fi
+done
+for row in 'part 1)' 'part 2)' 'Native hook core differential'; do
+  grep -Fv "$row" "$ROOT/.github/release-checks.tsv" >"$macos_parts_tmp/checks"
+  if macos_parts_required "$native_redaction" "$macos_parts_tmp/checks"; then fail "control: a release without '$row' is not seen"; fi
+done
+rm -rf "$macos_parts_tmp"
+trap - 0
+pass=$((pass + 1))
 # The release PR and the native core test after a bump run the same script.
 grep -Fxq '        run: sh scripts/bump-release-version.sh "$RELEASE_VERSION"' "$ROOT/.github/workflows/release.yml" \
   || fail 'release bumps the version with scripts/bump-release-version.sh'
