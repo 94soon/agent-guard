@@ -97,5 +97,7 @@
         env:
           SCOPE_RESULT: ${{ needs.scope.result }}
           RUN: ${{ needs.scope.outputs.run }}
-          RESULTS: ${{ needs.contracts.result }} ${{ needs.scanner-partitions.result }} ${{ needs.hook-core-linux-arm.result }} ${{ needs.developer-tools.result }}
+          RESULTS: >-
+            ${{ needs.contracts.result }} ${{ needs.scanner-partitions.result }} ${{ needs.hook-core-linux-arm.result }}
+            ${{ needs.developer-tools.result }} ${{ needs.hook-core-differential.result }}
         run: sh .github/scripts/heavy-gate.sh
