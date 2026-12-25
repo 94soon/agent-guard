@@ -16,6 +16,10 @@ script. Run it from a checkout of the current `main`, with `gh` signed in to an
 account that can approve workflow runs and merge pull requests in this
 repository and in `JeongJaeSoon/homebrew-tap`. It also needs `jq` and `shasum`.
 
+Write notes for the next release under a `## Unreleased` heading at the top of
+`CHANGELOG.md`: the release moves them into its version entry, above the list
+of commits, and into the release notes.
+
 ## How long it takes, and how to continue
 
 The candidate checks alone take up to 105 minutes when macOS runners are free.

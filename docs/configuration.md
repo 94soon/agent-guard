@@ -22,6 +22,11 @@ scanner error in a lifecycle hook:
 | `open` | Continue with a degraded-protection notice that names what is missing and repeats every 10 minutes |
 | `closed` | Refuse the hook action with exit status 2. A Claude `PostToolUse` hook also withholds the output it could not check |
 
+> **Deprecated:** The next stable release removes the value `open`. While your
+> settings file has it, each session start tells you so. Before you upgrade,
+> delete the `AGENT_GUARD_INFRA_FAILURE_MODE=open` line from
+> `~/.config/agent-guard/settings`, or change it to `closed`.
+
 A secret scan that did not run means text nobody checked would cross the
 agent's boundary, and text the agent has read cannot be taken back. That
 covers:
@@ -265,7 +270,10 @@ return status 0 with no response. See [Output masking coverage](integrations.md#
   `agent-guard exec`, the block `reason` on Codex) reads `masked the whole
   <tool> output without scanning it: it is <N> bytes, over the 327680-byte
   scan limit, so no secret was necessarily found`, and asks for a narrower
-  command. The other whole-output masks name their own cause in the same
+  command. On Claude Code the model does not see stderr, so for this mask and
+  for the one of a result over 262144 bytes that holds a secret-like
+  assignment the hook also gives it the reason as `additionalContext`, and
+  asks it to read a file in ranges. The other whole-output masks name their own cause in the same
   place instead of the found-secret notice: too many secret-like values to
   mask one by one, values that masking one at a time left in place, policy pack mask
   rules over their limits or unable to run, or a masking step that failed.
@@ -1377,8 +1385,8 @@ around `=`, and each name appears once. A path value is absolute.
 
 ```sh
 # ~/.config/agent-guard/settings
-AGENT_GUARD_INFRA_FAILURE_MODE=open
 AGENT_GUARD_DENY_READ_MODE=mask
+AGENT_GUARD_WRITE_SECRET_MODE=suggest
 ```
 
 | Settings | Environment value |
@@ -1427,7 +1435,7 @@ Hook modes:
 
 | Variable | Default / use |
 | --- | --- |
-| `AGENT_GUARD_INFRA_FAILURE_MODE` | Claude Code and Codex hook behavior (the native Git hook and the GitHub Action fail on an unavailable scan whatever the value) when a dependency, policy or scanner fails: unset (default), `open` or `closed`. Unset is `closed` for a secret scan that did not run and `open` for every other infrastructure failure. Not every event can or does block, and the plugin hook launcher has its own startup rules: see [Infrastructure policy](#infrastructure-policy) and [Integrations](integrations.md). The shell integration (wrapped commands and `agx`) reads it only when it cannot locate the CLI or `agent-guard check` fails: `closed` then refuses the command, and otherwise it runs unmasked. `check` gives a `gitleaks version` probe that timed out one more try, and a run left unmasked by a failed `check` is counted in `unmasked.jsonl` ([PRIVACY.md](../PRIVACY.md)). After an upgrade, rerun `setup-shell` so that the shell integration records it. |
+| `AGENT_GUARD_INFRA_FAILURE_MODE` | Claude Code and Codex hook behavior (the native Git hook and the GitHub Action fail on an unavailable scan whatever the value) when a dependency, policy or scanner fails: unset (default), `open` (deprecated, removed in the next stable release) or `closed`. Unset is `closed` for a secret scan that did not run and `open` for every other infrastructure failure. Not every event can or does block, and the plugin hook launcher has its own startup rules: see [Infrastructure policy](#infrastructure-policy) and [Integrations](integrations.md). The shell integration (wrapped commands and `agx`) reads it only when it cannot locate the CLI or `agent-guard check` fails: `closed` then refuses the command, and otherwise it runs unmasked. `check` gives a `gitleaks version` probe that timed out one more try, and a run left unmasked by a failed `check` is counted in `unmasked.jsonl` ([PRIVACY.md](../PRIVACY.md)). After an upgrade, rerun `setup-shell` so that the shell integration records it. |
 | `AGENT_GUARD_PROMPT_GUARD_MODE` | `block` (default), `warn`, `off`, or the currently blocking `mask` fallback. |
 | `AGENT_GUARD_OUTPUT_REDACT` | Output secret masking; set `off` only with deliberate acceptance of the reduced protection. |
 | `AGENT_GUARD_DENY_READ_MODE` | `block` (default) or `mask`; `mask` adds a masked view to the reason of a blocked `Read` or `cat` of a protected file. |

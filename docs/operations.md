@@ -19,8 +19,9 @@ The example intentionally has no `env` block. The product defaults are
 metadata-only local support log is on by default.
 Unset, a secret scan that could not run blocks and other infrastructure
 failures warn and continue. For a rollout that also blocks those, use
-`AGENT_GUARD_INFRA_FAILURE_MODE=closed`; `open` lets every failure continue
-with a warning.
+`AGENT_GUARD_INFRA_FAILURE_MODE=closed`. The value `open` lets every failure
+continue with a warning. It is deprecated and the next stable release removes
+it, so do not use it in a new rollout.
 PII is opt-in; do not force an
 endpoint-backed provider without a separate privacy review. Set
 `AGENT_GUARD_LOG_MODE=off` only in a release that contains the log and where
