@@ -372,6 +372,10 @@ layout_control 'a Claude setup-shell skill the model may start' 'Claude setup-sh
   drop_exact $P/skills/setup-shell/SKILL.md 'disable-model-invocation: true'
 layout_control 'a Codex setup-shell skill Codex may start' 'Codex setup-shell UI metadata is explicit-only' \
   replace_text $P/codex-skills/setup-shell/agents/openai.yaml 'allow_implicit_invocation: false' 'allow_implicit_invocation: true'
+for skill in setup-agent-guard setup-shell; do
+  layout_control "a Codex $skill prompt without the plugin name" "Codex $skill UI metadata is explicit-only" \
+    replace_text "$P/codex-skills/$skill/agents/openai.yaml" "\$agent-guard:$skill" "\$$skill"
+done
 
 printf 'repo-rules: %s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

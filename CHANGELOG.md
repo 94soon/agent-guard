@@ -1,3 +1,12 @@
+## Unreleased
+
+- 폐기 예정: 다음 정식 릴리스에서 `AGENT_GUARD_INFRA_FAILURE_MODE=open`이 없어집니다. 이 값을 쓰는 동안 세션을 시작할 때마다 한 문장으로 알립니다. `~/.config/agent-guard/settings`에서 그 줄을 지우거나 `closed`로 바꾸세요. 이번 릴리스의 판정은 바뀌지 않습니다. (94S-3791)
+- 바뀐 동작: `scan-path`와 `scan-staged`가 gitleaks 오류를 만나면 종료 상태 2 대신 3을 돌려줍니다. 이제 `scan-working-tree`와 같고, 2는 사용법 오류만 뜻합니다. 네이티브 Git hook은 지금처럼 0이 아니면 커밋을 막습니다. 종료 상태가 정확히 2인지 확인하는 스크립트는 3도 "검사하지 못함"으로 다루도록 고치세요. (94S-510)
+- `agent-guard --version`이 `agent-guard version`과 같은 줄을 출력합니다. `agent-guard exec -h`와 `agent-guard exec --help`는 사용법을 출력하고 0으로 끝납니다. (94S-510)
+- 바뀐 동작: GitHub Action이 `jq`나 `git`이 없는 러너에서도 스캔합니다. 지금까지는 Action에 필요하지 않은 두 도구를 먼저 확인하고 종료 상태 2로 끝났습니다. `jq`가 없으면 `package-lock.json`의 integrity 값도 다른 글처럼 검사하므로 탐지될 수 있습니다. (94S-511)
+- Codex 안내가 설정 스킬을 `$agent-guard:setup-agent-guard`로 부릅니다. Codex 0.179.0은 plugin 이름이 없는 `$setup-agent-guard`로는 스킬을 시작하지 않습니다. (94S-3622)
+- Codex의 `setup-shell` 스킬이 Codex에서 얻는 것을 설명합니다. bash와 zsh에서 `agent-guard`와 `agx`를 쓸 수 있고, `cat` 같은 명령의 자동 가리기는 Claude Code에서만 동작합니다. (94S-512)
+
 ## v3.22.6 - 2026-12-24
 
 - fix: 기록 lock을 mkdir 대신 shell의 배타적 파일 생성으로 잡습니다 (94S-3418) (#994)
@@ -489,7 +498,7 @@
 - fix(hook): gitleaks를 쓸 수 없어도 open 모드 PreToolUse의 보호 경로·deny 패턴 검사를 계속한다 (#519)
 - refactor(hook): 파일을 쓰는 도구의 입력을 PII 게이트, 비밀 게이트, post-tool 대상 검사가 같은 함수로 읽는다 (#538)
 
-## Unreleased
+### Details
 
 - fix(hook): gitleaks·jq·awk·setsid/perl·정책 파일이 없어 보호가 꺼진(degraded) 상태를 세션 중에도 사용자 화면에 알리고, 빠진 구성 요소의 이름을 알려 줍니다. 지금까지 사용자에게 보이는 알림은 SessionStart의 `systemMessage` 한 번뿐이었습니다. 세션 중 경고는 세션당 한 번, 모델 컨텍스트(`additionalContext`)와 exit 0의 stderr로만 나갔는데, Claude Code는 exit 0 hook의 stderr를 보여 주지 않고 `additionalContext`도 채팅에 표시하지 않습니다. 문구도 "jq, awk, git, gitleaks … 중 하나"라고만 했습니다. (#509)
   - 동작 변경: (1) open 모드(기본값)의 알림이 세션당 한 번에서 600초(10분)마다 한 번으로 바뀝니다. 표식 파일에 마지막으로 알린 시각을 적고, 로그를 켠 hook은 이미 읽어 둔 시작 시각과 비교합니다. 의존성이 모두 있는 정상 경로에는 프로세스가 하나도 늘지 않고, 알림 경로에서만 로그를 끈 hook이 `date`를, 간격이 지나 표식을 바꿀 때 `rm`을 한 번 실행합니다. 간격은 환경 변수로 바꿀 수 없고, 한 세션의 모든 infrastructure 알림이 같은 간격을 나눠 씁니다. 표식이 0으로 시작하는 시각이거나 FIFO·symlink 같은 일반 파일이 아니면 알림을 냅니다. 지금까지는 FIFO 표식이 hook을 host 시간 제한까지 멈추게 할 수 있었습니다. (2) Claude Code에서는 PreToolUse·PostToolUse·PostToolUseFailure·UserPromptSubmit·Stop의 알림(Stop에서 git이 없거나 변경 파일을 스캔하지 못한 경우 포함)이 같은 JSON 하나에 `systemMessage`로도 들어가 사용자에게 보입니다. UserPromptSubmit에서 warn 모드 메시지와 겹치면 두 문장이 한 `systemMessage`에 함께 들어갑니다. Codex는 PreToolUse 등에서 `systemMessage`를 보여 주는지 문서로 확인하지 못해 지금처럼 `additionalContext`(Stop은 stderr)만 씁니다. PostToolUse의 git backstop 실패는 출력 교체 응답과 겹칠 수 있어 지금처럼 stderr로만 냅니다. (3) 문구가 `because these are missing or unusable: gitleaks.`처럼 빠진 것(jq, awk, git, gitleaks, `setsid or perl (gitleaks process isolation)`, 정책 파일 `gitleaks.toml`·`deny-read-paths.txt`·`deny-bash-patterns.txt` 등)을 이름으로 알려 주고, 이어서 지금과 같은 설치·확인 안내 한 줄을 붙입니다. 이름으로 알린 gitleaks 누락에는 `Scanner readiness: missing.`을 덧붙이지 않습니다. 종료 코드와 판정은 바뀌지 않습니다. closed 모드는 지금처럼 호출마다 이유와 함께 막습니다. `tests/run.sh` 다섯 shard가 보낸 hook 호출 4,794개(중복을 뺀 입력 3,826개)를 Claude·Codex × 로그 켬·끔 × infra open·closed 8가지 설정과 의존성 3가지 상태(모두 있음, gitleaks 없음, jq 없음)에서 main과 비교해 종료 코드 차이 0건, stdout에 JSON 둘 이상 0건을 확인했습니다. 의존성이 모두 있으면 30,608쌍 중 30,558쌍이 바이트 단위로 같았고, 46쌍은 Claude open 모드의 infrastructure 알림(해석할 수 없는 git commit, Stop 스캔 실패)에 `systemMessage`가 더해진 것뿐이며(stderr 동일), 4쌍은 실행마다 새로 만드는 live probe `run_id`만 달랐습니다. 의존성이 없는 두 상태의 차이는 모두 알림 문구와 Claude `systemMessage`뿐이었습니다.
@@ -756,7 +765,7 @@ v3.11.0은 릴리스 머지 뒤 main이 움직여 태그를 발행하지 못했�
 - feat(hooks): Claude PostToolUseFailure의 실패 출력에서 secret을 찾아 마스킹되지 않았음을 알린다 (#461)
 - fix(bash): jq 필터의 env 멤버 이름을 보호 경로 검사에서 뺀다 (#462)
 
-## Unreleased
+### Details
 
 - feat(hooks): Claude Code에서 도구 호출이 실패하면 `PostToolUse` 대신 `PostToolUseFailure`가 실행됩니다. Claude 플러그인 manifest와 `examples/claude/settings.project.json`이 이 event를 `PostToolUse`와 같은 matcher·20초 timeout으로 등록하고, 새 subcommand `hook-post-tool-failure`가 실패 출력(`error`)을 성공 출력 마스킹과 같은 detector로 검사합니다. (#444, #461)
   - 동작 변경: host가 이 event에 `additionalContext`만 허용하므로 실패 출력은 마스킹되지 않고 그대로 모델에 갑니다(`updatedToolOutput`, `decision: "block"`, exit 2 모두 error 글을 바꾸지 못합니다. host 쪽 요청: anthropics/claude-code#97278). secret 모양 값을 찾으면 값은 적지 않고 종류만 밝혀, 마스킹되지 않았다는 것과 그 값을 되풀이하거나 쓰지 말고 사용자에게 교체가 필요할 수 있다고 알리라는 내용을 `additionalContext`로 보냅니다. `logs export`에는 `hook-post-tool-failure` 기록이 outcome `warned`로 남습니다. 깨끗하면 아무것도 출력하지 않습니다. 검사를 못 하면 깨끗하다고 하지 않고 `AGENT_GUARD_INFRA_FAILURE_MODE=open`에서는 세션마다 한 번, `closed`에서는 매번 알립니다. 막을 수 있는 것이 없으므로 두 모드 모두 exit 0입니다. JSON 객체가 아니거나 `error`가 없는 입력은 그대로 통과합니다. `AGENT_GUARD_OUTPUT_REDACT=off`면 검사하지 않습니다. Codex manifest는 바뀌지 않습니다.
@@ -1069,7 +1078,7 @@ v3.11.0은 릴리스 머지 뒤 main이 움직여 태그를 발행하지 못했�
 - feat(cli): add mask-file, a masked view of json, yaml, ini and dotenv files (#304)
 - docs: add a sponsor line to the README (#301)
 
-## Unreleased
+### Details
 
 - feat(hooks): in `AGENT_GUARD_DENY_READ_MODE=mask`, values whose key path matches a rule in `~/.config/agent-guard/mask-allow-keys.txt` are shown; the file must sit outside the work tree and the working directory and be private to the user, no variable can supply rules, deny-value rules and the secret scanner still win, and any refused rule or failed check keeps every value masked with a warning
 - feat(hooks): in `AGENT_GUARD_DENY_READ_MODE=mask`, deny-value rules from `~/.config/agent-guard/mask-deny-values.txt` and the file `AGENT_GUARD_MASK_DENY_VALUES` names, together, replace every match with `[MASKED]`, comments included; a refused or unreadable rule, a match in a key, or a rule that runs out of time blocks with no view
@@ -1298,14 +1307,7 @@ Use the README for installation, optional PII configuration, shell integration, 
 - fix(security): scan-accuracy + shell-parsing hardening batch (#125-#134)
 - Add a host-neutral setup-shell workflow for Codex (#144)
 
-## v3.0.1 - 2026-07-22
-
-- fix: handle sandboxed Agent Guard setup (#141)
-- docs: surface the setup skill as a Claude Code entry point (#135)
-- fix(hooks): report a scan that could not run distinctly from a detection (#137)
-- fix(security): close verified scan bypasses + finish v3.0.0 release (#124)
-
-## Unreleased
+### Details
 
 - fix(hooks): treat malformed `UserPromptSubmit` JSON as an infrastructure
   failure instead of collapsing a failed `jq` extraction into an empty prompt.
@@ -1551,6 +1553,16 @@ Use the README for installation, optional PII configuration, shell integration, 
   for plugin-only installs where bare `agent-guard` is not on `PATH`. No
   fish-syntax marker is written or faked: claiming protection fish cannot
   provide would be worse than the warning it replaces.
+
+## v3.0.1 - 2026-07-22
+
+- fix: handle sandboxed Agent Guard setup (#141)
+- docs: surface the setup skill as a Claude Code entry point (#135)
+- fix(hooks): report a scan that could not run distinctly from a detection (#137)
+- fix(security): close verified scan bypasses + finish v3.0.0 release (#124)
+
+### Details
+
 - fix(hooks): report a scan that could not run distinctly from a detection
   (#137). A scanner precondition failure and a real detection previously looked
   identical — both printed and exited 2 — so an operator could not tell whether

@@ -1,4 +1,4 @@
-<!-- translated-from: README.md; source-blob: 611834f5652e7cf04af7c800b2efa73bd9a53a1a -->
+<!-- translated-from: README.md; source-blob: 53fe3ea30b1fdf6f17382d64d3dbc12c3b0568ff -->
 
 <p align="center">
   <a href="https://github.com/94soon/agent-guard/releases"><img src="docs/assets/icon.png" alt="Agent Guard icon" width="128" height="128"></a>
@@ -45,7 +45,7 @@ Agent Guardは、Claude Code、Codex、Git hook、GitHub Actions、直接実行�
 
 プラグインが検査するのはコマンド開始時点のファイルです。同じコマンドの前段でファイルを書き込んだり別のリポジトリへ移動したりすると、その結果は見えません。ネイティブhookも導入してください。pushの検査対象は既存のコミットではなくステージングされた内容です。これらのhookを経由せずコミットされた秘密情報は、チェックアウトされたツリーに残っている間にCIが検出します。
 
-検査を実行できなかった状態を正常とは扱いません。Claude CodeとCodexプラグインは、秘密スキャンを実行できなかった場合、既定でブロックします。ツール呼び出しやプロンプトを拒否し、何が失敗したかと直し方を示します。Claude Codeの `PostToolUse` hookは、検査できなかった出力も渡しません。検査していない文字列がエージェントに届くと取り消せないためです。`AGENT_GUARD_INFRA_FAILURE_MODE=open` を設定すると、ブロックせずに警告して続行します。警告は何が欠けているかを示し、問題が続く間は10分ごとに再表示されます（[設定](docs/configuration.md)を参照）。`open` でgitleaksまたはその設定ファイルだけが使えない場合は、PreToolUseの保護パス検査とdenyパターン検査を続けて実行し、そこでの秘密スキャンだけを省きます。ほかのhookは検査なしで通過します。ディレクトリを特定できない `git commit` のように、秘密スキャンの欠落ではないインフラ障害は、既定では引き続き警告して続行します。ネイティブhookとActionはこの設定にかかわらず、検査不能なら失敗します。Claude Code 2.1.295以降では、判断前のタイムアウトや異常終了も、どちらのモードでもツール呼び出しをブロックします。
+検査を実行できなかった状態を正常とは扱いません。Claude CodeとCodexプラグインは、秘密スキャンを実行できなかった場合、既定でブロックします。ツール呼び出しやプロンプトを拒否し、何が失敗したかと直し方を示します。Claude Codeの `PostToolUse` hookは、検査できなかった出力も渡しません。検査していない文字列がエージェントに届くと取り消せないためです。`AGENT_GUARD_INFRA_FAILURE_MODE=open` を設定すると、ブロックせずに警告して続行します。警告は何が欠けているかを示し、問題が続く間は10分ごとに再表示されます（[設定](docs/configuration.md)を参照）。`open` は非推奨で、次の正式リリースで削除されます。`open` でgitleaksまたはその設定ファイルだけが使えない場合は、PreToolUseの保護パス検査とdenyパターン検査を続けて実行し、そこでの秘密スキャンだけを省きます。ほかのhookは検査なしで通過します。ディレクトリを特定できない `git commit` のように、秘密スキャンの欠落ではないインフラ障害は、既定では引き続き警告して続行します。ネイティブhookとActionはこの設定にかかわらず、検査不能なら失敗します。Claude Code 2.1.295以降では、判断前のタイムアウトや異常終了も、どちらのモードでもツール呼び出しをブロックします。
 
 出力マスキングは、認証情報らしいキー名だけではマスクしません。diffの`credential: CredentialSchema,`行のように、値がフィールド名を繰り返す識別子であればそのまま表示します。引用符付き文字列や`password=hunter2`のような裸の値は引き続きマスクします。こうした識別子もマスクするには`AGENT_GUARD_KEY_NAME_REDACT=on`を設定してください（[設定](docs/configuration.md#output-and-prompt-handling)、英語）。
 
@@ -75,7 +75,7 @@ Agent Guardは、Claude Code、Codex、Git hook、GitHub Actions、直接実行�
 /agent-guard:setup-agent-guard
 
 # Codex
-$setup-agent-guard
+$agent-guard:setup-agent-guard
 ```
 
 セットアップはローカルの依存関係を確認し、合成チェックを実行します。現在のhostのツール経路がhookを呼び出す証拠にはなりません。プラグインの保護境界に依存する前に、[検証](docs/verification.ja.md)の無害な実呼び出しプローブを完了してください。
