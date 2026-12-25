@@ -215,6 +215,30 @@ masked_unsaved() {
   files_unchecked && jq -e '.hookSpecificOutput.updatedToolOutput
     | .stdout == "[REDACTED]" and .interrupted == false and .isImage == false' "$CASE/out" >/dev/null
 }
+masked_unread() {
+  masked_unsaved && grep -q 'masked the whole Bash output because the hook input could not be read, so no secret was necessarily found' "$CASE/err"
+}
+unread_blocked() {
+  [ "$status" -eq 2 ] && grep -q 'the hook input could not be .*locking because' "$CASE/err"
+}
+# Hooks whose input cannot be read give the answer of a failed check; $1 names
+# what answers.
+unread_inputs() {
+  for how in signal error; do
+    post "$RESPONSE"
+    hook '' claude hook-post-tool PATH="$CASE/unread-$how:$CASE/bin:$PATH"
+    check "$shell: $1: a tool output of an input that could not be read ($how) is masked whole" masked_unread
+    prompt 'some plain words'
+    hook '' claude hook-user-prompt PATH="$CASE/unread-$how:$CASE/bin:$PATH"
+    check "$shell: $1: a prompt that could not be read ($how) is blocked" unread_blocked
+    jq -nc --arg d "$CASE" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"ls"},cwd:$d}' >"$CASE/in"
+    hook '' claude hook-pre-tool PATH="$CASE/unread-$how:$CASE/bin:$PATH"
+    check "$shell: $1: a tool call that could not be read ($how) is blocked" unread_blocked
+  done
+  : >"$CASE/in"
+  hook '' claude hook-pre-tool PATH="$CASE/bin:$PATH"
+  check "$shell: $1: control: an empty input passes" sh -c '[ "$1" -eq 0 ] && [ ! -s "$2" ]' _ "$status" "$CASE/out"
+}
 masked_failed() {
   masked_unsaved && grep -q 'masked the whole Bash output because its native check ended without an answer, so no secret was necessarily found' "$CASE/err"
 }
@@ -243,7 +267,16 @@ LONG=$(jq -nc '{stdout:"a",stderr:"",interrupted:false,isImage:false,lines:[rang
 # sh, and the other of dash and bash.
 if [ -n "$(sh -c 'echo "${BASH_VERSION:-}"')" ]; then other=dash; else other=bash; fi
 command -v "$other" >/dev/null 2>&1 || other=
+# The reader of the hook input: cat with no argument, or tee.
+for how in signal error; do
+  mkdir "$CASE/unread-$how"
+  [ "$how" = signal ] && ends='kill -SEGV "$$"' || ends='exit 1'
+  printf '#!/bin/sh\n[ "$#" -ne 0 ] || %s\nexec %s "$@"\n' "$ends" "$(command -v cat)" >"$CASE/unread-$how/cat"
+  printf '#!/bin/sh\n%s\n' "$ends" >"$CASE/unread-$how/tee"
+  chmod 755 "$CASE/unread-$how/cat" "$CASE/unread-$how/tee"
+done
 for shell in sh $other; do
+  unread_inputs 'without a native core'
   post "$RESPONSE"
   hook "$CASE/bin/slow" claude hook-post-tool
   check "$shell: a slow scan of a Claude tool output ends in a whole mask" claude_masked
@@ -271,6 +304,7 @@ for shell in sh $other; do
   hook '' claude hook-post-tool PATH="$CASE/bin:$PATH"
   check "$shell: a native core that crashes ends in a whole mask and a block" masked_failed
   check "$shell: and leaves nothing behind" nothing_left
+  unread_inputs 'with a native core'
   post "$LONG"
   blocks=2
   hook_full '' claude hook-post-tool PATH="$CASE/bin:$PATH"

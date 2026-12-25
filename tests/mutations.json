@@ -6686,7 +6686,7 @@
   },
   {
     "id": "hook-read-input-no-retry",
-    "rule": "hook_read_input: a reader killed before it gave anything is read once more",
+    "rule": "hook_read_input: a reader that failed before it gave anything is read once more",
     "old": "    [ -n \"$input\" ] || input=$(read_stdin)\n",
     "new": "    :\n",
     "tests": [
@@ -6694,9 +6694,18 @@
     ]
   },
   {
+    "id": "hook-read-input-status",
+    "rule": "hook_read_input: any failed status of the reader is a failed read",
+    "old": "  if [ \"$?\" -ne 0 ]; then\n    HOOK_READ_FAILED=1\n",
+    "new": "  if [ \"$?\" -gt 128 ]; then\n    HOOK_READ_FAILED=1\n",
+    "tests": [
+      "tests/hook-input-unit.sh"
+    ]
+  },
+  {
     "id": "hook-read-input-lost-passes",
     "rule": "hook_read_input: nothing after the read again returns 1 so the hook follows its policy",
-    "old": "  [ -z \"$input\" ] && [ -n \"$HOOK_READ_SIGNAL\" ] || return 0\n",
+    "old": "  [ -z \"$input\" ] && [ -n \"$HOOK_READ_FAILED\" ] || return 0\n",
     "new": "  return 0\n",
     "tests": [
       "tests/hook-input-unit.sh"
@@ -6704,8 +6713,8 @@
   },
   {
     "id": "hook-read-input-signal-unmarked",
-    "rule": "hook_read_input: a killed reader marks the input it gave",
-    "old": "    HOOK_READ_SIGNAL=1\n",
+    "rule": "hook_read_input: a failed reader marks the input it gave",
+    "old": "    HOOK_READ_FAILED=1\n",
     "new": "    :\n",
     "tests": [
       "tests/hook-input-unit.sh"
@@ -6714,7 +6723,7 @@
   {
     "id": "post-tool-failure-partial-passes",
     "rule": "hook_post_tool_failure: an event a killed reader cut short is unverified, not passed through",
-    "old": "    if [ -n \"$HOOK_READ_SIGNAL\" ]; then\n      post_tool_failure_unverified \"$input\"",
+    "old": "    if [ -n \"$HOOK_READ_FAILED\" ]; then\n      post_tool_failure_unverified \"$input\"",
     "new": "    if false; then\n      post_tool_failure_unverified \"$input\"",
     "tests": [
       "tests/hook-input-unit.sh"
@@ -9860,7 +9869,7 @@
     "id": "late-answer-whole-mask",
     "rule": "redact_tool_output_response: the answer at the hook time limit masks the whole output",
     "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "  case \"$WHOLE_MASK_REASON\" in late|failed|unsaved) rewrite_out_conservatively ;; esac\n",
+    "old": "  case \"$WHOLE_MASK_REASON\" in late|failed|unsaved|unread) rewrite_out_conservatively ;; esac\n",
     "new": "",
     "tests": [
       "tests/hook-time-limit.sh"
