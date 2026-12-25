@@ -98,6 +98,10 @@ Grep|{"pattern":"x","glob":"*.pem"}
 Grep|{"pattern":"x","glob":"!*.ts *.pem *.md"}
 WebFetch|{"url":"file:///srv/app/.env","prompt":"x"}
 WebFetch|{"url":"FILE:///srv/app/%2Eenv?x#y","prompt":"x"}
+WebFetch|{"url":" \tfile:///srv/app/.env ","prompt":"x"}
+WebFetch|{"url":"fi\nle:///srv/app/.e\tnv","prompt":"x"}
+WebFetch|{"url":"view-source:file:///srv/app/.env","prompt":"x"}
+WebFetch|{"url":["https://example.invalid/","file:///srv/app/.env"],"prompt":"x"}
 EOF
 
 # --- the search as the host runs it ---------------------------------------------------
@@ -177,6 +181,55 @@ hook pre-tool "$(call Grep '{"pattern":"x","glob":["*"]}')"
 check 'Grep with a glob nothing can be added to is blocked' '[ "$status" -eq 2 ] && grep -Fq "could not be left out" "$CASE/err"'
 hook pre-tool "$(call Grep '{"pattern":"x"}')" AGENT_GUARD_HOOK_HOST=codex
 check 'a host that takes no changed input without an approval is blocked' '[ "$status" -eq 2 ] && [ ! -s "$CASE/out" ]'
+
+# --- the searched folder itself ----------------------------------------------------------
+ln -s "$R/venv/.env/lib" "$CASE/inside"
+ln -s "$R/plain" "$CASE/named.pem"
+mkdir -p "$R/venv/UPPER.PEM"
+while IFS='|' read -r given dir; do
+  hook pre-tool "$(call Grep "$given" "$dir")"
+  check "Grep $given in ${dir#"$CASE"/} is blocked: the folder is protected" '[ "$status" -eq 2 ] && [ ! -s "$CASE/out" ]'
+done <<EOF
+{"pattern":"x"}|$R/venv/.env/lib
+{"pattern":"x","path":"."}|$R/venv/.env/lib
+{"pattern":"x","path":"../lib"}|$R/venv/.env/lib
+{"pattern":"x"}|$CASE/inside
+{"pattern":"x","path":"inside"}|$CASE
+{"pattern":"x"}|$R/venv/UPPER.PEM
+EOF
+hook pre-tool "$(call Grep '{"pattern":"x"}' "$CASE/named.pem")"
+check 'a link with a protected name to another folder is judged as that folder' passed
+hook post-tool "$(ran '{"pattern":"x"}' | jq -c --arg d "$R/venv/.env/lib" '.cwd = $d')"
+check 'the result of a search inside a protected folder is withheld' '[ "$status" -eq 2 ] && ! grep -q MARKERWORD "$CASE/out"'
+
+tab=$(printf 'ta\tb') line=$(printf 'new\nline')
+for dir in "$tab" "$line"; do
+  mkdir -p "$CASE/odd/$dir/home/.aws" "$CASE/odd/$dir/src"
+  : >"$CASE/odd/$dir/home/.aws/credentials"
+  hook pre-tool "$(call Grep '{"pattern":"x"}' "$CASE/odd/$dir")"
+  check "a control character in the folder name keeps the exclusions: $dir" '[ "$(new_glob)" = "!**/.aws/credentials" ]'
+done
+hook pre-tool "$(call Grep '{"pattern":"x","path":"ta\tb"}' "$CASE/odd")"
+check 'a tab in the path keeps the exclusions' '[ "$(new_glob)" = "!**/.aws/credentials" ]'
+hook pre-tool "$(jq -nc --arg d "$CASE/odd/end" '{cwd: ($d + "\n"), tool_name: "Grep", tool_input: {pattern: "x"}}')"
+check 'a folder name that ends in a newline is blocked' '[ "$status" -eq 2 ]'
+# By name `out/..` is this folder, through the link it is src's parent.
+mkdir -p "$CASE/links/sub" "$CASE/elsewhere/deep"
+ln -s "$CASE/elsewhere/deep" "$CASE/links/out"
+hook pre-tool "$(call Grep '{"pattern":"x","path":"out/.."}' "$CASE/links")"
+check 'a path that names two folders leaves out the whole list' 'grep -Fq "including templates" "$CASE/out"'
+
+T=$CASE/twin
+mkdir "$T"
+(
+  cd "$T" && printf 'a\n' >'x?y.pem' && git init -q . && git add . \
+    && git -c user.name=t -c user.email=t@example.invalid commit -qm twin
+) || { printf 'not ok - could not build the twin repository\n'; exit 1; }
+hook pre-tool "$(call Grep '{"pattern":"x"}' "$T")"
+check 'a committed name with a question mark stays in the results' passed
+: >"$T/x$(printf '\t')y.pem"
+hook pre-tool "$(call Grep '{"pattern":"x"}' "$T")"
+check 'a file that reads as a committed one is left out' '[ "$(new_glob)" = "!x?y.pem" ]'
 
 # --- together with the other answers ----------------------------------------------------
 hook post-tool "$(ran '{"pattern":"x"}')" AGENT_GUARD_OUTPUT_REDACT=off

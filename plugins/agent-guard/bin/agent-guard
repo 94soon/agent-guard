@@ -5622,8 +5622,10 @@ check_sensitive_reads() {
     | if type == "object" then
         .file_path, .notebook_path, .path,
         (.glob | if type == "string" then splits("\\s+") | select(startswith("!") | not) else . end),
-        (.url | strings | select(test("\\Afile:"; "i"))
-         | sub("[?#].*"; "") | gsub("%(?<h>[0-9A-Fa-f]{2})"; .h | hex) | sub("\\Afile:/*"; "/"; "i"))
+        # A URL reader drops blanks around an address and line breaks in it.
+        (.url | .. | strings | gsub("[\\t\\n\\r]"; "") | sub("\\A[[:cntrl:] ]+"; "") | sub("[[:cntrl:] ]+\\z"; "")
+         | select(test("\\A(view-source:)*file:"; "i"))
+         | sub("[?#].*"; "") | gsub("%(?<h>[0-9A-Fa-f]{2})"; .h | hex) | sub("\\A(view-source:)*file:/*"; "/"; "i"))
       else . end
     | .. | strings'); then
     info "$PROGRAM: deny-read-paths scan failed; refusing to allow the read"
@@ -7580,15 +7582,16 @@ GREP_TREE_AWK='
 # Input: the lines above, then the tracked files under the folder. A verdict
 # on a name holds for each untracked file of that name, so one line stands for
 # all of them. Output lines: 1 for a tracked file, the name to leave out, what
-# to compare with the deny list, the same in lower case, the path.
+# to compare with the deny list, the same in lower case, the path. A path two
+# files share (a control character reads as `?`) counts as not tracked.
 GREP_TRACKED_AWK='
   BEGIN { FS = "\t" }
-  part == 1 { path[++n] = $3; name[n] = $1; compared[n] = $2; next }
+  part == 1 { path[++n] = $3; name[n] = $1; compared[n] = $2; files[$3]++; next }
   { tracked[$0] = 1 }
   END {
     for (want = 0; want < 2; want++) for (i = 1; i <= n; i++) {
       base = path[i]; sub(/.*\//, "", base)
-      if ((path[i] in tracked) != want || (!want && seen[name[i], base]++)) continue
+      if ((path[i] in tracked && files[path[i]] == 1) != want ||(!want && seen[name[i], base]++)) continue
       gsub(/[^A-Za-z0-9._@%+=~*\/-]/, "?", name[i])
       print want FS name[i] FS compared[i] FS tolower(compared[i]) FS path[i]
     }
@@ -7615,7 +7618,9 @@ grep_protected_names() {
   gex_names='' gex_all=''
   gex_path=$(private_input "$1" jq -r '
     if (.tool_input | type) != "object" or ([.tool_input | .path, .glob | type] - ["null", "string"]) != []
-      or (.tool_input.path // "" | test("\n")) then error("no path") else .tool_input.path // "" end' 2>/dev/null) || return 1
+      or (.tool_input.path // "" | test("\n")) or (.cwd | tostring | endswith("\n"))
+    then error("no path") else .tool_input.path // "" end' 2>/dev/null) || return 1
+  gex_given=$gex_path
   gex_path=$(normalize_path "$gex_path") && gex_cwd=$(json_value '.cwd | strings' "$1") || return 1
   case $gex_path:$gex_cwd in
     /*) ;;
@@ -7624,27 +7629,46 @@ grep_protected_names() {
   esac
   # check_sensitive_reads has judged the one file a path names.
   if [ -e "$gex_path" ] && [ ! -d "$gex_path" ]; then return 0; fi
+  # The dot keeps a newline at the end of the name. `link/..` is one folder by
+  # name and another through the link.
+  # An unknown folder is judged as the one the hook runs in.
+  gex_root=$(CDPATH='' cd -P -- "${gex_path:-.}" 2>/dev/null && pwd -P && echo .) && gex_root=${gex_root%??}
+  gex_named=$(CDPATH='' cd -L -- "${gex_path:-.}" 2>/dev/null && pwd -P && echo .) && gex_named=${gex_named%??}
+  # Inside a protected folder every file is protected, and no name under the
+  # folder says so.
+  if candidate_matches_deny "$gex_root" || candidate_matches_deny "$gex_named" \
+    || candidate_matches_deny "$(printf '%s' "$gex_root" | LC_ALL=C tr '[:upper:]' '[:lower:]')"; then
+    [ -n "$gex_given" ] && (personal_read_exception "$gex_given" "$1" .tool_input.path) || return 1
+  fi
   gex_hits=$(mktemp_file) && gex_list=$(mktemp_file) || return 1
   gex_status=1
-  if [ -n "$gex_path" ] && gex_root=$(CDPATH='' cd -P -- "$gex_path" 2>/dev/null && pwd -P); then
+  if [ -n "$gex_path" ] && [ -n "$gex_root" ] && [ "$gex_root" = "$gex_named" ]; then
     { (cd "$gex_root" || exit 9; find . -type f -print0 2>/dev/null); printf 'end:%s\0' "$?"; } \
       | LC_ALL=C tr '\001-\037\177\000' '[?*32]\n' \
-      | GREP_ROOT=${gex_root%/} LC_ALL=C awk -v max="$GREP_TREE_MAX" "$GREP_TREE_AWK" \
+      | GREP_ROOT=$(printf '%s' "${gex_root%/}" | LC_ALL=C tr '\001-\037\177' '[?*32]') \
+        LC_ALL=C awk -v max="$GREP_TREE_MAX" "$GREP_TREE_AWK" \
         part=1 "$DENY_READ_PATHS" part=2 - >"$gex_hits"
     gex_status=$?
   fi
   if [ "$gex_status" -eq 0 ] && [ -s "$gex_hits" ]; then
     git -c core.fsmonitor=false -C "$gex_root" ls-files -z 2>/dev/null | LC_ALL=C tr '\000' '\n' \
       | LC_ALL=C awk "$GREP_TRACKED_AWK" part=1 "$gex_hits" part=2 - >"$gex_list" || return 1
-    gex_count=0 gex_asked=0
+    gex_count=0 gex_asked=0 gex_clear='
+'
     while IFS='	' read -r gex_tracked gex_name gex_compared gex_lower gex_file; do
       case "
 $gex_names
 " in *"
 $gex_name
 "*) continue ;; esac
+      # Each text is judged once: a repository can hold a thousand env.ts.
+      case $gex_clear in *"
+$gex_compared
+"*) continue ;; esac
       candidate_matches_deny "$gex_compared" \
-        || { [ "$gex_lower" != "$gex_compared" ] && candidate_matches_deny "$gex_lower"; } || continue
+        || { [ "$gex_lower" != "$gex_compared" ] && candidate_matches_deny "$gex_lower"; } \
+        || { gex_clear="$gex_clear$gex_compared
+"; continue; }
       gex_file=${gex_root%/}/$gex_file
       if [ "$gex_tracked" = 1 ] && [ "$gex_asked" -lt "$GREP_TRACKED_MAX" ]; then
         gex_asked=$((gex_asked + 1))
@@ -7696,7 +7720,7 @@ grep_exclude_protected() {
       [ -n "$GREP_ANSWER" ] && [ "${AGENT_GUARD_HOOK_HOST:-claude}" = codex ] || return 0
     fi
   fi
-  info "$PROGRAM: blocked the folder search: the protected files under the folder could not be left out of it"
+  info "$PROGRAM: blocked the folder search: the protected files under the folder could not be left out of it; set path to a folder without protected files, or to one file"
   exit 2
 }
 

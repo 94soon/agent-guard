@@ -1601,7 +1601,9 @@ input that ran. If an exclusion is missing, for example because another hook
 replaced the input, the whole result is withheld, also with
 `AGENT_GUARD_OUTPUT_REDACT=off`. A search that cannot be given the exclusions
 is blocked; that includes any on Codex, which takes a changed input only
-together with an approval.
+together with an approval. So is a search inside a protected folder, also when
+the call names no `path` and only the working directory is in one. Set `path`
+to a folder without protected files, or to one file.
 
 What to expect:
 
@@ -1610,9 +1612,10 @@ What to expect:
   directory (`.aws/credentials`) is written with it. Letter case is ignored
   when looking for protected files: `SERVER.PEM` is left out.
 - The whole deny list is excluded, templates and source modules with it, and
-  the line for the model says so, when the folder cannot be found, holds more
-  than 300,000 files, or holds more than 200 different protected names. Beyond
-  40 committed files with a protected name, the rest count as not committed.
+  the line for the model says so, when the folder cannot be found, is written
+  with a `..` after a link, holds more than 300,000 files, or holds more than
+  200 different protected names. Beyond 40 committed files with a protected
+  name, the rest count as not committed.
 - A [personal exception](#personal-exceptions) covers a file a call names, not
   one a folder search finds.
 - A protected file created after the hook looked is not left out. The check

@@ -277,6 +277,10 @@ mark; hook pre-tool "$(read_of test/fixtures/dummy-a.pem)"
 check 'control: a relative Read path is placed in the event cwd' 'passed && audited read allow'
 mark; hook pre-tool "$(call Grep "$(jq -nc --arg p "$W/test/fixtures/dummy-a.pem" '{pattern: "x", path: $p}')")"
 check 'control: the path of a Grep passes' 'passed && audited read allow'
+mkdir "$W/test/fixtures/dummy-dir.pem"
+hook pre-tool "$(call Grep "$(jq -nc --arg p "$W/test/fixtures/dummy-dir.pem" '{pattern: "x", path: $p}')")"
+check 'a folder the read exception names can be searched' 'passed'
+rmdir "$W/test/fixtures/dummy-dir.pem"
 hook pre-tool "$(call Grep '{"pattern":"x","path":".","glob":"test/fixtures/dummy-a.pem"}')"
 check 'a Grep glob is no path the exception takes, even one that names the file' 'rblocked'
 hook pre-tool "$(read_of "$W/other.pem")"
