@@ -165,6 +165,20 @@ BIG=$(awk 'BEGIN { for (i = 0; i < 9000; i++) print "2026-01-02 10:00:00 INFO pl
 check 'an output masked whole says why, and names no value' \
   '[ "$(output_row Bash "$(bash_out "$BIG")")" = "[\"output\",\"Bash\",\"log\",\"whole\",\"size\"]" ]'
 
+MARKS=$(printf '\356\200\2000\356\200\201] [\356\200\2007\356\200\201] [\356\200\200')
+got=$(values Bash "$(bash_out "[$MARKS $ENVS")")
+check 'text that looks like the numbered markers does not lose the record' \
+  '[ "$got" = "[\"env\",\"key-name\",\"16-31\",\"lower+upper+digit\",\"random\",2,1]" ]'
+rm -f "$LOG"
+post "$(event Bash "$(bash_out "$ENVS")")" AGENT_GUARD_HOOK_HOST=marigold
+check 'a host other than claude and codex is not written down' \
+  '[ "$(rows .host | sort -u)" = "\"claude\"" ]'
+post "$(event Bash "$(bash_out "$ENVS")")" AGENT_GUARD_HOOK_HOST=codex
+check 'control: codex is' 'rows .host | grep -Fxq "\"codex\""'
+NUL=$(jq -nc '{stdout: "a\u0000b", stderr: ""}')
+check 'an output with a NUL character is other' \
+  '[ "$(output_row Bash "$NUL")" = "[\"output\",\"Bash\",\"unknown\",\"other\",null]" ]'
+
 # --- Kinds of text ---------------------------------------------------------------
 kind() { output_row Bash "$(bash_out "$1")" | jq -r '.[2]'; }
 check 'kind: diff' '[ "$(kind "diff --git a/x b/x
@@ -254,15 +268,56 @@ CLI="$CASE/plugin/bin/agent-guard"
 rm "$CASE/plugin/scripts/mask-measure.sh"
 post "$MASKED"
 check 'nor does a missing script' '[ "$(answer)" = "$want" ] && [ ! -e "$LOG" ]'
-# A writer that takes 20 seconds. Only the hook's own descriptors are waited
-# for here, as a host reads them through the launcher.
-printf 'echo started >"%s"\nsleep 20\necho ended >"%s"\n' "$CASE/writer" "$CASE/writer" >"$CASE/plugin/scripts/mask-measure.sh"
+# A writer that hangs in a process of its own, with a time limit of a second.
+# Only the hook's own descriptors are waited for here, as a host reads them
+# through the launcher.
+{
+  cat "$PLUGIN/scripts/mask-measure.sh"
+  printf 'MASK_MEASURE_SECONDS=1\nmask_measure_record() { sh -c '\''echo "$PPID $$" >"$1"; sleep 300; :'\'' _ "%s"; }\n' "$CASE/writer"
+} >"$CASE/plugin/scripts/mask-measure.sh"
 got=$(printf '%s' "$MASKED" | env -i PATH="$PATH" HOME="$H" TMPDIR="$CASE" XDG_STATE_HOME="$CASE/state" \
   AGENT_GUARD_RELEASE_CHECK=off CLAUDE_PLUGIN_ROOT="$CASE/plugin" \
   sh "$CASE/plugin/hooks/launch.sh" claude hook-post-tool "$CASE/plugin" 2>&1)
+# The shell that writes, the process it waits for and that one's own child.
+# Processes that have ended but were not reaped do not count.
+running() {
+  ps -A -o pid= -o ppid= -o stat= | awk -v pids="$(cat "$CASE/writer")" '
+    BEGIN { split(pids, p, " ") }
+    $3 !~ /^Z/ && ($1 == p[1] || $1 == p[2] || $2 == p[2]) { n++ } END { print n + 0 }'
+}
+i=0
+while [ ! -s "$CASE/writer" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
 check 'a writer that hangs does not hold the hook or its output' \
-  '[ "$(cat "$CASE/writer")" = started ] && case $got in *"[REDACTED]"*) ;; *) false ;; esac'
+  '[ -s "$CASE/writer" ] && case $got in *"[REDACTED]"*) ;; *) false ;; esac'
+i=0
+while [ "$(running)" -gt 0 ] && [ "$i" -lt 30 ]; do sleep 1; i=$((i + 1)); done
+check 'a writer past its time limit ends with every process below it' \
+  '[ -s "$CASE/writer" ] && [ "$(running)" -eq 0 ]'
 CLI=$SAVED
+
+# A state directory that cannot be used, against the same directory with the
+# setting off: the hook may say that its log is unavailable, in both.
+broken() { # LABEL
+  settings
+  post "$MASKED"
+  off=$(answer)
+  settings "$ON"
+  post "$MASKED"
+  check "a state directory that is $1 changes nothing" \
+    '[ "$(answer)" = "$off" ] && grep -Fq "[REDACTED]" "$CASE/out" && [ ! -s "$CASE/moved/masking.jsonl" ]'
+}
+rm -f "$LOG"
+chmod 500 "$STATE"
+broken 'without write permission'
+chmod 700 "$STATE"
+mv "$STATE" "$CASE/moved"
+ln -s "$CASE/moved" "$STATE"
+broken 'a link'
+rm "$STATE"
+: >"$STATE"
+broken 'a file'
+rm "$STATE"
+mv "$CASE/moved" "$STATE"
 
 # --- Rotation, and hooks that write at once -----------------------------------------
 awk 'BEGIN { for (i = 0; i < 170000; i++) print "{\"schema\":1,\"filler\":\"01234567890123456789012345678901234567890123456789012345678901234567890123\"}" }' >"$LOG"

@@ -589,7 +589,7 @@ if grep -Fxq 'disable-model-invocation: true' "$setup_skill" \
    && grep -Fq '../../skills/setup-agent-guard/SKILL.md' "$codex_setup_skill" \
    && jq -e 'has("skills") | not' "$PLUGIN_ROOT/.claude-plugin/plugin.json" >/dev/null \
    && grep -Fxq '  allow_implicit_invocation: false' "$setup_skill_openai_metadata" \
-   && grep -Fq 'default_prompt: "Use $setup-agent-guard' "$setup_skill_openai_metadata" \
+   && grep -Fq 'default_prompt: "Use $agent-guard:setup-agent-guard' "$setup_skill_openai_metadata" \
    && grep -Fq '../../bin/agent-guard' "$setup_skill" \
    && grep -Fq 'Compare its `version` with the plugin binary' "$setup_skill" \
    && grep -Fq 'Identify the active host' "$setup_skill" \
@@ -7501,10 +7501,10 @@ cp "$ROOT/tests/fixtures/mock-gitleaks" "$ERROR_BIN/gitleaks"
 
 PATH="$ERROR_BIN:$PATH" AGENT_GUARD_TEST_GITLEAKS_MODE=fail AGENT_GUARD_TEST_GITLEAKS_EXIT=3 "$AG_CLI" scan-path "$CLEAN_DIR" >"$OUT" 2>"$ERR"
 status=$?
-if [ "$status" -eq 2 ]; then
+if [ "$status" -eq 3 ]; then
   ok "scan-path fail-closes when gitleaks itself errors"
 else
-  not_ok "scan-path fail-closes when gitleaks itself errors (expected 2, got $status)"
+  not_ok "scan-path fail-closes when gitleaks itself errors (expected 3, got $status)"
   sed 's/^/  stderr: /' "$ERR"
 fi
 
@@ -7523,10 +7523,10 @@ chmod +x "$ERROR_ZERO_BIN/gitleaks"
 
 PATH="$ERROR_ZERO_BIN:$PATH" "$AG_CLI" scan-path "$CLEAN_DIR" >"$OUT" 2>"$ERR"
 status=$?
-if [ "$status" -eq 2 ]; then
+if [ "$status" -eq 3 ]; then
   ok "scan-path fail-closes when gitleaks exits 0 but reports an error"
 else
-  not_ok "scan-path fail-closes on gitleaks exit-0 error output (expected 2, got $status)"
+  not_ok "scan-path fail-closes on gitleaks exit-0 error output (expected 3, got $status)"
   sed 's/^/  stderr: /' "$ERR"
 fi
 
@@ -7884,7 +7884,7 @@ else
   sed 's/^/  stderr: /' "$ERR"
 fi
 
-codex_setup_ref="\$setup-agent-guard"
+codex_setup_ref="\$agent-guard:setup-agent-guard"
 claude_setup_ref='/agent-guard:setup-agent-guard'
 
 printf '%s' '{"tool_name":"Bash","tool_input":{"command":"brew install gitleaks"}}' \
@@ -16329,7 +16329,7 @@ for session_tool in sh dirname pwd awk sleep wc tr rm mkdir rmdir setsid perl jq
   [ -n "$session_tool_path" ] \
     && ln -s "$session_tool_path" "$SESSION_NO_GITLEAKS_BIN/$session_tool"
 done
-codex_setup_ref="\$setup-agent-guard"
+codex_setup_ref="\$agent-guard:setup-agent-guard"
 claude_setup_ref='/agent-guard:setup-agent-guard'
 
 vd_out=$(AGENT_GUARD_HOOK_HOST=codex AGENT_GUARD_GITLEAKS_BIN=/nonexistent/gitleaks \
@@ -16764,7 +16764,7 @@ else
   not_ok "normal hook completion leaves no leftover scan temp: $norm_leftover"
 fi
 rm -rf "$NORM_PARENT"
-run_expect 0 "smoke-test keeps the process EXIT trap and leaves no temp directory" sh "$ROOT/tests/exit-trap-cleanup.sh"
+run_expect 0 "setup --install and smoke-test keep the process EXIT trap: no temp directory and no unfinished audit record" sh "$ROOT/tests/exit-trap-cleanup.sh"
 run_expect 0 "HUP, INT and TERM remove the run directory on every shell, and stale leftovers are reaped" sh "$ROOT/tests/rundir-cleanup.sh"
 
 # --- pilot security: bounded tree scans and Codex write targets ------------

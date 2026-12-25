@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Guard: keep AI agents from leaking secrets</title>
+<meta name="description" content="An open-source plugin for Claude Code and Codex that blocks risky .env reads, masks keys in output and scans before each commit.">
+<link rel="canonical" href="https://agent-guard.94soon.dev/en/">
+<link rel="alternate" hreflang="ko" href="https://agent-guard.94soon.dev/">
+<link rel="alternate" hreflang="ja" href="https://agent-guard.94soon.dev/ja/">
+<link rel="alternate" hreflang="en" href="https://agent-guard.94soon.dev/en/">
+<link rel="alternate" hreflang="x-default" href="https://agent-guard.94soon.dev/en/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Agent Guard">
+<meta property="og:description" content="Stop AI agents before they leak your secrets">
+<meta property="og:url" content="https://agent-guard.94soon.dev/en/">
+<meta property="og:image" content="https://agent-guard.94soon.dev/assets/social-preview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="/assets/icon.png">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;family=Geist+Mono:wght@400;500&amp;display=swap">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/site.js"></script>
+</head>
+<body>
+<header class="wrap top">
+<a class="brand" href="/en/"><img src="/assets/icon.png" alt="" width="32" height="32">Agent Guard</a>
+<nav class="langs" aria-label="Language"><a href="/" lang="ko">한국어</a><a href="/ja/" lang="ja">日本語</a><a href="/en/" lang="en" aria-current="page">English</a></nav>
+<a class="star" href="https://github.com/94soon/agent-guard" aria-label="Star on GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 .9l2.2 4.5 4.9.7-3.6 3.5.9 4.9L8 12.2l-4.4 2.3.9-4.9L.9 6.100l4.900-.7z"/></svg>Star<span data-stars hidden></span></a>
+</header>
+
+<main>
+<section class="wrap hero split">
+<h1>Stop AI agents before they leak your secrets</h1>
+<p>Block risky <code>.env</code> reads, mask keys that slip into output, and scan changes before they are committed. An open-source plugin for Claude Code and Codex.</p>
+</section>
+
+<section class="ground">
+<div class="wrap start">
+<div class="env" role="img" aria-label="A .env file with every value covered by a solid bar">
+<div class="note"># .env</div>
+<div><span>DATABASE_URL=</span><b style="--w:62%;--d:.1s"></b></div>
+<div><span>AWS_SECRET_ACCESS_KEY=</span><b style="--w:44%;--d:.22s"></b></div>
+<div><span>GITHUB_TOKEN=</span><b class="named" style="--w:50%;--d:.34s">[REDACTED]</b></div>
+<div><span>STRIPE_SECRET_KEY=</span><b style="--w:36%;--d:.46s"></b></div>
+<div><span>SESSION_SECRET=</span><b style="--w:56%;--d:.58s"></b></div>
+</div>
+<div class="install" id="install">
+<div class="tabs"><button type="button" data-tab="claude" aria-pressed="true">Claude Code</button><button type="button" data-tab="codex" aria-pressed="false">Codex</button><button type="button" data-tab="brew" aria-pressed="false">Homebrew CLI</button></div>
+<pre data-panel="claude">claude plugin marketplace add 94soon/agent-guard --scope user
+claude plugin install agent-guard@agent-guard --scope user</pre>
+<pre data-panel="codex" hidden>codex plugin marketplace add 94soon/agent-guard
+codex plugin add agent-guard@agent-guard</pre>
+<pre data-panel="brew" hidden>brew tap JeongJaeSoon/tap
+brew install JeongJaeSoon/tap/agent-guard</pre>
+<button type="button" class="copy" aria-live="polite" data-ok="Copied" data-fail="Select the text to copy it">Copy install command</button>
+<p class="thanks" hidden>If it helps you, <a href="https://github.com/94soon/agent-guard">leave a star on GitHub</a>.</p>
+<div class="fine">
+<p data-panel="claude">Paste it into a terminal to install straight from GitHub</p>
+<p data-panel="codex" hidden>Paste it into a terminal to install straight from GitHub</p>
+<p data-panel="codex" hidden>Codex runs the hooks only after you have reviewed and trusted them.</p>
+<p data-panel="brew" hidden>This installs the CLI only. Protecting an agent also needs the plugin</p>
+<p>macOS (Apple silicon) and Linux (x64, arm64). MIT licensed and free.</p>
+</div>
+</div>
+</div>
+</section>
+
+<section class="wrap section">
+<h2>Checks at the main points where a key can escape</h2>
+<div class="checks">
+<div><h3>Before a tool runs</h3><p>Commands that try to read a protected path are stopped before they execute.</p><p class="result"><code>cat .env</code> <b>Blocked</b></p></div>
+<div><h3>Before the model sees output</h3><p>Secret-like values are masked in the output of supported tools.</p><p class="result"><code>password=hunter2</code> <b>Masked</b></p></div>
+<div><h3>After a file changes</h3><p>Files the agent has edited are scanned with gitleaks.</p><p class="result"><code>Edit, Write, apply_patch</code> <b>Scanned</b></p></div>
+<div><h3>Before it reaches Git</h3><p>Staged lines are scanned, and options that skip the checks are refused.</p><p class="result"><code>git commit --no-verify</code> <b>Refused</b></p></div>
+</div>
+</section>
+
+<section class="demo">
+<div class="wrap section">
+<div class="split">
+<h2>See it stop Claude Code</h2>
+<p>The agent tries to open <code>.env</code> twice and is blocked both times. The last command is the user’s own. With shell integration on, the key is masked there too.</p>
+</div>
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="/demo-still.png"><img src="/assets/demo.gif" width="1280" height="865" loading="lazy" alt="Claude Code screen recording. Two reads of .env are blocked, and the key in the user’s own output shows as [REDACTED]"></picture>
+</div>
+</section>
+
+<section class="wrap section">
+<h2>After you install</h2>
+<div class="steps">
+<div><h3>Run the guided setup</h3><p>Restart your agent and enter the command below. If <code>jq</code> or <code>gitleaks</code> is missing, it asks before installing it. Until setup is done, ordinary commands may be blocked too.</p><pre># Claude Code
+/agent-guard:setup-agent-guard
+# Codex
+$agent-guard:setup-agent-guard</pre></div>
+<div><h3>Check that it really blocks</h3><p>Ask your agent to run this harmless command. It should be blocked before the text is printed.</p><pre>printf '%s\n' \
+  'AGENT_GUARD_LIVE_PRE_TOOL_PROBE'</pre></div>
+</div>
+<div class="more">
+<p><b>To cover your own commits and CI,</b> add the pre-commit hook and the GitHub Action. They scan commits that never pass through the plugin.</p>
+<div class="links"><a href="https://github.com/94soon/agent-guard/blob/main/docs/integrations.md#native-git-hook">Install the Git hook</a><a href="https://github.com/94soon/agent-guard/blob/main/docs/integrations.md#github-actions">Add the GitHub Action</a></div>
+</div>
+</section>
+
+<section class="ground">
+<div class="wrap scope">
+<div>
+<h2>Scans stay on your machine</h2>
+<p>There is no account to create and no telemetry. By default, all processing is local.</p>
+<p>If a secret scan cannot run, that does not count as a pass. The plugin blocks by default and tells you what failed and how to fix it.</p>
+</div>
+<div>
+<h2>What it does not replace</h2>
+<p>This is one layer of defense. Keep GitHub Secret Scanning, Push Protection and code review in place. It is also not a vault or a key rotation tool.</p>
+<p>Windows and Intel Macs are not supported. Routes the checks cannot reach are listed under <a href="https://github.com/94soon/agent-guard/blob/main/docs/integrations.md#limits-and-backstops">known limitations</a>.</p>
+</div>
+</div>
+</section>
+</main>
+
+<footer>
+<div class="wrap">
+<div class="last"><h2>Put it on duty for your next session</h2><a href="#install">Get the install command</a></div>
+<nav class="links" aria-label="Documentation"><span>Agent Guard</span><a href="https://github.com/94soon/agent-guard/blob/main/docs/installation.md">Installation guide</a><a href="https://github.com/94soon/agent-guard/blob/main/PRIVACY.md">Privacy</a><a href="https://github.com/94soon/agent-guard/blob/main/SECURITY.md">Security</a><a href="https://github.com/94soon/agent-guard/releases">Releases</a></nav>
+</div>
+</footer>
+</body>
+</html>

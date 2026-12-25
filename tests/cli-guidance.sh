@@ -79,6 +79,33 @@ else
   not_ok "setup-shell option error names the plugin executable (status $status): $(cat "$CASE_ROOT/err")"
 fi
 
+version_line="agent-guard $(sed -n 's/^VERSION=//p' "$AG")"
+if [ "$(ag "$AG" --version)" = "$version_line" ] && [ "$(ag "$AG" version)" = "$version_line" ]; then
+  ok "version and --version print the same line"
+else
+  not_ok "version and --version print the same line: $(ag "$AG" --version 2>&1)"
+fi
+
+# $1 = expected status, $2 = yes when the usage is expected; the rest are the
+# arguments of exec. This PATH has no gitleaks, so exec refuses any command.
+exec_usage_case() {
+  want=$1 want_usage=$2
+  shift 2
+  ag "$AG" exec "$@" >"$CASE_ROOT/out" 2>"$CASE_ROOT/err"
+  status=$?
+  usage=no
+  ! grep -Fq 'Usage: agent-guard exec' "$CASE_ROOT/err" || usage=yes
+  if [ "$status" -eq "$want" ] && [ "$usage" = "$want_usage" ]; then
+    ok "exec $* exits $want (usage: $want_usage)"
+  else
+    not_ok "exec $* exits $want (usage: $want_usage): status $status, $(cat "$CASE_ROOT/err")"
+  fi
+}
+exec_usage_case 0 yes -h
+exec_usage_case 0 yes --help
+exec_usage_case 2 yes
+exec_usage_case 2 no -- --help
+
 ag env AG_PLUGIN_TEST_MODE=1 AGENT_GUARD_GITLEAKS_CHECKSUMS_URL="file://$ROOT/tests/fixtures/gitleaks-checksums-mock.txt" \
   "$AG" checksum 8.30.1 >"$CASE_ROOT/out" 2>&1
 if grep -Fq "  $QUOTED setup --install --gitleaks-checksum" "$CASE_ROOT/out"; then

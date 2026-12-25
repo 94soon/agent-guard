@@ -175,7 +175,7 @@ ROWS
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P) || exit 2
 fixture=$(cargo +1.85.1 test --locked --manifest-path "$root/native/hook-core/Cargo.toml" --no-run --message-format=json \
   | jq -r 'select(.executable != null) | .executable')
-[ -x "$fixture" ] || exit 2
+[ -x "$fixture" ] || { echo "cargo named no runnable test binary: '$fixture'" >&2; exit 2; }
 if python3 -I "$root/tests/helpers/bash-hosts.py" "$work/engine" "$fixture" --control 2>"$work/control" \
     || ! grep -q 'wrong core status' "$work/control"; then
   echo "not ok - the host comparison missed a substituted command" >&2

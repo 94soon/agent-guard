@@ -1,4 +1,4 @@
-<!-- translated-from: docs/verification.md; source-blob: ffba073623796dd75d09e82d3e1eb5f637bfd4d3 -->
+<!-- translated-from: docs/verification.md; source-blob: 444bb924a7e1d73eb50fca540cc1e8d973fa36a2 -->
 
 <a id="verification"></a>
 
@@ -112,8 +112,8 @@ Code Mode에서는 Claude가 JavaScript를 작성해 한 번에 여러 도구를
 | --- | --- |
 | `0` | 검사한 입력에서 아무것도 탐지되지 않았습니다. |
 | `1` | 비밀 정보로 보이는 값이 탐지되었습니다. 탐지 결과는 마스킹되므로 메시지는 값 대신 검사한 입력을 식별합니다. |
-| `2` | `scan-path` 인자나 경로 누락 같은 사용법 오류 또는 `scan-staged`·`scan-path` 실행 중 gitleaks 오류입니다. |
-| `3` | 검사를 실행하지 못했습니다. gitleaks나 gitleaks 설정이 없거나, Git 저장소가 아니거나, `git diff`가 실패했거나, 입력이 검사 예산을 넘었습니다. |
+| `2` | `scan-path` 인자나 경로 누락 같은 사용법 오류입니다. |
+| `3` | 검사를 실행하지 못했거나 끝내지 못했습니다. gitleaks나 gitleaks 설정이 없거나, gitleaks가 오류를 냈거나, Git 저장소가 아니거나, `git diff`가 실패했거나, 입력이 검사 예산을 넘었습니다. |
 
 `2`와 `3`은 항상 검사하지 못한 상태로 취급하고 정상으로 간주하지 마세요.
 

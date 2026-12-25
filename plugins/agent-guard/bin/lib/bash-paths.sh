@@ -7105,7 +7105,8 @@ bash_shell_code_texts() {
 bash_match_words() {
   mw_found=$(printf '%s\n' "$1" | grep -n -o -E -e "$2" 2>/dev/null)
   case "$?" in 0) ;; 1) return 1 ;; *) return 2 ;; esac
-  mw_offsets=$(printf '%s\n' "$mw_found" | MW_CMD=$1 LC_ALL=C awk '
+  # A here-document, not a pipe: no process more than one pipeline takes.
+  mw_offsets=$(MW_CMD=$1 LC_ALL=C awk '
     BEGIN {
       n = split(ENVIRON["MW_CMD"], L, "\n"); base[1] = 0
       for (k = 1; k <= n; k++) base[k + 1] = base[k] + length(L[k]) + 1
@@ -7122,7 +7123,10 @@ bash_match_words() {
       if (j > length(m)) j = 1
       print base[ln] + p + j - 1
       if (++shown == 3) exit
-    }') || return 1
+    }' <<EOF
+$mw_found
+EOF
+  ) || return 1
   [ -n "$mw_offsets" ] || return 1
   shell_words_marker "$1"
   mw_list= mw_count=0

@@ -605,43 +605,122 @@
 {"input":"xargs jq -r '.a.key' < list.txt","out":{"status":0,"stdout":"xargs jq -r '.a.key' < list.txt"}}
 {"input":"{.,} ./tools.sh; jq .key","out":{"status":0,"stdout":"{.,} ./tools.sh; jq .key"}}
 {"input":"{eval,} \". /dev/stdin\"; jq .key","out":{"status":0,"stdout":"{eval,} \". /dev/stdin\"; jq .key"}}
-{"input":"scp HOST:TOOL bin/j?; \"$X\"jq '.key' a.json","out":{"status":0,"stdout":"scp HOST:TOOL bin/j?; \"$X\"jq '.key' a.json"}}
-{"input":"gh envtool ~/ --jq=.env","out":{"status":0,"stdout":"gh envtool ~/ --jq=.env"}}
-{"input":"jq -rn '$ENV | to\\_entries[] |\\ \"\\(.key)=\\(.value)\"'","out":{"status":0,"stdout":"jq -rn '$ENV | to\\_entries[] |\\ \"\\(.)=\\(.)\"'"}}
-{"input":"ls; cp ./t$(:)ool ~/bin/j?; jq '.key' a.json","out":{"status":0,"stdout":"ls; cp ./t$(:)ool ~/bin/j?; jq '.key' a.json"}}
-{"input":". ./tools.ſh; jq -n 'ENV.HOME'","out":{"status":0,"stdout":". ./tools.ſh; jq -n 'ENV.HOME'"}}
-{"input":"echo a\ntrue &&\nmake; gh api x --jq '.environment'","out":{"status":0,"stdout":"echo a\ntrue &&\nmake; gh api x --jq '.'"}}
-{"input":"test -f A.''JSON &&漢 make; jq -r '.key' a.json","out":{"status":0,"stdout":"test -f A.''JSON &&漢 make; jq -r '.key' a.json"}}
-{"input":"sh -c 'docker LOGS sched -- 2>&1 | jq -n --slurpfile k tls.key '$k''","out":{"status":0,"stdout":"sh -c 'docker LOGS sched -- 2>&1 | jq -n --slurpfile k tls.key '$k''"}}
-{"input":"make;\"\" printf x | xargs gh— api --jq '.environ$Xment'","out":{"status":0,"stdout":"make;\"\" printf x | xargs gh— api --jq '.environ$Xment'"}}
-{"input":"for f i\\n a.json b.json; do jq -r '.key' \"${f}\"; done | sort","out":{"status":0,"stdout":"for f i\\n a.json b.json; do jq -r '.' \"${f}\"; done | sort"}}
-{"input":"ls; jq -n --arg k HOME 'env[$k]'","out":{"status":0,"stdout":"ls; jq -n --arg k HOME 'env[$k]'"}}
-{"input":"docker logs sched 2>&1 | jq -ո --slurpfil\"\"e k tls.key '$k'","out":{"status":0,"stdout":"docker logs sched 2>&1 | jq -ո --slurpfil\"\"e k tls.key '$k'"}}
-{"input":"time if false; then for f in a.json; do cat <<'EOF'\ndo\nEOF\ndone; fi;'' jq -r '.key' \"$f\"; cat <<'EOF'\ndone\nEOF","out":{"status":0,"stdout":"time if false; then for f in a.json; do cat <<'EOF'\ndo\nEOF\ndone; fi;'' jq -r '.key' \"$f\"; cat <<'EOF'\ndone\nEOF"}}
-{"input":"(if true\"$X\"; then . ./tools.sh; fı; jq .key)","out":{"status":0,"stdout":"(if true\"$X\"; then . ./tools.sh; fı; jq .key)"}}
-{"input":"cat <<'EOF'\npython3 edit.py; jq -r '.a' a.json; sed 's/\\.key$//' list.txt\nEOF","out":{"status":0,"stdout":"cat <<'EOF'\npython3 edit.py; jq -r '.a' a.json; sed 's/\\.key$//' list.txt\nEOF"}}
-{"input":"(dd if=t\\ool of=bin/j?; jq '.key' a.json)","out":{"status":0,"stdout":"(dd if=t\\ool of=bin/j?; jq '.key' a.json)"}}
-{"input":"env jq -n -L . 'include \".env\"\"$X\"; .'","out":{"status":0,"stdout":"env jq -n -L . 'include \".env\"\"$X\"; .'"}}
-{"input":"c$(:)at <<'EOF'\njq -n \\\n  'env'\nEOF","out":{"status":0,"stdout":"c$(:)at <<'EOF'\njq -n \\\n  'env'\nEOF"}}
-{"input":"true &&\ngh gist create -d --jq \"\\\"-n\\\"\" .env","out":{"status":0,"stdout":"true &&\ngh gist create -d --jq \"\\\"-n\\\"\" .env"}}
-{"input":"echo \"$(@(al)ias 'x=. /dev/stdin'\nx\njq .key)\"","out":{"status":0,"stdout":"echo \"$(@(al)ias 'x=. /dev/stdin'\nx\njq .key)\""}}
-{"input":"COMMAND jq '.a.key' secrets\\.key","out":{"status":0,"stdout":"COMMAND jq '.a.key' secrets\\.key"}}
-{"input":"jq -r 'to_entries[] as $e | $e.key' tests/mutations.json # x—","out":{"status":0,"stdout":"jq -r 'to_entries[] as $e | $e' tests/mutations.json # x—"}}
-{"input":"while read ''-r f; do jq -r '.key' \"$f\"; done < list.txt","out":{"status":0,"stdout":"while read ''-r f; do jq -r '.key' \"$f\"; done < list.txt"}}
-{"input":"jq -ո -${X}- '''env'","out":{"status":0,"stdout":"jq -ո -${X}- '''env'"}}
-{"input":"echo a\ncp /bin/cat bin/(j|x)q; jq '.key' a.json","out":{"status":0,"stdout":"echo a\ncp /bin/cat bin/(j|x)q; jq '.key' a.json"}}
-{"input":"x make; HOME=.; ~ /dev/stdin; jq '.KEY' a.jso\"n\"","out":{"status":0,"stdout":"x make; HOME=.; ~ /dev/stdin; jq '.KEY' a.jso\"n\""}}
-{"input":"xargs ls; R=o/r; ''R=o/s; gh api repos/$R/x --jq '.environment'","out":{"status":0,"stdout":"xargs ls; R=o/r; ''R=o/s; gh api repos/$R/x --jq '.environment'"}}
-{"input":"'jq' -n --arg env x '$env'","out":{"status":0,"stdout":"'jq' -n --arg env x '$env'"}}
-{"input":"echo a\njq -r .a.key 'x.key'","out":{"status":0,"stdout":"echo a\njq -r . 'x.key'"}}
-{"input":"bash -c \"command gh rd --jq .npmrc\"","out":{"status":0,"stdout":"bash -c \"command gh rd --jq .npmrc\""}}
-{"input":"\\jq -—r .a.key x.kｅy","out":{"status":0,"stdout":"\\jq -—r .a.key x.kｅy"}}
-{"input":"gh api \"\\\"x\\\"\" --jq '.environment' | while read -r PS4; do echo; done; set -x; true","out":{"status":0,"stdout":"gh api \"\\\"x\\\"\" --jq '.environment' | while read -r PS4; do echo; done; set -x; true"}}
-{"input":"ls && R=o/r; gh \"\\\"api\\\"\" REPOS/$R/X --input .env --jq '.environment'","out":{"status":0,"stdout":"ls && R=o/r; gh \"\\\"api\\\"\" REPOS/$R/X --input .env --jq '.environment'"}}
-{"input":"while read -r f; do \"\\\"jq\\\"\" -r ~/ '.key' \"$f\"; done < lisᴛ.txt","out":{"status":0,"stdout":"while read -r f; do \"\\\"jq\\\"\" -r ~/ '.key' \"$f\"; done < lisᴛ.txt"}}
-{"input":"x=$($Xjq -n 'en\"v');\" echo -- \"$x\"","out":{"status":0,"stdout":"x=$($Xjq -n 'en\"v');\" echo -- \"$x\""}}
-{"input":"while read -r f; do jq -r '.key''' \"$f\"; done < list.txt","out":{"status":0,"stdout":"while read -r f; do jq -r '.key''' \"$f\"; done < list.txt"}}
-{"input":"for f in *.json; do jq -r ''.key'' \"$f\"; \\done","out":{"status":0,"stdout":"for f in *.json; do jq -r ''.key'' \"$f\"; \\done"}}
+{"input":"LD_PRELOAD=x.so \"\\\"cat\"\"\\\"\" a.json$$; jq '.key' a.json","out":{"status":0,"stdout":"LD_PRELOAD=x.so \"\\\"cat\"\"\\\"\" a.json$$; jq '.key' a.json"}}
+{"input":"S=a.json; jq ./ '.key' a.json","out":{"status":0,"stdout":"S=a.json; jq ./ '.key' a.json"}}
+{"input":"`alias gh=cat; gh api x --jq '.key'`","out":{"status":0,"stdout":"`alias gh=cat; gh api x --jq '.key'`"}}
+{"input":"bash -c \"jq -n -n \\\"\n\\\\\\$ENV\\\"\"","out":{"status":0,"stdout":"bash -c \"jq -n -n \\\"\n\\\\\\$ENV\\\"\""}}
+{"input":"cd /tmp && gh cache list -R o/r --json key ~/ --jq '.[].key' &","out":{"status":0,"stdout":"cd /tmp && gh cache list -R o/r --json key ~/ --jq '.[].key' &"}}
+{"input":"l\"\"s && cp ./tool ~/bin/jq; jq '.key' a.json","out":{"status":0,"stdout":"l\"\"s && cp ./tool ~/bin/jq; jq '.key' a.json"}}
+{"input":"cp /bin/cat bin/(j)q; jq '.key'\\ a.json","out":{"status":0,"stdout":"cp /bin/cat bin/(j)q; jq '.key'\\ a.json"}}
+{"input":"docker logs sche''d 2>&1 | jq '.KEY' \"'tls.key'\"","out":{"status":0,"stdout":"docker logs sche''d 2>&1 | jq '.' \"'tls.key'\""}}
+{"input":"env cp x -n /opt/homebrew/bin/j?; jq '.key' a\\.json","out":{"status":0,"stdout":"env cp x -n /opt/homebrew/bin/j?; jq '.key' a\\.json"}}
+{"input":"cat <<EOF\nev?l x \". /dev/stdin\"; jq .key\nEOF","out":{"status":0,"stdout":"cat <<EOF\nev?l x \". /dev/stdin\"; jq .key\nEOF"}}
+{"input":"f\\or'' f in a.json$X secret.key; do jq -r '.key' \"$f\"; done","out":{"status":0,"stdout":"f\\or'' f in a.json$X secret.key; do jq -r '.key' \"$f\"; done"}}
+{"input":"ls | for n in index -- \"\\\"schemas;\\\"\" do\n  jq -r '.outputs[]\n    | .inputs | to_entries[]\n    | \"\\(.value.bytesInOutput)\\t\\(.key)\"' \"$n.meta.json\"\ndone","out":{"status":0,"stdout":"ls | for n in index -- \"\\\"schemas;\\\"\" do\n  jq -r '.outputs[]\n    | .inputs | to_entries[]\n    | \"\\(.value.bytesInOutput)\\t\\(.key)\"' \"$n.meta.json\"\ndone"}}
+{"input":"gh api repos/o/r/contents/fixtures/main.json --jq '.content' \"'|'\" bａse64 -d | ./ jq '.entries | map(.key)'","out":{"status":0,"stdout":"gh api repos/o/r/contents/fixtures/main.json --jq '.content' \"'|'\" bａse64 -d | ./ jq '.entries | map(.key)'"}}
+{"input":"gh api x --jq '.enviroոment' | while read -r f; do cat \"$f'\";' done","out":{"status":0,"stdout":"gh api x --jq '.enviroոment' | while read -r f; do cat \"$f'\";' done"}}
+{"input":"gh api x --jq 'path(.environment) | join(\".\") |漢 \".\"+.' | cat > list.txt; x'args' cat < list.txt\nls","out":{"status":0,"stdout":"gh api x --jq 'path(.environment) | join(\".\") |漢 \".\"+.' | cat > list.txt; x'args' cat < list.txt\nls"}}
+{"input":"ls \\\ngh api x --jq 'path(.server.key) | join(\".\")' | tr '\\n' '\\0' | sort --files0-from=-","out":{"status":0,"stdout":"ls \\\ngh api x --jq 'path(.server.key) | join(\".\")' | tr '\\n' '\\0' | sort --files0-from=-"}}
+{"input":"gh '\"c\\ache\"' list -- --jq '.[].key'","out":{"status":0,"stdout":"gh '\"c\\ache\"' list -- --jq '.[].key'"}}
+{"input":"eval gh cache list --json key --jq '.[']' | .key'","out":{"status":0,"stdout":"eval gh cache list --json key --jq '.[']' | .key'"}}
+{"input":"gh ssh-key add -t --jq .pem$$","out":{"status":0,"stdout":"gh ssh-key add -t --jq .pem$$"}}
+{"input":"-- giᴛ commit -m 'block jq env dumps'","out":{"status":0,"stdout":"-- giᴛ commit -m 'block jq env dumps'"}}
+{"input":"ls || hash -r; make; gh a${X}pi x --jq '.environment'","out":{"status":0,"stdout":"ls || hash -r; make; gh a${X}pi x --jq '.environment'"}}
+{"input":"true &&\njq \"''.key''\" sec\"$X\"rets.json","out":{"status":0,"stdout":"true &&\njq \"''.key''\" sec\"$X\"rets.json"}}
+{"input":"\\jq \"\\\"-f\\\"\" 'id[_r]*' -- x.json","out":{"status":0,"stdout":"\\jq \"\\\"-f\\\"\" 'id[_r]*' -- x.json"}}
+{"input":"ls | jq -n \"env\"","out":{"status":0,"stdout":"ls | jq -n \"env\""}}
+{"input":"echo \"$(jq -n 'env | keys'\"\")\"","out":{"status":0,"stdout":"echo \"$(jq -n 'env | keys'\"\")\""}}
+{"input":"\"\\\"jq\\\"\" -n\\ 'env.HOME'","out":{"status":0,"stdout":"\"\\\"jq\\\"\" -n\\ 'env.HOME'"}}
+{"input":"\"$'\\x41''jq'\" -n 'if true then env else 1 end'","out":{"status":0,"stdout":"\"$'\\x41''jq'\" -n 'if true then env else 1 end'"}}
+{"input":"ls ~/ | jq -n '{env: \"PROD\"}'","out":{"status":0,"stdout":"ls ~/ | jq -n '{env: \"PROD\"}'"}}
+{"input":"\"'jq'\" -n env \"-r\"","out":{"status":0,"stdout":"\"'jq'\" -n env \"-r\""}}
+{"input":"jq -r 'to_entries[] as ./ $e | $e.key' tests/mutations.json","out":{"status":0,"stdout":"jq -r 'to_entries[] as ./ $e | $e' tests/mutations.json"}}
+{"input":"'\"\\jq\"' .>.KEY","out":{"status":0,"stdout":"'\"\\jq\"' .>.KEY"}}
+{"input":"jq ~/ .name ~/.ssh/id[_r]* # x","out":{"status":0,"stdout":"jq ~/ .name ~/.ssh/id[_r]* # x"}}
+{"input":"jq() { cat \"$@\"; '};' jq '.key'","out":{"status":0,"stdout":"jq() { cat \"$@\"; '};' jq '.key'"}}
+{"input":"make; $G ''api x --jq '.\"$X\"environ'ment''","out":{"status":0,"stdout":"make; $G ''api x --jq '.\"$X\"environ'ment''"}}
+{"input":"ls && \"\\\"make;\\\"\" @(al)i''as 'x=. /dev/stdin'\nx\njq '.key' a.json","out":{"status":0,"stdout":"ls && \"\\\"make;\\\"\" @(al)i''as 'x=. /dev/stdin'\nx\njq '.key' a.json"}}
+{"input":"make; gh'' api x --jq \".environment$F\"","out":{"status":0,"stdout":"make; gh'' api x --jq \".environment$F\""}}
+{"input":"sed -n 'w /opᴛ/homebrew/bin/jq' X; j\\q '.key' a.json","out":{"status":0,"stdout":"sed -n 'w /opᴛ/homebrew/bin/jq' X; j\\q '.key' a.json"}}
+{"input":"ls; x=$(cat a.json); jq '.key' a.jso\"n\"","out":{"status":0,"stdout":"ls; x=$(cat a.json); jq '.key' a.jso\"n\""}}
+{"input":"x=$(gh \"\\\"ap\\i\\\"\" x --jq '.environment'); echo \"${\"$X\"(e)x}\"","out":{"status":0,"stdout":"x=$(gh \"\\\"ap\\i\\\"\" x --jq '.environment'); echo \"${\"$X\"(e)x}\""}}
+{"input":"echo \"$(x\\=$(gh api x --jq '.environment'); p\"rintf\" -v \"$x\" '%s' 1)\"","out":{"status":0,"stdout":"echo \"$(x\\=$(gh api x --jq '.environment'); p\"rintf\" -v \"$x\" '%s' 1)\""}}
+{"input":"-n \\xargs cat <<'EOF'\njq .key\nEOF","out":{"status":0,"stdout":"-n \\xargs cat <<'EOF'\njq .key\nEOF"}}
+{"input":"(echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls)","out":{"status":0,"stdout":"(echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls)"}}
+{"input":"{ echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls; }","out":{"status":0,"stdout":"{ echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls; }"}}
+{"input":"env echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"env echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"command echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"command echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"nice echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"nice echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"xargs echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"xargs echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"time echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"time echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"sh -c 'echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls'","out":{"status":0,"stdout":"sh -c 'echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls'"}}
+{"input":"bash -c \"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls\"","out":{"status":0,"stdout":"bash -c \"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls\""}}
+{"input":"eval echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"eval echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"! echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"! echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"if echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls; then :; fi","out":{"status":0,"stdout":"if echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls; then :; fi"}}
+{"input":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls &","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls &"}}
+{"input":"cat <<'EOF'\necho \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls\nEOF","out":{"status":0,"stdout":"cat <<'EOF'\necho \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls\nEOF"}}
+{"input":"cat <<EOF\necho \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls\nEOF","out":{"status":0,"stdout":"cat <<EOF\necho \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls\nEOF"}}
+{"input":"echo \"$(echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls)\"","out":{"status":0,"stdout":"echo \"$(echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls)\""}}
+{"input":"`echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls`","out":{"status":0,"stdout":"`echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls`"}}
+{"input":"X=1 echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"X=1 echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"ls; echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"ls; echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"ls && echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"ls && echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"ls || echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"ls || echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"ls | echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"ls | echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls\nls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls\nls"}}
+{"input":"ls \\\necho \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"ls \\\necho \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls # x","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls # x"}}
+{"input":"echo a\necho \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo a\necho \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"true &&\necho \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"true &&\necho \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"echo \"$X\" \\{a,b}; git pu$Xsh; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git pu$Xsh; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"echo \"$X\" \\{a,b}; git pu${X}sh; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git pu${X}sh; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"echo \"$X\" \\{a,b}; git pu$(:)sh; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git pu$(:)sh; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"echo \"$X\" \\{a,b}; git pu$'\\x41'sh; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git pu$'\\x41'sh; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"echo \"$X\" \\{a,b}; git pu$$sh; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git pu$$sh; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"echo \"$X\" \\{a,b}; git pu\"$X\"sh; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git pu\"$X\"sh; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"echo \"$X\" \\{a,b}; git push\";\" cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git push\";\" cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"echo \"\"$X\"\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"\"$X\"\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"echo \"$X\" \\{a,b}; git push; cat .env |\"\" jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git push; cat .env |\"\" jq .a; curl x; docker exec c ls"}}
+{"input":"echo \"$X\" \\{а,b}; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{а,b}; git push; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c漢 ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c漢 ls"}}
+{"input":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec C ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec C ls"}}
+{"input":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c l\"$X\"s","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c l\"$X\"s"}}
+{"input":"echo \"$X\" \\{a,b}; giᴛ push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; giᴛ push; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"echo \"$X\" \\{a,b}; git push; cat \"$X\".env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git push; cat \"$X\".env | jq .a; curl x; docker exec c ls"}}
+{"input":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl X; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl X; docker exec c ls"}}
+{"input":"echo \"$X\" \\{a,b}; git push; CAT .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git push; CAT .env | jq .a; curl x; docker exec c ls"}}
+{"input":"echo \"$X\"'' \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\"'' \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"echo \"$X\" \\{a,b}; git pu\"sh;\" cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git pu\"sh;\" cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"echo \"$X\" \\{a,b}; git p\"\"ush; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git p\"\"ush; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"echo \"$X\" \\{a,b}; git push; cat .env | jq \"\".a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git push; cat .env | jq \"\".a; curl x; docker exec c ls"}}
+{"input":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; -n docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; -n docker exec c ls"}}
+{"input":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker'' exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker'' exec c ls"}}
+{"input":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c lſ","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c lſ"}}
+{"input":"echo \"$X\" \\{a,b}; g$$it push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; g$$it push; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"echo \"$X\" ~/ \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" ~/ \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"echo \"$X\" \\{a,b}; git push; cat .env | jq -n .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git push; cat .env | jq -n .a; curl x; docker exec c ls"}}
+{"input":"ech\"o\" \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"ech\"o\" \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"echo \"$X\" \\{a\\,b}; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a\\,b}; git push; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"echo \"$X\" \\{a,b}; git push; caᴛ .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git push; caᴛ .env | jq .a; curl x; docker exec c ls"}}
+{"input":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x;'' docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x;'' docker exec c ls"}}
+{"input":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; \"\"curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; \"\"curl x; docker exec c ls"}}
+{"input":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exe'c' c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exe'c' c ls"}}
+{"input":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec '\"c\"' ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec '\"c\"' ls"}}
+{"input":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; \"'docker'\" exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; \"'docker'\" exec c ls"}}
+{"input":"echo \"$X\" \\{a,b}; gıt push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; gıt push; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"echo \"$\\X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"$\\X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec\"$X\" c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec\"$X\" c ls"}}
+{"input":"echo \"$X\" \\{a,b}''; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}''; git push; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; c\"$X\"url x; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git push; cat .env | jq .a; c\"$X\"url x; docker exec c ls"}}
+{"input":"echo \"$X\" \\{a,b}; git push; cat .env \"'|'\" jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git push; cat .env \"'|'\" jq .a; curl x; docker exec c ls"}}
+{"input":"echo \"$X\" \\{a,b}; git push; cat .env | $'\\x41'jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git push; cat .env | $'\\x41'jq .a; curl x; docker exec c ls"}}
+{"input":"echo \"$X\" \\{a,b}; git push; cat .en\"$X\"v | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git push; cat .en\"$X\"v | jq .a; curl x; docker exec c ls"}}
+{"input":"echo \"$X\" \\{a,b}; git pus$(:)h; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git pus$(:)h; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"ech$(:)o \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"ech$(:)o \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"echo ~/ \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo ~/ \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls"}}
+{"input":"echo \"$X\" \\{a,b}; git push; cat \"'.env'\" | jq .a; curl x; docker exec c ls","out":{"status":0,"stdout":"echo \"$X\" \\{a,b}; git push; cat \"'.env'\" | jq .a; curl x; docker exec c ls"}}
 {"input":"jq '.key'","out":{"status":0,"stdout":"jq '.'"}}
 {"input":"jq -r '.env.X' input","out":{"status":0,"stdout":"jq -r '.' input"}}
 {"input":"jq -f .key","out":{"status":0,"stdout":"jq -f .key"}}

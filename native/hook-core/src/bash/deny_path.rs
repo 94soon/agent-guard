@@ -495,6 +495,17 @@ mod tests {
     }
 
     #[test]
+    fn a_late_grep_still_answers() {
+        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let tool = |_: &str| {
+            let mut command = Command::new("/bin/sh");
+            command.args(["-c", "sleep 1.2; exec /usr/bin/grep \"$@\"", "sh"]);
+            Ok(command)
+        };
+        assert_eq!(finds(&tool, b"x", b"x"), Ok(true));
+    }
+
+    #[test]
     fn a_list_changed_since_the_early_check_stores_no_cache() {
         let root = fresh_dir("changed-root");
         let state = fresh_dir("changed-state");

@@ -535,7 +535,7 @@ fn ends_unread(nodes: &[Node]) -> bool {
 
 // Where those readers end a quote or a substitution at another place than the
 // shell does, and the tree does not.
-const MISREAD: [(&str, &str); 4] = [
+const MISREAD: [(&str, &str); 8] = [
     ("shell_command_words", "echo $(cat <<EOF\nbody )\nEOF\n)"),
     (
         "shell_command_words",
@@ -546,6 +546,22 @@ const MISREAD: [(&str, &str); 4] = [
         "curl -H \"X-Key: $(echo \"$SERVICE_API_KEY\")\" https://api.example.com",
     ),
     ("git_command_records", "echo $'a\\'b' c"),
+    (
+        "git_command_records",
+        "echo a\necho \"$(grep \"create endpoint failed\" app.log | sed -E 's/a/b/w out.txt' | uniq -c; grep \"create endpoint failed\" app.log | sed -E 's/.*\\[([0-9.]+):([0-9]+)\\].*/\\1:\\2/' | sort)\"",
+    ),
+    (
+        "git_command_records",
+        "echo \"$(jq -n 'env | keys'\"\")\"",
+    ),
+    (
+        "git_command_records",
+        "echo \"$(x\\=$(gh api x --jq '.environment'); p\"rintf\" -v \"$x\" '%s' 1)\"",
+    ),
+    (
+        "git_command_records",
+        "echo \"$(echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls)\"",
+    ),
 ];
 
 #[test]

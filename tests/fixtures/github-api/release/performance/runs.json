@@ -1,0 +1,11 @@
+{
+  "workflow_runs": [
+    {
+      "conclusion": "failure",
+      "event": "workflow_dispatch",
+      "head_sha": "ba6a52e87793467257599610d5baa60e4de039d0",
+      "id": 51530069908,
+      "status": "completed"
+    }
+  ]
+}
