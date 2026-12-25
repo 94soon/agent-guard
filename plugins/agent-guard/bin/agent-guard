@@ -7581,7 +7581,7 @@ GREP_TREE_AWK='
     names = "(" substr(names, 2) ")"; paths = "(" substr(paths, 2) ")"
     any = "(/" names "|" paths ")(/|$)"; names = "^" names "$"; paths = paths "$"
   }
-  /^end:/ { finished = ($0 ~ /^end:[01]$/); next }
+  /^end:/ { finished = ($0 == "end:0"); next }
   ++files > max { exit 3 }
   tolower(root substr($0, 2)) ~ any {
     n = split($0, part_of, "/"); path = root; rest = substr($0, 3)
@@ -7678,7 +7678,17 @@ grep_protected_names() {
   gex_status=1
   if [ -n "$gex_path" ] && [ -n "$gex_root" ] && [ "$gex_root" = "$gex_named" ]; then
     gex_shown=$(private_input "${gex_root%/}" env LC_ALL=C tr '\001-\037\177' '[?*32]') || return 1
-    { (cd "$gex_root" || exit 9; find . -type f -print0 2>/dev/null); printf 'end:%s\0' "$?"; } \
+    {
+      (cd "$gex_root" || exit 9; LC_ALL=C find . -type f -print0) 2>"$gex_list"
+      gex_walked=$?
+      # The search cannot read a folder this user may not read either.
+      if [ "$gex_walked" -eq 1 ] && LC_ALL=C awk '
+          !/: (Permission denied|Operation not permitted)$/ { other = 1 }
+          END { exit other || !NR }' "$gex_list"; then
+        gex_walked=0
+      fi
+      printf 'end:%s\0' "$gex_walked"
+    } \
       | LC_ALL=C tr '\001-\037\177\000' '[?*32]\n' \
       | GREP_ROOT=$gex_shown LC_ALL=C awk -v max="$GREP_TREE_MAX" "$GREP_TREE_AWK" \
         part=1 "$DENY_READ_PATHS" part=2 - >"$gex_hits"
@@ -11078,13 +11088,14 @@ scan_post_tool_write_target() {
 # so does a check that did not end, for a tool that can change files.
 # Only the first MiB of the hook input is read, so the time does not grow with
 # it: an output within that keeps its shape, and a longer one gets the tool's
-# fixed answer.
+# fixed answer. $3 is the part of the input already read.
 post_tool_unchecked() {
-  input=$(head -c 1048576)
+  input=$({ printf '%s' "${3:-}"; head -c 1048576; } 2>/dev/null | head -c 1048576)
   HOOK_EVENT=PostToolUse HOOK_INPUT=$input
   ! policy_packs_present || POLICY_PACK_MASK=1
   ptu_whole=
-  if hook_input_object "$input"; then
+  # jq 1.6 ends an empty input with status 0.
+  if case $input in *'{'*) hook_input_object "$input" ;; *) false ;; esac; then
     ptu_whole=1
     hook_input_to "$JV_TOOL" || jv_out=
     tool=$jv_out
@@ -11235,6 +11246,10 @@ hook_post_tool() {
     # over the priming limit is never primed.
     if { [ "${JV_CACHE_OBJECT:-}" != 1 ] || ! json_input_is_primed_object "$input"; } \
       && ! hook_input_object "$input"; then
+      if [ -n "$HOOK_READ_FAILED" ]; then
+        post_tool_unchecked unread '' "$input"
+        return 0
+      fi
       if recover_post_tool_validation_failure "$input"; then
         return 0
       fi
