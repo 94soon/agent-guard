@@ -295,6 +295,28 @@ def blocked_first(cli, core):
             and bool(TREE_REASONS.search(core[2])))
 
 
+PLACE = re.compile(rb" at words? [0-9]+(?:, [0-9]+)* of the command \(counted over the full command text; "
+                   rb"operators such as && and ; count as words\)")
+CRASH = re.compile(rb"^Segmentation fault: 11\n", re.M)
+PLACE_RETRIES = 5
+
+
+def place_lost(cli, core, again):
+    """Whether both block with the same message, but for the place of the match, which one of them lacks:
+    macOS grep dies by signal 11 now and then, on either side alone. AGAIN asks both once more and returns
+    (cli, core). They must end alike within PLACE_RETRIES, and every difference until then must be this one."""
+    for retries in range(PLACE_RETRIES + 1):
+        if retries:
+            cli, core = again()
+            if cli == core:
+                return True
+        plain = [PLACE.sub(b"", CRASH.sub(b"", side[2])) for side in (cli, core)]
+        if not (cli[0] == core[0] == 2 and cli[1] == core[1] and plain[0] == plain[1]
+                and bool(PLACE.search(cli[2])) != bool(PLACE.search(core[2]))):
+            return False
+    return False
+
+
 def payload(command, cwd):
     return json.dumps({"session_id": "oracle", "hook_event_name": "PreToolUse", "tool_name": "Bash",
                        "tool_input": {"command": command}, "cwd": cwd},

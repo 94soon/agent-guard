@@ -63,8 +63,9 @@ def answered_differently(run, cli):
 
 lock = threading.Lock()
 # passed_text: a protected name that is only text, which the CLI blocks.
-# unread, blocked_first: a block the function of that name in bash_parity allows.
-totals = {"commands": 0, "answered": 0, "compared": 0, "passed_text": 0, "unread": 0, "blocked_first": 0}
+# unread, blocked_first, place_lost: a block the function of that name in bash_parity allows.
+totals = {"commands": 0, "answered": 0, "compared": 0, "passed_text": 0, "unread": 0, "blocked_first": 0,
+          "place_lost": 0}
 deferred = {}
 violations = []
 workdirs = {"cases": 0, "left_to_cli": 0, "wrong": []}
@@ -128,9 +129,15 @@ def worker(batch, with_workdirs):
             wrong = [r for r in (first, second) if answered_differently(r, cli)]
             unread = bool(wrong) and all(bash_parity.unread(command, cli, r[1:]) for r in wrong)
             blocked_first = bool(wrong) and all(bash_parity.blocked_first(cli, r[1:]) for r in wrong)
+
+            def again():
+                _, cli, core = ask_both(payload(command, work), work)
+                return cli, core[1:]
+            place_lost = bool(wrong) and all(bash_parity.place_lost(cli, r[1:], again) for r in wrong)
             with lock:
                 totals["unread"] += unread
                 totals["blocked_first"] += blocked_first
+                totals["place_lost"] += place_lost
                 totals["commands"] += 1
                 totals["compared"] += int(any(r[1] in ANSWER for r in (first, second)))
                 totals["passed_text"] += int(first[1] == 0 and bash_parity.reviewed(cli, first[1:]))
@@ -138,7 +145,7 @@ def worker(batch, with_workdirs):
                     totals["answered"] += 1
                 else:
                     deferred[first[0]] = deferred.get(first[0], 0) + 1
-                if wrong and not (unread or blocked_first):
+                if wrong and not (unread or blocked_first or place_lost):
                     violations.append({"command": command, "core": wrong[0][0], "status": cli[0],
                                        "stdout": cli[1].decode(errors="replace")[:300],
                                        "stderr": cli[2].decode(errors="replace")[:300]})
