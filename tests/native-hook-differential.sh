@@ -7,10 +7,11 @@
 # reference jq, all absolute; results go to the existing directory OUT.
 # native-redaction.yml, native-platforms.yml and release-candidate.yml run it.
 # macOS arm64 only.
-# AGENT_GUARD_DIFFERENTIAL_SHARD=K/N runs part K of N (native-platforms.yml):
-# the corpus cases whose index is K-1 modulo N, part 1 the controls, the Bash
-# oracle and the pin and prune checks, part 2 the policy packs. Unset runs it
-# all; the job that merges the parts checks that they compared every case once.
+# AGENT_GUARD_DIFFERENTIAL_SHARD=K/N runs part K of N (native-redaction.yml,
+# native-platforms.yml): the corpus cases and the Bash oracle's commands whose
+# index is K-1 modulo N, part 1 the controls and the pin and prune checks, part
+# 2 the policy packs. Unset runs it all; the job that merges the parts checks
+# that they compared every case once.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 devtools=${1:?agent-guard-devtools required}
@@ -54,7 +55,7 @@ cmp "$out/native-hook-org-pack.json" tests/fixtures/native-hook-org-pack.json
 # Both sides run a copy that pins the checksums of a helper stand-in install.
 sh tests/helpers/native-plugin-copy.sh "$out/plugin"
 # The core must answer each of these at least once over the whole corpus. A
-# part holds a third of it, so a split run leaves the check to
+# part holds only some of it, so a split run leaves the check to
 # .github/scripts/merge-hook-core-parts.sh, which reads this list. Bash stays:
 # without it cli-differential runs with on, not ab, and offers the core no Bash.
 allow_tools='Read Write Edit Bash UserPromptSubmit PostToolUse:Read PostToolUse:Grep PostToolUse:Glob
@@ -84,10 +85,11 @@ if in_part helper-unlisted-clean; then
         and (.state.changes.baseline | .["state-directory"] == 1 and .["state-file"] == 2)))' \
     "$out/native-hook-differential.json"
 fi
+# Generated Bash commands, the shell CLI the oracle: a command the core
+# answers must match the CLI's status, standard output and standard error.
+python3 -I native/hook-core/bash_oracle.py "$out/plugin" "$scanner" "$jq" 4000 "$((shard_k - 1))" "$shard_n" >"$out/native-bash-oracle.json"
+"$jq" -c 'del(.violations)' "$out/native-bash-oracle.json"
 if [ "$shard_k" = 1 ]; then
-  # Generated Bash commands, the shell CLI the oracle: a command the core
-  # answers must match the CLI's status, standard output and standard error.
-  python3 -I native/hook-core/bash_oracle.py "$out/plugin" "$scanner" "$jq" 4000 >"$out/native-bash-oracle.json"
   # The control: a helper stand-in that records its calls outside the
   # helper allowlist must make the comparison fail, on that case alone.
   if "$devtools" cli-differential \

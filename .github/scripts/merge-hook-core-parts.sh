@@ -1,5 +1,6 @@
 #!/usr/bin/env sh
-# Merges the parts of the native hook core comparison (native-platforms.yml).
+# Merges the parts of the native hook core comparison (native-platforms.yml,
+# native-redaction.yml).
 #
 #   sh .github/scripts/merge-hook-core-parts.sh CORPUS N PARTS OUT
 #
