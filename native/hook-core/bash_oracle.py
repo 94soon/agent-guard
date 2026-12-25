@@ -151,4 +151,9 @@ print(json.dumps({"seeds": len(seeds), "mode": mode, "workers": workers, "index"
                  ensure_ascii=True, indent=1))
 if (totals["commands"] != len(commands) or violations or not totals["answered"]
         or workdirs["wrong"] or not (workdirs["cases"] or index)):
+    # The job log is public: the generated command and what each side decided, no output of either.
+    print(f"bash_oracle: {len(violations)} of {totals['commands']} commands and {len(workdirs['wrong'])} of "
+          f"{workdirs['cases']} directory cases differ, {totals['answered']} answered; the first of each:", file=sys.stderr)
+    for case in violations[:5] + workdirs["wrong"][:5]:
+        print(json.dumps({k: v for k, v in case.items() if k not in ("stdout", "stderr")})[:500], file=sys.stderr)
     sys.exit(1)

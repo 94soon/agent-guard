@@ -26,6 +26,7 @@ native-redaction	true	tests/fixtures/cli-differential.json
 native-redaction	true	.github/workflows/native-redaction.yml
 native-redaction	true	.github/workflows/ci.yml
 native-redaction	true	.github/scripts/heavy-scope.sh
+native-redaction	true	.github/scripts/merge-hook-core-parts.sh
 native-redaction	true	plugins/agent-guard/config/deny-read-paths.txt
 native-redaction	true	plugins/agent-guard/config/deny-bash-patterns.txt
 native-redaction	true	plugins/agent-guard/config/gitleaks.toml

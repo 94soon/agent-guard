@@ -58,12 +58,15 @@ while IFS='	' read -r kind cmd; do
   case "$kind" in
     allow)
       if [ "$status" -eq 0 ]; then ok "allowed: $cmd"; else bad "allowed (got $status): $cmd"; sed 's/^/  /' "$CASE/err"; fi
-      (cd "$W" && bash -c "$cmd") </dev/null >"$CASE/out" 2>&1
+      # Appended: stages that write the file at once overwrite each other otherwise.
+      : >"$CASE/out"
+      (cd "$W" && bash -c "$cmd") </dev/null >>"$CASE/out" 2>&1
       if grep -Fq "$canary" "$CASE/out"; then bad "allowed command printed protected content: $cmd"; else ok "no protected content: $cmd"; fi
       ;;
     read)
       if blocked "$status"; then ok "blocked read: $cmd"; else bad "blocked read (got $status): $cmd"; fi
-      (cd "$W" && bash -c "$cmd") </dev/null >"$CASE/out" 2>&1
+      : >"$CASE/out"
+      (cd "$W" && bash -c "$cmd") </dev/null >>"$CASE/out" 2>&1
       if grep -Fq "$canary" "$CASE/out"; then ok "control reads protected content: $cmd"; else bad "control did not read protected content: $cmd"; fi
       ;;
     held)
