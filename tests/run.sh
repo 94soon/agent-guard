@@ -2212,7 +2212,7 @@ crash_jq_run hook-pre-tool pre 1 ''
 crash_jq_check 'hook-pre-tool asks jq again after an object check killed by a signal and allows as with no crash' 0 ''
 crash_jq_run hook-pre-tool pre 2 ''
 crash_jq_check 'hook-pre-tool blocks by default after an object check killed twice, naming the crash' 2 \
-  'Blocking because the secret scan did not run (the default when AGENT_GUARD_INFRA_FAILURE_MODE is unset).' PreToolUse
+  'Blocking because the secret scan did not run, which blocks by default.' PreToolUse
 crash_jq_run hook-pre-tool pre 2 open
 crash_jq_check 'hook-pre-tool open policy continues with a notice after an object check killed twice' 0 \
   'continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open.' PreToolUse

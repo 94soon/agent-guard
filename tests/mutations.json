@@ -2281,7 +2281,7 @@
     "id": "bash-unresolved-operand-no-join",
     "rule": "bash_unresolved_read_operand: line continuations are joined before reading words",
     "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
-    "old": "\"*) uo_text=$(shell_join_line_continuations \"$uo_text\") ;;",
+    "old": "\"*) uo_text=$(shell_join_line_continuations \"$uo_text\") || producer_signal_mark 255 ;;",
     "new": "\"*) ;;",
     "tests": [
       "tests/unresolved-read-operand.sh"
@@ -6551,6 +6551,16 @@
     "new": "  { true >|\"$PRODUCER_SIGNAL_FILE\"; } 2>/dev/null && return \"$1\"\n  : handle_hook_infrastructure_failure PreToolUse \"${HOOK_INPUT:-}\" \\\n",
     "tests": [
       "tests/producer-signal-unit.sh"
+    ]
+  },
+  {
+    "id": "producer-signal-awk-error-no-mark",
+    "rule": "git_command_records: an awk that ends with an error marks the check as failed",
+    "file": "plugins/agent-guard/bin/lib/shell-words.sh",
+    "old": "  ' || producer_signal_mark 255\n}\n",
+    "new": "  '\n}\n",
+    "tests": [
+      "tests/tokenizer-failure.sh"
     ]
   },
   {

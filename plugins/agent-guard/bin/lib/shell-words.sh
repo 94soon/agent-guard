@@ -108,7 +108,7 @@ shell_quoting_unmodelled() {
     }'
   squ_status=$?
   # A reader that died counts as one that found such quoting.
-  [ "$squ_status" -le 1 ] || producer_signal_mark "$squ_status"
+  [ "$squ_status" -le 1 ] || producer_signal_mark 255
   [ "$squ_status" -ne 1 ]
 }
 
@@ -222,7 +222,12 @@ shell_command_words() {
       }
       flush()
     }
-  '
+  ' || {
+    # 1: the text holds the newline marker. Any other status is a failed awk,
+    # marked here since a caller may only read the words.
+    [ "$?" -ne 1 ] || return 1
+    producer_signal_mark 255
+  }
 }
 
 # Print word $1 of shell_command_words, after a blank unless it is the first
@@ -567,7 +572,7 @@ git_command_records() {
       else emit()
       if (body_code != "") { if (heredoc_open) print "3]"; printf "%s", body_code }
     }
-  '
+  ' || producer_signal_mark 255
 }
 
 AG_LIB_VERSION=3.22.6

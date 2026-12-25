@@ -1,11 +1,12 @@
 #!/bin/sh
-# A grep that dies by a signal never turns a block into a pass (macOS
-# /usr/bin/grep can die by SIGSEGV on some patterns and texts). A stub grep on
-# PATH dies whenever it gets one chosen set of arguments, so the check that
-# runs again meets the same death. For each command below, blocked with a
-# grep that works, every set of arguments the check gives grep is tried in
-# turn, and the command must stay blocked. Where only the grep that finds the
-# place of the match dies, the reason stays and the place is left out.
+# An awk, sed or grep that fails never turns a block into a pass, whether it
+# dies by a signal (macOS /usr/bin/grep can die by SIGSEGV on some patterns and
+# texts) or ends with status 2, as on an error of its own. Stubs on PATH fail
+# whenever they get one chosen set of arguments, so the check that runs again
+# meets the same failure. For each command below, blocked with tools that
+# work, every set of arguments the check gives them is tried in turn, and the
+# command must stay blocked. Where only the grep that finds the place of the
+# match fails, the reason stays and the place is left out.
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 CASE=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-grep-signal.XXXXXX") || exit 1
@@ -23,24 +24,31 @@ git -C "$CASE/repo" init -q
 printf '%s\n' '*.p8' '.env*' >"$CASE/deny-read-paths"
 export AGENT_GUARD_DENY_READ_PATHS="$CASE/deny-read-paths"
 
-# The arguments, less the paths of private files, name a call. Each is logged
-# in the directory W, and the one in W/dies kills the stub.
-cat >"$CASE/bin/grep" <<EOF
+# The tool and its arguments, less the paths of private files, name a call; of
+# a text over several lines, the length and the first line stand for it. Each
+# is logged in the directory W, and the one in W/dies fails as W/how says.
+for tool in awk sed grep; do
+  cat >"$CASE/bin/$tool" <<EOF
 #!/bin/sh
 key=
 for arg do case \$arg in /*) ;; *) key="\$key \$arg" ;; esac; done
+key="$tool \${#key}\${key%%
+*} "
 printf '%s\n' "\$key" >>"\$W/calls"
 dies=
 IFS= read -r dies <"\$W/dies"
 if [ "\$key" = "\$dies" ]; then
-  case "\$key " in *' -o '*) echo place ;; *) echo other ;; esac >>"\$W/died"
+  case "\$key" in grep*' -o '*) echo place ;; *) echo other ;; esac >>"\$W/died"
+  read -r how <"\$W/how"
+  [ "\$how" = signal ] || exit 2
   kill -SEGV \$\$
 fi
-exec $(command -v grep) "\$@"
+exec $(command -v "$tool") "\$@"
 EOF
-chmod 755 "$CASE/bin/grep"
+  chmod 755 "$CASE/bin/$tool"
+done
 
-# hook TOOL_INPUT_JSON TOOL [ENV...]: one call with the grep in $W/dies dead.
+# hook TOOL_INPUT_JSON TOOL [ENV...]: one call with the tool in $W/dies failing.
 hook() {
   h_input=$1 h_tool=$2
   shift 2
@@ -52,7 +60,7 @@ hook() {
       "$ROOT/tests/helpers/agent-guard-personal" hook-pre-tool >"$W/out" 2>"$W/err"
 }
 place=' at words* [0-9, ]* of the command (counted over the full command text; operators such as && and ; count as words)'
-unread='; no word number: the grep that looks for its place in the command failed'
+unread='; no word number: the search for its place in the command failed'
 said() { grep '^agent-guard: ' "$W/err" | sed "s/$place//; s/$unread//"; }
 
 # blocks LABEL TOOL_INPUT_JSON [TOOL [ENV...]]: prints one result line.
@@ -60,30 +68,34 @@ blocks() {
   b_label=$1 b_input=$2 b_tool=${3:-Bash}
   shift "$(($# < 3 ? $# : 3))"
   echo >"$W/dies"
+  echo signal >"$W/how"
   hook "$b_input" "$b_tool" "$@"
   b_status=$?
   sort -u "$W/calls" >"$W/keys"
   said >"$W/reason"
   if [ "$b_status" -ne 2 ] || [ ! -s "$W/keys" ]; then
-    echo "not ok - $b_label: blocked with a grep that works (status $b_status)"
+    echo "not ok - $b_label: blocked with tools that work (status $b_status)"
     return
   fi
   b_open= b_tried=0
   while IFS= read -r b_key; do
     printf '%s\n' "$b_key" >"$W/dies"
-    hook "$b_input" "$b_tool" "$@"
-    b_status=$?
-    b_tried=$((b_tried + 1))
-    [ -s "$W/died" ] || b_open="$b_open [$b_key]:not-reached"
-    [ "$b_status" -eq 2 ] || b_open="$b_open [$b_key]:$b_status"
-    if ! grep -qv place "$W/died" && [ "$(said)" != "$(cat "$W/reason")" ]; then
-      b_open="$b_open [$b_key]:reason"
-    fi
+    for b_how in signal status-2; do
+      echo "$b_how" >"$W/how"
+      hook "$b_input" "$b_tool" "$@"
+      b_status=$?
+      b_tried=$((b_tried + 1))
+      [ -s "$W/died" ] || b_open="$b_open [$b_key]:$b_how:not-reached"
+      [ "$b_status" -eq 2 ] || b_open="$b_open [$b_key]:$b_how:$b_status"
+      if ! grep -qv place "$W/died" && [ "$(said)" != "$(cat "$W/reason")" ]; then
+        b_open="$b_open [$b_key]:$b_how:reason"
+      fi
+    done
   done <"$W/keys"
   if [ -z "$b_open" ]; then
-    echo "ok - $b_label: blocked whichever of its $b_tried greps dies by a signal"
+    echo "ok - $b_label: blocked in each of $b_tried failures of an awk, sed or grep"
   else
-    echo "not ok - $b_label: a grep that died by a signal changed the block ([arguments]:status):$(printf '%s' "$b_open" | cut -c1-400)"
+    echo "not ok - $b_label: a failed tool changed the block ([call]:failure:status):$(printf '%s' "$b_open" | cut -c1-400)"
   fi
 }
 command_input() { jq -nc --arg c "$1" '{command:$c}'; }
@@ -100,6 +112,7 @@ start() {
 # in the command as written, or a search for it that failed.
 report() { # report LABEL TEXT COMMAND [DYING_GREP]
   echo "${4-}" >"$W/dies"
+  echo signal >"$W/how"
   hook "$(command_input "$3")" Bash
   got=$(sed -n "s/^agent-guard: matched deny-read-paths entry '[^']*'//p" "$W/err")
   case $got in "$2"*) echo "ok - $1" ;; *) echo "not ok - $1: $got" ;; esac

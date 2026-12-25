@@ -251,7 +251,7 @@ files=$(ls -A "$work/tmp")
 run engine ab slow '' 'echo endless-scan' FAKE_GITLEAKS_STDIN_SLEEP=47
 check 'a scan past the wait: the core stops without an answer' core_line "$(cat "$work/trace")" 'stopped 143'
 check 'a scan past the wait blocks' test "$(cat "$work/status")" = 2
-check 'a scan past the wait: the message names the check' grep -q 'did not finish within 2 seconds.*the check failed, and it found nothing wrong with the call' "$work/err"
+check 'a scan past the wait: the message names the check' grep -q 'did not finish within 2 seconds.*retry the call' "$work/err"
 check 'a scan past the wait: the CLI does not scan again' test "$(($(scans slow) - before))" = 1
 check 'a scan past the wait leaves no file' test "$(ls -A "$work/tmp")" = "$files"
 check 'a scan past the wait leaves no scanner' sh -c '! ps -Ao command= | grep -F "$1" | grep -v grep' sh "$scanner stdin"

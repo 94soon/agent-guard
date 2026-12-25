@@ -2687,7 +2687,7 @@ bash_join_quoted_words() {
 bash_pattern_copies() {
   pc_text=$1
   if bash_quoting_may_hide_name "$1" \
-    && pc_joined=$(bash_join_quoted_words "$1") \
+    && { pc_joined=$(bash_join_quoted_words "$1") || producer_signal_mark 255; } \
     && [ "$pc_joined" != "$1" ]; then
     pc_text="$pc_text
 $pc_joined"
@@ -2701,7 +2701,7 @@ $pc_joined"
             t = ENVIRON["PC_TEXT"]; gsub(/\\\n/, "", t); gsub(/\n/, " ", t)
             printf "%s", t
           }' </dev/null) && pc_text="$pc_text
-$pc_joined"
+$pc_joined" || producer_signal_mark 255
           ;;
       esac
       ;;
@@ -7079,7 +7079,7 @@ bash_shell_code_texts() {
   case "$sc_status" in
     0) [ -z "$sc_out" ] || printf '%s\n' "$sc_out"; return 0 ;;
     10) ;;
-    *) return "$sc_status" ;;
+    *) return 255 ;;
   esac
   sc_req=$(printf '\035') || return 1
   sc_depth=${3:-0}
@@ -7126,13 +7126,13 @@ bash_match_words() {
     }' <<EOF
 $mw_found
 EOF
-  ) || return 1
+  ) || return 2
   [ -n "$mw_offsets" ] || return 1
   shell_words_marker "$1"
   mw_list= mw_count=0
   for mw_offset in $mw_offsets; do
     mw_prefix=$(MW_CMD=$1 LC_ALL=C awk -v n="$mw_offset" 'BEGIN { printf "%s", substr(ENVIRON["MW_CMD"], 1, n) }')
-    mw_word=$(shell_command_words "$mw_prefix" | LC_ALL=C awk '$0 != "\034" { n++ } END { print n + 0 }') || return 1
+    mw_word=$(shell_command_words "$mw_prefix" | LC_ALL=C awk '$0 != "\034" { n++ } END { print n + 0 }') || return 2
     case ", $mw_list," in
       *", $mw_word,"*) ;;
       *) mw_list=${mw_list:+"$mw_list, "}$mw_word; mw_count=$((mw_count + 1)) ;;
@@ -7225,7 +7225,7 @@ deny_path_report_print() {
   if [ -n "${deny_path_regex-}" ] && deny_path_where=$(bash_match_words "$1" "$deny_path_regex"); then
     deny_path_report="$deny_path_report at $deny_path_where of the command (counted over the full command text; operators such as && and ; count as words)"
   elif [ "$?" -eq 2 ]; then
-    deny_path_report="$deny_path_report; no word number: the grep that looks for its place in the command failed"
+    deny_path_report="$deny_path_report; no word number: the search for its place in the command failed"
   else
     # The match may sit only in a rewritten reading (quotes and escapes
     # removed), where it can run across several of the words as written.
@@ -7270,13 +7270,13 @@ bash_unresolved_read_operand_scan() (
   esac
   case "$uo_text" in
     *"\\
-"*) uo_text=$(shell_join_line_continuations "$uo_text") ;;
+"*) uo_text=$(shell_join_line_continuations "$uo_text") || producer_signal_mark 255 ;;
   esac
   shell_words_marker "$uo_text"
   uo_word_nl=$SHELL_WORD_NL
   uo_words=$(shell_command_words "$uo_text") || exit 3
   uo_moved=${3:-0}
-  uo_records=$(printf '%s\n' "$uo_words" | UO_TAB=${4-} LC_ALL=C awk -v moved="$uo_moved" -v shallow="$((uo_depth == 0))" "$AWK_READ_OPERAND_RECORDS") || exit 3
+  uo_records=$(printf '%s\n' "$uo_words" | UO_TAB=${4-} LC_ALL=C awk -v moved="$uo_moved" -v shallow="$((uo_depth == 0))" "$AWK_READ_OPERAND_RECORDS") || { producer_signal_mark 255; exit 3; }
   uo_tab=
   uo_unknown=0
   uo_ifs=$IFS
@@ -7765,17 +7765,21 @@ bash_matches_deny_path() {
 # on a match. With $1 set to words, each copy holds one shell word per line
 # (shell_dequote_for_policy); otherwise $dequoted is that copy of deny_cmd.
 bash_deny_path_dequoted_passes() {
-  [ -z "${1-}" ] || dequoted=$(shell_dequote_for_policy "$deny_cmd" "$1")
+  [ -z "${1-}" ] || dequoted=$(shell_dequote_for_policy "$deny_cmd" "$1") || producer_signal_mark 255
   bash_matches_deny_path_mode "$dequoted" "literal" && return 0
   dequoted_sx=
   # Only a command with a backslash can hold an escaped glob character.
   case "$neutral_cmd" in
-    *\\*) dequoted_sx=$(shell_dequote_escaped_globs_for_policy "$neutral_cmd" "${1-}") || dequoted_sx= ;;
+    *\\*) dequoted_sx=$(shell_dequote_escaped_globs_for_policy "$neutral_cmd" "${1-}") || {
+      # Status 1: a command it does not rewrite.
+      [ "$?" -le 1 ] || producer_signal_mark 255
+      dequoted_sx=
+    } ;;
   esac
   if [ -z "$dequoted_sx" ]; then
     dequoted_sx=$dequoted
     if [ "$neutral_cmd" != "$deny_cmd" ]; then
-      dequoted_sx=$(shell_dequote_for_policy "$neutral_cmd" "${1-}") || dequoted_sx=
+      dequoted_sx=$(shell_dequote_for_policy "$neutral_cmd" "${1-}") || { producer_signal_mark 255; dequoted_sx=; }
       [ -n "$dequoted_sx" ] || dequoted_sx=$dequoted
     fi
   fi
@@ -7788,7 +7792,7 @@ bash_deny_path_scan_text() {
   case "$deny_cmd" in *gh*cache*) if gh_cache_builtin "$deny_cmd"; then gcb_memo=1; else gcb_memo=0; fi ;; esac
   case "$deny_cmd" in
     *"\\
-"*) deny_cmd=$(shell_join_line_continuations "$deny_cmd") ;;
+"*) deny_cmd=$(shell_join_line_continuations "$deny_cmd") || producer_signal_mark 255 ;;
   esac
   deny_line=$deny_cmd
   deny_pre_jq=
@@ -7864,7 +7868,7 @@ bash_deny_path_scan_text() {
     [ -n "$neutral_cmd" ] || neutral_cmd=$deny_cmd
   fi
   bash_matches_deny_path_mode "$neutral_cmd" "shell-expanded" && return 0
-  dequoted=$(shell_dequote_for_policy "$deny_cmd")
+  dequoted=$(shell_dequote_for_policy "$deny_cmd") || producer_signal_mark 255
   [ "$dequoted" = "$deny_cmd" ] && return 1
   if bash_deny_path_dequoted_passes; then
     # The match may run across words. On a line of inert commands, which run
@@ -7878,7 +7882,7 @@ bash_deny_path_scan_text() {
     deny_path_report= deny_path_regex=
   fi
   case "$deny_cmd" in *"\$'"*) ;; *) return 1 ;; esac
-  decoded=$(shell_decode_ansi_c_for_policy "$deny_cmd")
+  decoded=$(shell_decode_ansi_c_for_policy "$deny_cmd") || producer_signal_mark 255
   bash_matches_deny_path_mode "$decoded" "literal" && return 0
   bash_matches_deny_path_mode "$decoded" "shell-expanded"
 }

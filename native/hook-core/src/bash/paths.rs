@@ -100,7 +100,7 @@ impl Paths<'_> {
         match location {
             Some(Some(words)) => hit.message.push_str(&format!(" at {words} of the command (counted over the full command text; operators such as && and ; count as words)")),
             Some(None) => hit.message.push_str("; no word number: the match was not found in the command as written, only in the check's reading of it with quotes and escapes removed, where it need not fall on one word"),
-            None => hit.message.push_str("; no word number: the grep that looks for its place in the command failed"),
+            None => hit.message.push_str("; no word number: the search for its place in the command failed"),
         }
         Ok(hit.message)
     }
@@ -314,7 +314,7 @@ mod tests {
         scan.step = &dead;
         assert!(matches!(
             scan.finding(b"cat .env").unwrap(),
-            Finding::Text(report) if report == "matched deny-read-paths entry '.env*'; no word number: the grep that looks for its place in the command failed"
+            Finding::Text(report) if report == "matched deny-read-paths entry '.env*'; no word number: the search for its place in the command failed"
         ));
         std::fs::remove_dir_all(dir).unwrap();
         assert!(mismatches.is_empty(), "{mismatches:?}");

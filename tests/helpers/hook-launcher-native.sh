@@ -69,6 +69,8 @@ case "${CORE_MODE:-defer}" in
   (panic) exit 101 ;;
   (hang) exec sleep 30 ;;
   (stubborn) trap '' TERM; exec sleep 30 ;;
+  (late-defer) trap 'echo "defer scan-status" >>"$AGENT_GUARD_NATIVE_TRACE"; exit 3' TERM
+    sleep 30 >/dev/null & wait "$!" ;;
   (spin) while :; do :; done ;;
 esac
 exit 3

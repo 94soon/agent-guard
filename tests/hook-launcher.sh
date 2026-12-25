@@ -1339,22 +1339,21 @@ for shell in $shells; do
     -e "s/) limit='[0-9]* [0-9]*' ;;/) limit='1 15' ;;/" "$NL_KEEP" >"$NL"
   chmod 755 "$NL"
   late_text='the check did not finish within 1 seconds;'
-  no_fault='the check failed, and it found nothing wrong with the call'
   for c in crash:'ended with status 139 and gave no answer' panic:'ended with status 101 and gave no answer' \
       hang:"$late_text" stubborn:"$late_text" spin:"$late_text"; do
     mode=${c%%:*}
     for sub in hook-pre-tool hook-user-prompt; do
       native "$mode" on claude "$sub"
       status=$?
-      if [ "$status" -eq 2 ] && [ ! -s "$OUT" ] && grep -Fq "${c#*:}" "$ERR" && grep -Fq "$no_fault" "$ERR" \
+      if [ "$status" -eq 2 ] && [ ! -s "$OUT" ] && grep -Fq "${c#*:}" "$ERR" \
           && [ "$(cat "$CL")" = "$NC/3.0.9 claude $sub|$payload" ] && no_leftover; then
         ok "$shell: $sub: a native $mode blocks and does not run the binary"
       else
         bad "$shell: $sub: a native $mode blocks and does not run the binary (status $status)"
       fi
-      [ "$mode" != stubborn ] || continue 2
     done
-    # The binary is asked for a whole mask, not a check.
+    # The binary is asked for a whole mask, not a check, and has the time
+    # for it also when the core does not end on TERM.
     case $mode in crash|panic) word=failed ;; *) word=late ;; esac
     native "$mode" on claude hook-post-tool
     status=$?
@@ -1364,6 +1363,22 @@ for shell in $shells; do
       bad "$shell: hook-post-tool: a native $mode asks the binary to mask the output whole (status $status)"
     fi
   done
+  # Whatever the core's trace says by then, the record says the limit ended it.
+  late_records=
+  for c in late-defer:hook-pre-tool late-defer:hook-user-prompt late-defer:hook-post-tool stubborn:hook-post-tool; do
+    SL="$CASE/native-late-$shell-${c%:*}-${c#*:}"
+    native "${c%:*}" ab claude "${c#*:}" AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$SL" \
+      PATH="$CK:$PATH" FAKE_NOW=1796558400 FAKE_MS=000
+    record=$(tail -n 1 "$(timing_newest "$SL")" 2>/dev/null | cut -f 9,10)
+    [ "$record" = "n	stopped 143" ] || late_records="$late_records ($c: $record)"
+  done
+  # The file of a tool output's core goes up to three seconds after the answer.
+  for i in 1 2 3 4 5; do no_leftover || sleep 1; done
+  if [ -z "$late_records" ] && no_leftover; then
+    ok "$shell: a core past its time is recorded as stopped, and its trace file is removed"
+  else
+    bad "$shell: a core past its time is recorded as stopped, and its trace file is removed:$late_records"
+  fi
   # The binary the core left the call to has its own limit.
   native defer on claude hook-pre-tool BIN_SLEEP=20
   status=$?

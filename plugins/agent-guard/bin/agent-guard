@@ -349,7 +349,7 @@ STABLE_BIN=$SELF_BIN
 # rarely, an embedded quote) survives being baked into an emitted snippet.
 sh_squote() {
   printf "'"
-  printf '%s' "$1" | sed "s/'/'\\\\''/g"
+  printf '%s' "$1" | sed "s/'/'\\\\''/g" || producer_signal_mark 255
   printf "'"
 }
 
@@ -2797,7 +2797,7 @@ begin_infrastructure_failure() {
     if [ "${AGENT_GUARD_INFRA_FAILURE_MODE:-}" = closed ]; then
       info "$bif_detail Blocking because AGENT_GUARD_INFRA_FAILURE_MODE=closed."
     else
-      info "$bif_detail Blocking because the secret scan did not run (the default when AGENT_GUARD_INFRA_FAILURE_MODE is unset)."
+      info "$bif_detail Blocking because the secret scan did not run, which blocks by default."
     fi
     withhold_post_tool_output
     exit 2
@@ -2847,7 +2847,8 @@ INFRA_FAILURE_NOTICE_EMITTED=0
 # directory, so a site inside a subshell reaches the check: one byte written
 # (O_EXCL) before the check runs, which a mark empties, needing no free space.
 # A file that is missing, a link or empty reads as marked, and so does one
-# that was there before this call wrote it.
+# that was there before this call wrote it. A site that knows its command
+# failed on its own (awk's or grep's status 2) marks it with 255.
 PRODUCER_SIGNAL_FILE=
 PRODUCER_SIGNAL_STUCK=
 PRODUCER_SIGNAL_ATTEMPT=
@@ -2888,7 +2889,7 @@ producer_signal_mark() {
   [ "$1" -gt 128 ] && [ -n "$PRODUCER_SIGNAL_FILE" ] || return "$1"
   { true >|"$PRODUCER_SIGNAL_FILE"; } 2>/dev/null && return "$1"
   handle_hook_infrastructure_failure PreToolUse "${HOOK_INPUT:-}" \
-    "$PROGRAM: a process of the Bash command check died by a signal, and the check could not record it;" scan
+    "$PROGRAM: a process of the Bash command check failed, and the check could not record it;" scan
   return "$1"
 }
 
@@ -6932,7 +6933,7 @@ check_bash_command() {
   [ -f "$DENY_BASH_PATTERNS" ] || die "deny bash policy not found: $DENY_BASH_PATTERNS"
   patterns=$(mktemp_file) || die "failed to create temp file"
   grep -Ev '^[[:space:]]*(#|$)' "$DENY_BASH_PATTERNS" >"$patterns"
-  producer_signal_mark "$?"
+  [ "$?" -le 1 ] || producer_signal_mark 255
   if [ -s "$patterns" ]; then
     # A message body that quotes a risky command (a report that `printenv` was
     # blocked) only sends that text; the gitleaks scan below still sees it.
@@ -6980,7 +6981,7 @@ check_bash_command() {
             || ! cb_view=$(bash_neutralize_search_words "$dp_base"); then
             cb_view=
           elif bash_quoting_may_hide_name "$cb_view" \
-            && joined_cmd=$(bash_join_quoted_words "$cb_view") \
+            && { joined_cmd=$(bash_join_quoted_words "$cb_view") || producer_signal_mark 255; } \
             && [ "$joined_cmd" != "$cb_view" ]; then
             cb_view="$cb_view
 $joined_cmd"
@@ -7678,7 +7679,7 @@ hook_pre_tool() {
         check_bash_command "$ag_hpt_bash"
         if producer_signal_seen; then
           handle_hook_infrastructure_failure PreToolUse "$ag_hpt_bash" \
-            "$PROGRAM: a process of the Bash command check died by a signal twice, so the command could not be checked;" scan
+            "$PROGRAM: a process of the Bash command check failed twice, so the command could not be checked;" scan
         fi
       fi
       ;;

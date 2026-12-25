@@ -14,7 +14,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::os::raw::{c_char, c_int};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
-use std::os::unix::process::CommandExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::exit;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -272,17 +272,21 @@ fn stop(status: i32) {
     }
 }
 
+fn watch(cpu_seconds: u64) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(20));
+        if let Some(status) = overrun(cpu_seconds) {
+            return stop(status);
+        }
+    });
+}
+
 fn main() {
     let started = std::time::Instant::now();
     // A handler, not a blocked signal or a resource limit: a child, and the
     // scanner's helper it may leave running, would inherit those.
     unsafe { signal(SIGTERM, terminated as extern "C" fn(c_int) as usize) };
-    std::thread::spawn(|| loop {
-        std::thread::sleep(Duration::from_millis(20));
-        if let Some(status) = overrun(CPU_LIMIT_SECONDS) {
-            return stop(status);
-        }
-    });
+    watch(CPU_LIMIT_SECONDS);
     let args: Vec<OsString> = std::env::args_os().collect();
     let code = match hook_of(&args).and_then(|hook| run(hook, &args[1])) {
         Ok(verdict) => {
@@ -293,6 +297,10 @@ fn main() {
             verdict.exit()
         }
         Err(reason) => {
+            // A check cut short is no hand-over, whatever it failed on.
+            if let Some(status) = overrun(CPU_LIMIT_SECONDS) {
+                stop(status);
+            }
             cleanup();
             answer_trace(&format!("defer {reason}"));
             EXIT_DEFER
@@ -2660,18 +2668,27 @@ fn run_child(
         started(&mut child);
         child
     };
-    loop {
+    let status = loop {
         {
             // Reaped and forgotten under one lock: stop never signals a
             // process id the system may have given to another process.
             let mut guard = CHILD.lock().map_err(|_| "scan")?;
             if let Some(status) = child.try_wait().map_err(|_| "scan")? {
                 *guard = None;
-                return Ok(status);
+                break status;
             }
         }
         std::thread::sleep(Duration::from_millis(1));
+    };
+    // At the time limit the launcher kills the child and sends this process
+    // TERM: such an end says nothing about the text the child read.
+    if status.signal() == Some(SIGKILL) {
+        std::thread::sleep(Duration::from_millis(50));
     }
+    if TERMINATED.load(Ordering::Relaxed) {
+        stop(EXIT_TERMINATED);
+    }
+    Ok(status)
 }
 
 // detect_output_secret_records's gitleaks scan of a tool's output: the
@@ -4248,6 +4265,60 @@ pub(crate) mod tests {
     fn processor_time_past_the_limit_ends_the_process() {
         assert_eq!(overrun(u64::MAX / 1_000_000), None);
         assert_eq!(overrun(0), Some(EXIT_CPU_LIMIT));
+    }
+
+    // The test runs itself again as the process that uses up its time, since
+    // stop ends the process.
+    #[test]
+    fn a_core_out_of_processor_time_ends_its_scanner_and_the_scanners_child() {
+        const AGAIN: &str = "AGENT_GUARD_TEST_CPU_LIMIT";
+        let read = |path: &Path| fs::read_to_string(path).unwrap_or_default();
+        if let Some(dir) = std::env::var_os(AGAIN).map(PathBuf::from) {
+            let _one = RUNDIR_TEST.lock().unwrap();
+            *RUNDIR.lock().unwrap() = Some(dir.join("run"));
+            let pids = dir.join("pids");
+            let mut scanner = std::process::Command::new("/bin/sh");
+            scanner
+                .args(["-c", "sleep 60 & echo $$ $! . >\"$0\"; wait"])
+                .arg(&pids);
+            std::thread::spawn(move || {
+                while !read(&pids).ends_with(".\n") {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                watch(1);
+                loop {
+                    std::hint::spin_loop();
+                }
+            });
+            let _ = run_child(&mut scanner, "start", |_| {});
+            panic!("the scanner ended by itself");
+        }
+        let dir = std::env::temp_dir().join(format!("agent-guard-cpu-{}", std::process::id()));
+        fs::create_dir_all(dir.join("run")).unwrap();
+        fs::write(dir.join("run").join(SCAN_FILES[0]), "text").unwrap();
+        let again = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tests::a_core_out_of_processor_time_ends_its_scanner_and_the_scanners_child",
+            ])
+            .env(AGAIN, &dir)
+            .output()
+            .unwrap();
+        assert_eq!(again.status.code(), Some(EXIT_CPU_LIMIT), "{again:?}");
+        assert!(!dir.join("run").exists());
+        let pids = read(&dir.join("pids"));
+        let pids: Vec<c_int> = pids.split(' ').filter_map(|pid| pid.parse().ok()).collect();
+        assert_eq!(pids.len(), 2);
+        // Killed, but gone only once the system has reaped them.
+        let gone = |pid: &c_int| unsafe { kill(*pid, 0) } != 0;
+        for _ in 0..500 {
+            if pids.iter().all(gone) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(pids.iter().all(gone));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
