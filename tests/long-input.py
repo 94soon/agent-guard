@@ -80,8 +80,14 @@ def correct(entry, host, text, result, whole_leaf=False):
         masked = "[REDACTED]" if whole_leaf else text.replace(VALUE, "[REDACTED]")
         response = {"stdout": masked, "stderr": "", "interrupted": False}
         if host == "claude":
-            return obj == {"hookSpecificOutput": {
-                "hookEventName": "PostToolUse", "updatedToolOutput": response}}
+            want = {"hookEventName": "PostToolUse", "updatedToolOutput": response}
+            if whole_leaf:
+                # The model is told which size limit hid the output.
+                notice = obj["hookSpecificOutput"]["additionalContext"]
+                if not notice.startswith("Agent Guard masked this whole output instead of value by value: "):
+                    return False
+                want["additionalContext"] = notice
+            return obj == {"hookSpecificOutput": want}
         else:
             context = obj["hookSpecificOutput"]["additionalContext"]
             prefix = "Agent Guard sanitized tool output:\n"

@@ -10,6 +10,8 @@
 # command, a digest or an exact length.
 MASK_MEASURE_FILE=masking.jsonl
 MASK_MEASURE_MAX_BYTES=16777216
+# The largest outputs take about two seconds on an idle machine.
+MASK_MEASURE_SECONDS=20
 
 # Input: the output before masking; the output with each secret replaced by a
 # numbered marker; the secret list; the output before and after the PII pass
@@ -26,15 +28,16 @@ def after_key:
   | test("(" + $core + "|[_-](pat|pwd))" + $qualifier
          + "[\"\u0027`\\\\\\])]*[ \t]*[:=]+>?[ \t]*([^ \t,;]{1,40}[ \t]+)?(=[ \t]*)?(\\[REDACTED\\][ \t]*)*[^ \t,;]{0,40}$"; "i");
 def line_tail: .[-160:] | split("\n") | last // "";
-# Each marker of the string: which secret, and whether a key stands before it.
-def marked_places:
+# Each marker of the string: which of the $count secrets, and whether a key
+# stands before it. Text of the output that only looks like a marker stays text.
+def marked_places($count):
   split("[\uE000") as $parts
   | foreach range(0; $parts | length) as $k ({before: ""};
-      if $k == 0 then {before: ($parts[0] | line_tail)}
-      else ($parts[$k] | split("\uE001]")) as $p
-        | {id: ($p[0] | tonumber), key: (.before | after_key),
+      ($parts[$k] | split("\uE001]")) as $p
+      | if $k > 0 and ($p[0] | . != null and test("^[0-9]{1,9}$") and tonumber < $count) then
+          {id: ($p[0] | tonumber), key: (.before | after_key),
            before: (.before + "[REDACTED]" + ($p[1:] | join("\uE001]")) | line_tail)}
-      end;
+        else {before: (.before + $parts[$k] | line_tail)} end;
       select(has("id")) | {id, key});
 # Each span of $pre that a pass replaced to make $post. A value runs to the
 # text that follows its placeholder; without such text its shape is unknown.
@@ -116,7 +119,7 @@ def text_kind:
 | [$d[7:][] | select(type != "object" or (has("stage") | not)) | if type == "object" then .literal else . end] as $records
 | (if $why != "" or $whole == "1" then []
    else
-     ([if $d[1] == null then empty else $d[1] | .. | strings | marked_places end]
+     ([if $d[1] == null then empty else $d[1] | .. | strings | marked_places($secrets | length) end]
       | group_by(.id)
       | map($secrets[.[0].id] as $s
             | (if ($s | type) == "string" then $s else $s.literal end) as $literal
@@ -152,6 +155,7 @@ mask_measure_record() {
       mm_tool=$tool ;;
     *) mm_tool=other ;;
   esac
+  case "${AGENT_GUARD_HOOK_HOST:-}" in codex) mm_host=codex ;; *) mm_host=claude ;; esac
   mm_marked=null
   case "$conservative_done:$secrets" in
     1:*) secrets='[]' ;;
@@ -172,7 +176,7 @@ mask_measure_record() {
   [ "$out" = "$resp" ] || mm_changed=1
   mm_lines=$(printf '%s\n' "$resp" "$mm_marked" "$secrets" "$mm_pii_in" "$mm_pii_out" \
       "$mm_pack_in" "$mm_pack_out" "$mm_records" \
-    | jq -ncr --arg tool "$mm_tool" --arg host "${AGENT_GUARD_HOOK_HOST:-claude}" \
+    | jq -ncr --arg tool "$mm_tool" --arg host "$mm_host" \
         --arg why "${WHOLE_MASK_REASON:-}" --arg whole "$conservative_done" --arg changed "$mm_changed" \
         "$MASK_MEASURE_JQ") || return 0
   # A shell writes up to 1 KiB in one call, which is what keeps the lines of
@@ -190,6 +194,35 @@ mask_measure_record() {
 $mm_lines
 EOF
   state_log_append "$mm_dir/$MASK_MEASURE_FILE" "$mm_batch" || :
+}
+
+# Runs mask_measure_record, and at the time limit kills it with every process
+# below it. Without ps only the shell that runs it is killed.
+mask_measure_limited() {
+  mask_measure_record &
+  mm_job=$!
+  (
+    mm_sleep=
+    trap '[ -z "$mm_sleep" ] || kill -TERM "$mm_sleep" 2>/dev/null; exit 0' TERM
+    sleep "$MASK_MEASURE_SECONDS" &
+    mm_sleep=$!
+    wait "$mm_sleep" 2>/dev/null || exit 0
+    # shellcheck disable=SC2046 # one argument per process
+    kill -KILL $(ps -A -o pid= -o ppid= | awk -v job="$mm_job" '
+      { below[$2] = below[$2] " " $1 }
+      END {
+        list[n = 1] = job
+        for (i = 1; i <= n; i++) {
+          print list[i]
+          count = split(below[list[i]], found, " ")
+          for (k = 1; k <= count; k++) list[++n] = found[k]
+        }
+      }')
+  ) &
+  mm_dog=$!
+  wait "$mm_job"
+  kill -TERM "$mm_dog"
+  wait "$mm_dog"
 }
 
 # Input: the record's lines. A line that is not whole is left out.

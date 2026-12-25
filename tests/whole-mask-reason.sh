@@ -77,6 +77,39 @@ jq -e '.hookSpecificOutput.updatedToolOutput == {stdout: "[REDACTED]", stderr: "
   "$CASE/out" >/dev/null 2>&1 && [ "$status" -eq 0 ] && size_notice Bash "$digits_bytes"
 check 'claude: an over-cap digit output is masked whole and the notice names the size' $?
 
+# The model sees only the JSON answer, so the answer itself says which limit it
+# was and what to do, and holds nothing of the output. Lines with a secret-like
+# assignment make both outputs: past the scan limit nothing was looked for;
+# between the limits the assignment is why the output is hidden.
+value=$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
+[ "${#value}" -eq 24 ] || exit 1
+read_event() {  # LINES
+  awk -v n="$1" -v v="$value" 'BEGIN { for (i = 0; i < n; i++) print "plain marigold line " i; print "PASSWORD=" v }' >"$CASE/text"
+  jq -nc --rawfile t "$CASE/text" --arg p "$CASE/marigold.log" '{session_id: "wmr-read", hook_event_name: "PostToolUse",
+    tool_name: "Read", tool_input: {file_path: $p},
+    tool_response: {type: "text", file: {filePath: $p, content: $t, numLines: 1, startLine: 1, totalLines: 1}}}' >"$CASE/event"
+}
+advice='Narrow the command (for example, exclude generated or vendored files) and run it again. For a file, read it in ranges instead (for Read: offset and limit).'
+answer_is() {  # NOTICE
+  jq -e --arg n "$1" --arg p "$CASE/marigold.log" '. == {hookSpecificOutput: {hookEventName: "PostToolUse", additionalContext: $n,
+    updatedToolOutput: {type: "text", file: {filePath: $p, content: "[REDACTED]", numLines: 1, startLine: 1, totalLines: 1}}}}' \
+    "$CASE/out" >/dev/null 2>&1
+}
+read_event 13000 || exit 1
+run_post claude
+answer_is "Agent Guard masked this whole output without scanning it: it is $(response_bytes "$CASE/event") bytes, over the $LIMIT-byte scan limit, so no secret was necessarily found. $advice"
+check 'claude: the answer to a Read over the scan limit tells the model so, and nothing of the text' $?
+read_event 10500 || exit 1
+run_post claude
+answer_is "Agent Guard masked this whole output instead of value by value: it is $(response_bytes "$CASE/event") bytes, over the 262144-byte limit for masking value by value, and it holds a secret-like assignment. $advice"
+check 'claude: the answer to a Read over the limit for masking value by value names that limit and the assignment' $?
+jq -c '.tool_response.type = "marigold"' "$CASE/event" >"$CASE/changed" && mv "$CASE/changed" "$CASE/event" || exit 1
+run_post claude
+jq -e '.hookSpecificOutput | has("updatedToolOutput") and (has("additionalContext") | not)' "$CASE/out" >/dev/null 2>&1 \
+  && grep -Fq 'the host may reject it' "$CASE/err"
+check 'claude: a replacement the host may reject does not tell the model the output is hidden' $?
+
+cp "$CASE/size-bash" "$CASE/event"
 run_post codex
 status=$?
 jq -e --arg b "$digits_bytes" --arg l "$LIMIT" '.decision == "block"
@@ -106,15 +139,13 @@ done
 
 # Control: a small output with a secret-like assignment is masked in place
 # with the existing notice and reason.
-value=$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
-[ "${#value}" -eq 24 ] || exit 1
 jq -nc --arg v "$value" '{session_id: "wmr-control", hook_event_name: "PostToolUse",
   tool_name: "Bash", tool_input: {command: "env"},
   tool_response: {stdout: ("PASSWORD=" + $v + "\nhello"), stderr: "", interrupted: false}}' \
   >"$CASE/event" || exit 1
 run_post claude
 status=$?
-jq -e '.hookSpecificOutput.updatedToolOutput.stdout == "PASSWORD=[REDACTED]\nhello"' \
+jq -e '.hookSpecificOutput | .updatedToolOutput.stdout == "PASSWORD=[REDACTED]\nhello" and (has("additionalContext") | not)' \
   "$CASE/out" >/dev/null 2>&1 && [ "$status" -eq 0 ] \
   && ! grep -Fq "$value" "$CASE/out" \
   && grep -Fq 'masked secret-like values in Bash output' "$CASE/err" \

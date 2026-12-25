@@ -90,8 +90,9 @@ def compare(base, host):
         assert (ref.stdout, ref.stderr) == (output, got.stderr), (host, i, "output")
         assert expected == snapshot(state), (host, i, "state")
         printed = re.search(rb"reason=(\w+);", ref.stderr) if status else None
-        assert len(expected[1]) == 2 and expected[1][-1]["reason"] == (printed and printed[1].decode())
-        assert expected[1][-1]["outcome"] == ("blocked" if status else "degraded")
+        want = ("blocked" if status else "degraded", printed and printed[1].decode())
+        recorded = [(event["outcome"], event["reason"]) for event in expected[1]]
+        assert len(recorded) == 2 and recorded[1] == want, (host, i, "record", recorded, want)
         shutil.rmtree(state)
     print(f"ok - {host} Bash: core_answered={len(cases)} differences=0")
 

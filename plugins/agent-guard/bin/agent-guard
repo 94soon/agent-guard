@@ -2320,17 +2320,19 @@ audit_export() {
     | jq -Rcn --arg run_id_re "$AUDIT_RUN_ID_JQ_REGEX" --arg commands "$AUDIT_COMMANDS" \
         --arg notes "$AUDIT_NOTES" --arg reasons "$AUDIT_REASONS" '
       def words($list): $list | split(" ")[];
+      # jq prints a number with the digits it was written with, however many.
+      def digits: type == "number" and (tostring | test("^[0-9]{1,10}$"));
       [inputs | fromjson?
       | select(type == "object" and .schema == 1)
       | select(.run_id | type == "string" and test($run_id_re))
-      | select(.time | type == "number" and . >= 0 and . <= 9999999999 and floor == .)
+      | select(.time | digits)
       | select(.version | type == "string" and test("^[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}$"))
       | select(.command | IN(words($commands)))
       | select(.host | IN("claude", "codex", "cli"))
       | select(.phase | IN("started", "finished"))
       | select(.outcome | IN("pending", "pass", "interrupted", words($notes)))
-      | select(.exit_code == null or (.exit_code | type == "number" and . >= 0 and . <= 255 and floor == .))
-      | select(.duration_seconds | type == "number" and . >= 0 and . <= 9999999999 and floor == .)
+      | select(.exit_code == null or (.exit_code | digits and . <= 255))
+      | select(.duration_seconds | digits)
       | select(.reason == null or (.reason | IN(words($reasons))))
       | {schema,run_id,time,version,command,host,phase,outcome,exit_code,duration_seconds,reason}]
       | sort_by(.run_id)[]
@@ -8707,7 +8709,19 @@ emit_post_tool_replacement() {
       ;;
     *)
       claude_post_tool_shape
-      emit_answer '{"hookSpecificOutput":{"hookEventName":"PostToolUse","updatedToolOutput":%s}}\n' "$replacement"
+      # The model sees neither stderr nor why an output past a size limit is a
+      # bare placeholder, and reads it as a found secret. The clause is fixed
+      # text and numbers, so it needs no JSON escaping. A replacement the host
+      # may reject gets no notice: the model would then have the output.
+      ept_notice=
+      case "$POST_TOOL_SHAPE_KEPT:$WHOLE_MASK_REASON" in
+        0:*) ;;
+        *:size|*:large)
+          whole_mask_cause
+          ept_notice="\"additionalContext\":\"Agent Guard masked this whole output $wm_cause. For a file, read it in ranges instead (for Read: offset and limit).\","
+          ;;
+      esac
+      emit_answer '{"hookSpecificOutput":{"hookEventName":"PostToolUse",%s"updatedToolOutput":%s}}\n' "$ept_notice" "$replacement"
       ;;
   esac
 }

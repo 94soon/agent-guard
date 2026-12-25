@@ -270,7 +270,10 @@ return status 0 with no response. See [Output masking coverage](integrations.md#
   `agent-guard exec`, the block `reason` on Codex) reads `masked the whole
   <tool> output without scanning it: it is <N> bytes, over the 327680-byte
   scan limit, so no secret was necessarily found`, and asks for a narrower
-  command. The other whole-output masks name their own cause in the same
+  command. On Claude Code the model does not see stderr, so for this mask and
+  for the one of a result over 262144 bytes that holds a secret-like
+  assignment the hook also gives it the reason as `additionalContext`, and
+  asks it to read a file in ranges. The other whole-output masks name their own cause in the same
   place instead of the found-secret notice: too many secret-like values to
   mask one by one, values that masking one at a time left in place, policy pack mask
   rules over their limits or unable to run, or a masking step that failed.
