@@ -205,7 +205,17 @@ expect "SessionStart stays quiet for a setting that only tightens" 'status_is 0 
 settings "AGENT_GUARD_GITLEAKS_BIN=$CLEAN/gitleaks"
 hook hook-session-start '{}' AGENT_GUARD_SHELL_INIT_VERSION=0.0.1 AGENT_GUARD_GITLEAKS_BIN="$CLEAN/gitleaks"
 expect "SessionStart stays quiet for an environment value the file also sets" 'status_is 0 && ! grep -qF GITLEAKS_BIN "$CASE/out"'
+
+# --- SessionStart tells the user that the next stable release removes open ---
+settings "AGENT_GUARD_INFRA_FAILURE_MODE=open"
+for host in claude codex; do
+  hook hook-session-start '{}' AGENT_GUARD_HOOK_HOST=$host AGENT_GUARD_SHELL_INIT_VERSION=0.0.1
+  expect "$host SessionStart says once, to the user only, that open is going away" \
+    'status_is 0 && jq -e "(.systemMessage | [scan(\"next stable release removes AGENT_GUARD_INFRA_FAILURE_MODE=open\")] | length == 1) and (.hookSpecificOutput.additionalContext // \"\" | contains(\"INFRA_FAILURE_MODE\") | not)" "$CASE/out" >/dev/null'
+done
 no_settings
+hook hook-session-start '{}' AGENT_GUARD_SHELL_INIT_VERSION=0.0.1 AGENT_GUARD_INFRA_FAILURE_MODE=open
+expect "SessionStart does not announce the removal for an ignored environment open" 'status_is 0 && ! grep -qF "next stable release" "$CASE/out"'
 
 # --- B3/B4/B7: a settings file that cannot be used refuses every tool call ----
 refused() { # $1 label, then a value the message must not show

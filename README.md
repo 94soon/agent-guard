@@ -82,7 +82,8 @@ prompt is refused with what failed and how to fix it, and a Claude Code
 unscanned text that reaches the agent cannot be taken back.
 `AGENT_GUARD_INFRA_FAILURE_MODE=open` warns and continues instead; the warning
 names what is missing and repeats every 10 minutes while the problem lasts (see
-[Configuration](docs/configuration.md)). Under `open`, when only gitleaks or
+[Configuration](docs/configuration.md)). The value `open` is deprecated, and
+the next stable release removes it. Under `open`, when only gitleaks or
 its config is unavailable, the PreToolUse protected-path and deny-pattern
 checks still run and only their secret scan is skipped; the other hooks pass
 without their checks. Infrastructure failures that are not a missing secret
@@ -128,7 +129,7 @@ After installing a plugin, run its guided setup:
 /agent-guard:setup-agent-guard
 
 # Codex
-$setup-agent-guard
+$agent-guard:setup-agent-guard
 ```
 
 The setup flow checks local dependencies and runs synthetic checks. It does not

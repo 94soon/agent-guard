@@ -155,5 +155,58 @@ if [ "$(cd "$repo" && PREVIOUS_VERSION=1.2.0 sh -c "$changelog_last"' && printf 
 else
   bad 'the CHANGELOG range starts at the previous release commit, beside-main tag or not'
 fi
+
+# release.yml's CHANGELOG step and the publish step that cuts the release notes
+# from its result, both run as written. The version is 1.3.0, after v1.2.0.
+awk '/- name: Build CHANGELOG entry$/ { on = 1; next } on && /^      - name:/ { exit }
+  on && /^        run: \|$/ { body = 1; next } body { print substr($0, 11) }' "$release_yml" > "$case_dir/changelog-step.sh"
+awk '/^          awk -v version="v\$\{v\}"/ { on = 1 } on { print substr($0, 11) } on && /CHANGELOG\.md > "\$release_notes"$/ { exit }' \
+  "$release_yml" > "$case_dir/notes-step.sh"
+released='## v1.2.0 - 2026-12-01
+
+- three
+
+## Unreleased
+
+- left under an old release
+
+## v1.1.0 - 2026-11-01
+
+- two'
+# $1 names the case, $2 is the text above the newest version, $3 the text
+# expected above the commit list. The notes must hold the same text.
+changelog_case() {
+  printf '%s%s\n' "$2" "$released" > "$repo/CHANGELOG.md"
+  entry="$3- four"
+  printf '## v1.3.0 - %s\n\n%s\n\n%s\n' "$(date -u +%F)" "$entry" "$released" > "$case_dir/want"
+  printf '\n%s\n\n' "$entry" > "$case_dir/want-notes"
+  if (cd "$repo" && RELEASE_VERSION=1.3.0 PREVIOUS_VERSION=1.2.0 bash "$case_dir/changelog-step.sh" \
+        && v=1.3.0 release_notes="$case_dir/notes" sh -eu "$case_dir/notes-step.sh") \
+      && cmp "$case_dir/want" "$repo/CHANGELOG.md" && cmp "$case_dir/want-notes" "$case_dir/notes"; then
+    ok "$1"
+  else
+    bad "$1"
+  fi
+}
+changelog_case 'without an Unreleased section the entry holds the commits alone' '' ''
+changelog_case 'the Unreleased text moves into the entry and the release notes, above the commits' \
+  '## Unreleased
+
+- removes open
+
+### Details
+
+  indented
+
+' '- removes open
+
+### Details
+
+  indented
+
+'
+changelog_case 'an empty Unreleased section adds nothing' '## Unreleased
+
+' ''
 printf 'passed: %s\nfailed: %s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
