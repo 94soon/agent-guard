@@ -1,5 +1,6 @@
 ## Unreleased
 
+- fix: 호스트 이름이 `api`처럼 키 이름으로 끝나는 평범한 `http://`·`https://` 주소(호스트, 포트, 평범한 경로)를 `generic-api-key`가 API 키로 잡아 막고 가리던 문제를 고칩니다. scheme이 없는 `api:`·`api=` 값, userinfo·query·fragment가 붙은 주소, 토큰처럼 글자와 숫자가 섞였거나 긴 경로 조각, 같은 글의 다른 비밀값은 이전과 같이 판정합니다. (94S-3906)
 - 폐기 예정: 다음 정식 릴리스에서 `AGENT_GUARD_INFRA_FAILURE_MODE=open`이 없어집니다. 이 값을 쓰는 동안 세션을 시작할 때마다 한 문장으로 알립니다. `~/.config/agent-guard/settings`에서 그 줄을 지우거나 `closed`로 바꾸세요. 이번 릴리스의 판정은 바뀌지 않습니다. (94S-3791)
 - 바뀐 동작: `scan-path`와 `scan-staged`가 gitleaks 오류를 만나면 종료 상태 2 대신 3을 돌려줍니다. 이제 `scan-working-tree`와 같고, 2는 사용법 오류만 뜻합니다. 네이티브 Git hook은 지금처럼 0이 아니면 커밋을 막습니다. 종료 상태가 정확히 2인지 확인하는 스크립트는 3도 "검사하지 못함"으로 다루도록 고치세요. (94S-510)
 - `agent-guard --version`이 `agent-guard version`과 같은 줄을 출력합니다. `agent-guard exec -h`와 `agent-guard exec --help`는 사용법을 출력하고 0으로 끝납니다. (94S-510)
