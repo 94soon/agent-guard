@@ -211,9 +211,26 @@ while IFS='|' read -r how says names; do
   else
     check "find ending with $how after [$says] leaves out the whole list" '[ "$status" -eq 0 ] && grep -Fq "including templates" "$CASE/out"'
   fi
+  hook post-tool "$(ran '{"pattern":"x","path":"config","glob":"!filled.pem"}')" PATH="$CASE/walk:$PATH" LC_ALL=fr_FR.UTF-8 LANG=fr_FR.UTF-8
+  if [ "$names" = found ]; then
+    check "and the result without the names found is shown" passed
+  else
+    check "and the result without the names found alone is withheld" '[ "$status" -eq 2 ] && ! grep -q MARKERWORD "$CASE/out"'
+  fi
 done <<EOF
 1|$denied|found
 1|${denied}find: ./b: Operation not permitted\n|found
+1|find: './a b': Permission denied\n|found
+1|find: .: Permission denied\n|found
+1|find: '.': Permission denied\n|found
+1|find: ./fts_read: Permission denied\n|found
+1|find: fts_read: Permission denied\n|all
+1|${denied}find: fts_read: Permission denied\n|all
+1|find: Permission denied\n|all
+1|find: a: Permission denied\n|all
+1|find: ..: Permission denied\n|all
+1|find: './a: Permission denied\n|all
+1|./a: Permission denied\n|all
 1|${denied}find: ./b: Input/output error\n|all
 1|${denied}find: ./b: Permission den|all
 1|find: ./a: Accès refusé\n|all

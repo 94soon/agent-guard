@@ -3076,8 +3076,11 @@ handle_hook_infrastructure_failure() {
 # 128 is a process killed by a signal before it gave an answer (a forked shell
 # has been seen to die by SIGSEGV on macOS before running anything), so jq is
 # asked once more. A second such status is a check that did not run, never a
-# malformed input.
+# malformed input. A text with no object in it is not asked about: jq 1.6 ends
+# an empty input with status 0, later versions with 4.
 hook_input_object() {
+  hio_status=4
+  case $1 in *'{'*) ;; *) return 4 ;; esac
   for hio_try in 1 2; do
     private_input "$1" jq -e 'type == "object"' >/dev/null 2>&1
     hio_status=$?
@@ -7681,9 +7684,10 @@ grep_protected_names() {
     {
       (cd "$gex_root" || exit 9; LC_ALL=C find . -type f -print0) 2>"$gex_list"
       gex_walked=$?
-      # The search cannot read a folder this user may not read either.
+      # The search cannot read a folder this user may not read either. Only a
+      # line that names its path stands for one folder left out of the walk.
       if [ "$gex_walked" -eq 1 ] && LC_ALL=C awk '
-          !/: (Permission denied|Operation not permitted)$/ { other = 1 }
+          !/^find: (\.(\/.*)?|\047\.(\/.*)?\047): (Permission denied|Operation not permitted)$/ { other = 1 }
           END { exit other || !NR }' "$gex_list"; then
         gex_walked=0
       fi
@@ -11094,8 +11098,7 @@ post_tool_unchecked() {
   HOOK_EVENT=PostToolUse HOOK_INPUT=$input
   ! policy_packs_present || POLICY_PACK_MASK=1
   ptu_whole=
-  # jq 1.6 ends an empty input with status 0.
-  if case $input in *'{'*) hook_input_object "$input" ;; *) false ;; esac; then
+  if hook_input_object "$input"; then
     ptu_whole=1
     hook_input_to "$JV_TOOL" || jv_out=
     tool=$jv_out
@@ -11420,8 +11423,14 @@ hook_post_tool_failure() {
   # itself did not run.
   hptf_object=0
   if command -v jq >/dev/null 2>&1; then
-    hook_input_run jq -e 'type == "object"' >/dev/null 2>&1
-    hptf_object=$?
+    # A text with no object in it is not asked about, as in hook_input_object.
+    hptf_object=4
+    case $input in
+      *'{'*)
+        hook_input_run jq -e 'type == "object"' >/dev/null 2>&1
+        hptf_object=$?
+        ;;
+    esac
   fi
   if [ "$hptf_object" -gt 128 ]; then
     post_tool_failure_unverified "$input" \
