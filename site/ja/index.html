@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Guard: AIエージェントの秘密情報漏えいを防ぐ</title>
+<meta name="description" content="危険な.envの読み取りをブロックし、出力に混ざった鍵をマスクし、コミット前に検査するClaude Code・Codex向けのオープンソースプラグイン。">
+<link rel="canonical" href="https://agent-guard.94soon.dev/ja/">
+<link rel="alternate" hreflang="ko" href="https://agent-guard.94soon.dev/">
+<link rel="alternate" hreflang="ja" href="https://agent-guard.94soon.dev/ja/">
+<link rel="alternate" hreflang="en" href="https://agent-guard.94soon.dev/en/">
+<link rel="alternate" hreflang="x-default" href="https://agent-guard.94soon.dev/en/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Agent Guard">
+<meta property="og:description" content="AIエージェントが秘密情報を漏らす前に止めます">
+<meta property="og:url" content="https://agent-guard.94soon.dev/ja/">
+<meta property="og:image" content="https://agent-guard.94soon.dev/assets/social-preview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="/assets/icon.png">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;family=Geist+Mono:wght@400;500&amp;family=Noto+Sans+JP:wght@400;500;600;700&amp;display=swap">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/site.js"></script>
+</head>
+<body>
+<header class="wrap top">
+<a class="brand" href="/ja/"><img src="/assets/icon.png" alt="" width="32" height="32">Agent Guard</a>
+<nav class="langs" aria-label="言語"><a href="/" lang="ko">한국어</a><a href="/ja/" lang="ja" aria-current="page">日本語</a><a href="/en/" lang="en">English</a></nav>
+<a class="star" href="https://github.com/94soon/agent-guard" aria-label="GitHubでスターを付ける"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 .9l2.2 4.5 4.9.7-3.6 3.5.9 4.9L8 12.2l-4.4 2.3.9-4.9L.9 6.100l4.900-.7z"/></svg>Star<span data-stars hidden></span></a>
+</header>
+
+<main>
+<section class="wrap hero split">
+<h1>AIエージェントが<wbr>秘密情報を<wbr>漏らす前に<wbr>止めます</h1>
+<p>危険な <code>.env</code> の読み取りをブロックし、出力に混ざった鍵をマスクし、コミット前に変更を検査します。Claude CodeとCodexですぐに使えるオープンソースのプラグインです。</p>
+</section>
+
+<section class="ground">
+<div class="wrap start">
+<div class="env" role="img" aria-label="すべての値が黒い帯で隠された.envファイル">
+<div class="note"># .env</div>
+<div><span>DATABASE_URL=</span><b style="--w:62%;--d:.1s"></b></div>
+<div><span>AWS_SECRET_ACCESS_KEY=</span><b style="--w:44%;--d:.22s"></b></div>
+<div><span>GITHUB_TOKEN=</span><b class="named" style="--w:50%;--d:.34s">[REDACTED]</b></div>
+<div><span>STRIPE_SECRET_KEY=</span><b style="--w:36%;--d:.46s"></b></div>
+<div><span>SESSION_SECRET=</span><b style="--w:56%;--d:.58s"></b></div>
+</div>
+<div class="install" id="install">
+<div class="tabs"><button type="button" data-tab="claude" aria-pressed="true">Claude Code</button><button type="button" data-tab="codex" aria-pressed="false">Codex</button><button type="button" data-tab="brew" aria-pressed="false">Homebrew CLI</button></div>
+<pre data-panel="claude">claude plugin marketplace add 94soon/agent-guard --scope user
+claude plugin install agent-guard@agent-guard --scope user</pre>
+<pre data-panel="codex" hidden>codex plugin marketplace add 94soon/agent-guard
+codex plugin add agent-guard@agent-guard</pre>
+<pre data-panel="brew" hidden>brew tap JeongJaeSoon/tap
+brew install JeongJaeSoon/tap/agent-guard</pre>
+<button type="button" class="copy" aria-live="polite" data-ok="コピーしました" data-fail="選択してコピーしてください">コマンドをコピー</button>
+<p class="thanks" hidden>使ってみて役に立ったら、<a href="https://github.com/94soon/agent-guard">GitHubでスターを付けてください</a>。</p>
+<div class="fine">
+<p data-panel="claude">ターミナルに貼り付けると、GitHubから直接インストールされます</p>
+<p data-panel="codex" hidden>ターミナルに貼り付けると、GitHubから直接インストールされます</p>
+<p data-panel="codex" hidden>Codexは、hookを確認して信頼した後にのみ実行します。</p>
+<p data-panel="brew" hidden>CLIのみ入ります。エージェントの保護にはプラグインも必要です</p>
+<p>macOS（Apple silicon）、Linux（x64・arm64）対応。MITライセンス、無料。</p>
+</div>
+</div>
+</div>
+</section>
+
+<section class="wrap section">
+<h2>鍵が漏れる主な経路で<wbr>検査します</h2>
+<div class="checks">
+<div><h3>ツールの実行前</h3><p>保護されたパスを読もうとするコマンドを、実行前に止めます。</p><p class="result"><code>cat .env</code> <b>ブロック</b></p></div>
+<div><h3>モデルが出力を見る前</h3><p>対応するツールの出力から、秘密情報らしい値をマスクします。</p><p class="result"><code>password=hunter2</code> <b>マスク</b></p></div>
+<div><h3>ファイルの変更後</h3><p>エージェントが変更したファイルをgitleaksで検査します。</p><p class="result"><code>Edit, Write, apply_patch</code> <b>検査</b></p></div>
+<div><h3>Gitに入る前</h3><p>ステージングされた行を検査し、検査を飛ばすオプションは拒否します。</p><p class="result"><code>git commit --no-verify</code> <b>拒否</b></p></div>
+</div>
+</section>
+
+<section class="demo">
+<div class="wrap section">
+<div class="split">
+<h2>Claude Codeで<wbr>実際に止める様子</h2>
+<p>エージェントが <code>.env</code> を2回開こうとして、どちらもブロックされます。最後はユーザー自身が実行したコマンドです。シェル連携を有効にしておけば、ここでも鍵がマスクされます。</p>
+</div>
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="/demo-still.png"><img src="/assets/demo.gif" width="1280" height="865" loading="lazy" alt="Claude Codeの画面録画。.envの読み取りが2回ブロックされ、直接実行した出力の鍵は[REDACTED]と表示されます"></picture>
+</div>
+</section>
+
+<section class="wrap section">
+<h2>インストール後にすること</h2>
+<div class="steps">
+<div><h3>ガイドに沿って設定する</h3><p>エージェントを再起動し、次のコマンドを入力してください。<code>jq</code> や <code>gitleaks</code> がなければ、許可を得てからインストールします。</p><pre># Claude Code
+/agent-guard:setup-agent-guard
+# Codex
+$agent-guard:setup-agent-guard</pre></div>
+<div><h3>本当に止まるか確かめる</h3><p>この無害なコマンドの実行をエージェントに頼んでください。文字が出力される前にブロックされれば正常です。</p><pre>printf '%s\n' \
+  'AGENT_GUARD_LIVE_PRE_TOOL_PROBE'</pre></div>
+</div>
+<div class="more">
+<p><b>人によるコミットとCIも守るには、</b>pre-commit hookとGitHub Actionを追加してください。プラグインを通らないコミットも検査します。</p>
+<div class="links"><a href="https://github.com/94soon/agent-guard/blob/main/docs/integrations.md#native-git-hook">Git hookを導入</a><a href="https://github.com/94soon/agent-guard/blob/main/docs/integrations.md#github-actions">GitHub Actionを追加</a></div>
+</div>
+</section>
+
+<section class="ground">
+<div class="wrap scope">
+<div>
+<h2>検査は自分のマシンの中で<wbr>完結します</h2>
+<p>アカウントの作成は不要で、利用状況も収集しません。既定の設定では、すべての処理がローカルで行われます。</p>
+<p>秘密情報の検査を実行できなかったときは、安全とは見なしません。既定でブロックし、何が失敗したかと直し方を示します。</p>
+</div>
+<div>
+<h2>これらの代わりにはなりません</h2>
+<p>多層防御の一つです。GitHub Secret Scanning、Push Protection、コードレビューは引き続き使ってください。秘密情報の保管庫や鍵のローテーションツールでもありません。</p>
+<p>WindowsとIntel Macには対応していません。検査が届かない経路は<a href="https://github.com/94soon/agent-guard/blob/main/docs/integrations.md#limits-and-backstops">既知の制限</a>にまとめています。</p>
+</div>
+</div>
+</section>
+</main>
+
+<footer>
+<div class="wrap">
+<div class="last"><h2>次のセッションから<wbr>任せてみませんか</h2><a href="#install">インストールコマンドを見る</a></div>
+<nav class="links" aria-label="ドキュメント"><span>Agent Guard</span><a href="https://github.com/94soon/agent-guard/blob/main/docs/installation.ja.md">インストールガイド</a><a href="https://github.com/94soon/agent-guard/blob/main/PRIVACY.md">プライバシー</a><a href="https://github.com/94soon/agent-guard/blob/main/SECURITY.md">セキュリティ</a><a href="https://github.com/94soon/agent-guard/releases">リリース</a></nav>
+</div>
+</footer>
+</body>
+</html>
