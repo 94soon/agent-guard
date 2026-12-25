@@ -663,6 +663,8 @@ ran=shell
 why=late
 failed=
 cut=
+# The word the binary gets for a tool output whose saving failed unread.
+lost=
 # Signals this shell after each number of seconds in limit.
 start_timer() {
   trap 'late=1$late; [ -z "$child" ] || stop_late' USR1
@@ -805,7 +807,8 @@ native_run() {
     in=$(exec tee "$nd/input" 2>/dev/null)
     s=$?
     [ "$s" -ne 0 ] || [ ! -r "$nd/input" ] || exit 0
-    # Nothing was read, or nothing that names the tool.
+    # Nothing was read, or what was read is lost (124).
+    [ -n "$in" ] || [ "$s" -eq 0 ] || exit 124
     [ -n "$in" ] || exit 125
     n=unsaved
     [ "$s" -le 128 ] || n=late
@@ -831,7 +834,8 @@ native_run() {
     # Saved, though the time limit may have passed since.
     *:0) ;;
     # Unread, or stopped at the time limit, whose answer is the caller's.
-    *:125|1*:1[1-9]*|1*:[2-9]*)
+    *:12[45]|1*:1[1-9]*|1*:[2-9]*)
+      [ "$ns" -ne 124 ] || lost=unread
       rm -f "$nd/input" 2>/dev/null
       rmdir "$nd" 2>/dev/null
       return 0
@@ -974,7 +978,7 @@ esac
 s=1
 if [ -z "$late" ]; then
   if [ "$sub" = hook-post-tool ]; then ends_by=USR1; else ends_by=TERM; fi
-  "$x" "$sub" <&3 3<&- 4<&- 6<&- 7<&- &
+  "$x" "$sub" ${lost:+"$lost"} <&3 3<&- 4<&- 6<&- 7<&- &
   child=$!
   [ -z "$got" ] || kill -TERM "$child" 2>/dev/null
   [ -z "$late" ] || stop_late

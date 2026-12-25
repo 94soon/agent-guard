@@ -7581,7 +7581,7 @@ GREP_TREE_AWK='
     names = "(" substr(names, 2) ")"; paths = "(" substr(paths, 2) ")"
     any = "(/" names "|" paths ")(/|$)"; names = "^" names "$"; paths = paths "$"
   }
-  /^end:/ { finished = ($0 ~ /^end:[01]$/); next }
+  /^end:/ { finished = ($0 == "end:0"); next }
   ++files > max { exit 3 }
   tolower(root substr($0, 2)) ~ any {
     n = split($0, part_of, "/"); path = root; rest = substr($0, 3)
@@ -7678,7 +7678,17 @@ grep_protected_names() {
   gex_status=1
   if [ -n "$gex_path" ] && [ -n "$gex_root" ] && [ "$gex_root" = "$gex_named" ]; then
     gex_shown=$(private_input "${gex_root%/}" env LC_ALL=C tr '\001-\037\177' '[?*32]') || return 1
-    { (cd "$gex_root" || exit 9; find . -type f -print0 2>/dev/null); printf 'end:%s\0' "$?"; } \
+    {
+      (cd "$gex_root" || exit 9; LC_ALL=C find . -type f -print0) 2>"$gex_list"
+      gex_walked=$?
+      # The search cannot read a folder this user may not read either.
+      if [ "$gex_walked" -eq 1 ] && LC_ALL=C awk '
+          !/: (Permission denied|Operation not permitted)$/ { other = 1 }
+          END { exit other || !NR }' "$gex_list"; then
+        gex_walked=0
+      fi
+      printf 'end:%s\0' "$gex_walked"
+    } \
       | LC_ALL=C tr '\001-\037\177\000' '[?*32]\n' \
       | GREP_ROOT=$gex_shown LC_ALL=C awk -v max="$GREP_TREE_MAX" "$GREP_TREE_AWK" \
         part=1 "$DENY_READ_PATHS" part=2 - >"$gex_hits"
@@ -7773,21 +7783,21 @@ grep_answer_emit() {
   printf '%s\n' "$gae_answer"
 }
 
-# Sets input, HOOK_EVENT and HOOK_INPUT for hook event $1. A reader killed by a
-# signal before it gave anything may have left the input unread, so it is
+# Sets input, HOOK_EVENT and HOOK_INPUT for hook event $1. A reader that failed
+# before it gave anything may have left the input unread, so it is
 # read once more. A part it gave is checked as it is (an incomplete event is
-# refused) and sets HOOK_READ_SIGNAL. When a signal left nothing at all it
+# refused) and sets HOOK_READ_FAILED. When a failure left nothing at all it
 # returns 1, and the hook follows its policy for a check that could not run.
 hook_read_input() {
-  HOOK_EVENT=$1 HOOK_READ_SIGNAL=
+  HOOK_EVENT=$1 HOOK_READ_FAILED=
   input=$(read_stdin)
-  if [ "$?" -gt 128 ]; then
-    HOOK_READ_SIGNAL=1
+  if [ "$?" -ne 0 ]; then
+    HOOK_READ_FAILED=1
     [ -n "$input" ] || input=$(read_stdin)
   fi
   HOOK_INPUT=$input
-  [ -z "$input" ] && [ -n "$HOOK_READ_SIGNAL" ] || return 0
-  HOOK_READ_LOST="$PROGRAM: the process reading the hook input died by a signal, and the input could not be read again;"
+  [ -z "$input" ] && [ -n "$HOOK_READ_FAILED" ] || return 0
+  HOOK_READ_LOST="$PROGRAM: the hook input could not be read;"
   return 1
 }
 HOOK_FIELD_UNREAD="$PROGRAM: a field of the hook input could not be read, so the tool call was not checked;"
@@ -7795,7 +7805,7 @@ HOOK_FIELD_UNREAD="$PROGRAM: a field of the hook input could not be read, so the
 hook_pre_tool() {
   GREP_ANSWER=
   if ! hook_read_input PreToolUse; then
-    handle_hook_infrastructure_failure PreToolUse '' "$HOOK_READ_LOST"
+    handle_hook_infrastructure_failure PreToolUse '' "$HOOK_READ_LOST" scan
     return 0
   fi
   personal_settings_refuse
@@ -8859,7 +8869,7 @@ emit_secret_free_post_tool_replacement() {
 
 # Why the output was masked whole instead of value by value, for the notices:
 # size, large, raw, records, replace, printenv, pack, pack-error, late, failed,
-# unsaved or error. Empty when only the values found were masked. A whole mask reads as "a
+# unsaved, unread or error. Empty when only the values found were masked. A whole mask reads as "a
 # secret was found" unless its notice says otherwise.
 WHOLE_MASK_REASON=
 WHOLE_MASK_BYTES=
@@ -8897,6 +8907,7 @@ whole_mask_cause() {
     late) wm_cause="because its check did not finish within the hook time limit, so no secret was necessarily found. $wm_narrow" ;;
     failed) wm_cause='because its native check ended without an answer, so no secret was necessarily found. Run the command again, and set AGENT_GUARD_NATIVE_HOOKS=off if it keeps failing' ;;
     unsaved) wm_cause='because it could not be saved for its check, so no secret was necessarily found. Free some disk space for temporary files and run the command again' ;;
+    unread) wm_cause='because the hook input could not be read, so no secret was necessarily found. Run the command again' ;;
     *) wm_cause='because a masking step failed on it, so it was not fully checked and no secret was necessarily found' ;;
   esac
 }
@@ -11072,18 +11083,19 @@ scan_post_tool_write_target() {
 
 # Masks the whole output without a check. $1 says why: the check passed its
 # time limit (late), the native core gave no answer (failed), or its input
-# could not be saved (unsaved). $2 is how far
+# could not be saved (unsaved) or read (unread). $2 is how far
 # the check of changed files got: pending, found or done. A finding blocks, and
 # so does a check that did not end, for a tool that can change files.
 # Only the first MiB of the hook input is read, so the time does not grow with
 # it: an output within that keeps its shape, and a longer one gets the tool's
-# fixed answer.
+# fixed answer. $3 is the part of the input already read.
 post_tool_unchecked() {
-  input=$(head -c 1048576)
+  input=$({ printf '%s' "${3:-}"; head -c 1048576; } 2>/dev/null | head -c 1048576)
   HOOK_EVENT=PostToolUse HOOK_INPUT=$input
   ! policy_packs_present || POLICY_PACK_MASK=1
   ptu_whole=
-  if hook_input_object "$input"; then
+  # jq 1.6 ends an empty input with status 0.
+  if case $input in *'{'*) hook_input_object "$input" ;; *) false ;; esac; then
     ptu_whole=1
     hook_input_to "$JV_TOOL" || jv_out=
     tool=$jv_out
@@ -11117,6 +11129,7 @@ post_tool_unchecked() {
   case "$1" in
     late) ptu_cause='the check did not finish within the hook time limit' ;;
     failed) ptu_cause='the native check ended without an answer' ;;
+    unread) ptu_cause='the hook input could not be read' ;;
     *) ptu_cause='the hook input could not be saved for the check' ;;
   esac
   REDACT_OUTPUT_EMITTED=1 POLICY_PACK_CHECKED=1 POLICY_PACK_MASK_DONE=1
@@ -11209,12 +11222,17 @@ post_tool_late() {
 }
 
 hook_post_tool() {
-  case "${1:-}" in late|failed|unsaved) post_tool_unchecked "$1" "${2:-}"; return 0 ;; esac
+  case "${1:-}" in late|failed|unsaved|unread) post_tool_unchecked "$1" "${2:-}"; return 0 ;; esac
   # The signal can arrive while a command here has its output redirected.
   command exec 6>&2 7>&1
   POST_TOOL_FILES=pending
   trap post_tool_late USR1
   if ! hook_read_input PostToolUse; then
+    if infrastructure_failure_mode scan; [ "$ifm_mode" = closed ]; then
+      # What is left of the input may name the tool the mask is for.
+      post_tool_unchecked unread
+      return 0
+    fi
     handle_hook_infrastructure_failure PostToolUse '' "$HOOK_READ_LOST" scan
     return 0
   fi
@@ -11228,6 +11246,10 @@ hook_post_tool() {
     # over the priming limit is never primed.
     if { [ "${JV_CACHE_OBJECT:-}" != 1 ] || ! json_input_is_primed_object "$input"; } \
       && ! hook_input_object "$input"; then
+      if [ -n "$HOOK_READ_FAILED" ]; then
+        post_tool_unchecked unread '' "$input"
+        return 0
+      fi
       if recover_post_tool_validation_failure "$input"; then
         return 0
       fi
@@ -11407,9 +11429,9 @@ hook_post_tool_failure() {
     return 0
   fi
   if [ "$hptf_object" -ne 0 ]; then
-    if [ -n "$HOOK_READ_SIGNAL" ]; then
+    if [ -n "$HOOK_READ_FAILED" ]; then
       post_tool_failure_unverified "$input" \
-        "$PROGRAM: the process reading the hook input died by a signal before it read all of it;"
+        "$PROGRAM: the hook input could not be read to its end;"
       return 0
     fi
     audit_note error
@@ -11468,7 +11490,7 @@ hook_post_tool_failure() {
 
 hook_stop() {
   # With no input this scans the hook's own working directory, which need not
-  # be the session's, so an input a signal lost follows the policy instead.
+  # be the session's, so an input that could not be read follows the policy instead.
   if ! hook_read_input Stop; then
     handle_hook_infrastructure_failure Stop '' "$HOOK_READ_LOST"
     return 0

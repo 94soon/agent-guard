@@ -178,6 +178,67 @@ check 'Grep in a folder that is not there leaves out the whole list and says so'
   'new_glob | grep -Fq "!.[eE][nN][vV]* " && new_glob | grep -Fq " ![cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS] " && grep -Fq "including templates" "$CASE/out"'
 hook pre-tool "$(call Grep '{"pattern":"x"}' '')"
 check 'Grep in an unknown folder leaves out the whole list' 'grep -Fq "including templates" "$CASE/out"'
+# A find that ended with status 1 and names no folder it may not read.
+mkdir "$CASE/walk"
+printf '#!/bin/sh\nexit 1\n' >"$CASE/walk/find"
+chmod 755 "$CASE/walk/find"
+hook pre-tool "$(call Grep '{"pattern":"x","path":"config"}')" PATH="$CASE/walk:$PATH"
+check 'Grep in a folder not looked through to its end leaves out the whole list and runs' \
+  '[ "$status" -eq 0 ] && new_glob | grep -Fq " !*.[pP][eE][mM]" && grep -Fq "including templates" "$CASE/out"'
+after=$(jq -c '.hookSpecificOutput.updatedInput' "$CASE/out")
+hook post-tool "$(ran '{"pattern":"x","path":"config"}')" PATH="$CASE/walk:$PATH"
+check 'its result is withheld without the whole list' '[ "$status" -eq 2 ] && ! grep -q MARKERWORD "$CASE/out"'
+hook post-tool "$(ran "$after")" PATH="$CASE/walk:$PATH"
+check 'its result is shown with the whole list' passed
+# A find that looks through the folder, then gives the text in says, in the
+# locale it runs in, and ends as the file how says.
+cat >"$CASE/walk/find" <<EOF
+#!/bin/sh
+$(command -v find) "\$@"
+if [ "\${LC_ALL:-}" = C ]; then cat "$CASE/walk/says"; else echo 'find: ./a: Accès refusé'; fi >&2
+read -r how <"$CASE/walk/how"
+[ "\$how" = signal ] && kill -SEGV \$\$
+exit "\$how"
+EOF
+denied='find: ./a: Permission denied\n'
+while IFS='|' read -r how says names; do
+  printf '%s\n' "$how" >"$CASE/walk/how"
+  # shellcheck disable=SC2059
+  printf "$says" >"$CASE/walk/says"
+  hook pre-tool "$(call Grep '{"pattern":"x","path":"config"}')" PATH="$CASE/walk:$PATH" LC_ALL=fr_FR.UTF-8 LANG=fr_FR.UTF-8
+  if [ "$names" = found ]; then
+    check "find ending with $how after [$says] keeps the names found" '[ "$status" -eq 0 ] && [ "$(new_glob)" = "!filled.pem" ]'
+  else
+    check "find ending with $how after [$says] leaves out the whole list" '[ "$status" -eq 0 ] && grep -Fq "including templates" "$CASE/out"'
+  fi
+done <<EOF
+1|$denied|found
+1|${denied}find: ./b: Operation not permitted\n|found
+1|${denied}find: ./b: Input/output error\n|all
+1|${denied}find: ./b: Permission den|all
+1|find: ./a: Accès refusé\n|all
+1||all
+2|$denied|all
+signal|$denied|all
+EOF
+mkdir -p "$R/part/shut"
+printf 'MARKERWORD token\n' | tee "$R/part/a.pem" "$R/part/.env.example" >"$R/part/b.txt"
+chmod 000 "$R/part/shut"
+if ls "$R/part/shut" >/dev/null 2>&1; then
+  printf '# this user reads every folder: the closed folder was not checked\n'
+else
+  hook pre-tool "$(call Grep '{"pattern":"x","path":"part"}')"
+  check 'a folder this user may not read keeps the usual names' '[ "$status" -eq 0 ] && [ "$(new_glob)" = "!a.pem" ]'
+  after=$(jq -c '.hookSpecificOutput.updatedInput' "$CASE/out")
+  hook post-tool "$(ran "$after")"
+  check 'and the result of that search is shown' passed
+  if [ -n "$have_rg" ]; then
+    # shellcheck disable=SC2034
+    got=$(search "$after" 2>/dev/null | tr '\n' ' ')
+    check 'and ripgrep finds every other file' '[ "$got" = "part/.env.example part/b.txt " ]'
+  fi
+fi
+chmod 700 "$R/part/shut"
 mkdir "$R/many"
 i=0
 while [ "$i" -le 200 ]; do : >"$R/many/k$i.key"; i=$((i + 1)); done

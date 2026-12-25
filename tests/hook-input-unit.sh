@@ -1,6 +1,6 @@
 #!/bin/sh
 # How a hook reads its event (hook_read_input) and what each hook does when a
-# reader killed by a signal left nothing; how a git repository check that
+# reader that failed left nothing; how a git repository check that
 # died by a signal differs from "not a repository"; and the PII check that
 # died by a signal, which returns "could not check" instead of ending the
 # hook with that signal's status. Only these function bodies are sourced;
@@ -55,21 +55,27 @@ event='{"hook_event_name":"x"}'
 
 read_case PostToolUse "0 $event"
 check 'a clean read sets the input once' \
-  test "$rc|$input|$HOOK_INPUT|$HOOK_EVENT|$HOOK_READ_SIGNAL|$reads" = "0|$event|$event|PostToolUse||1"
+  test "$rc|$input|$HOOK_INPUT|$HOOK_EVENT|$HOOK_READ_FAILED|$reads" = "0|$event|$event|PostToolUse||1"
 read_case Stop "0 "
 check 'an empty clean read is an empty input, not a failure, and is not read again' \
-  test "$rc|$input|$HOOK_READ_SIGNAL|$reads" = "0|||1"
+  test "$rc|$input|$HOOK_READ_FAILED|$reads" = "0|||1"
 read_case UserPromptSubmit "139 " "0 $event"
 check 'a reader killed before it gave anything is read once more' \
-  test "$rc|$input|$HOOK_INPUT|$HOOK_READ_SIGNAL|$reads" = "0|$event|$event|1|2"
+  test "$rc|$input|$HOOK_INPUT|$HOOK_READ_FAILED|$reads" = "0|$event|$event|1|2"
 read_case PreToolUse "139 " "0 "
 check 'nothing on the second read returns 1 and names the lost input' \
   sh -c '[ "$1" = "1||2" ] && [ -n "$2" ]' _ "$rc|$HOOK_INPUT|$reads" "$HOOK_READ_LOST"
 read_case PreToolUse "141 " "139 "
 check 'a second reader killed with nothing returns 1' test "$rc|$reads" = "1|2"
+read_case PreToolUse "1 " "0 $event"
+check 'a reader that ended with an error before it gave anything is read once more' \
+  test "$rc|$input|$HOOK_READ_FAILED|$reads" = "0|$event|1|2"
+read_case PreToolUse "1 " "1 "
+check 'a second reader that ended with an error returns 1' \
+  sh -c '[ "$1" = "1||2" ] && [ -n "$2" ]' _ "$rc|$HOOK_INPUT|$reads" "$HOOK_READ_LOST"
 read_case PostToolUseFailure '139 {"hook_event_name"'
 check 'a part a killed reader gave is kept, marked, and not read again' \
-  test "$rc|$input|$HOOK_READ_SIGNAL|$reads" = '0|{"hook_event_name"|1|1'
+  test "$rc|$input|$HOOK_READ_FAILED|$reads" = '0|{"hook_event_name"|1|1'
 
 # Each hook, when hook_read_input returns 1: the policy it follows.
 handle_hook_infrastructure_failure() { printf 'policy %s|%s|%s|%s\n' "$1" "$2" "$3" "${4-}" >>"$CASE/calls"; }
@@ -86,9 +92,15 @@ lost_read() {
   lr_status=$?
   printf '%s status=%s' "$(cat "$CASE/calls" 2>/dev/null)" "$lr_status"
 }
-check 'PreToolUse follows its policy for a lost input' \
-  test "$(lost_read hook_pre_tool)" = 'policy PreToolUse||input lost;| status=0'
-check 'PostToolUse follows the scan policy for a lost input' \
+check 'PreToolUse follows the scan policy for a lost input' \
+  test "$(lost_read hook_pre_tool)" = 'policy PreToolUse||input lost;|scan status=0'
+infrastructure_failure_mode() { ifm_mode=$mode; }
+post_tool_unchecked() { printf 'unchecked %s\n' "$1" >>"$CASE/calls"; }
+mode=closed
+check 'PostToolUse masks the whole output for a lost input' \
+  test "$(lost_read hook_post_tool)" = 'unchecked unread status=0'
+mode=open
+check 'PostToolUse follows the open policy for a lost input' \
   test "$(lost_read hook_post_tool)" = 'policy PostToolUse||input lost;|scan status=0'
 check 'PostToolUseFailure reports a lost input as unverified' \
   test "$(lost_read hook_post_tool_failure)" = 'unverified |input lost; status=0'
@@ -104,11 +116,11 @@ check 'UserPromptSubmit with the prompt guard and the PII gate off says nothing 
   test "$(AGENT_GUARD_PII_HOOK_MODE=off AGENT_GUARD_PROMPT_GUARD_MODE=off; lost_read hook_user_prompt)" = ' status=0'
 
 # A failed tool event a killed reader cut short is unverified, not passed.
-hook_read_input() { HOOK_EVENT=$1 input=$part HOOK_INPUT=$part HOOK_READ_SIGNAL=$cut; return 0; }
+hook_read_input() { HOOK_EVENT=$1 input=$part HOOK_INPUT=$part HOOK_READ_FAILED=$cut; return 0; }
 part='{"error":"x'
 cut=1
 check 'a failed tool event cut short by a killed reader is reported as unverified' \
-  sh -c 'case "$1" in "unverified $2|"*died*" status=0") exit 0 ;; *) exit 1 ;; esac' _ \
+  sh -c 'case "$1" in "unverified $2|"*"could not be read to its end"*" status=0") exit 0 ;; *) exit 1 ;; esac' _ \
   "$(lost_read hook_post_tool_failure)" "$part"
 cut=
 rm -f "$CASE/info"
@@ -230,7 +242,7 @@ check 'hook_input_object keeps the status of the second ask' test "$?|$hio_statu
 
 # hook_stop with such a check: its policy, and no scan of any directory.
 stop_event='{"cwd":"/x"}'
-hook_read_input() { HOOK_EVENT=$1 input=$stop_event HOOK_INPUT=$stop_event HOOK_READ_SIGNAL=; return 0; }
+hook_read_input() { HOOK_EVENT=$1 input=$stop_event HOOK_INPUT=$stop_event HOOK_READ_FAILED=; return 0; }
 scan_working_tree_in() { echo scanned >>"$CASE/calls"; }
 printf '%s\n' 139 139 >"$CASE/statuses"
 rm -f "$CASE/asked"
