@@ -436,11 +436,25 @@ missing test row and the mutant. Never weaken a mutant to make it pass. A pull
 request runs only the mutants `.github/scripts/mutation-select.sh` selects for
 its change, in one job, when the selection fits the time cap in the workflow
 (`MAX_MUTANTS`, 30); otherwise the job is skipped and `Rule mutation gate`
-passes, and the `Rule mutation check` workflow runs every group on the push to
+passes, and the `Rule mutation check` workflow runs every group on pushes to
 `main`, nightly and in release verification, six at a time. `sh
 tests/mutation-select.sh` tests the selector and that step. To run a deferred
 selection before merging, dispatch the workflow on the branch:
 `gh workflow run mutation-check.yml --ref <branch>`.
+
+Main push runs go one at a time, and GitHub cancels every waiting one but the
+newest, so a failed run can cover several merges. Find the last push run that
+passed, then the merges after it:
+
+```sh
+gh run list --workflow mutation-check.yml --branch main --event push --status success --limit 1 --json headSha
+git log --first-parent --oneline <passed-sha>..<failed-sha>
+```
+
+The failed job's log names the surviving mutants. Check out a commit from that
+list and run `sh tests/mutation-check.sh ID...` with those ids. To run every
+group at one commit instead, push a temporary branch there, dispatch the
+workflow on it and delete the branch afterwards.
 
 ## Red, green, then refactor
 
@@ -826,8 +840,10 @@ child fails or its output cannot be collected.
 ## Run lifecycle
 
 A newer commit cancels obsolete runs of the same workflow on the same PR.
-Main pushes and manual checks use unique run groups, so they keep their own
-validation. The serialized release workflow is separate and is never cancelled
+Manual checks use unique run groups, so they keep their own validation. Main
+push runs of the rule mutation check queue in one group (see
+[Rule mutation check](#rule-mutation-check)), and newer `ci.yml` main pushes
+replace older ones. The serialized release workflow is separate and is never cancelled
 by a PR update. Reduced PR runs use distinct aggregate names, so a later subset
 success on the same SHA cannot replace full macOS evidence, and the full
 `Test` names are never emitted by a reduced run. Coverage and check identity

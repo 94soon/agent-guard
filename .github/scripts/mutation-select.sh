@@ -15,8 +15,8 @@
 # A function is a "NAME()" line whose text through a later "}" or ")" line, and the
 # text before it back to the previous function, each parse as complete shell
 # code; a header inside a string or here-document fails that test.
-# The full list still runs on every main push, release and nightly; this only
-# narrows a pull request. Exit status other than 0: the caller must fail.
+# The full list still runs on main pushes (merges that follow each other share
+# one run), release and nightly; this only narrows a pull request. Exit status other than 0: the caller must fail.
 set -eu
 export LC_ALL=C
 base=${1:?base commit required}

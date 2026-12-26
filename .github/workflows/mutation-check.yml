@@ -3,8 +3,10 @@ name: Rule mutation check
 # Hand-written mutants of the core detection rules must each fail a listed test.
 # A pull request runs only the mutants .github/scripts/mutation-select.sh
 # picks, when they fit in the time cap below; otherwise they wait for the
-# main push, which runs every group like the daily run. Release verification
-# dispatches the same full matrix at the release SHA.
+# main push, which runs every group like the daily run. Main push runs go one
+# at a time and only the newest waiting one is kept, so one run can cover
+# several merges. Release verification dispatches the same full matrix at the
+# release SHA.
 on:
   schedule:
     - cron: '31 17 * * *'
@@ -15,8 +17,10 @@ on:
     branches:
       - main
 
+# GitHub cancels an older pending run of a group by itself; a running one is
+# only cancelled for a pull request. Schedule and dispatch keep a group per run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -52,7 +56,7 @@ jobs:
             echo '선택된 mutant가 없다.' >>"$GITHUB_STEP_SUMMARY"
           elif [ "$(head -n 1 "$RUNNER_TEMP/selected")" = all ] || [ "$count" -gt "$MAX_MUTANTS" ]; then
             run=false
-            echo "mutant를 PR에서 고를 수 없거나 ${MAX_MUTANTS}개를 넘어 미룬다. main push에서 모든 그룹이 돈다." >>"$GITHUB_STEP_SUMMARY"
+            echo "mutant를 PR에서 고를 수 없거나 ${MAX_MUTANTS}개를 넘어 미룬다. main push 실행에서 모든 그룹이 돈다(병합이 이어지면 가장 새 commit 하나가 돈다).">>"$GITHUB_STEP_SUMMARY"
           fi
           {
             echo "run=$run"
