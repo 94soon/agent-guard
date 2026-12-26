@@ -17,12 +17,13 @@ probe=$(sed -n 's/^LIVE_PRE_TOOL_PROBE=//p' "$src/bin/agent-guard")
 payload=$(jq -nc --arg c "echo $probe" --arg d "$work/repo" \
   '{session_id:"engine",hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c},cwd:$d}')
 # run PLUGIN SETTING STATE AI_AGENT [SETTINGS]: the status, standard output, standard error
-# and trace of the call, in $work/{status,out,err,trace}.
+# and trace of the call, in $work/{status,out,err,trace}. $hook is the hook,
+# hook-pre-tool unless set.
 run() {
   rm -f "$work/trace"
   printf '%s' "$payload" | (cd "$work/repo" && env -i PATH="$PATH" HOME="$work/home" XDG_STATE_HOME="$work/$3" TMPDIR="$work/tmp" \
     ${4:+AI_AGENT="$4"} ${5:-} AGENT_GUARD_NATIVE_HOOKS="$2" AGENT_GUARD_NATIVE_TRACE="$work/trace" \
-    sh "$work/$1/hooks/launch.sh" claude hook-pre-tool "$work/$1") >"$work/out" 2>"$work/err"
+    sh "$work/$1/hooks/launch.sh" claude "${hook:-hook-pre-tool}" "$work/$1") >"$work/out" 2>"$work/err"
   echo $? >"$work/status"
 }
 # keep NAME: the last call's answer, kept under NAME.
@@ -150,9 +151,12 @@ ROWS
 # The refusals: the engine ends as the CLI does, and both keep in the audit
 # record the reason they print, or null when they print none. SETTINGS are
 # environment assignments. The container list of $work/unread is a directory.
+# The home has a settings file that only turns the masking record on, which
+# changes nothing before a tool runs.
 state=state.step
 mkdir -p "$work/$state" "$work/unread/.config/agent-guard/protected-containers.txt" "$work/home/.config/agent-guard"
-chmod 700 "$work/$state"
+chmod 700 "$work/$state" "$work/home/.config" "$work/home/.config/agent-guard"
+(umask 077; echo AGENT_GUARD_MASK_MEASURE=on >"$work/home/.config/agent-guard/settings")
 echo ledgerdb >"$work/home/.config/agent-guard/protected-containers.txt"
 while IFS='|' read -r name settings command; do
   payload=$(jq -nc --arg c "$command" --arg d "$work/repo" \
@@ -194,6 +198,36 @@ listed container stack|AGENT_GUARD_SESSION_ROLE=review|docker logs ledgerdb
 container database client|AGENT_GUARD_SESSION_ROLE=review|docker exec web psql -c 'select 1'
 run-time container|AGENT_GUARD_SESSION_ROLE=review|docker exec "\$TARGET" ls
 ROWS
+# Beside the same settings file the core leaves a tool's output to the CLI,
+# which writes the masking record, but still withholds the output of a search
+# that ran without the exclusions the core gave it.
+: >"$work/repo/.env"
+for event in PreToolUse PostToolUse; do
+  payload=$(jq -nc --arg e "$event" --arg d "$work/repo" \
+    '{session_id:"engine",tool_use_id:"toolu_1",hook_event_name:$e,tool_name:"Bash",tool_input:{command:"grep -r needle ."},cwd:$d}
+      + if $e == "PostToolUse" then {tool_response:{stdout:"a:needle",stderr:"",interrupted:false}} else {} end')
+  case $event in PreToolUse) hook=hook-pre-tool want=rewrite ;; *) hook=hook-post-tool want=withhold ;; esac
+  # The first call in the state directory is the CLI's.
+  [ "$event" = PostToolUse ] || run engine off "$state" claude-code_2-1-340_harness
+  run engine on "$state" claude-code_2-1-340_harness
+  if grep -q "^$want core-" "$work/trace"; then
+    echo "ok - a search beside a settings file, $event: $want"
+  else
+    echo "not ok - a search beside a settings file, $event: not $want: $(cat "$work/trace" "$work/err")" >&2
+    fail=1
+  fi
+done
+payload=$(printf '%s' "$payload" | jq -c '.tool_use_id = "toolu_2" | .tool_input.command = "make" | .tool_response.stdout = "done"')
+run engine on "$state" claude-code_2-1-340_harness
+record="$work/$state/agent-guard/masking.jsonl"
+# A process the hook does not wait for writes it.
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$record" ] || sleep 1; done
+if grep -q '^defer personal-settings core-' "$work/trace" && [ "$(jq -r .record "$record")" = output ]; then
+  echo "ok - an output beside a settings file: the CLI writes the masking record"
+else
+  echo "not ok - an output beside a settings file: the CLI writes the masking record: $(cat "$work/trace" "$work/err")" >&2
+  fail=1
+fi
 # Only the test harness can call the Codex PreToolUse path.
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P) || exit 2
 fixture=$(cargo +1.85.1 test --locked --manifest-path "$root/native/hook-core/Cargo.toml" --no-run --message-format=json \

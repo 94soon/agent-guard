@@ -238,11 +238,12 @@ impl Rules<'_> {
             return Ok(None);
         }
         let top = work_tree_at(self.env, cwd)?;
-        let real = match mask_allow_source(&user, top.as_deref(), Some(cwd)) {
+        let real = match mask_allow_source(self.env, &user, top.as_deref(), Some(cwd)) {
             Ok(real) => real,
             Err(error) => {
                 use SourceError::*;
                 let why = match error {
+                    Unknown => return Err(POLICY),
                     Unchecked => "mask-allow-keys.txt could not be checked",
                     Inside => "mask-allow-keys.txt is inside the repository or the working directory",
                     Acl => "an access control list on mask-allow-keys.txt or a directory above it lets others write",

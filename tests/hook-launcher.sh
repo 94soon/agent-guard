@@ -1426,21 +1426,21 @@ for shell in $shells; do
   fi
 
   # A prompt from either host is offered too, with the host and hook as
-  # arguments, unless a personal settings file is there (the shim writes
-  # one for a setting the file takes, here the default policy).
+  # arguments, and beside a personal settings file (the shim writes one for a
+  # setting the file takes, here the default policy), which the core reads.
   prompt_ok=yes
   for h in claude codex; do
     native allow on "$h" hook-user-prompt
     [ "$?" -eq 0 ] && [ ! -s "$OUT" ] && [ "$(cat "$CL")" = "$NC/3.0.9 $h hook-user-prompt|$payload" ] \
       && no_leftover && [ ! -e "$HOME/.config/agent-guard/settings" ] || prompt_ok="no ($h)"
     native allow on "$h" hook-user-prompt AGENT_GUARD_INFRA_FAILURE_MODE=closed
-    [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] \
+    [ "$?" -eq 0 ] && [ ! -s "$OUT" ] && [ -s "$CL" ] \
       && [ -f "$HOME/.config/agent-guard/settings" ] || prompt_ok="no ($h settings)"
   done
   if [ "$prompt_ok" = yes ]; then
-    ok "$shell: the native core is offered a prompt from either host, but not beside a settings file"
+    ok "$shell: the native core is offered a prompt from either host, beside a settings file too"
   else
-    bad "$shell: the native core is offered a prompt from either host, but not beside a settings file: $prompt_ok"
+    bad "$shell: the native core is offered a prompt from either host, beside a settings file too: $prompt_ok"
   fi
 
   # A Claude PostToolUse call too, but not Codex's or a failed tool's.
@@ -1449,22 +1449,22 @@ for shell in $shells; do
   [ "$?" -eq 0 ] && [ ! -s "$OUT" ] && [ "$(cat "$CL")" = "$NC/3.0.9 claude hook-post-tool|$payload" ] \
     && no_leftover || post_ok="no (claude)"
   native allow on claude hook-post-tool AGENT_GUARD_INFRA_FAILURE_MODE=closed
-  [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] \
+  [ "$?" -eq 0 ] && [ ! -s "$OUT" ] && [ -s "$CL" ] \
     && [ -f "$HOME/.config/agent-guard/settings" ] || post_ok="no (claude settings)"
   for k in codex:hook-post-tool claude:hook-post-tool-failure; do
     native allow on "${k%%:*}" "${k#*:}"
     [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] || post_ok="no ($k)"
   done
   if [ "$post_ok" = yes ]; then
-    ok "$shell: the native core is offered a Claude PostToolUse call alone, but not beside a settings file"
+    ok "$shell: the native core is offered a Claude PostToolUse call alone, beside a settings file too"
   else
-    bad "$shell: the native core is offered a Claude PostToolUse call alone, but not beside a settings file: $post_ok"
+    bad "$shell: the native core is offered a Claude PostToolUse call alone, beside a settings file too: $post_ok"
   fi
 
   # The core is not offered the call: another host or hook, the open policy,
   # or a core that does not match its checksum.
   skip_ok=yes
-  for c in codex:hook-pre-tool:closed claude:hook-post-tool:closed codex:hook-post-tool:closed \
+  for c in codex:hook-pre-tool:closed codex:hook-post-tool:closed \
       claude:hook-pre-tool:open codex:hook-user-prompt:open; do
     IFS=: read -r h k m <<EOF
 $c

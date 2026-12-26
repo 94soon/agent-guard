@@ -101,7 +101,6 @@ jobs:
           mkdir "$RUNNER_TEMP/evidence"
           sh tests/native-hook-differential.sh "$PWD/native/devtools/target/release/agent-guard-devtools" \
             "$RUNNER_TEMP/native-bin/gitleaks" "$RUNNER_TEMP/native-bin/jq" "$RUNNER_TEMP/evidence"
-          rm -rf "$RUNNER_TEMP/evidence/pack-plugin"
           cp plugins/agent-guard/libexec/agent-guard-hook plugins/agent-guard/libexec/agent-guard-hook.sha256 \
             "$RUNNER_TEMP/evidence/"
       - name: Tag the candidate beside main and publish the prerelease

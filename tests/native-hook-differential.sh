@@ -134,21 +134,10 @@ if [ "$shard_k" = 1 ]; then
   sh tests/native-hook-prune.sh "$ROOT/plugins/agent-guard"
 fi
 [ "$shard_n" = 1 ] || [ "$shard_k" = 2 ] || exit 0
-# Policy packs: through a copy of the plugin whose launcher offers the
-# core every call, the core must answer beside a pack only where the CLI
-# would apply no rule and refuse no pack, leave every other call to the
-# CLI, and leave a call beside a settings file to it (the launcher's own
-# check is the other defense).
-cp -R plugins/agent-guard "$out/pack-plugin"
-sed -e 's/^  on:claude:hook-pre-tool|ab:claude:hook-pre-tool) settings_file_present || native_run ;;$/  on:claude:hook-pre-tool|ab:claude:hook-pre-tool) native_run ;;/' \
-  -e 's/^  on:claude:hook-user-prompt|on:codex:hook-user-prompt|on:claude:hook-post-tool) settings_file_present || native_run ;;$/  on:claude:hook-user-prompt|on:codex:hook-user-prompt|on:claude:hook-post-tool) native_run ;;/' \
-  -e 's/^  ab:claude:hook-user-prompt|ab:codex:hook-user-prompt|ab:claude:hook-post-tool) settings_file_present || native_run ;;$/  ab:claude:hook-user-prompt|ab:codex:hook-user-prompt|ab:claude:hook-post-tool) native_run ;;/' \
-  "$out/plugin/hooks/launch.sh" >"$out/pack-plugin/hooks/launch.sh"
-if [ "$(grep -c ') native_run ;;$' plugins/agent-guard/hooks/launch.sh)" -ne 0 ] ||
-  [ "$(grep -c ') native_run ;;$' "$out/pack-plugin/hooks/launch.sh")" -ne 3 ]; then
-  echo '::error::the launcher no longer has the settings checks this step removes'
-  exit 1
-fi
+# Policy packs and the personal settings file: the core must answer beside a
+# pack only where the CLI would apply no rule and refuse no pack, beside a
+# settings file only where the file changes nothing, and leave every other call
+# to the CLI.
 # pack_differential CORPUS REPORT TOOL...: the comparison, in which the core
 # must answer a call of each TOOL, then what the CLI answered at each step
 # the corpus marks with "expect", on both sides.
@@ -161,7 +150,7 @@ pack_differential() {
     shift
   done
   "$devtools" cli-differential \
-    --baseline plugins/agent-guard/bin/agent-guard --candidate "$out/pack-plugin/bin/agent-guard" \
+    --baseline plugins/agent-guard/bin/agent-guard --candidate plugins/agent-guard/bin/agent-guard \
     --scanner "$scanner" --entry manifest --candidate-native "$@" \
     --corpus "$pd_corpus" --out "$pd_report"
   set -- "$pd_corpus" "$pd_report"

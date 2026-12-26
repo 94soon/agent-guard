@@ -764,7 +764,7 @@ BIN="$CASE/plugin-root/bin/agent-guard" hook claude "$READ_TOOL"
 check 'organization: a directory the user owns is refused when root must own it' \
   '[ "$status" -eq 2 ] && err_has "organization pack org.json or its directory is not owned by root"'
 
-# --- The hook launcher hands a call to the native core without a settings file ------
+# --- The hook launcher hands a call to the native core beside a pack or a settings file
 # A stand-in core that answers every call with an allow, as a pinned core may.
 LAUNCHER="$ROOT/plugins/agent-guard/hooks/launch.sh"
 LP="$CASE/plugin-launch"
@@ -780,26 +780,26 @@ chmod 755 "$CASE/uname-bin/uname"
 if (cd "$LP/libexec" && { sha256sum agent-guard-hook || shasum -a 256 agent-guard-hook; } >agent-guard-hook.sha256) 2>/dev/null; then
   printf 'plain\n' >"$W/notes.txt"
   READ_NOTES=$(call Read "{\"file_path\":\"$W/notes.txt\"}")
-  # launch SCRIPT [KEEP]: one Claude PreToolUse Read through launcher SCRIPT.
-  # With KEEP the suite's scanner setting stays, so the shim writes the
-  # personal settings file; without it there is none.
+  # launch HOOK [KEEP]: one Claude Read through the launcher as HOOK. With KEEP
+  # the suite's scanner setting stays, so the shim writes the personal settings
+  # file; without it there is none.
   launch() {
     rm -f "$CASE/core.log"
     lb=
     [ -n "${2:-}" ] || lb=AGENT_GUARD_GITLEAKS_BIN=
     (cd "$W" && printf '%s' "$READ_NOTES" | env CORE_LOG="$CASE/core.log" AGENT_GUARD_NATIVE_HOOKS=on $lb PATH="$CASE/uname-bin:$PATH" \
-      AGENT_GUARD_WARNING_DIR="$CASE/warn-launch" "$GUARD" --run sh "$1" claude hook-pre-tool "$LP") >"$CASE/out" 2>"$CASE/err"
+      AGENT_GUARD_WARNING_DIR="$CASE/warn-launch" "$GUARD" --run sh "$LAUNCHER" claude "$1" "$LP") >"$CASE/out" 2>"$CASE/err"
     status=$?
   }
   clear_packs
-  launch "$LAUNCHER"
+  launch hook-pre-tool
   check 'launcher, no pack: the native core answers the call' \
     '[ "$status" -eq 0 ] && [ -s "$CASE/core.log" ] && [ ! -e "$HOME/.config/agent-guard/settings" ]'
   # The core reads the packs itself and leaves a call they decide to the
   # binary (tests/native-hook-differential.sh compares the two), so the
   # launcher offers it a PreToolUse call beside a pack, and a prompt too.
   pack noread.json '{"id":"noread","version":1,"rules":[{"id":"no-read","events":["PreToolUse"],"when":{"tool_name":"^Read$"},"effect":"deny"}]}'
-  launch "$LAUNCHER"
+  launch hook-pre-tool
   check 'launcher, a pack installed: the native core is offered a PreToolUse call' \
     '[ "$status" -eq 0 ] && [ -s "$CASE/core.log" ] && [ ! -e "$HOME/.config/agent-guard/settings" ]'
   rm -f "$CASE/core.log"
@@ -811,19 +811,13 @@ if (cd "$LP/libexec" && { sha256sum agent-guard-hook || shasum -a 256 agent-guar
   check 'launcher, a pack installed: a prompt still goes to the native core' \
     '[ "$status" -eq 0 ] && [ -s "$CASE/core.log" ] && [ ! -e "$HOME/.config/agent-guard/settings" ]'
   clear_packs
-  launch "$LAUNCHER" keep
-  check 'launcher, a personal settings file: the binary answers, not the native core' \
-    '[ "$status" -eq 0 ] && [ ! -e "$CASE/core.log" ] && [ -f "$HOME/.config/agent-guard/settings" ]'
-  pack noread.json '{"id":"noread","version":1,"rules":[{"id":"no-read","events":["PreToolUse"],"when":{"tool_name":"^Read$"},"effect":"deny"}]}'
-  launch "$LAUNCHER" keep
-  check 'launcher, a pack and a personal settings file: the binary answers and the pack deny applies' \
-    '[ "$status" -eq 2 ] && [ ! -e "$CASE/core.log" ] && err_has "policy pack noread rule no-read (personal layer)"'
-  sed 's/^  on:claude:hook-pre-tool|ab:claude:hook-pre-tool) settings_file_present || native_run ;;$/  on:claude:hook-pre-tool|ab:claude:hook-pre-tool) native_run ;;/' \
-    "$LAUNCHER" >"$CASE/launch-nocheck.sh"
-  launch "$CASE/launch-nocheck.sh" keep
-  check 'control: a launcher without the settings check lets the core answer past the file' \
-    '! cmp -s "$LAUNCHER" "$CASE/launch-nocheck.sh" && [ "$status" -eq 0 ] && [ -s "$CASE/core.log" ]'
-  clear_packs
+  # The core reads the settings file itself too. After a tool only the core
+  # checks a search it changed, so it needs that call beside a file as well.
+  for hook in hook-pre-tool hook-post-tool hook-user-prompt; do
+    launch "$hook" keep
+    check "launcher, a personal settings file: the native core is offered $hook" \
+      '[ "$status" -eq 0 ] && [ -s "$CASE/core.log" ] && [ -f "$HOME/.config/agent-guard/settings" ]'
+  done
 else
   ok 'launcher native cases # SKIP no sha256sum or shasum'
 fi

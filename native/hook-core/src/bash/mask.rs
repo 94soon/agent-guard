@@ -487,6 +487,14 @@ mod tests {
             assert_eq!(scans, 2);
             assert!(warning.contains("every value stays masked"));
             assert!(matches!(fallback,View::Masked(ref s) if !s.contains("1234")));
+            // The CLI answers for a path it may take another way.
+            let target = config.join("allow\n");
+            fs::rename(&allow, &target).unwrap();
+            std::os::unix::fs::symlink(&target, &allow).unwrap();
+            let left = view(&path, &env, &dir, &work, None, &mut String::new(), |_| {
+                Ok(())
+            });
+            assert!(matches!(left, Err("mask-policy")));
         }
         for name in SCAN_FILES {
             assert!(!dir.join(name).exists());

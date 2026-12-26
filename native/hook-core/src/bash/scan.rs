@@ -3,8 +3,7 @@
 //! hit are the release core's (`clean_cache_key`, `clean_cache_entry_hit`).
 //!
 //! `AG_SECRET_EXCEPTIONS` is empty here: only `scan_proposed_write` and the
-//! PostToolUse backstop set it, and a personal settings file, which defers
-//! every call (`personal_settings_absent`), is where they come from.
+//! PostToolUse backstop set it.
 
 use crate::*;
 use std::io::Seek;
