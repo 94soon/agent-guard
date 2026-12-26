@@ -4,13 +4,14 @@
 //! if its folder holds a protected file.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io::ErrorKind;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use super::dirs::Cwd;
 use super::facts::{self, words_of, Value};
 use super::judge::{meets, World};
 use super::roles::{self, Role};
@@ -56,6 +57,7 @@ pub(in crate::bash) fn plan(text: &[u8], world: &World<'_>, tracked: bool) -> An
         world,
         found: Vec::new(),
         remote: HashSet::new(),
+        open: Default::default(),
     };
     searches.nodes(&tree.nodes, text, true);
     let mut disk = Disk {
@@ -64,7 +66,8 @@ pub(in crate::bash) fn plan(text: &[u8], world: &World<'_>, tracked: bool) -> An
         begun: Instant::now(),
         left: MOST_ENTRIES,
         seen: HashMap::new(),
-        known: HashMap::new(),
+        named: HashMap::new(),
+        asked: HashMap::new(),
     };
     let mut edits: Vec<(usize, Vec<String>)> = Vec::new();
     let mut names = Some(BTreeSet::new());
@@ -72,12 +75,15 @@ pub(in crate::bash) fn plan(text: &[u8], world: &World<'_>, tracked: bool) -> An
         let here = [world.cwd.to_path_buf()];
         let mut held = BTreeSet::new();
         let mut whole = search.folders.open;
-        let known = &search.folders.known[..];
-        for folder in if known.is_empty() { &here } else { known } {
-            match disk.names(folder, &search) {
-                Names::Every => return Answer::Blocked(None),
-                Names::These(more) => held.extend(more.iter().cloned()),
-                Names::Unsure => whole = true,
+        let known = &search.folders.known;
+        let start = here
+            .iter()
+            .filter(|_| search.folders.open || known.is_empty());
+        for folder in known.iter().chain(start) {
+            match disk.below(folder, search.follows, search.flat) {
+                Below::Every => return Answer::Blocked(None),
+                Below::These(more) => held.extend(disk.names(&more, folder, &search)),
+                Below::Unsure => whole = true,
             }
         }
         let Some(place) = search.place else {
@@ -174,15 +180,6 @@ impl Folders {
         Folders {
             known: Vec::new(),
             open: true,
-        }
-    }
-
-    // Where a command runs.
-    fn of(command: &Command) -> Self {
-        let path = |dir: &Vec<u8>| PathBuf::from(OsStr::from_bytes(dir));
-        Folders {
-            known: command.cwd.dirs.iter().map(path).collect(),
-            open: command.cwd.is_open(),
         }
     }
 
@@ -362,9 +359,24 @@ struct Searches<'a> {
     found: Vec<Search>,
     // The here-documents another machine reads.
     remote: HashSet<usize>,
+    // The last directories asked for, and whether there can be others.
+    open: (Rc<Cwd>, bool),
 }
 
 impl Searches<'_> {
+    // Where a command runs.
+    fn here(&mut self, command: &Command) -> Folders {
+        let cwd = &command.cwd;
+        if !Rc::ptr_eq(&self.open.0, cwd) {
+            self.open = (cwd.clone(), cwd.is_open());
+        }
+        let path = |dir: &Vec<u8>| PathBuf::from(OsStr::from_bytes(dir));
+        Folders {
+            known: cwd.dirs.iter().map(path).collect(),
+            open: self.open.1,
+        }
+    }
+
     // `own` is whether `text` is the command itself, and no text that stands
     // for a command in it.
     fn nodes(&mut self, nodes: &[Node], text: &[u8], own: bool) {
@@ -516,6 +528,7 @@ impl Searches<'_> {
         }
         // rg and ag open a file the shell gives them by name in any case.
         if matches!(tool, Tool::Rg | Tool::Ag) {
+            let here = self.here(command);
             for arg in args.iter().filter(|a| a.is_searched()) {
                 let last = basename(arg.bytes());
                 let globs = arg.value.is_some_and(|v| !v.globs.is_empty());
@@ -523,7 +536,7 @@ impl Searches<'_> {
                     self.found.push(Search {
                         tool,
                         place: None,
-                        folders: folder(arg, &Folders::of(command)),
+                        folders: folder(arg, &here),
                         flat: true,
                         follows: false,
                         takes: Takes::Named {
@@ -544,7 +557,8 @@ impl Searches<'_> {
             return;
         };
         if name == b"find" {
-            return self.found.push(find(command, &words[at + 1..]));
+            let search = find(&self.here(command), &words[at + 1..]);
+            return self.found.push(search);
         }
         let args = args_of(name, &words[at + 1..]);
         let tool = match name {
@@ -557,7 +571,7 @@ impl Searches<'_> {
     }
 
     fn search(
-        &self,
+        &mut self,
         tool: Tool,
         command: &Command,
         text: &[u8],
@@ -587,7 +601,7 @@ impl Searches<'_> {
             },
             start: start.then(|| words[at].span.end),
         };
-        let mut here = Folders::of(command);
+        let mut here = self.here(command);
         let filters: Vec<&[u8]> = args
             .iter()
             .filter(|arg| arg.role == Role::Filter)
@@ -698,7 +712,7 @@ fn folder(arg: &Arg<'_>, here: &Folders) -> Folders {
 
 // find gives the files on, and no exclusion of the reader holds for a file it
 // gets by name.
-fn find(command: &Command, words: &[&Word]) -> Search {
+fn find(here: &Folders, words: &[&Word]) -> Search {
     let values: Vec<Option<&[u8]>> = words
         .iter()
         .map(|w| match &w.value {
@@ -715,7 +729,6 @@ fn find(command: &Command, words: &[&Word]) -> Search {
     if folders.is_empty() {
         folders.push(&Some(b"."));
     }
-    let here = Folders::of(command);
     let place = |dir: &Option<&[u8]>| dir.map_or_else(Folders::unknown, |dir| here.below(dir));
     let mut ways = vec![Vec::new()];
     let mut not = Vec::new();
@@ -836,16 +849,21 @@ struct Disk<'a> {
     left: usize,
     /// What each walk found, by folder, `follows` and `flat`.
     seen: HashMap<(PathBuf, bool, bool), Walked>,
-    /// The answers so far, by folder, `follows`, `flat` and what is read.
-    known: HashMap<(PathBuf, bool, bool, Takes), Names>,
+    /// The same by the name a command gives the folder.
+    named: HashMap<(bool, bool), HashMap<OsString, Below>>,
+    /// What git left of them, by folder, `follows`, `flat` and what is read.
+    asked: HashMap<(OsString, bool, bool, Takes), Names>,
 }
 
 type Walked = Option<Rc<Vec<Held>>>;
+/// The names that keep a search from the protected files, and whether each is
+/// a directory.
+type Names = BTreeSet<(Vec<u8>, bool)>;
 
-/// What keeps a search from the protected files in a folder.
+/// The protected files below a folder.
 #[derive(Clone)]
-enum Names {
-    These(Rc<BTreeSet<(Vec<u8>, bool)>>),
+enum Below {
+    These(Rc<Vec<Held>>),
     /// Every file below a protected folder is protected.
     Every,
     /// Not all of it was looked through.
@@ -853,36 +871,46 @@ enum Names {
 }
 
 impl Disk<'_> {
-    fn names(&mut self, folder: &Path, search: &Search) -> Names {
-        let takes = search.takes.clone();
-        let key = (folder.to_path_buf(), search.follows, search.flat, takes);
-        if let Some(names) = self.known.get(&key) {
-            return names.clone();
+    fn below(&mut self, folder: &Path, follows: bool, flat: bool) -> Below {
+        let known = self.named.entry((follows, flat)).or_default();
+        if let Some(below) = known.get(folder.as_os_str()) {
+            return below.clone();
         }
-        let names = match folder.canonicalize() {
-            Ok(root) if is_inside(&root) => Names::Every,
+        if self.count().is_none() {
+            return Below::Unsure;
+        }
+        let below = match folder.canonicalize() {
+            Ok(root) if is_inside(&root) => Below::Every,
             Ok(root) => {
-                let names = self.names_below(root, search);
-                names.map_or(Names::Unsure, |names| Names::These(names.into()))
+                let key = (root, follows, flat);
+                let held = match self.seen.get(&key) {
+                    Some(held) => held.clone(),
+                    None => {
+                        let held = self.walk(&key.0, follows, flat).map(Rc::new);
+                        self.seen.insert(key, held.clone());
+                        held
+                    }
+                };
+                held.map_or(Below::Unsure, Below::These)
             }
-            Err(e) if leads_nowhere(&e) => Names::These(Rc::default()),
-            Err(_) => Names::Unsure,
+            Err(e) if leads_nowhere(&e) => Below::These(Rc::default()),
+            Err(_) => Below::Unsure,
         };
-        self.known.insert(key, names.clone());
-        names
+        let known = self.named.entry((follows, flat)).or_default();
+        known.insert(folder.into(), below.clone());
+        below
     }
 
-    fn names_below(&mut self, root: PathBuf, search: &Search) -> Option<BTreeSet<(Vec<u8>, bool)>> {
-        let key = (root, search.follows, search.flat);
-        let held = match self.seen.get(&key) {
-            Some(held) => held.clone(),
-            None => {
-                let held = self.walk(&key.0, key.1, key.2).map(Rc::new);
-                self.seen.insert(key, held.clone());
-                held
-            }
-        }?;
+    fn names(&mut self, held: &[Held], folder: &Path, search: &Search) -> Names {
         let mut held: Vec<&Held> = held.iter().filter(|h| search.takes.name(&h.own)).collect();
+        if held.is_empty() {
+            return Names::new();
+        }
+        let takes = search.takes.clone();
+        let key = (folder.into(), search.follows, search.flat, takes);
+        if let Some(names) = self.asked.get(&key) {
+            return names.clone();
+        }
         let indexed = matches!(search.takes, Takes::Indexed);
         if held.len() <= MOST_FILES && (self.tracked || indexed) {
             let repositories: BTreeSet<&Path> = held.iter().map(|h| &*h.repository).collect();
@@ -900,7 +928,15 @@ impl Disk<'_> {
                 held.retain(|h| h.path.as_deref().is_none_or(|path| !out.contains(path)));
             }
         }
-        Some(held.iter().map(|h| (h.name.clone(), h.dir)).collect())
+        let names: Names = held.iter().map(|h| (h.name.clone(), h.dir)).collect();
+        self.asked.insert(key, names.clone());
+        names
+    }
+
+    // None where this is one look at the disk too many.
+    fn count(&mut self) -> Option<()> {
+        self.left = self.left.checked_sub(1)?;
+        (self.left % 256 != 0 || self.begun.elapsed() <= TIME).then_some(())
     }
 
     // None where the walk did not reach the end: only a folder this user may
@@ -934,10 +970,7 @@ impl Disk<'_> {
                 repository = dir.as_path().into();
             }
             for entry in entries {
-                self.left = self.left.checked_sub(1)?;
-                if self.left % 256 == 0 && self.begun.elapsed() > TIME {
-                    return None;
-                }
+                self.count()?;
                 let (path, name) = (entry.path(), entry.file_name().as_bytes().to_vec());
                 let kind = entry.file_type().ok()?;
                 let (target, is_dir) = if kind.is_symlink() {

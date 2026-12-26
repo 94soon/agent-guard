@@ -21,13 +21,16 @@ use crate::bash::lines::{Matcher, Place};
 /// Of macOS, the only system with this core.
 const PATH_MAX: usize = 1024;
 const MOST_DIRS: usize = 64;
+/// Of the directories of a command that can run in any other too. Only a
+/// search of a folder looks into them.
+const MOST_SOME: usize = 8;
 /// More names than this in several directories are not looked for on disk.
 const MOST_LOOKS: usize = 4096;
 /// How often a `cd` is read from a place in the deny list.
 const MOST_STEPS: usize = 1_000_000;
 
 /// Where a command may run.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Cwd {
     /// The one where every `cd` worked comes first.
     pub dirs: Vec<Vec<u8>>,
@@ -78,7 +81,7 @@ impl Cwd {
         }
         self.unsure |= other.unsure || self.dirs.len() > MOST_DIRS;
         if self.unsure {
-            self.dirs.truncate(1);
+            self.dirs.truncate(MOST_SOME);
         }
     }
 
