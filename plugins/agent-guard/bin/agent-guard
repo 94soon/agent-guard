@@ -5420,7 +5420,9 @@ scan_path() {
 JV_INPUT_TYPE='.tool_input | type'
 JV_TOOL='.tool_name // .tool // .name // empty'
 JV_WORKDIR='.tool_input.workdir // .tool_input.cwd // .cwd // empty'
-JV_COMMAND='.tool_input.command // .tool_input.cmd // empty'
+# A tool_input that is no object holds no command, which is an answer and not a
+# failed read.
+JV_COMMAND='.tool_input | objects | .command // .cmd // empty'
 JV_PATH='.tool_input.file_path // .tool_input.path // empty'
 JV_CONTENT='.tool_input.content // empty'
 JV_NEW_STRING='.tool_input.new_string // empty'
@@ -6915,8 +6917,8 @@ container_session_boundary() {
 check_bash_command() {
   input=$1
   need_cmd jq
-  # A command that could not be read, also from a tool_input of another shape,
-  # is recorded as a failed check, not taken for an empty one.
+  # A command that could not be read is recorded as a failed check, not taken
+  # for an empty one.
   json_value_to "$JV_COMMAND" "$input" || { producer_signal_mark 255; return 0; }
   cmd=$jv_out
   [ -n "$cmd" ] || return 0

@@ -35,7 +35,7 @@ sed -n '/^JV_INPUT_TYPE=/,/^JV_NEW_STRING=/p' "$GUARD" >"$CASE/fn/constants.sh"
 EXPRS='.tool_input | type
 .tool_name // .tool // .name // empty
 .tool_input.workdir // .tool_input.cwd // .cwd // empty
-.tool_input.command // .tool_input.cmd // empty
+.tool_input | objects | .command // .cmd // empty
 .tool_input.file_path // .tool_input.path // empty
 .tool_input.content // empty
 .tool_input.new_string // empty

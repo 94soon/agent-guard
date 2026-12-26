@@ -2167,7 +2167,8 @@ crash_jq_input pre '{session_id:"crash-jq",cwd:$d,hook_event_name:"PreToolUse",t
 crash_jq_input post '{session_id:"crash-jq",cwd:$d,hook_event_name:"PostToolUse",tool_name:"Read",
   tool_input:{file_path:($d + "/notes.txt")},
   tool_response:{type:"text",file:{filePath:($d + "/notes.txt"),content:$p}}}'
-printf '%s' '[]' >"$CRASH_JQ_DIR/array"
+# Holds an object: a text with none is refused without asking jq.
+printf '%s' '[{}]' >"$CRASH_JQ_DIR/array"
 # $1 hook command, $2 input, $3 deaths, $4 policy (empty: unset). Sets
 # crash_jq_status and crash_jq_left, the deaths the stand-in still owes.
 crash_jq_run() {

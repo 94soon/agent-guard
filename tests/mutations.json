@@ -7251,6 +7251,15 @@
     ]
   },
   {
+    "id": "bash-command-no-object",
+    "rule": "JV_COMMAND: a tool_input that is no object holds no command, which is no failed read",
+    "old": "JV_COMMAND='.tool_input | objects | .command // .cmd // empty'\n",
+    "new": "JV_COMMAND='.tool_input.command // .tool_input.cmd // empty'\n",
+    "tests": [
+      "tests/grep-signal.sh"
+    ]
+  },
+  {
     "id": "check-bash-command-unread",
     "rule": "check_bash_command: a command its reader could not read, killed by a signal, is checked again, never an empty command",
     "old": "  json_value_to \"$JV_COMMAND\" \"$input\" || { producer_signal_mark 255; return 0; }\n",
