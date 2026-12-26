@@ -89,6 +89,8 @@ const POLICY_PERSONAL_DIR: &str = ".config/agent-guard/policies";
 // personal_settings_apply (bin/agent-guard) reads this file, which can replace
 // the deny list or the scanner this core is built against.
 const PERSONAL_SETTINGS_FILE: &str = ".config/agent-guard/settings";
+// A longer file is the CLI's to read.
+const PERSONAL_SETTINGS_LIMIT: u64 = 65_536;
 const DENY_READ_PATHS: &[u8] =
     include_bytes!("../../../plugins/agent-guard/config/deny-read-paths.txt");
 
@@ -368,7 +370,7 @@ struct Env {
     path: Vec<u8>,
     state_dir: String,
     tmpdir: String,
-    // GITLEAKS_PRIVATE_BIN_DIR without a personal settings file, which defers.
+    // GITLEAKS_PRIVATE_BIN_DIR; a personal settings file that sets it defers.
     gitleaks_dir: String,
 }
 
@@ -450,7 +452,7 @@ fn run(hook: Hook, plugin: &OsStr) -> Step<Verdict> {
     let bash = matches!(call, Call::Bash { .. });
     let env = read_env(hook.host, bash)?;
     let root = plugin_root(plugin)?;
-    personal_settings_absent(&env.home)?;
+    personal_settings_pass(&env, hook.command)?;
     // The CLI applies a policy pack to PreToolUse, and after a tool its mask
     // rules and the packs it could refuse.
     let (packs, event) = match hook.command {
@@ -648,7 +650,8 @@ fn read_env(host: &str, bash: bool) -> Step<Env> {
                 | b"NATIVE_TRACE"
                 | b"RELEASE_CHECK" => true,
                 // The CLI takes a client path only from the personal settings
-                // file, which this core leaves to it; any other value is off.
+                // file, and this core leaves one that sets it to the CLI; any
+                // other value is off.
                 b"GITLEAKS_HELPER" => !v.starts_with(b"/"),
                 b"SESSION_ROLE"
                 | b"SESSION_ID"
@@ -1457,20 +1460,63 @@ fn policy_packs_absent(home: &str) -> Step<()> {
     no_policy_pack_in(&dirs)
 }
 
-// A personal settings file, or a doubt about one (a link, a HOME the CLI would
-// read from its working directory, a directory that cannot be searched), leaves
-// the call to the CLI.
-fn personal_settings_absent(home: &str) -> Step<()> {
-    if home.is_empty() {
+// personal_settings_apply: before a tool runs, the core goes on without a
+// personal settings file, or beside one the CLI takes that sets only
+// AGENT_GUARD_MASK_MEASURE, which nothing reads before PostToolUse. Any other
+// file, a doubt about one (a HOME the CLI would read from its working
+// directory, a directory that cannot be searched, a file that changes while it
+// is read) and every other hook beside a file leave the call to the CLI.
+fn personal_settings_pass(env: &Env, command: &str) -> Step<()> {
+    const R: &str = "personal-settings";
+    if env.home.is_empty() {
         return Ok(());
     }
-    if !home.starts_with('/') {
-        return Err("personal-settings");
+    if !env.home.starts_with('/') {
+        return Err(R);
     }
-    match fs::symlink_metadata(format!("{home}/{PERSONAL_SETTINGS_FILE}")) {
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
-        _ => Err("personal-settings"),
+    let path = format!("{}/{PERSONAL_SETTINGS_FILE}", env.home);
+    match fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Ok(_) if command == "hook-pre-tool" => {}
+        _ => return Err(R),
     }
+    let state = || match fs::metadata(&path) {
+        Ok(m) if m.is_file() => Ok((m.len(), m.dev(), m.ino(), m.ctime(), m.ctime_nsec())),
+        _ => Err(R),
+    };
+    let before = state()?;
+    let mut text = Vec::new();
+    fs::File::open(&path)
+        .and_then(|f| f.take(PERSONAL_SETTINGS_LIMIT).read_to_end(&mut text))
+        .map_err(|_| R)?;
+    if text.len() as u64 != before.0 || !sets_only_mask_measure(&text) {
+        return Err(R);
+    }
+    path_lookup(&env.path, "realpath")?;
+    let here = std::env::current_dir().map_err(|_| R)?;
+    let top = work_tree_at(env, &here).map_err(|_| R)?;
+    mask_allow_source(Path::new(&path), top.as_deref(), None).map_err(|_| R)?;
+    if state()? != before {
+        return Err(R);
+    }
+    Ok(())
+}
+
+// personal_settings_read on a file with one setting. A shell can read a NUL or
+// a broken character, even in a comment, another way.
+fn sets_only_mask_measure(text: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(text) else {
+        return false;
+    };
+    let mut lines = text
+        .split('\n')
+        .filter(|line| !line.is_empty() && !line.starts_with('#'));
+    !text.contains('\0')
+        && matches!(
+            lines.next(),
+            Some("AGENT_GUARD_MASK_MEASURE=on" | "AGENT_GUARD_MASK_MEASURE=off")
+        )
+        && lines.next().is_none()
 }
 
 fn no_policy_pack_in(dirs: &[String]) -> Step<()> {
@@ -4366,31 +4412,90 @@ pub(crate) mod tests {
         fs::remove_dir_all(&work).unwrap();
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
-    fn a_personal_settings_file_or_a_doubt_about_one_defers() {
-        let home = fresh_dir("settings-home");
+    fn a_personal_settings_file_the_cli_would_refuse_or_a_doubt_about_one_defers() {
+        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let home = fs::canonicalize(fresh_dir("settings-home")).unwrap();
+        let pass = |home: &str, command| {
+            let env = Env {
+                home: home.into(),
+                path: std::env::var("PATH").unwrap().into_bytes(),
+                state_dir: String::new(),
+                tmpdir: String::new(),
+                gitleaks_dir: String::new(),
+            };
+            personal_settings_pass(&env, command)
+        };
         let path = home.display().to_string();
-        assert_eq!(personal_settings_absent(""), Ok(()));
-        assert_eq!(personal_settings_absent(&path), Ok(()));
-        assert_eq!(
-            personal_settings_absent("relative"),
-            Err("personal-settings")
-        );
+        let before_tool = || pass(&path, "hook-pre-tool");
+        let deferred = Err("personal-settings");
+        assert_eq!(pass("", "hook-pre-tool"), Ok(()));
+        assert_eq!(pass("relative", "hook-pre-tool"), deferred);
         let dir = home.join(".config/agent-guard");
         fs::create_dir_all(&dir).unwrap();
-        assert_eq!(personal_settings_absent(&path), Ok(()));
-        std::os::unix::fs::symlink("missing", dir.join("settings")).unwrap();
-        assert_eq!(personal_settings_absent(&path), Err("personal-settings"));
-        fs::remove_file(dir.join("settings")).unwrap();
-        fs::write(dir.join("settings"), "").unwrap();
-        assert_eq!(personal_settings_absent(&path), Err("personal-settings"));
-        if unsafe { geteuid() } != 0 {
-            fs::remove_file(dir.join("settings")).unwrap();
-            fs::set_permissions(&dir, fs::Permissions::from_mode(0o600)).unwrap();
-            assert_eq!(personal_settings_absent(&path), Err("personal-settings"));
-            fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(before_tool(), Ok(()));
+        let file = dir.join("settings");
+        let mode = |path: &Path, mode| {
+            fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap()
+        };
+        mode(&dir, 0o700);
+
+        fs::write(&file, "AGENT_GUARD_MASK_MEASURE=on\n").unwrap();
+        mode(&file, 0o600);
+        assert_eq!(before_tool(), Ok(()));
+        for command in ["hook-post-tool", "hook-user-prompt"] {
+            assert_eq!(pass(&path, command), deferred, "{command}");
         }
+        for (what, bits) in [(&file, 0o620), (&dir, 0o770), (&file, 0o000), (&dir, 0o600)] {
+            let good = fs::metadata(what).unwrap().mode();
+            mode(what, bits);
+            assert_eq!(before_tool(), deferred, "{} {bits:o}", what.display());
+            mode(what, good);
+        }
+        fs::create_dir(home.join(".git")).unwrap();
+        assert_eq!(before_tool(), deferred, "in a repository");
+        fs::remove_dir(home.join(".git")).unwrap();
+        assert_eq!(before_tool(), Ok(()));
+
+        let long = format!("AGENT_GUARD_MASK_MEASURE=on\n#{}", "x".repeat(65_536));
+        fs::write(&file, long).unwrap();
+        assert_eq!(before_tool(), deferred, "a long file");
+        fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink("missing", &file).unwrap();
+        assert_eq!(before_tool(), deferred, "a link that leads nowhere");
         fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn only_a_file_that_sets_the_masking_record_alone_is_read() {
+        for text in [
+            "AGENT_GUARD_MASK_MEASURE=on",
+            "AGENT_GUARD_MASK_MEASURE=off\n",
+            "# 기록\n\n#\tAGENT_GUARD_BIN=/x\nAGENT_GUARD_MASK_MEASURE=on\n\n",
+        ] {
+            assert!(sets_only_mask_measure(text.as_bytes()), "{text:?}");
+        }
+        for text in [
+            "",
+            "# AGENT_GUARD_MASK_MEASURE=on\n",
+            "AGENT_GUARD_MASK_MEASURE=\n",
+            "AGENT_GUARD_MASK_MEASURE=ON\n",
+            "AGENT_GUARD_MASK_MEASURE=on \n",
+            "AGENT_GUARD_MASK_MEASURE=on\r\n",
+            " AGENT_GUARD_MASK_MEASURE=on\n",
+            "export AGENT_GUARD_MASK_MEASURE=on\n",
+            "AGENT_GUARD_MASK_MEASURE=on\n \n",
+            "AGENT_GUARD_MASK_MEASURE=on\nAGENT_GUARD_MASK_MEASURE=on\n",
+            "AGENT_GUARD_MASK_MEASURE=on\nAGENT_GUARD_WRITE_SECRET_MODE=block\n",
+            "AGENT_GUARD_INFRA_FAILURE_MODE=closed\nAGENT_GUARD_MASK_MEASURE=on\n",
+            "#\0\nAGENT_GUARD_MASK_MEASURE=on\n",
+        ] {
+            assert!(!sets_only_mask_measure(text.as_bytes()), "{text:?}");
+        }
+        assert!(!sets_only_mask_measure(
+            b"#\xff\nAGENT_GUARD_MASK_MEASURE=on\n"
+        ));
     }
 
     #[test]

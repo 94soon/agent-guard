@@ -12,10 +12,10 @@ compares AGENT_GUARD_NATIVE_HOOKS=on with the shell CLI through the launcher:
 The fourth file is the control: a helper stand-in that records its calls in a
 file the helper allowlist does not name, so the differential must report the
 second call a deferred scan makes there. The fifth holds the policy pack
-cases and the personal settings file, for a launcher without its own checks
-of them: the core answers beside a pack only where no rule applied and the
-CLI would refuse no pack, and leaves every call to the CLI while a settings
-file exists. The sixth holds the cases run over the organization pack in
+cases and the personal settings file: the core answers beside a pack only
+where no rule applied and the CLI would refuse no pack, and beside a settings
+file only before a tool and when the file sets nothing but the masking
+record. The sixth holds the cases run over the organization pack in
 the seventh.
 
 Every case starts with a clean Read, so the state a warm session has exists
@@ -701,8 +701,8 @@ for name, script, native, post_native in [
     ("pack-directory-is-a-file", 'mkdir -p "$(dirname "$p")" && : >"$p"', "defer policy-pack", None),
     ("pack-directory-dangling-link", 'mkdir -p "$(dirname "$p")" && ln -s missing "$p"', "defer policy-pack", None),
     ("pack-readme-only", 'mkdir -p "$p" && : >"$p/README.md"', "allow", None),
-    # The personal settings file beside the policy directory, which the core
-    # does not read either.
+    # The personal settings file beside the policy directory: an empty one is
+    # not one the core reads.
     ("settings-file", 'mkdir -p "$(dirname "$p")" && : >"$(dirname "$p")/settings"', "defer personal-settings", None),
     ("settings-dangling-link", 'mkdir -p "$(dirname "$p")" && ln -s missing "$(dirname "$p")/settings"',
      "defer personal-settings", None),
@@ -884,6 +884,26 @@ for name, packs_installed, files, steps in pack_decisions:
 pack_cases.append({"name": "pack-inside-repository", "steps": [warm, packs_setup(
     'mkdir -p "$(dirname "$p")" "$PWD/policies" && printf \'%s\\n\' \'' + pack_text(pack([rule("deny", {"tool_name": "^WebFetch$"})]))
     + '\' >"$PWD/policies/p.json" && ln -s "$PWD/policies" "$p"'), pre(R, "defer policy-pack", B)]})
+# A personal settings file that sets only the masking record: the core answers
+# before a tool, where the setting changes nothing, and leaves the rest to the
+# CLI, as it does each file the CLI refuses. Off, so that no record is written
+# while the comparison reads the state.
+measure = "AGENT_GUARD_MASK_MEASURE=off\\n"
+def settings_written(text, then=""):
+    return packs_setup('s="$(dirname "$p")/settings"; mkdir -p "$(dirname "$p")" && printf \'' + text + '\' >"$s"' + then)
+unread = "defer personal-settings"
+for name, setup_step, steps in [
+    ("settings-mask-measure", settings_written("# record\\n\\n" + measure),
+     [pre(R, "allow"), pre(W, "allow"), pre(E, "allow")] + bash_warm +
+     [bash_pre("printenv", "block"), pre(wr("{{TOKEN}}"), "defer scan-finding", B),
+      {"args": ["hook-user-prompt"], "input": pr("plain"), "native": unread},
+      post(bash_said("nothing\n"), unread, "allow"), post(bash_said("token {{TOKEN}}\n"), unread, RW)]),
+    ("settings-mask-measure-twice", settings_written(measure * 2), [pre(R, unread, B)]),
+    ("settings-mask-measure-shared", settings_written(measure, ' && chmod 620 "$s"'), [pre(R, unread, B)]),
+    ("settings-mask-measure-in-repository",
+     settings_written(measure, ' && mv "$s" "$PWD/settings" && ln -s "$PWD/settings" "$s"'), [pre(R, unread, B)]),
+]:
+    pack_cases.append({"name": name, "steps": [warm, setup_step] + steps})
 json.dump(pack_cases, open(packs, "w"), indent=1, ensure_ascii=True)
 open(packs, "a").write("\n")
 # Organization packs: native-hook-differential.sh installs ORG_PACK, owned by

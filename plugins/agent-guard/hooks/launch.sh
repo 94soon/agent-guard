@@ -536,12 +536,6 @@ policy_packs_present() {
   return 1
 }
 
-# The native core reads no personal settings file, so one, or a link where it
-# would be, leaves the call to the binary.
-settings_file_present() {
-  [ -e "${HOME:-/}/.config/agent-guard/settings" ] || [ -L "${HOME:-/}/.config/agent-guard/settings" ]
-}
-
 x=
 if [ "$args_ok" -eq 1 ] && [ -n "$r" ]; then
   b=${r%/*}
@@ -980,13 +974,13 @@ native_run() {
   ran=native
 }
 case "${AGENT_GUARD_NATIVE_HOOKS:-on}:$host:$sub" in
-  # The core reads the policy packs as the binary does and leaves any call a
-  # pack decides, or might, to the binary.
-  on:claude:hook-pre-tool|ab:claude:hook-pre-tool) settings_file_present || native_run ;;
-  # After a tool the core reads the packs too and leaves a mask rule that
-  # applies, and the exceptions for a file a file tool wrote, to the binary.
-  on:claude:hook-user-prompt|on:codex:hook-user-prompt|on:claude:hook-post-tool) settings_file_present || native_run ;;
-  ab:claude:hook-user-prompt|ab:codex:hook-user-prompt|ab:claude:hook-post-tool) settings_file_present || native_run ;;
+  # The core reads the policy packs and the personal settings file as the
+  # binary does and leaves any call they decide, or might, to the binary. After
+  # a tool that covers a mask rule that applies and the exceptions for a file a
+  # file tool wrote; only the core checks a search it changed (native_run).
+  on:claude:hook-pre-tool|ab:claude:hook-pre-tool) native_run ;;
+  on:claude:hook-user-prompt|on:codex:hook-user-prompt|on:claude:hook-post-tool) native_run ;;
+  ab:claude:hook-user-prompt|ab:codex:hook-user-prompt|ab:claude:hook-post-tool) native_run ;;
 esac
 s=1
 if [ -z "$late" ]; then

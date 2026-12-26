@@ -4060,5 +4060,337 @@
     "expect": "block"
    }
   ]
+ },
+ {
+  "name": "settings-mask-measure",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; s=\"$(dirname \"$p\")/settings\"; mkdir -p \"$(dirname \"$p\")\" && printf '# record\\n\\nAGENT_GUARD_MASK_MEASURE=off\\n' >\"$s\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "allow",
+    "expect": "allow"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "plain"
+     }
+    },
+    "native": "allow",
+    "expect": "allow"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Edit",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "new_string": "new text",
+      "old_string": "old"
+     }
+    },
+    "native": "allow",
+    "expect": "allow"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "native": "defer bash-workdir",
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls *.md",
+      "workdir": "{{REPO}}/src/.."
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls -la"
+     }
+    },
+    "native": "allow"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "printenv"
+     }
+    },
+    "native": "block"
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Write",
+     "tool_input": {
+      "file_path": "{{REPO}}/notes.txt",
+      "content": "{{TOKEN}}"
+     }
+    },
+    "native": "defer scan-finding",
+    "expect": "block"
+   },
+   {
+    "args": [
+     "hook-user-prompt"
+    ],
+    "input": {
+     "hook_event_name": "UserPromptSubmit",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "prompt": "plain"
+    },
+    "native": "defer personal-settings"
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "nothing\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "defer personal-settings",
+    "expect": "allow"
+   },
+   {
+    "args": [
+     "hook-post-tool"
+    ],
+    "input": {
+     "hook_event_name": "PostToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "make"
+     },
+     "tool_response": {
+      "stdout": "token {{TOKEN}}\n",
+      "stderr": "",
+      "interrupted": false
+     }
+    },
+    "native": "defer personal-settings",
+    "expect": "rewrite-output"
+   }
+  ]
+ },
+ {
+  "name": "settings-mask-measure-twice",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; s=\"$(dirname \"$p\")/settings\"; mkdir -p \"$(dirname \"$p\")\" && printf 'AGENT_GUARD_MASK_MEASURE=off\\nAGENT_GUARD_MASK_MEASURE=off\\n' >\"$s\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "defer personal-settings",
+    "expect": "block"
+   }
+  ]
+ },
+ {
+  "name": "settings-mask-measure-shared",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; s=\"$(dirname \"$p\")/settings\"; mkdir -p \"$(dirname \"$p\")\" && printf 'AGENT_GUARD_MASK_MEASURE=off\\n' >\"$s\" && chmod 620 \"$s\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "defer personal-settings",
+    "expect": "block"
+   }
+  ]
+ },
+ {
+  "name": "settings-mask-measure-in-repository",
+  "steps": [
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/README.md"
+     }
+    }
+   },
+   {
+    "args": [
+     "exec",
+     "--",
+     "sh",
+     "-c",
+     "p=\"$HOME/.config/agent-guard/policies\"; s=\"$(dirname \"$p\")/settings\"; mkdir -p \"$(dirname \"$p\")\" && printf 'AGENT_GUARD_MASK_MEASURE=off\\n' >\"$s\" && mv \"$s\" \"$PWD/settings\" && ln -s \"$PWD/settings\" \"$s\""
+    ],
+    "stdin": ""
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Read",
+     "tool_input": {
+      "file_path": "{{REPO}}/src/lib.js"
+     }
+    },
+    "native": "defer personal-settings",
+    "expect": "block"
+   }
+  ]
  }
 ]

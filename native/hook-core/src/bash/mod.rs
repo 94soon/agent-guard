@@ -137,8 +137,8 @@ fn variable(name: &[u8]) -> Vec<u8> {
             }
         }
     }
-    // personal_settings_apply: without a settings file the environment
-    // cannot relax either default. Calls with such a file stay with the CLI.
+    // personal_settings_apply: only the settings file can relax either default,
+    // and a call beside one that does stays with the CLI.
     match (name, value.as_slice()) {
         (b"AGENT_GUARD_DENY_READ_MODE", b"mask") | (b"AGENT_GUARD_INFRA_FAILURE_MODE", b"open") => {
             Vec::new()

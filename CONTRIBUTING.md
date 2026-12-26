@@ -15,7 +15,7 @@ organized, how CI runs them and how to read the results.
 | Scanner report validation | `tests/scanner-report.sh` | CLI checks: empty/whitespace/malformed/non-array reports and scanner failure stay fail-closed; clean arrays and precise findings retain their output |
 | Narrow component comparisons | `tests/framed-leaves.sh` | Framing fast path versus byte-decoder reference, escaping, byte boundaries and explicit detector expectations |
 | awk implementation comparison | `tests/assignment-leftmost.sh` (`legacy-tools.yml` requires mawk, gawk and busybox awk) | 16 fixture lines with more than one assignment: detector values and Claude/Codex PostToolUse output are the same bytes on the awk on `PATH` and on each of mawk, gawk and busybox awk that is installed. `AGENT_GUARD_TEST_REQUIRE_AWKS` turns a missing implementation into a failure. `tests/key-name-masking.sh` compares its detector records the same way; `legacy-tools.yml` runs its two halves in separate jobs with `AGENT_GUARD_TEST_KEY_NAME_PART=records` (all three awks required) and `=hooks` (the hook cases under mawk) |
-| CLI contracts | `tests/deny-read-mask*.sh`, `source-module-prose.sh`, `hook-outcome-contract.sh`, `gitleaks-resolution.sh`, `audit-log.sh`, `redaction-wrapped-values.sh`, `policy-packs.sh` | Exit status, host payloads, diagnostics, masking and infrastructure policy through the CLI. `redaction-wrapped-values.sh` runs every row of `tests/fixtures/redaction-wrapped-values.json` through Claude and Codex PostToolUse and UserPromptSubmit. `policy-packs.sh` runs the organization layer from a copy of the plugin whose fixed path, owner and timer constants it rewrites, and checks that the unmodified CLI reads no variable that would move a layer, that the hook launcher offers the native core no call while a pack is installed, and that the launcher's pack check is the binary's line for line |
+| CLI contracts | `tests/deny-read-mask*.sh`, `source-module-prose.sh`, `hook-outcome-contract.sh`, `gitleaks-resolution.sh`, `audit-log.sh`, `redaction-wrapped-values.sh`, `policy-packs.sh` | Exit status, host payloads, diagnostics, masking and infrastructure policy through the CLI. `redaction-wrapped-values.sh` runs every row of `tests/fixtures/redaction-wrapped-values.json` through Claude and Codex PostToolUse and UserPromptSubmit. `policy-packs.sh` runs the organization layer from a copy of the plugin whose fixed path, owner and timer constants it rewrites, and checks that the unmodified CLI reads no variable that would move a layer, that the hook launcher offers the native core a call beside a pack or a settings file too, and that the launcher's pack check is the binary's line for line |
 | Plugin hook launcher | `tests/hook-launcher.sh`, `tests/hook-launcher-native.sh` | `plugins/agent-guard/hooks/launch.sh` driven directly for Claude and Codex under `sh`, `dash` and `bash` over a fake plugin cache: root selection and recovery, closed blocks with a reason, the once-per-session open warning, stdin pass-through, the opt-in `AGENT_GUARD_HOOK_TIMING` record and the default-on `AGENT_GUARD_NATIVE_HOOKS` hand-over to the native core. Not host dispatch |
 | OS/tool integration | Git fixtures in `tests/run.sh`, permission/ACL/symlink/signal cases, `pii-utf8.sh`, Linux real-gitleaks block, the rule suites of `tests/real-gitleaks-rules.sh` | Actual filesystem, Git and process behavior; Apple awk and scanner differences |
 | Deployment and service integration | `make smoke-test`, archive/Homebrew validation, opt-in `make test-pleno-integration` | Real scanner/tool dependencies, installation and configured service boundaries |
@@ -306,14 +306,10 @@ is compared as it is. A scan of tool output runs under `ulimit -f 128`, so a
 record of more than 64 KiB of output is cut short: such outputs have no
 stand-in twin.
 `tests/fixtures/native-hook-policy-pack.json` puts a policy pack (or a
-policy path the CLI cannot read) in the personal layer and runs through a copy
-of the plugin whose launcher offers the core every call: the core must defer
-each PreToolUse call there (`defer policy-pack`), so its own check holds
-without the launcher's, and answer a prompt or a PostToolUse call as without
-a pack, since a pack decides neither (it applies after a tool only to a file
-the CLI scans directly, which the core leaves to it, and an output exception
-only removes findings, which the core never answers: it defers an output that
-holds one). All three corpora are written by `native/hook-core/corpus.py`.
+policy path the CLI cannot read) or a settings file in the personal layer:
+beside a pack the core must answer only where no rule applies and the CLI
+refuses no pack, and beside a settings file only a PreToolUse call, when the
+file sets nothing but `AGENT_GUARD_MASK_MEASURE`. All three corpora are written by `native/hook-core/corpus.py`.
 
 `AGENT_GUARD_DIFFERENTIAL_SHARD=K/N` (default `1/1`) makes
 `tests/native-hook-differential.sh` run only the cases of
