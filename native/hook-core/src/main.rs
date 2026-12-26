@@ -189,6 +189,7 @@ extern "C" {
     fn acl_get_link_np(path: *const c_char, kind: c_int) -> *mut std::ffi::c_void;
     fn acl_to_text(acl: *mut std::ffi::c_void, len: *mut isize) -> *mut c_char;
     fn acl_free(object: *mut std::ffi::c_void) -> c_int;
+    fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
 }
 const SIGKILL: c_int = 9;
 const SIGTERM: c_int = 15;
@@ -1773,6 +1774,26 @@ fn work_tree_at(env: &Env, work: &Path) -> Step<Option<PathBuf>> {
     Ok(None)
 }
 
+// The path `pwd -P` prints in DIR.
+#[cfg(target_os = "macos")]
+fn system_path(dir: &Path) -> Step<PathBuf> {
+    use std::os::fd::AsRawFd;
+    const F_GETPATH: c_int = 50;
+    let file = fs::File::open(dir).map_err(|_| "path")?;
+    // MAXPATHLEN
+    let mut path = [0u8; 1024];
+    if unsafe { fcntl(file.as_raw_fd(), F_GETPATH, path.as_mut_ptr()) } == -1 {
+        return Err("path");
+    }
+    let path = path.split(|b| *b == 0).next().unwrap_or_default();
+    Ok(OsStr::from_bytes(path).into())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn system_path(_: &Path) -> Step<PathBuf> {
+    Err("platform")
+}
+
 // mask_allow_source: personal packs use tree-only, while mask allow rules
 // must also live outside the physical working directory.
 fn mask_allow_source(
@@ -1784,16 +1805,21 @@ fn mask_allow_source(
     use SourceError::*;
     let tool = path_lookup(&env.path, "realpath").map_err(|_| Unknown)?;
     let real = fs::canonicalize(file).map_err(|_| Unchecked)?;
+    let dir = real.parent().ok_or(Unchecked)?;
     // `$(...)` drops newlines at the end of a path, and `pwd -P` may name a
-    // directory of the data volume without /System/Volumes/Data.
-    let unlike = |path: &Path| {
-        path.starts_with("/System/Volumes") || path.as_os_str().as_bytes().contains(&b'\n')
-    };
-    if [Some(&*real), top, work].into_iter().flatten().any(unlike) {
+    // directory another way than realpath does.
+    for path in [Some(dir), top, work].into_iter().flatten() {
+        if holds(path.as_os_str().as_bytes(), b"\n")
+            || system_path(path).ok().as_deref() != Some(path)
+        {
+            return Err(Unknown);
+        }
+    }
+    if holds(real.as_os_str().as_bytes(), b"\n") {
         return Err(Unknown);
     }
     // Another realpath than the system's keeps the case a name is given in.
-    if tool != Path::new("/bin/realpath") && real != file {
+    if tool != Path::new("/bin/realpath") {
         let mut command = std::process::Command::new(tool);
         command.arg("--").arg(file);
         let out = git_command_output(command, 4096).map_err(|_| Unknown)?.1;
@@ -1804,7 +1830,6 @@ fn mask_allow_source(
     if !fs::symlink_metadata(&real).is_ok_and(|meta| meta.is_file()) {
         return Err(Unchecked);
     }
-    let dir = real.parent().ok_or(Unchecked)?;
     if git_above(dir).map_err(|_| Unknown)?
         || work
             .into_iter()
@@ -4476,8 +4501,10 @@ pub(crate) mod tests {
         assert_eq!(before_tool(), deferred, "in a repository");
         fs::remove_dir(home.join(".git")).unwrap();
         assert_eq!(before_tool(), Ok(()));
-        let volume = format!("/System/Volumes/Data{path}");
-        assert_eq!(pass(&volume, "hook-pre-tool"), deferred);
+        for before in ["/System/Volumes/Data", "/.nofollow"] {
+            let home = format!("{before}{path}");
+            assert_eq!(pass(&home, "hook-pre-tool"), deferred, "{home}");
+        }
 
         let long = format!("AGENT_GUARD_MASK_MEASURE=on\n#{}", "x".repeat(65_536));
         fs::write(&file, long).unwrap();
@@ -4486,18 +4513,72 @@ pub(crate) mod tests {
         std::os::unix::fs::symlink("missing", &file).unwrap();
         assert_eq!(before_tool(), deferred, "a link that leads nowhere");
 
-        // Paths the CLI may take another way.
-        let link = |target: String| {
-            fs::write(&target, "AGENT_GUARD_MASK_MEASURE=on\n").unwrap();
-            mode(Path::new(&target), 0o600);
-            fs::remove_file(&file).unwrap();
-            std::os::unix::fs::symlink(target, &file).unwrap();
-            before_tool()
-        };
-        assert_eq!(link(format!("{path}/plain")), Ok(()));
-        assert_eq!(link(format!("{path}/plain\n")), deferred);
-        assert_eq!(link(format!("{volume}/plain")), deferred);
         fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_path_is_taken_where_every_way_to_resolve_it_agrees() {
+        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let given = fresh_dir("Paths");
+        let base = fs::canonicalize(&given).unwrap();
+        let write = |path: &Path, text: &str, mode| {
+            fs::write(path, text).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let take = |file: &Path, top: Option<&Path>, path: &str| {
+            let env = Env {
+                home: String::new(),
+                path: path.into(),
+                state_dir: String::new(),
+                tmpdir: String::new(),
+                gitleaks_dir: String::new(),
+            };
+            mask_allow_source(&env, file, top, None)
+        };
+        const PATH: &str = "/usr/bin:/bin";
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(base.join("caf\u{e9}"))
+            .unwrap();
+        let file = base.join("caf\u{e9}/file");
+        write(&file, "", 0o600);
+        let lower = given.display().to_string().replace("Paths", "paths");
+        for name in [
+            file.clone(),
+            given.join("caf\u{e9}/file"),
+            given.join("cafe\u{301}/file"),
+            Path::new(&lower).join("caf\u{e9}/file"),
+        ] {
+            let taken = take(&name, Some(Path::new("/private/tmp")), PATH);
+            assert!(taken.is_ok_and(|real| real == file), "{name:?}");
+        }
+        for before in ["/System/Volumes/Data", "/.nofollow"] {
+            let other = |path: &Path| PathBuf::from(format!("{before}{}", path.display()));
+            for taken in [
+                take(&other(&file), None, PATH),
+                take(&file, Some(&other(&base)), PATH),
+            ] {
+                assert!(matches!(taken, Err(SourceError::Unknown)), "{before}");
+            }
+        }
+        let link = base.join("link");
+        write(&base.join("file\n"), "", 0o600);
+        std::os::unix::fs::symlink("file\n", &link).unwrap();
+        let taken = take(&link, None, PATH);
+        assert!(matches!(taken, Err(SourceError::Unknown)));
+
+        // The first realpath on PATH is the one the CLI asks.
+        let path = format!("{}:{PATH}", base.display());
+        for (answer, same) in [(&file, true), (&link, false)] {
+            let script = format!("#!/bin/sh\necho '{}'\n", answer.display());
+            write(&base.join("realpath"), &script, 0o700);
+            match take(&file, None, &path) {
+                Ok(real) => assert!(same && real == file),
+                Err(error) => assert!(!same && matches!(error, SourceError::Unknown)),
+            }
+        }
+        fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]
