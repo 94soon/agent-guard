@@ -35,7 +35,8 @@ Both marketplace catalogs fetch the plugin from its release tag
 no branch holds the binary. The hooks use the core by default; set
 `AGENT_GUARD_NATIVE_HOOKS=off` in the host's environment to turn it off
 ([configuration](configuration.md)). Other platforms, and a plugin without
-the core, use the shell path with the same decisions. `main` names the latest release tag, so a marketplace added
+the core, use the shell engine, which reads a shell command
+[less closely](configuration.md#the-native-core-and-the-shell-engine). `main` names the latest release tag, so a marketplace added
 without a tag installs that release. Between the merge of a release pull
 request and its publication, `main` already names the new tag, and installing
 from such a marketplace fails until the tag exists; a marketplace pinned to a
