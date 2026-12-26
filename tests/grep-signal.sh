@@ -170,19 +170,21 @@ report() { # report LABEL TEXT COMMAND [DYING_GREP]
   got=$(sed -n "s/^agent-guard: matched deny-read-paths entry '[^']*'//p" "$W/err")
   case $got in "$2"*) echo "ok - $1" ;; *) echo "not ok - $1: $got" ;; esac
 }
-# A tool_input that is no object and holds none has no field to check.
+# A tool_input that is no object and holds none: with Bash it has no command to
+# check, with Grep the folder to search is not known.
 shapes() {
   : >"$W/dies"
-  for s_tool in Bash Grep; do
-    s_open=
+  for s_case in Bash:0 Grep:2; do
+    s_tool=${s_case%:*} s_other=
     for s_input in 7 '["ls"]' '"ls -la"' true; do
       hook "$s_input" "$s_tool"
-      [ "$?" -eq 2 ] || s_open="$s_open $s_input"
+      s_status=$?
+      [ "$s_status" -eq "${s_case#*:}" ] || s_other="$s_other $s_input:$s_status"
     done
-    if [ -z "$s_open" ]; then
-      echo "ok - $s_tool: a tool_input of another shape is blocked"
+    if [ -z "$s_other" ]; then
+      echo "ok - $s_tool: a tool_input of another shape ends with ${s_case#*:}"
     else
-      echo "not ok - $s_tool: a tool_input of another shape passed:$s_open"
+      echo "not ok - $s_tool: a tool_input of another shape does not end with ${s_case#*:}:$s_other"
     fi
   done
 }

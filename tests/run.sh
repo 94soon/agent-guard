@@ -2167,7 +2167,8 @@ crash_jq_input pre '{session_id:"crash-jq",cwd:$d,hook_event_name:"PreToolUse",t
 crash_jq_input post '{session_id:"crash-jq",cwd:$d,hook_event_name:"PostToolUse",tool_name:"Read",
   tool_input:{file_path:($d + "/notes.txt")},
   tool_response:{type:"text",file:{filePath:($d + "/notes.txt"),content:$p}}}'
-printf '%s' '[]' >"$CRASH_JQ_DIR/array"
+# Holds an object: a text with none is refused without asking jq.
+printf '%s' '[{}]' >"$CRASH_JQ_DIR/array"
 # $1 hook command, $2 input, $3 deaths, $4 policy (empty: unset). Sets
 # crash_jq_status and crash_jq_left, the deaths the stand-in still owes.
 crash_jq_run() {
@@ -3502,6 +3503,21 @@ else
   not_ok "PII mask mode blocks Tier-2 PII (US SSN) input (expected 2, got $status)"
   sed 's/^/  stderr: /' "$ERR"
 fi
+
+# mask mode: Tier-2 PII in a Bash tool_input that is no object is not let in
+# unchecked.
+for pii_shape in '"echo ssn 123-45-6789"' '["echo","ssn 123-45-6789"]'; do
+  printf '%s' "{\"tool_name\":\"Bash\",\"tool_input\":$pii_shape}" \
+    | AGENT_GUARD_PII_HOOK_MODE=mask "$AG_CLI" hook-pre-tool \
+      >"$OUT" 2>"$ERR"
+  status=$?
+  if [ "$status" -eq 2 ]; then
+    ok "PII mask mode blocks a Bash tool_input that is no object: $pii_shape"
+  else
+    not_ok "PII mask mode blocks a Bash tool_input that is no object: $pii_shape (expected 2, got $status)"
+    sed 's/^/  stderr: /' "$ERR"
+  fi
+done
 
 # mask mode fails closed: a Tier-2 detector that errors blocks even clean input.
 # The stub fails only the gate's own awk program, so the dependency checks stay
