@@ -104,6 +104,7 @@ else
   failed="$failed mutation-select" mutation='not selected'
 fi
 
+echo 'not run: tests/verdict-runner.sh sandbox, which runs commands (a GitHub-hosted macOS runner only, bash-parity.yml)'
 echo 'workflows a pull request does not run (scripts/pr-dispatch.sh --wait runs them):'
 if plan=$(sh scripts/pr-dispatch.sh --plan); then
   printf '%s\n' "${plan:-none}"
