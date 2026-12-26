@@ -14,9 +14,10 @@ use std::io::{ErrorKind, Read, Write};
 use std::os::raw::{c_char, c_int};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
-use std::os::unix::process::CommandExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::exit;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -110,9 +111,6 @@ const GITLEAKS_SCAN_FLAGS: [&str; 5] = [
     "--log-level",
     "error",
 ];
-// A scan still running then is killed, and the call deferred: the CLI scans
-// again within the launcher's budget.
-const SCAN_LIMIT: Duration = Duration::from_secs(1);
 // The release the embedded CLI names on its first VERSION= line: the release
 // bump rewrites that line, so audit events name the same release as the CLI's.
 // A missing or unusual value fails the build: it goes into JSON unescaped.
@@ -148,12 +146,15 @@ const fn release_named_in(bin: &[u8]) -> &str {
 }
 
 const INPUT_LIMIT: usize = 262_144;
-const DEADLINE: Duration = Duration::from_secs(2);
-const JQ_LIMIT: Duration = Duration::from_secs(1);
-// No audit event is written this late: the launcher kills the core at 3 s and
-// runs the CLI, which writes its own.
-const COMMIT_BY: Duration = Duration::from_millis(1500);
+// The processor time this process may use, children not counted: work that
+// does not end is stopped here, long before the launcher's core_wait, the
+// only limit on how long a call may wait for a child or a busy computer.
+const CPU_LIMIT_SECONDS: u64 = 3;
 const EXIT_DEFER: i32 = 3;
+// 128 + SIGTERM and 128 + SIGXCPU. The launcher blocks on any status but 0, 2
+// and EXIT_DEFER.
+const EXIT_TERMINATED: i32 = 143;
+const EXIT_CPU_LIMIT: i32 = 152;
 const STATE_CACHE_TTL_SECONDS: u64 = 600;
 const RUNDIR_REAP_INTERVAL_SECONDS: u64 = 3600;
 const AUDIT_RETENTION_SECONDS: u64 = 604_800;
@@ -175,6 +176,8 @@ extern "C" {
     fn kill(pid: c_int, sig: c_int) -> c_int;
     fn umask(mask: ModeT) -> ModeT;
     fn setrlimit(resource: c_int, rlim: *const Rlimit) -> c_int;
+    fn signal(sig: c_int, handler: usize) -> usize;
+    fn clock() -> std::os::raw::c_ulong;
 }
 #[cfg(target_os = "macos")]
 extern "C" {
@@ -183,6 +186,8 @@ extern "C" {
     fn acl_free(object: *mut std::ffi::c_void) -> c_int;
 }
 const SIGKILL: c_int = 9;
+const SIGTERM: c_int = 15;
+const SIG_DFL: usize = 0;
 const RLIMIT_FSIZE: c_int = 1;
 // ulimit -f 128 where it allows least: dash, which the CLI hands itself to
 // where installed (macOS too), counts 512-byte blocks; bash counts KiB. A
@@ -225,50 +230,77 @@ const O_NOFOLLOW_NONBLOCK: i32 = 0o100000 | 0o4000;
 )))]
 compile_error!("no O_NOFOLLOW and O_NONBLOCK values for this platform");
 
-// committed: the audit event is written, so the deadline no longer defers.
+// committed: the audit event is written, so the answer stands.
 static COMMIT: Mutex<bool> = Mutex::new(false);
 static RUNDIR: Mutex<Option<PathBuf>> = Mutex::new(None);
-static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-// The scanner while it runs, so the deadline stops it before deferring.
+// The scanner while it runs, so that stop ends it too.
 static CHILD: Mutex<Option<c_int>> = Mutex::new(None);
+static TERMINATED: AtomicBool = AtomicBool::new(false);
 // RUNDIR and CHILD are the process's: one test at a time sets them, and every
-// test that starts a child through run_limited holds this.
+// test that starts a child through run_child holds this.
 #[cfg(test)]
 static RUNDIR_TEST: Mutex<()> = Mutex::new(());
-// The limit run_limited holds a test's children to. A test that compares
-// answers, not time, raises its own and puts it back, so a slow runner cannot
-// fail it.
-#[cfg(test)]
-thread_local!(static TEST_LIMIT: std::cell::Cell<Duration> = const { std::cell::Cell::new(SCAN_LIMIT) });
 
-fn main() {
-    START.get_or_init(std::time::Instant::now);
-    std::thread::spawn(|| {
-        std::thread::sleep(DEADLINE);
-        // Both held through exit, the scanner's first: no scan starts once the
-        // deadline has looked, and no commit lands between the check and exit.
-        let child = CHILD.lock();
-        let committed = COMMIT.lock();
-        if !matches!(committed.as_deref(), Ok(true)) {
-            // The scan's whole process group: a client that runs gitleaks as
-            // its child instead of exec'ing it leaves no process reading the text.
-            if let Ok(Some(pid)) = child.as_deref() {
-                unsafe { kill(-*pid, SIGKILL) };
-            }
-            cleanup();
-            answer_trace("defer deadline");
-            exit(EXIT_DEFER);
+extern "C" fn terminated(_: c_int) {
+    TERMINATED.store(true, Ordering::Relaxed);
+}
+
+// The status to end with when the launcher asked for it or the processor time
+// is used up. clock counts microseconds here and on Linux.
+fn overrun(cpu_seconds: u64) -> Option<i32> {
+    if TERMINATED.load(Ordering::Relaxed) {
+        return Some(EXIT_TERMINATED);
+    }
+    (unsafe { clock() } as u64 >= cpu_seconds * 1_000_000).then_some(EXIT_CPU_LIMIT)
+}
+
+// Ends the process without an answer, unless one is committed.
+fn stop(status: i32) {
+    // Both held through exit, the scanner's first: no scan starts once this
+    // has looked, and no commit lands between the check and exit.
+    let child = CHILD.lock();
+    let committed = COMMIT.lock();
+    if !matches!(committed.as_deref(), Ok(true)) {
+        // The scan's whole process group: a client that runs gitleaks as
+        // its child instead of exec'ing it leaves no process reading the text.
+        if let Ok(Some(pid)) = child.as_deref() {
+            unsafe { kill(-*pid, SIGKILL) };
+        }
+        cleanup();
+        answer_trace(&format!("stopped {status}"));
+        exit(status);
+    }
+}
+
+fn watch(cpu_seconds: u64) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(20));
+        if let Some(status) = overrun(cpu_seconds) {
+            return stop(status);
         }
     });
+}
+
+fn main() {
+    let started = std::time::Instant::now();
+    // A handler, not a blocked signal or a resource limit: a child, and the
+    // scanner's helper it may leave running, would inherit those.
+    unsafe { signal(SIGTERM, terminated as extern "C" fn(c_int) as usize) };
+    watch(CPU_LIMIT_SECONDS);
     let args: Vec<OsString> = std::env::args_os().collect();
     let code = match hook_of(&args).and_then(|hook| run(hook, &args[1])) {
         Ok(verdict) => {
-            let started = *START.get_or_init(std::time::Instant::now);
+            // The answer is out: a TERM now ends the trial below at once.
+            unsafe { signal(SIGTERM, SIG_DFL) };
             let shadow = bash::tree::shadow::record(started);
             trace(&format!("{} core-{CORE_BUILD}{shadow}", verdict.word()));
             verdict.exit()
         }
         Err(reason) => {
+            // A check cut short is no hand-over, whatever it failed on.
+            if let Some(status) = overrun(CPU_LIMIT_SECONDS) {
+                stop(status);
+            }
             cleanup();
             answer_trace(&format!("defer {reason}"));
             EXIT_DEFER
@@ -1869,24 +1901,20 @@ fn policy_packs_pass(
     let mut feeder = None;
     let mut reader = None;
     let input = input.to_vec();
-    let status = run_limited(
-        &mut command,
-        ["policy-pack-jq", "policy-pack-timeout"],
-        |child| {
-            if let Some(mut stdin) = child.stdin.take() {
-                feeder = Some(std::thread::spawn(move || stdin.write_all(&input).is_ok()));
-            }
-            if let Some(stdout) = child.stdout.take() {
-                reader = Some(std::thread::spawn(move || {
-                    let mut out = Vec::new();
-                    stdout
-                        .take(OUTPUT_LIMIT as u64 + 1)
-                        .read_to_end(&mut out)
-                        .map(|_| out)
-                }));
-            }
-        },
-    )?;
+    let status = run_child(&mut command, "policy-pack-jq", |child| {
+        if let Some(mut stdin) = child.stdin.take() {
+            feeder = Some(std::thread::spawn(move || stdin.write_all(&input).is_ok()));
+        }
+        if let Some(stdout) = child.stdout.take() {
+            reader = Some(std::thread::spawn(move || {
+                let mut out = Vec::new();
+                stdout
+                    .take(OUTPUT_LIMIT as u64 + 1)
+                    .read_to_end(&mut out)
+                    .map(|_| out)
+            }));
+        }
+    })?;
     let fed = feeder.is_some_and(|f| f.join().unwrap_or(false));
     let out = reader
         .ok_or("policy-pack-jq")?
@@ -2039,33 +2067,20 @@ fn path_lookup(path: &[u8], name: &str) -> Step<PathBuf> {
 // The CLI validates the input with jq first, and a jq that cannot run blocks
 // the call as an infrastructure failure; finding one on PATH is not enough.
 fn jq_accepts(jq: &Path, input: &[u8]) -> Step<()> {
-    let mut child = std::process::Command::new(jq)
+    let mut command = std::process::Command::new(jq);
+    command
         .args(["-e", "type == \"object\""])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|_| "jq")?;
-    // A writer thread, so a jq that never reads cannot hold this one past
-    // JQ_LIMIT; a jq still running then is killed and reaped.
-    let mut stdin = child.stdin.take().ok_or("jq")?;
+        .stderr(std::process::Stdio::null());
     let input = input.to_vec();
-    let feeder = std::thread::spawn(move || stdin.write_all(&input).is_ok());
-    let started = std::time::Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if started.elapsed() < JQ_LIMIT => {
-                std::thread::sleep(Duration::from_millis(1))
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("jq-timeout");
-            }
+    let mut feeder = None;
+    let status = run_child(&mut command, "jq", |child| {
+        if let Some(mut stdin) = child.stdin.take() {
+            feeder = Some(std::thread::spawn(move || stdin.write_all(&input).is_ok()));
         }
-    };
-    let fed = feeder.join().unwrap_or(false);
+    })?;
+    let fed = feeder.is_some_and(|f| f.join().unwrap_or(false));
     if fed && status.success() {
         Ok(())
     } else {
@@ -2091,8 +2106,8 @@ enum ScanFrom<'a> {
 // gitleaks_scan, through the helper client when the CLI would select one: for
 // hook input from the run directory this process made and owns, holding no
 // ignore file; for the repository's own content without the hook-input flag.
-// Only exit 0 with no output is clean; a finding, an error, a signal or a
-// scan past SCAN_LIMIT defers, and the CLI scans and reports.
+// Only exit 0 with no output is clean; a finding, an error or a signal
+// defers, and the CLI scans and reports.
 fn scan_clean(
     env: &Env,
     root: &Path,
@@ -2162,7 +2177,7 @@ fn scan_run(
         .stdin(input)
         .stdout(output.try_clone().map_err(|_| "scan-file")?)
         .stderr(output.try_clone().map_err(|_| "scan-file")?);
-    let status = run_limited(&mut command, ["scan-start", "scan-timeout"], |_| {
+    let status = run_child(&mut command, "scan-start", |_| {
         // The client ran, and the CLI's scan after a defer runs it again.
         if helper.is_some() {
             trace("helper");
@@ -2611,7 +2626,7 @@ fn git_command_output(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());
     let mut reader = None;
-    let status = run_limited(&mut command, ["git-start", "git-timeout"], |child| {
+    let status = run_child(&mut command, "git-start", |child| {
         if let Some(stdout) = child.stdout.take() {
             reader = Some(std::thread::spawn(move || {
                 let mut out = Vec::new();
@@ -2641,48 +2656,43 @@ fn rundir() -> Step<PathBuf> {
         .ok_or("scan-dir")
 }
 
-// Runs a child in its own process group, which is killed past SCAN_LIMIT
-// (reasons[1]); the deadline finds it in CHILD. started runs once it exists.
-fn run_limited(
+// Runs a child in its own process group, which stop finds in CHILD and kills.
+// reason is for one that cannot start; started runs once it exists.
+fn run_child(
     command: &mut std::process::Command,
-    reasons: [&'static str; 2],
+    reason: &'static str,
     started: impl FnOnce(&mut std::process::Child),
 ) -> Step<std::process::ExitStatus> {
     #[cfg(test)]
     assert!(RUNDIR_TEST.try_lock().is_err(), "RUNDIR_TEST is not held");
     let mut child = {
         let mut guard = CHILD.lock().map_err(|_| "scan")?;
-        let mut child = command.process_group(0).spawn().map_err(|_| reasons[0])?;
+        let mut child = command.process_group(0).spawn().map_err(|_| reason)?;
         *guard = Some(child.id() as c_int);
         started(&mut child);
         child
     };
-    #[cfg(not(test))]
-    let limit = SCAN_LIMIT;
-    #[cfg(test)]
-    let limit = TEST_LIMIT.get();
-    let begun = std::time::Instant::now();
-    loop {
+    let status = loop {
         {
-            // Reaped and forgotten under one lock: the deadline never signals
-            // a process id the system may have given to another process.
+            // Reaped and forgotten under one lock: stop never signals a
+            // process id the system may have given to another process.
             let mut guard = CHILD.lock().map_err(|_| "scan")?;
-            match child.try_wait() {
-                Ok(Some(status)) => {
-                    *guard = None;
-                    return Ok(status);
-                }
-                Ok(None) if begun.elapsed() < limit => {}
-                _ => {
-                    unsafe { kill(-(child.id() as c_int), SIGKILL) };
-                    let _ = child.wait();
-                    *guard = None;
-                    return Err(reasons[1]);
-                }
+            if let Some(status) = child.try_wait().map_err(|_| "scan")? {
+                *guard = None;
+                break status;
             }
         }
         std::thread::sleep(Duration::from_millis(1));
+    };
+    // At the time limit the launcher kills the child and sends this process
+    // TERM: such an end says nothing about the text the child read.
+    if status.signal() == Some(SIGKILL) {
+        std::thread::sleep(Duration::from_millis(50));
     }
+    if TERMINATED.load(Ordering::Relaxed) {
+        stop(EXIT_TERMINATED);
+    }
+    Ok(status)
 }
 
 // detect_output_secret_records's gitleaks scan of a tool's output: the
@@ -2731,7 +2741,7 @@ fn scan_output_clean(
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
     limit_report(&mut command);
-    let status = run_limited(&mut command, ["scan-start", "scan-timeout"], |_| {
+    let status = run_child(&mut command, "scan-start", |_| {
         if helper.is_some() {
             trace("helper");
         }
@@ -2839,7 +2849,7 @@ fn probe_run(awk: &Path, dir: &Path, mode: &str, framed: &[u8], program: &Path) 
         .stdin(input)
         .stdout(output.try_clone().map_err(|_| "scan-file")?)
         .stderr(output.try_clone().map_err(|_| "scan-file")?);
-    let status = run_limited(&mut command, ["probe-start", "probe-timeout"], |_| {})?;
+    let status = run_child(&mut command, "probe-start", |_| {})?;
     match status.code() {
         Some(0) if output.metadata().map_err(|_| "scan-file")?.len() == 0 => Ok(()),
         Some(0) => Err("probe-finding"),
@@ -2932,7 +2942,7 @@ fn filter_output(
     dir: &Path,
     input: &[u8],
     cap: usize,
-    reasons: [&'static str; 2],
+    reason: &'static str,
 ) -> Step<(Option<i32>, Vec<u8>)> {
     let mut stdin = private_scan_file(dir, SCAN_FILES[0])?;
     stdin.write_all(input).map_err(|_| "scan-file")?;
@@ -2943,7 +2953,7 @@ fn filter_output(
         .stdin(stdin)
         .stdout(stdout.try_clone().map_err(|_| "scan-file")?)
         .stderr(std::process::Stdio::null());
-    let status = run_limited(command, reasons, |_| {})?;
+    let status = run_child(command, reason, |_| {})?;
     std::io::Seek::rewind(&mut stdout).map_err(|_| "scan-file")?;
     let mut out = Vec::new();
     stdout
@@ -2963,17 +2973,16 @@ fn filter_output(
 // left to the CLI.
 fn binary_payloads_absent(jq: &Path, dir: &Path, input: &[u8]) -> Step<()> {
     let program = strip_program_in(CLI_BIN)?;
-    let reasons = ["jq-start", "jq-timeout"];
     let mut read = std::process::Command::new(jq);
     read.args(["-c", ".tool_response // empty"]);
-    let (status, out) = filter_output(&mut read, dir, input, OUTPUT_LIMIT + 1, reasons)?;
+    let (status, out) = filter_output(&mut read, dir, input, OUTPUT_LIMIT + 1, "jq-start")?;
     let resp = trim_newlines(&out);
     if status != Some(0) || resp.is_empty() {
         return Err("binary-jq");
     }
     let mut strip = std::process::Command::new(jq);
     strip.arg("-c").arg(OsStr::from_bytes(&program));
-    let (status, out) = filter_output(&mut strip, dir, resp, resp.len() + 1, reasons)?;
+    let (status, out) = filter_output(&mut strip, dir, resp, resp.len() + 1, "jq-start")?;
     if status != Some(0) {
         return Err("binary-jq");
     }
@@ -3019,19 +3028,18 @@ fn grep_words(line: &'static str) -> Step<(&'static str, &'static str)> {
 // is left to the CLI.
 fn token_records_absent(grep: &Path, awk: &Path, dir: &Path, strings: &[u8]) -> Step<()> {
     let cap = 2 * strings.len() + 1;
-    let run = |program: &Path, args: &[&str], input: &[u8], reasons| {
+    let run = |program: &Path, args: &[&str], input: &[u8], reason| {
         let mut command = std::process::Command::new(program);
         command.args(args);
-        filter_output(&mut command, dir, input, cap, reasons)
+        filter_output(&mut command, dir, input, cap, reason)
     };
     let (options, pattern) = grep_words(BEARER_GREP)?;
-    let greps = ["grep-start", "grep-timeout"];
-    let (status, matched) = run(grep, &[options, pattern], strings, greps)?;
+    let (status, matched) = run(grep, &[options, pattern], strings, "grep-start")?;
     if !matches!(status, Some(0 | 1)) {
         return Err("bearer-status");
     }
     let (_, program) = grep_words(BEARER_AWK)?;
-    let (status, records) = run(awk, &[program], &matched, ["awk-start", "awk-timeout"])?;
+    let (status, records) = run(awk, &[program], &matched, "awk-start")?;
     if status != Some(0) {
         return Err("bearer-status");
     }
@@ -3039,7 +3047,7 @@ fn token_records_absent(grep: &Path, awk: &Path, dir: &Path, strings: &[u8]) -> 
         return Err("bearer");
     }
     let (options, pattern) = grep_words(JWT_GREP)?;
-    let (status, records) = run(grep, &[options, pattern], strings, greps)?;
+    let (status, records) = run(grep, &[options, pattern], strings, "grep-start")?;
     if !matches!(status, Some(0 | 1)) {
         return Err("jwt-status");
     }
@@ -3617,9 +3625,6 @@ fn audit_record(
 // defers.
 fn commit(state_dir: &str, uid: u32, start: u64, hook: Hook, verdict: &Verdict) -> Step<()> {
     let mut committed = COMMIT.lock().map_err(|_| "commit")?;
-    if START.get().is_some_and(|start| start.elapsed() > COMMIT_BY) {
-        return Err("late");
-    }
     let run_id = format!("{start}-{}", random_suffix()?);
     let path = format!("{state_dir}/event-{run_id}");
     let mut file = OpenOptions::new()
@@ -4245,6 +4250,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_jq_that_cannot_run_defers() {
+        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let dir = fresh_dir("hook-test");
         let broken = dir.join("jq");
         script(&broken, "#!/bin/sh\nexit 126\n");
@@ -4252,13 +4258,71 @@ pub(crate) mod tests {
         let working = dir.join("ok");
         script(&working, "#!/bin/sh\ncat >/dev/null\n");
         assert_eq!(jq_accepts(&working, b"{}"), Ok(()));
-        // Never reads an input larger than a pipe buffer, and never exits.
-        let hung = dir.join("hung");
-        script(&hung, "#!/bin/sh\nexec sleep 30\n");
-        let started = std::time::Instant::now();
-        assert_eq!(jq_accepts(&hung, &vec![b' '; 300_000]), Err("jq-timeout"));
-        assert!(started.elapsed() < JQ_LIMIT + Duration::from_millis(500));
+        // Never reads an input larger than a pipe buffer.
+        let unread = dir.join("unread");
+        script(&unread, "#!/bin/sh\nexit 0\n");
+        assert_eq!(jq_accepts(&unread, &vec![b' '; 300_000]), Err("jq"));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn processor_time_past_the_limit_ends_the_process() {
+        assert_eq!(overrun(u64::MAX / 1_000_000), None);
+        assert_eq!(overrun(0), Some(EXIT_CPU_LIMIT));
+    }
+
+    // The test runs itself again as the process that uses up its time, since
+    // stop ends the process.
+    #[test]
+    fn a_core_out_of_processor_time_ends_its_scanner_and_the_scanners_child() {
+        const AGAIN: &str = "AGENT_GUARD_TEST_CPU_LIMIT";
+        let read = |path: &Path| fs::read_to_string(path).unwrap_or_default();
+        if let Some(dir) = std::env::var_os(AGAIN).map(PathBuf::from) {
+            let _one = RUNDIR_TEST.lock().unwrap();
+            *RUNDIR.lock().unwrap() = Some(dir.join("run"));
+            let pids = dir.join("pids");
+            let mut scanner = std::process::Command::new("/bin/sh");
+            scanner
+                .args(["-c", "sleep 60 & echo $$ $! . >\"$0\"; wait"])
+                .arg(&pids);
+            std::thread::spawn(move || {
+                while !read(&pids).ends_with(".\n") {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                watch(1);
+                loop {
+                    std::hint::spin_loop();
+                }
+            });
+            let _ = run_child(&mut scanner, "start", |_| {});
+            panic!("the scanner ended by itself");
+        }
+        let dir = std::env::temp_dir().join(format!("agent-guard-cpu-{}", std::process::id()));
+        fs::create_dir_all(dir.join("run")).unwrap();
+        fs::write(dir.join("run").join(SCAN_FILES[0]), "text").unwrap();
+        let again = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tests::a_core_out_of_processor_time_ends_its_scanner_and_the_scanners_child",
+            ])
+            .env(AGAIN, &dir)
+            .output()
+            .unwrap();
+        assert_eq!(again.status.code(), Some(EXIT_CPU_LIMIT), "{again:?}");
+        assert!(!dir.join("run").exists());
+        let pids = read(&dir.join("pids"));
+        let pids: Vec<c_int> = pids.split(' ').filter_map(|pid| pid.parse().ok()).collect();
+        assert_eq!(pids.len(), 2);
+        // Killed, but gone only once the system has reaped them.
+        let gone = |pid: &c_int| unsafe { kill(*pid, 0) } != 0;
+        for _ in 0..500 {
+            if pids.iter().all(gone) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(pids.iter().all(gone));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -6139,7 +6203,7 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
         ] {
             let mut echo = std::process::Command::new("/bin/echo");
             echo.arg("abc");
-            assert_eq!(filter_output(&mut echo, &dir, b"", cap, ["s", "t"]), out);
+            assert_eq!(filter_output(&mut echo, &dir, b"", cap, "s"), out);
         }
         let jwt_fails = sh_script(&dir, "grep-jwt", "[ \"$1\" != -Eo ] || exit 2\nexit 1");
         assert_eq!(
@@ -6251,8 +6315,7 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
                 "{text:?}"
             );
         }
-        // An awk that fails, one that only writes to stderr, and one that does
-        // not end within the limit.
+        // An awk that fails, and one that only writes to stderr.
         let failing = sh_script(&dir, "failing-awk", "exit 1\n");
         assert_eq!(
             probe_clean(&failing, &dir, "probe", b"a\x1e"),
@@ -6262,11 +6325,6 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
         assert_eq!(
             probe_clean(&noisy, &dir, "probe", b"a\x1e"),
             Err("probe-finding")
-        );
-        let slow = sh_script(&dir, "slow-awk", "sleep 5\n");
-        assert_eq!(
-            probe_clean(&slow, &dir, "probe", b"a\x1e"),
-            Err("probe-timeout")
         );
         assert_eq!(
             probe_clean(&dir.join("missing-awk"), &dir, "probe", b"a\x1e"),
@@ -6590,7 +6648,6 @@ echo x86_64
             })
             .collect();
         assert_eq!(shells.iter().min(), Some(&REPORT_LIMIT));
-        assert_eq!(verdict("exec sleep 5"), Err("scan-timeout"));
         // A report already there, or an ignore file: no scan.
         fs::write(&report, b"[]").unwrap();
         fs::remove_file(bin.join("in")).unwrap();
@@ -6653,24 +6710,6 @@ echo x86_64
         assert_eq!(verdict("echo note >&2"), Err("scan-output"));
         assert_eq!(verdict("exit 2"), Err("scan-status"));
         assert_eq!(verdict("kill -9 $$"), Err("scan-status"));
-        let started = std::time::Instant::now();
-        assert_eq!(verdict("exec sleep 5"), Err("scan-timeout"));
-        assert!(started.elapsed() < Duration::from_secs(3));
-        // A client that runs the scanner as its child: the timeout ends the
-        // child too, so no process is left reading the text.
-        let pid_file = bin.join("grandchild.pid");
-        let body = format!("sleep 30 & echo $! >{}; wait", pid_file.display());
-        assert_eq!(verdict(&body), Err("scan-timeout"));
-        let pid: c_int = fs::read_to_string(&pid_file)
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
-        let gone = (0..200).any(|_| {
-            std::thread::sleep(Duration::from_millis(5));
-            unsafe { kill(pid, 0) != 0 }
-        });
-        assert!(gone, "the scanner's child outlived the timeout");
         // PWD names the directory entered, as cd -P sets it, OLDPWD the one
         // sh started in, and no _ is passed, as exec in a subshell passes
         // none (awk, not a shell, which would set them itself).

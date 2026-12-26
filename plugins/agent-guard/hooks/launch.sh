@@ -38,6 +38,10 @@
 #   time limit: a prompt is blocked, and a tool output is masked whole by the
 #   binary, which this shell signals (USR1) or, when it has not read the
 #   output yet, runs again with `late` as a second argument.
+# - A native core that was started and gives no answer (it runs past core_wait,
+#   dies by a signal or ends with any status but its own) is a check that
+#   failed: the call blocks, and a tool output is masked whole (`failed` as the
+#   second argument). The binary does not check the call again.
 # - The binary runs with AGENT_GUARD_HOOK_HOST pinned and stdin untouched. For
 #   a hook that continues it replaces this shell (exec). For a hook that
 #   blocks, this shell stays as its parent: 0 and 2 pass through, any other
@@ -334,6 +338,7 @@ timing_reason() {
   done
   tl=${tq%%"
 "*}
+  case $cut:$tl in 1:stopped*|:*) ;; *) tl='stopped 143' ;; esac
   printf %s "$tk${tk:+${tl:+ }}$tl" | tr -cd 'a-z0-9 -'
 }
 # timing_ready FILE (inside the state directory, under the lock): creates
@@ -431,7 +436,7 @@ case $ifm in
   *)
     if [ "$text" -eq 1 ]; then
       mode=closed
-      because='the secret scan did not run (the default when AGENT_GUARD_INFRA_FAILURE_MODE is unset)'
+      because='the secret scan did not run, which blocks by default'
     else
       mode=open
       because='AGENT_GUARD_INFRA_FAILURE_MODE=open'
@@ -647,7 +652,22 @@ case "$sub" in
   hook-user-prompt) limit='7 1' ;;
   hook-post-tool) limit='12 6' ;;
 esac
-if [ -n "$limit" ]; then
+# A PreToolUse call has 60 seconds. Its native core may take the first number,
+# and has three seconds more to clean up; the binary, when the core left the
+# call to it, may take the others. Past core_wait the computer is too busy for
+# the binary, which starts many more processes than the core.
+core_wait=20
+after_core='31 3'
+# The check that gave no answer: its path in the timing record, the word the
+# binary gets for it, and the status of a core that ended without one.
+ran=shell
+why=late
+failed=
+cut=
+# The word the binary gets for a tool output whose saving failed unread.
+lost=
+# Signals this shell after each number of seconds in limit.
+start_timer() {
   trap 'late=1$late; [ -z "$child" ] || stop_late' USR1
   (
     trap 'kill "$!"; exit 0' TERM
@@ -655,10 +675,11 @@ if [ -n "$limit" ]; then
       sleep "$n" &
       wait "$!" && kill -USR1 "$$" || exit 0
     done
-  ) >/dev/null 2>&1 </dev/null 3<&- &
+  ) >/dev/null 2>&1 </dev/null 3<&- 4<&- 5<&- 6<&- 7<&- &
   timer=$!
   trap 'kill "$timer" 2>/dev/null' 0
-fi
+}
+[ -z "$limit" ] || start_timer
 # ends_by is the signal child answers or cleans up at, if it has a trap: macOS
 # may not end a stopped process by any other but KILL.
 ends_by=KILL
@@ -698,11 +719,15 @@ processes_below() {
       $1 ~ /^[0-9]+$/ { up[$1] = $2 }
       END { for (p in up) { n = up[p]; while (n != top && n in up && n != up[n]) n = up[n]; if (n == top) print p } }'
 }
-# Sets s to the exit status of child. A trapped signal ends a wait early.
+# Sets s to the exit status of child. A trapped signal ends a wait early. A
+# native core that does not end is not waited for: not past TERM for a tool
+# output, whose mask needs the time that is left, and never past KILL.
+core=
 wait_child() {
   s=127
   while :; do
     signals=$got:$late
+    case $core:$late:$sub in 1:1:hook-post-tool|1:11*) s=137; break ;; esac
     wait "$child"
     ended=$?
     [ "$ended" -eq 127 ] || s=$ended
@@ -732,9 +757,9 @@ drain_input() {
 # is removed by the CLI's run-directory reaping, and one that cannot be
 # removed at once is reported and the binary answers. Input that cannot be saved
 # before any of it is read leaves the call to the binary; a save that fails
-# partway blocks, since the input is gone, or masks a whole tool output. A
-# core that crashes, or has not ended within 3 seconds, is stopped and the
-# binary runs. A PreToolUse call the core never answers goes to the binary once its input is saved, without
+# partway blocks, since the input is gone, or masks a whole tool output. A core
+# that cannot start leaves the call to the binary; one that starts and gives no
+# answer does not (see the invariants above). A PreToolUse call the core never answers goes to the binary once its input is saved, without
 # starting the core. off, or any value but on and ab, runs no extra command.
 # AGENT_GUARD_NATIVE_HOOKS=ab is on, except that a timed call (see
 # AGENT_GUARD_HOOK_TIMING) whose start millisecond is odd skips the core once
@@ -746,8 +771,7 @@ drain_input() {
 # reason.
 native_run() {
   # Only macOS arm64 has a core, but a release tag carries it to every
-  # platform, so elsewhere the binary answers before any input is saved. A
-  # core that still cannot start is a failed core, and the binary runs.
+  # platform, so elsewhere the binary answers before any input is saved.
   nr=${x%/bin/agent-guard}
   nb="$nr/libexec/agent-guard-hook"
   [ -f "$nb" ] && [ ! -L "$nb" ] && [ -x "$nb" ] \
@@ -784,7 +808,8 @@ native_run() {
     in=$(exec tee "$nd/input" 2>/dev/null)
     s=$?
     [ "$s" -ne 0 ] || [ ! -r "$nd/input" ] || exit 0
-    # Nothing was read, or nothing that names the tool.
+    # Nothing was read, or what was read is lost (124).
+    [ -n "$in" ] || [ "$s" -eq 0 ] || exit 124
     [ -n "$in" ] || exit 125
     n=unsaved
     [ "$s" -le 128 ] || n=late
@@ -810,7 +835,8 @@ native_run() {
     # Saved, though the time limit may have passed since.
     *:0) ;;
     # Unread, or stopped at the time limit, whose answer is the caller's.
-    *:125|1*:1[1-9]*|1*:[2-9]*)
+    *:12[45]|1*:1[1-9]*|1*:[2-9]*)
+      [ "$ns" -ne 124 ] || lost=unread
       rm -f "$nd/input" 2>/dev/null
       rmdir "$nd" 2>/dev/null
       return 0
@@ -875,22 +901,43 @@ native_run() {
       fi
     fi
   fi
+  # TERM lets the core end its scanner and remove its files before KILL.
+  ends_by=TERM
+  if [ -z "$limit" ]; then
+    limit="$core_wait 3"
+    start_timer
+  fi
   if [ -n "$nti" ]; then
     AGENT_GUARD_NATIVE_TRACE=$ntf "$nb" "$nr" "$host" "$sub" <&4 3<&- 4<&- 5<&- 6<&- 7<&- &
   else
     "$nb" "$nr" "$host" "$sub" <&4 3<&- 4<&- 5<&- 6<&- &
   fi
   child=$!
-  # KILL: a core that inherited an ignored TERM still stops at the deadline.
-  (sleep 3 && kill -KILL "$child") >/dev/null 2>&1 </dev/null 3<&- 4<&- 5<&- 6<&- 7<&- &
-  nw=$!
-  [ -z "$got$late" ] || kill -KILL "$child" 2>/dev/null
+  [ -z "$got" ] || kill -KILL "$child" 2>/dev/null
+  [ -z "$late" ] || stop_late
+  core=1 stopping=$child
   # The shell's report of a core that died by a signal is not for the host.
   wait_child 2>/dev/null
+  core=
   [ -z "$got" ] || s=143
-  kill "$nw" 2>/dev/null
+  # Whatever its trace says, or has yet to say, the time limit ended it.
+  [ -z "$late" ] || cut=1
   # The timing writer reads the trace from fd 7.
-  [ -z "$nti" ] || rm -f "$ntf" 7<&- 2>/dev/null
+  if [ "$late:$sub" = 1:hook-post-tool ]; then
+    # The core has three seconds to clean up, during and after the answer.
+    (
+      for n in 1 2 3; do
+        sleep 1
+        kill -0 "$stopping" || break
+        # With whatever it has started since TERM.
+        [ "$n" -lt 3 ] || { child=$stopping; stop_tree KILL; }
+      done
+      [ -z "$nti" ] || rm -f "$ntf"
+    ) >/dev/null 2>&1 </dev/null 3<&- 4<&- 5<&- 6<&- 7<&- &
+  else
+    [ -z "$nti" ] || rm -f "$ntf" 7<&- 2>/dev/null
+  fi
+  ends_by=KILL
   exec 4<&-
   if [ -n "$got" ]; then
     exec 5<&-
@@ -900,6 +947,25 @@ native_run() {
   fi
   case "$s" in 0|2) timing_log native "$s"; exit "$s" ;; esac
   exec 3<&5 5<&-
+  case "$late:$s" in
+    # 3 is the core's hand-over; the others are the shell's for a file it
+    # cannot run.
+    :3|:126|:127)
+      if [ "$sub" = hook-pre-tool ]; then
+        kill "$timer" 2>/dev/null
+        limit=$after_core
+        start_timer
+      fi
+      return 0
+      ;;
+    # The answer has its whole time from here.
+    :*)
+      kill "$timer" 2>/dev/null
+      failed=$s why=failed late=1 limit=${limit#* }
+      start_timer
+      ;;
+  esac
+  ran=native
 }
 case "${AGENT_GUARD_NATIVE_HOOKS:-on}:$host:$sub" in
   # The core reads the policy packs as the binary does and leaves any call a
@@ -913,18 +979,18 @@ esac
 s=1
 if [ -z "$late" ]; then
   if [ "$sub" = hook-post-tool ]; then ends_by=USR1; else ends_by=TERM; fi
-  "$x" "$sub" <&3 3<&- 4<&- 6<&- 7<&- &
+  "$x" "$sub" ${lost:+"$lost"} <&3 3<&- 4<&- 6<&- 7<&- &
   child=$!
   [ -z "$got" ] || kill -TERM "$child" 2>/dev/null
   [ -z "$late" ] || stop_late
   wait_child
 fi
-# The time limit passed before the binary was ready to answer at it, so the
-# tool output is still unread in 3.
+# The time limit passed before the binary was ready to answer at it, or the
+# core failed, so the tool output is still unread in 3.
 case "$got:$late:$sub:$s" in
   :1:hook-post-tool:[02]) ;;
   :1:hook-post-tool:*)
-    "$x" "$sub" late <&3 3<&- 4<&- 6<&- 7<&- &
+    "$x" "$sub" "$why" <&3 3<&- 4<&- 6<&- 7<&- &
     child=$!
     [ "$late" = 1 ] || stop_late
     wait_child
@@ -933,10 +999,14 @@ esac
 drain_input
 exec 3<&-
 [ -z "$got" ] || s=143
-case "$s" in 0|2) timing_log shell "$s"; exit "$s" ;; esac
+case "$s" in 0|2) timing_log "$ran" "$s"; exit "$s" ;; esac
 if [ -n "$late" ] && [ -z "$got" ]; then
-  echo "agent-guard: the check did not finish within ${limit%% *} seconds$unchecked; blocking because $because; retry with a smaller input" >&2
-  timing_log shell 2
+  if [ -n "$failed" ]; then
+    echo "agent-guard: the native check ended with status $failed and gave no answer$unchecked; blocking because $because; retry the call, and set AGENT_GUARD_NATIVE_HOOKS=off if it keeps failing" >&2
+  else
+    echo "agent-guard: the check did not finish within ${limit%% *} seconds$unchecked; blocking because $because; retry the call, with a smaller input if it keeps failing" >&2
+  fi
+  timing_log "$ran" 2
   exit 2
 fi
 echo "agent-guard: the hook ended with status $s before it finished its check$unchecked; blocking because $because; retry the call, and reinstall or update the agent-guard plugin if it keeps failing" >&2

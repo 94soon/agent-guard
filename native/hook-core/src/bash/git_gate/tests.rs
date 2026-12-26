@@ -359,7 +359,7 @@ fn fake_git() -> (PathBuf, Host) {
     script(
         &dir.join("git"),
         &format!(
-            "#!/bin/sh\necho \"$*\" >>{0}/calls\n[ ! -e {0}/kill-lists ] || case \"$*\" in --list-cmds=*) kill -9 $$ ;; esac\n[ ! -e {0}/kill-exec ] || case \"$*\" in --exec-path) kill -9 $$ ;; esac\ncase \"$*\" in\n--list-cmds=builtins) echo zzbuiltin ;;\n--exec-path) echo {0}/exec ;;\n*broken*) exit 128 ;;\n*killed*) kill -9 $$ ;;\nesac\n",
+            "#!/bin/sh\necho \"$*\" >>{0}/calls\n[ ! -e {0}/kill-lists ] || case \"$*\" in --list-cmds=*) kill -9 $$ ;; esac\n[ ! -e {0}/fail-deprecated ] || case \"$*\" in --list-cmds=deprecated) exit 1 ;; esac\n[ ! -e {0}/kill-exec ] || case \"$*\" in --exec-path) kill -9 $$ ;; esac\ncase \"$*\" in\n--list-cmds=builtins) echo zzbuiltin ;;\n--exec-path) echo {0}/exec ;;\n*broken*) exit 128 ;;\n*killed*) kill -9 $$ ;;\n*config*) [ ! -e {0}/alias ] || printf 'alias.zzbuiltin\\ncommit\\0' ;;\nesac\n",
             dir.display()
         ),
     );
@@ -537,6 +537,24 @@ fn a_git_list_or_exec_path_killed_by_a_signal_is_a_failed_one_as_in_the_shell() 
         assert!(calls.contains(asked), "{flag} {command}: {calls}");
         std::fs::remove_dir_all(dir).unwrap();
     }
+}
+
+// git runs an alias over a deprecated built-in, so a built-in is one only when
+// git also said which ones are deprecated.
+#[test]
+fn an_alias_is_read_when_git_does_not_list_the_deprecated_commands() {
+    let (dir, host) = fake_git();
+    std::fs::write(dir.join("alias"), "").unwrap();
+    for (fails, matched) in [(false, false), (true, true)] {
+        if fails {
+            std::fs::write(dir.join("fail-deprecated"), "").unwrap();
+        }
+        let (got, out) = Gate::new(&host, b"git zzbuiltin").is_git_commit_or_push(b"/");
+        let (status, records, _) = shell_gate(&dir, "git zzbuiltin");
+        assert_eq!((got, status == 0), (matched, matched), "{fails}");
+        assert_eq!(String::from_utf8_lossy(&out), records, "{fails}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

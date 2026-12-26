@@ -698,15 +698,20 @@ personal_config_write_check() {
     Write|Edit|MultiEdit|NotebookEdit|apply_patch) ;;
     *) return 0 ;;
   esac
-  # A patch whose files cannot be listed is not one the tool applies. The
-  # path of a Write, Edit or MultiEdit comes from the primed fields without a
-  # subshell.
+  # A patch whose files cannot be listed (3) is not one the tool applies; any
+  # other failure left the path unread. The path of a Write, Edit or MultiEdit
+  # comes from the primed fields without a subshell.
   case $2 in
-    Write|Edit|MultiEdit) json_value_to "$JV_PATH" "$1" || return 0; pcw_paths=$jv_out ;;
-    *) pcw_paths=$(post_tool_write_target "$1" "$2") || return 0 ;;
+    Write|Edit|MultiEdit) json_value_to "$JV_PATH" "$1"; pcw_status=$? pcw_paths=$jv_out ;;
+    *) pcw_paths=$(post_tool_write_target "$1" "$2"); pcw_status=$? ;;
+  esac
+  case $pcw_status in
+    0) ;;
+    "$SCAN_STATUS_UNAVAILABLE") return 0 ;;
+    *) handle_hook_infrastructure_failure PreToolUse "$1" "$HOOK_FIELD_UNREAD" scan; return 0 ;;
   esac
   [ -n "$pcw_paths" ] || return 0
-  json_value_to "$JV_WORKDIR" "$1"
+  json_value_to "$JV_WORKDIR" "$1" || { handle_hook_infrastructure_failure PreToolUse "$1" "$HOOK_FIELD_UNREAD" scan; return 0; }
   pcw_dir=${jv_out:-$PWD}
   pcw_ifs=$IFS
   IFS='
@@ -2797,7 +2802,7 @@ begin_infrastructure_failure() {
     if [ "${AGENT_GUARD_INFRA_FAILURE_MODE:-}" = closed ]; then
       info "$bif_detail Blocking because AGENT_GUARD_INFRA_FAILURE_MODE=closed."
     else
-      info "$bif_detail Blocking because the secret scan did not run (the default when AGENT_GUARD_INFRA_FAILURE_MODE is unset)."
+      info "$bif_detail Blocking because the secret scan did not run, which blocks by default."
     fi
     withhold_post_tool_output
     exit 2
@@ -2843,11 +2848,12 @@ INFRA_FAILURE_NOTICE_EMITTED=0
 # way) leaves its caller no output, which reads as nothing to block. A site
 # that sees such a status calls producer_signal_mark, and hook_pre_tool runs
 # the check once more when one did; a second signal follows the
-# infrastructure-failure policy. The mark is a file in this call's private run
+# infrastructure-failure policy of a scan that did not run. The mark is a file in this call's private run
 # directory, so a site inside a subshell reaches the check: one byte written
 # (O_EXCL) before the check runs, which a mark empties, needing no free space.
 # A file that is missing, a link or empty reads as marked, and so does one
-# that was there before this call wrote it.
+# that was there before this call wrote it. A site that knows its command
+# failed on its own (awk's or grep's status 2) marks it with 255.
 PRODUCER_SIGNAL_FILE=
 PRODUCER_SIGNAL_STUCK=
 PRODUCER_SIGNAL_ATTEMPT=
@@ -2888,7 +2894,7 @@ producer_signal_mark() {
   [ "$1" -gt 128 ] && [ -n "$PRODUCER_SIGNAL_FILE" ] || return "$1"
   { true >|"$PRODUCER_SIGNAL_FILE"; } 2>/dev/null && return "$1"
   handle_hook_infrastructure_failure PreToolUse "${HOOK_INPUT:-}" \
-    "$PROGRAM: a process of the Bash command check died by a signal, and the check could not record it;"
+    "$PROGRAM: a process of the Bash command check failed, and the check could not record it;" scan
   return "$1"
 }
 
@@ -3070,8 +3076,11 @@ handle_hook_infrastructure_failure() {
 # 128 is a process killed by a signal before it gave an answer (a forked shell
 # has been seen to die by SIGSEGV on macOS before running anything), so jq is
 # asked once more. A second such status is a check that did not run, never a
-# malformed input.
+# malformed input. A text with no object in it is not asked about: jq 1.6 ends
+# an empty input with status 0, later versions with 4.
 hook_input_object() {
+  hio_status=4
+  case $1 in *'{'*) ;; *) return 4 ;; esac
   for hio_try in 1 2; do
     private_input "$1" jq -e 'type == "object"' >/dev/null 2>&1
     hio_status=$?
@@ -3960,7 +3969,9 @@ check_pii_hook_input() {
       block_on_pii_text "proposed apply_patch added lines" "$content"
       ;;
     Bash)
-      content=$(json_value "$JV_COMMAND" "$input") || return 2
+      # Not JV_COMMAND, for which a tool_input that is no object has no command:
+      # its text was not checked either.
+      content=$(json_value '.tool_input.command // .tool_input.cmd // empty' "$input") || return 2
       block_on_pii_text "Bash command" "$content"
       ;;
     WebFetch|WebSearch|Agent|Task|mcp__*)
@@ -5411,7 +5422,9 @@ scan_path() {
 JV_INPUT_TYPE='.tool_input | type'
 JV_TOOL='.tool_name // .tool // .name // empty'
 JV_WORKDIR='.tool_input.workdir // .tool_input.cwd // .cwd // empty'
-JV_COMMAND='.tool_input.command // .tool_input.cmd // empty'
+# A tool_input that is no object holds no command, which is an answer and not a
+# failed read.
+JV_COMMAND='.tool_input | objects | .command // .cmd // empty'
 JV_PATH='.tool_input.file_path // .tool_input.path // empty'
 JV_CONTENT='.tool_input.content // empty'
 JV_NEW_STRING='.tool_input.new_string // empty'
@@ -6829,8 +6842,13 @@ container_session_boundary() {
   if [ -z "${AGENT_GUARD_SESSION_ROLE-}" ]; then
     case "$HOOK_INPUT" in *'"agent_type"'*) ;; *) return 0 ;; esac
     printf '%s' "$HOOK_INPUT" \
-      | jq -e '.agent_type | strings | ascii_downcase | contains("review")' >/dev/null 2>&1 \
-      || return 0
+      | jq -e '.agent_type | strings | ascii_downcase | contains("review")' >/dev/null 2>&1
+    case $? in
+      0) ;;
+      # 1: another type. 4: none that is text.
+      1|4) return 0 ;;
+      *) producer_signal_mark 255; return 0 ;;
+    esac
   fi
   cb_runtime='(^|[^[:alnum:]_.-])(docker|podman|nerdctl)'
   # A piece of one shell word: a plain character, a quoted part, an escape.
@@ -6876,7 +6894,8 @@ container_session_boundary() {
     fi
   fi
   cb_lines=$(printf '%s\n' "$cb_text" | grep -E -e "$cb_exec([[:space:]]|\$)")
-  [ "$?" -ne 1 ] || return 0
+  # Lines a failed grep did not print are read as holding an expansion.
+  case "$?" in 0) ;; 1) return 0 ;; *) cb_lines='$' ;; esac
   printf '%s\n' "$cb_text" | grep -E -q \
     -e '(^|[^[:alnum:]_.-])(psql|pg_dump|pg_dumpall|pg_restore|mysql|mysqldump|mariadb|mariadb-dump|mongosh|mongo|mongodump|mongoexport|redis-cli|valkey-cli|sqlite3|clickhouse-client|clickhouse|cqlsh|sqlcmd)([^[:alnum:]_.-]|$)'
   if [ "$?" -ne 1 ]; then
@@ -6900,9 +6919,9 @@ container_session_boundary() {
 check_bash_command() {
   input=$1
   need_cmd jq
-  json_value_to "$JV_COMMAND" "$input"
-  # A reader killed by a signal is recorded, and the command is checked again.
-  producer_signal_mark "$?" || return 0
+  # A command that could not be read is recorded as a failed check, not taken
+  # for an empty one.
+  json_value_to "$JV_COMMAND" "$input" || { producer_signal_mark 255; return 0; }
   cmd=$jv_out
   [ -n "$cmd" ] || return 0
   # POSIX sh has no locals, so a helper that assigns the bare name `cmd` would
@@ -6913,7 +6932,7 @@ check_bash_command() {
   raw_cmd=$cmd
   # Set only by the deny-pattern check below, never from the environment.
   unset mv_strip_in mv_strip_out
-  json_value_to "$JV_WORKDIR" "$input"
+  json_value_to "$JV_WORKDIR" "$input" || producer_signal_mark 255
   workdir=$jv_out
   command_text_as_bytes "$cmd" "$workdir"
 
@@ -6931,7 +6950,7 @@ check_bash_command() {
   [ -f "$DENY_BASH_PATTERNS" ] || die "deny bash policy not found: $DENY_BASH_PATTERNS"
   patterns=$(mktemp_file) || die "failed to create temp file"
   grep -Ev '^[[:space:]]*(#|$)' "$DENY_BASH_PATTERNS" >"$patterns"
-  producer_signal_mark "$?"
+  [ "$?" -le 1 ] || producer_signal_mark 255
   if [ -s "$patterns" ]; then
     # A message body that quotes a risky command (a report that `printenv` was
     # blocked) only sends that text; the gitleaks scan below still sees it.
@@ -6979,7 +6998,7 @@ check_bash_command() {
             || ! cb_view=$(bash_neutralize_search_words "$dp_base"); then
             cb_view=
           elif bash_quoting_may_hide_name "$cb_view" \
-            && joined_cmd=$(bash_join_quoted_words "$cb_view") \
+            && { joined_cmd=$(bash_join_quoted_words "$cb_view") || producer_signal_mark 255; } \
             && [ "$joined_cmd" != "$cb_view" ]; then
             cb_view="$cb_view
 $joined_cmd"
@@ -7569,7 +7588,7 @@ GREP_TREE_AWK='
     names = "(" substr(names, 2) ")"; paths = "(" substr(paths, 2) ")"
     any = "(/" names "|" paths ")(/|$)"; names = "^" names "$"; paths = paths "$"
   }
-  /^end:/ { finished = ($0 ~ /^end:[01]$/); next }
+  /^end:/ { finished = ($0 == "end:0"); next }
   ++files > max { exit 3 }
   tolower(root substr($0, 2)) ~ any {
     n = split($0, part_of, "/"); path = root; rest = substr($0, 3)
@@ -7642,27 +7661,44 @@ grep_protected_names() {
   # name and another through the link.
   # An unknown folder is judged as the one the hook runs in.
   gex_root=$(CDPATH='' cd -P -- "${gex_path:-.}" 2>/dev/null && pwd -P && echo .) && gex_root=${gex_root%??}
+  # A folder that is not there gives a low status; a process that died, none.
+  [ "$?" -le 128 ] || return 1
   gex_named=$(CDPATH='' cd -L -- "${gex_path:-.}" 2>/dev/null && pwd -P && echo .) && gex_named=${gex_named%??}
+  [ "$?" -le 128 ] || return 1
   # Inside a protected folder every file is protected, and no name under the
   # folder says so. A template name makes a file ordinary, not a folder, so the
   # list counts as custom here: those entries have no exceptions.
-  if (
+  (
     DENY_READ_PATHS_CUSTOM=1
     for gex_folder in "$gex_root" "$gex_named"; do
-      candidate_matches_deny "$gex_folder" \
-        || candidate_matches_deny "$(printf '%s' "$gex_folder" | LC_ALL=C tr '[:upper:]' '[:lower:]')" && exit 0
+      gex_lower=$(private_input "$gex_folder" env LC_ALL=C tr '[:upper:]' '[:lower:]') || exit 2
+      candidate_matches_deny "$gex_folder" || candidate_matches_deny "$gex_lower" && exit 0
     done
     exit 1
-  ); then
-    [ -n "$gex_given" ] && (personal_read_exception "$gex_given" "$1" .tool_input.path) || return 1
-  fi
+  )
+  case $? in
+    0) [ -n "$gex_given" ] && (personal_read_exception "$gex_given" "$1" .tool_input.path) || return 1 ;;
+    1) ;;
+    *) return 1 ;;
+  esac
   gex_hits=$(mktemp_file) && gex_list=$(mktemp_file) || return 1
   gex_status=1
   if [ -n "$gex_path" ] && [ -n "$gex_root" ] && [ "$gex_root" = "$gex_named" ]; then
-    { (cd "$gex_root" || exit 9; find . -type f -print0 2>/dev/null); printf 'end:%s\0' "$?"; } \
+    gex_shown=$(private_input "${gex_root%/}" env LC_ALL=C tr '\001-\037\177' '[?*32]') || return 1
+    {
+      (cd "$gex_root" || exit 9; LC_ALL=C find . -type f -print0) 2>"$gex_list"
+      gex_walked=$?
+      # The search cannot read a folder this user may not read either. Only a
+      # line that names its path stands for one folder left out of the walk.
+      if [ "$gex_walked" -eq 1 ] && LC_ALL=C awk '
+          !/^find: (\.(\/.*)?|\047\.(\/.*)?\047): (Permission denied|Operation not permitted)$/ { other = 1 }
+          END { exit other || !NR }' "$gex_list"; then
+        gex_walked=0
+      fi
+      printf 'end:%s\0' "$gex_walked"
+    } \
       | LC_ALL=C tr '\001-\037\177\000' '[?*32]\n' \
-      | GREP_ROOT=$(printf '%s' "${gex_root%/}" | LC_ALL=C tr '\001-\037\177' '[?*32]') \
-        LC_ALL=C awk -v max="$GREP_TREE_MAX" "$GREP_TREE_AWK" \
+      | GREP_ROOT=$gex_shown LC_ALL=C awk -v max="$GREP_TREE_MAX" "$GREP_TREE_AWK" \
         part=1 "$DENY_READ_PATHS" part=2 - >"$gex_hits"
     gex_status=$?
   fi
@@ -7694,7 +7730,7 @@ $gex_compared
       [ "$gex_count" -le "$GREP_NAMES_MAX" ] || { gex_status=3; break; }
       gex_names="$gex_names${gex_names:+
 }$gex_name"
-    done <"$gex_list"
+    done <"$gex_list" || return 1
   fi
   rm -f "$gex_hits" "$gex_list"
   [ "$gex_status" -ne 0 ] || return 0
@@ -7744,7 +7780,7 @@ grep_exclude_protected() {
 # checks printed into file $1. No permissionDecision of its own, so the user is
 # still asked whatever the session asks.
 grep_answer_emit() {
-  gae_answer=$({ cat "$1"; printf '%s' "$GREP_ANSWER"; } | jq -sc '
+  gae_answer=$(cat "$1") && gae_answer=$(private_input "$gae_answer$GREP_ANSWER" jq -sc '
     .[-1] as $grep | (if length > 1 then .[0] else {} end)
     | .hookSpecificOutput |= . + {hookEventName: "PreToolUse", updatedInput: $grep.updatedInput,
         additionalContext: ([.additionalContext // empty, $grep.additionalContext] | join(" "))}') \
@@ -7755,21 +7791,21 @@ grep_answer_emit() {
   printf '%s\n' "$gae_answer"
 }
 
-# Sets input, HOOK_EVENT and HOOK_INPUT for hook event $1. A reader killed by a
-# signal before it gave anything may have left the input unread, so it is
+# Sets input, HOOK_EVENT and HOOK_INPUT for hook event $1. A reader that failed
+# before it gave anything may have left the input unread, so it is
 # read once more. A part it gave is checked as it is (an incomplete event is
-# refused) and sets HOOK_READ_SIGNAL. When a signal left nothing at all it
+# refused) and sets HOOK_READ_FAILED. When a failure left nothing at all it
 # returns 1, and the hook follows its policy for a check that could not run.
 hook_read_input() {
-  HOOK_EVENT=$1 HOOK_READ_SIGNAL=
+  HOOK_EVENT=$1 HOOK_READ_FAILED=
   input=$(read_stdin)
-  if [ "$?" -gt 128 ]; then
-    HOOK_READ_SIGNAL=1
+  if [ "$?" -ne 0 ]; then
+    HOOK_READ_FAILED=1
     [ -n "$input" ] || input=$(read_stdin)
   fi
   HOOK_INPUT=$input
-  [ -z "$input" ] && [ -n "$HOOK_READ_SIGNAL" ] || return 0
-  HOOK_READ_LOST="$PROGRAM: the process reading the hook input died by a signal, and the input could not be read again;"
+  [ -z "$input" ] && [ -n "$HOOK_READ_FAILED" ] || return 0
+  HOOK_READ_LOST="$PROGRAM: the hook input could not be read;"
   return 1
 }
 HOOK_FIELD_UNREAD="$PROGRAM: a field of the hook input could not be read, so the tool call was not checked;"
@@ -7777,7 +7813,7 @@ HOOK_FIELD_UNREAD="$PROGRAM: a field of the hook input could not be read, so the
 hook_pre_tool() {
   GREP_ANSWER=
   if ! hook_read_input PreToolUse; then
-    handle_hook_infrastructure_failure PreToolUse '' "$HOOK_READ_LOST"
+    handle_hook_infrastructure_failure PreToolUse '' "$HOOK_READ_LOST" scan
     return 0
   fi
   personal_settings_refuse
@@ -7875,7 +7911,7 @@ hook_pre_tool() {
         check_bash_command "$ag_hpt_bash"
         if producer_signal_seen; then
           handle_hook_infrastructure_failure PreToolUse "$ag_hpt_bash" \
-            "$PROGRAM: a process of the Bash command check died by a signal twice, so the command could not be checked;"
+            "$PROGRAM: a process of the Bash command check failed twice, so the command could not be checked;" scan
         fi
       fi
       ;;
@@ -8840,8 +8876,8 @@ emit_secret_free_post_tool_replacement() {
 }
 
 # Why the output was masked whole instead of value by value, for the notices:
-# size, large, raw, records, replace, printenv, pack, pack-error, late, unsaved
-# or error. Empty when only the values found were masked. A whole mask reads as "a
+# size, large, raw, records, replace, printenv, pack, pack-error, late, failed,
+# unsaved, unread or error. Empty when only the values found were masked. A whole mask reads as "a
 # secret was found" unless its notice says otherwise.
 WHOLE_MASK_REASON=
 WHOLE_MASK_BYTES=
@@ -8877,7 +8913,9 @@ whole_mask_cause() {
     pack) wm_cause='because policy pack mask rules matched more than 256 spans or 64 KiB of it' ;;
     pack-error) wm_cause='because policy pack mask rules could not run on it, so no rule necessarily matched' ;;
     late) wm_cause="because its check did not finish within the hook time limit, so no secret was necessarily found. $wm_narrow" ;;
+    failed) wm_cause='because its native check ended without an answer, so no secret was necessarily found. Run the command again, and set AGENT_GUARD_NATIVE_HOOKS=off if it keeps failing' ;;
     unsaved) wm_cause='because it could not be saved for its check, so no secret was necessarily found. Free some disk space for temporary files and run the command again' ;;
+    unread) wm_cause='because the hook input could not be read, so no secret was necessarily found. Run the command again' ;;
     *) wm_cause='because a masking step failed on it, so it was not fully checked and no secret was necessarily found' ;;
   esac
 }
@@ -10812,7 +10850,7 @@ post_tool_write_target() {
     Write|Edit|MultiEdit|NotebookEdit)
       tool_write_path "$1" "$2" ;;
     apply_patch)
-      patch=$(tool_patch_text "$1" 2>/dev/null) || return "$SCAN_STATUS_UNAVAILABLE"
+      patch=$(tool_patch_text "$1" 2>/dev/null) || return 255
       [ -n "$patch" ] || return "$SCAN_STATUS_UNAVAILABLE"
       printf '%s\n' "$patch" | LC_ALL=C awk '
         /^\*\*\* Delete File:/ { valid=1; next }
@@ -10937,17 +10975,23 @@ scan_post_tool_write_target() {
   trust_git_backstop=${4:-0}
   case "$tool" in
     Write|Edit|MultiEdit|NotebookEdit)
-      if printf '%s' "$input" | jq -e '
+      printf '%s' "$input" | jq -e '
         (.tool_input.file_path // .tool_input.path //
          .tool_input.notebook_path // "") as $p |
         ($p | type) == "string" and ($p | explode | any(. < 32))
-      ' >/dev/null 2>&1; then
-        handle_git_infrastructure_failure "$input" \
-          "$PROGRAM: the file path written by this tool call contains unsupported control characters;"
-        return 0
-      fi
-      target=$(post_tool_write_target "$input" "$tool")
-      target_extract_status=$?
+      ' >/dev/null 2>&1
+      case $? in
+        0)
+          handle_git_infrastructure_failure "$input" \
+            "$PROGRAM: the file path written by this tool call contains unsupported control characters;"
+          return 0
+          ;;
+        1)
+          target=$(post_tool_write_target "$input" "$tool")
+          target_extract_status=$?
+          ;;
+        *) target_extract_status=255 ;;
+      esac
       if [ "$target_extract_status" -ne 0 ]; then
         handle_git_infrastructure_failure "$input" \
           "$PROGRAM: the file path written by this tool call could not be determined;"
@@ -11046,14 +11090,15 @@ scan_post_tool_write_target() {
 }
 
 # Masks the whole output without a check. $1 says why: the check passed its
-# time limit (late), or its input could not be saved (unsaved). $2 is how far
+# time limit (late), the native core gave no answer (failed), or its input
+# could not be saved (unsaved) or read (unread). $2 is how far
 # the check of changed files got: pending, found or done. A finding blocks, and
 # so does a check that did not end, for a tool that can change files.
 # Only the first MiB of the hook input is read, so the time does not grow with
 # it: an output within that keeps its shape, and a longer one gets the tool's
-# fixed answer.
+# fixed answer. $3 is the part of the input already read.
 post_tool_unchecked() {
-  input=$(head -c 1048576)
+  input=$({ printf '%s' "${3:-}"; head -c 1048576; } 2>/dev/null | head -c 1048576)
   HOOK_EVENT=PostToolUse HOOK_INPUT=$input
   ! policy_packs_present || POLICY_PACK_MASK=1
   ptu_whole=
@@ -11090,6 +11135,8 @@ post_tool_unchecked() {
   esac
   case "$1" in
     late) ptu_cause='the check did not finish within the hook time limit' ;;
+    failed) ptu_cause='the native check ended without an answer' ;;
+    unread) ptu_cause='the hook input could not be read' ;;
     *) ptu_cause='the hook input could not be saved for the check' ;;
   esac
   REDACT_OUTPUT_EMITTED=1 POLICY_PACK_CHECKED=1 POLICY_PACK_MASK_DONE=1
@@ -11182,12 +11229,17 @@ post_tool_late() {
 }
 
 hook_post_tool() {
-  case "${1:-}" in late|unsaved) post_tool_unchecked "$1" "${2:-}"; return 0 ;; esac
+  case "${1:-}" in late|failed|unsaved|unread) post_tool_unchecked "$1" "${2:-}"; return 0 ;; esac
   # The signal can arrive while a command here has its output redirected.
   command exec 6>&2 7>&1
   POST_TOOL_FILES=pending
   trap post_tool_late USR1
   if ! hook_read_input PostToolUse; then
+    if infrastructure_failure_mode scan; [ "$ifm_mode" = closed ]; then
+      # What is left of the input may name the tool the mask is for.
+      post_tool_unchecked unread
+      return 0
+    fi
     handle_hook_infrastructure_failure PostToolUse '' "$HOOK_READ_LOST" scan
     return 0
   fi
@@ -11201,6 +11253,10 @@ hook_post_tool() {
     # over the priming limit is never primed.
     if { [ "${JV_CACHE_OBJECT:-}" != 1 ] || ! json_input_is_primed_object "$input"; } \
       && ! hook_input_object "$input"; then
+      if [ -n "$HOOK_READ_FAILED" ]; then
+        post_tool_unchecked unread '' "$input"
+        return 0
+      fi
       if recover_post_tool_validation_failure "$input"; then
         return 0
       fi
@@ -11371,8 +11427,14 @@ hook_post_tool_failure() {
   # itself did not run.
   hptf_object=0
   if command -v jq >/dev/null 2>&1; then
-    hook_input_run jq -e 'type == "object"' >/dev/null 2>&1
-    hptf_object=$?
+    # A text with no object in it is not asked about, as in hook_input_object.
+    hptf_object=4
+    case $input in
+      *'{'*)
+        hook_input_run jq -e 'type == "object"' >/dev/null 2>&1
+        hptf_object=$?
+        ;;
+    esac
   fi
   if [ "$hptf_object" -gt 128 ]; then
     post_tool_failure_unverified "$input" \
@@ -11380,9 +11442,9 @@ hook_post_tool_failure() {
     return 0
   fi
   if [ "$hptf_object" -ne 0 ]; then
-    if [ -n "$HOOK_READ_SIGNAL" ]; then
+    if [ -n "$HOOK_READ_FAILED" ]; then
       post_tool_failure_unverified "$input" \
-        "$PROGRAM: the process reading the hook input died by a signal before it read all of it;"
+        "$PROGRAM: the hook input could not be read to its end;"
       return 0
     fi
     audit_note error
@@ -11441,7 +11503,7 @@ hook_post_tool_failure() {
 
 hook_stop() {
   # With no input this scans the hook's own working directory, which need not
-  # be the session's, so an input a signal lost follows the policy instead.
+  # be the session's, so an input that could not be read follows the policy instead.
   if ! hook_read_input Stop; then
     handle_hook_infrastructure_failure Stop '' "$HOOK_READ_LOST"
     return 0

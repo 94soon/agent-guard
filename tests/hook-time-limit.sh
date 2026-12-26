@@ -48,6 +48,10 @@ leaves_time() {
 }
 check "the prompt limit is within the host's" leaves_time hook-user-prompt UserPromptSubmit
 check "the tool output limit is within the host's" leaves_time hook-post-tool PostToolUse
+# A PreToolUse call may take the core's wait and three seconds to end it, then the
+# binary's two numbers.
+limit_of() { sed -n "s/^core_wait=\([0-9]*\)\$/\1 + 3 + /p; s/^after_core='\([0-9]*\) \([0-9]*\)'\$/\1 + \2/p" "$PLUGIN/hooks/launch.sh" | tr -d '\n'; }
+check "the PreToolUse limits are within the host's" leaves_time hook-pre-tool PreToolUse
 
 cp -R "$PLUGIN" "$CASE/plugin"
 rm -rf "$CASE/plugin/libexec"
@@ -211,6 +215,55 @@ masked_unsaved() {
   files_unchecked && jq -e '.hookSpecificOutput.updatedToolOutput
     | .stdout == "[REDACTED]" and .interrupted == false and .isImage == false' "$CASE/out" >/dev/null
 }
+masked_unread() {
+  masked_unsaved && grep -q 'masked the whole Bash output because the hook input could not be read, so no secret was necessarily found' "$CASE/err"
+}
+unread_blocked() {
+  [ "$status" -eq 2 ] && grep -q 'the hook input could not be .*locking because' "$CASE/err"
+}
+# Hooks whose input cannot be read give the answer of a failed check; $1 names
+# what answers.
+unread_inputs() {
+  for how in signal error; do
+    post "$RESPONSE"
+    hook '' claude hook-post-tool PATH="$CASE/unread-$how:$CASE/bin:$PATH"
+    check "$shell: $1: a tool output of an input that could not be read ($how) is masked whole" masked_unread
+    prompt 'some plain words'
+    hook '' claude hook-user-prompt PATH="$CASE/unread-$how:$CASE/bin:$PATH"
+    check "$shell: $1: a prompt that could not be read ($how) is blocked" unread_blocked
+    jq -nc --arg d "$CASE" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"ls"},cwd:$d}' >"$CASE/in"
+    hook '' claude hook-pre-tool PATH="$CASE/unread-$how:$CASE/bin:$PATH"
+    check "$shell: $1: a tool call that could not be read ($how) is blocked" unread_blocked
+  done
+  : >"$CASE/in"
+  hook '' claude hook-pre-tool PATH="$CASE/scan:$CASE/bin:$PATH"
+  check "$shell: $1: control: an empty input passes" sh -c '[ "$1" -eq 0 ] && [ ! -s "$2" ]' _ "$status" "$CASE/out"
+}
+# The original output is gone, and the shape is the tool's own.
+masked_part() { masked_unread && ! grep -q 'plain words' "$CASE/out"; }
+blocked_part() {
+  [ "$status" -eq 2 ] && grep -q 'the hook input could not be read' "$CASE/err" && ! grep -q 'plain words' "$CASE/out"
+}
+direct() { # direct HOST [ENV...]: the hook without the launcher
+  host=$1
+  shift
+  env AGENT_GUARD_HOOK_HOST="$host" "$@" "$PERSONAL" --run "$shell" "$CASE/plugin/bin/agent-guard" \
+    hook-post-tool <"$CASE/in" >"$CASE/out" 2>"$CASE/err"
+  status=$?
+}
+# A tool output whose input was read only in part; $1 names what answers.
+part_inputs() {
+  post '{"stdout":"some plain words","stderr":"","interrupted":false,"isImage":false}'
+  for how in signal error; do
+    hook '' claude hook-post-tool PATH="$CASE/part-$how:$CASE/bin:$PATH"
+    check "$shell: $1: a Claude tool output read in part ($how) is masked whole" masked_part
+    hook '' codex hook-post-tool PATH="$CASE/part-$how:$CASE/bin:$PATH"
+    check "$shell: $1: a Codex tool output read in part ($how) is blocked" blocked_part
+  done
+}
+masked_failed() {
+  masked_unsaved && grep -q 'masked the whole Bash output because its native check ended without an answer, so no secret was necessarily found' "$CASE/err"
+}
 whole_answer() {
   [ "$status" -eq 2 ] && jq -e '.hookSpecificOutput.updatedToolOutput.lines
     | length == 1500 and all(. == "[REDACTED]")' "$CASE/out" >/dev/null
@@ -236,7 +289,53 @@ LONG=$(jq -nc '{stdout:"a",stderr:"",interrupted:false,isImage:false,lines:[rang
 # sh, and the other of dash and bash.
 if [ -n "$(sh -c 'echo "${BASH_VERSION:-}"')" ]; then other=dash; else other=bash; fi
 command -v "$other" >/dev/null 2>&1 || other=
+# The reader of the hook input: cat with no argument, or tee.
+for how in signal error; do
+  mkdir "$CASE/unread-$how"
+  [ "$how" = signal ] && ends='kill -SEGV "$$"' || ends='exit 1'
+  printf '#!/bin/sh\n[ "$#" -ne 0 ] || %s\nexec %s "$@"\n' "$ends" "$(command -v cat)" >"$CASE/unread-$how/cat"
+  printf '#!/bin/sh\n%s\n' "$ends" >"$CASE/unread-$how/tee"
+  chmod 755 "$CASE/unread-$how/cat" "$CASE/unread-$how/tee"
+done
+# cat that gives a part of the input and takes the rest, and tee that takes all
+# of it and gives nothing.
+for how in signal error; do
+  mkdir "$CASE/part-$how"
+  [ "$how" = signal ] && ends='kill -SEGV "$$"' || ends='exit 1'
+  printf '#!/bin/sh\n[ "$#" -eq 0 ] || exec %s "$@"\nin=$(%s)\nprintf %%.180s "$in"\n%s\n' \
+    "$(command -v cat)" "$(command -v cat)" "$ends" >"$CASE/part-$how/cat"
+  chmod 755 "$CASE/part-$how/cat"
+done
+# A scanner on PATH: one named in the settings would leave the core out.
+mkdir "$CASE/scan"
+cp "$MOCK" "$CASE/scan/gitleaks"
+mkdir "$CASE/lost"
+printf '#!/bin/sh\ncat >/dev/null\nexit 1\n' >"$CASE/lost/tee"
+# As jq 1.6, which gives status 0 for an empty input.
+cat >"$CASE/lost/jq" <<EOF
+#!/bin/sh
+if [ "\$*" = '-e type == "object"' ]; then
+  in=\$(cat)
+  [ -n "\$in" ] || exit 0
+  printf '%s' "\$in" | $(command -v jq) "\$@"
+  exit
+fi
+exec $(command -v jq) "\$@"
+EOF
+chmod 755 "$CASE/lost/tee" "$CASE/lost/jq"
 for shell in sh $other; do
+  unread_inputs 'without a native core'
+  part_inputs 'without a native core'
+  for how in signal error; do
+    direct claude PATH="$CASE/part-$how:$CASE/bin:$PATH"
+    check "$shell: the hook alone: a Claude tool output read in part ($how) is masked whole" masked_part
+    direct codex PATH="$CASE/part-$how:$CASE/bin:$PATH"
+    check "$shell: the hook alone: a Codex tool output read in part ($how) is blocked" blocked_part
+  done
+  printf '{"tool_name":"Bash"' >"$CASE/in"
+  hook '' claude hook-post-tool PATH="$CASE/bin:$PATH"
+  check "$shell: control: a malformed input that was read is refused as one" \
+    sh -c '[ "$1" -eq 2 ] && grep -q "hook input was not a JSON object" "$2"' _ "$status" "$CASE/err"
   post "$RESPONSE"
   hook "$CASE/bin/slow" claude hook-post-tool
   check "$shell: a slow scan of a Claude tool output ends in a whole mask" claude_masked
@@ -259,6 +358,18 @@ for shell in sh $other; do
   hook '' claude hook-post-tool PATH="$CASE/bin:$PATH"
   check "$shell: a slow native core ends in a whole mask and a block" masked_unchecked
   check "$shell: and leaves nothing behind" nothing_left
+  printf '#!/bin/sh\nkill -SEGV "$$"\n' >"$CASE/plugin/libexec/agent-guard-hook"
+  (cd "$CASE/plugin/libexec" && { sha256sum agent-guard-hook || shasum -a 256 agent-guard-hook; } 2>/dev/null >agent-guard-hook.sha256)
+  hook '' claude hook-post-tool PATH="$CASE/bin:$PATH"
+  check "$shell: a native core that crashes ends in a whole mask and a block" masked_failed
+  check "$shell: and leaves nothing behind" nothing_left
+  unread_inputs 'with a native core'
+  printf '#!/bin/sh\nexit 3\n' >"$CASE/plugin/libexec/agent-guard-hook"
+  (cd "$CASE/plugin/libexec" && { sha256sum agent-guard-hook || shasum -a 256 agent-guard-hook; } 2>/dev/null >agent-guard-hook.sha256)
+  part_inputs 'after the native core left the call'
+  hook '' claude hook-post-tool PATH="$CASE/lost:$CASE/bin:$PATH"
+  check "$shell: a tool output that was read and not saved is replaced and blocked" \
+    sh -c '[ "$1" -eq 2 ] && [ "$(jq -r .hookSpecificOutput.updatedToolOutput "$2")" = "[REDACTED]" ]' _ "$status" "$CASE/out"
   post "$LONG"
   blocks=2
   hook_full '' claude hook-post-tool PATH="$CASE/bin:$PATH"

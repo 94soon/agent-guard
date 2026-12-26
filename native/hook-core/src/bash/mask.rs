@@ -174,13 +174,7 @@ fn render(
             .arg(program(&["MASK_FILE_AWK_LIB", parser])?);
         awk
     };
-    let (status, output) = filter_output(
-        &mut cmd,
-        dir,
-        input,
-        OUTPUT_LIMIT,
-        ["mask-start", "mask-timeout"],
-    )?;
+    let (status, output) = filter_output(&mut cmd, dir, input, OUTPUT_LIMIT, "mask-start")?;
     Ok((status == Some(0)).then_some(output))
 }
 

@@ -159,11 +159,11 @@ for host in claude codex; do
 
   # Nothing to read again: each hook follows its policy. With no crash an
   # empty event is still an empty event.
-  for c in pre:hook-pre-tool:0 post:hook-post-tool:2 post-fail:hook-post-tool-failure:0 \
+  for c in pre:hook-pre-tool:2 post:hook-post-tool:2 post-fail:hook-post-tool-failure:0 \
       prompt:hook-user-prompt:2 stop:hook-stop:0; do
     name=${c%%:*} rest=${c#*:} sub=${rest%%:*} want=${rest#*:}
     run_hook "$host" "$sub" /dev/null trace "$NR"
-    if [ "$status" != 0 ] || said 'could not be read again'; then
+    if [ "$status" != 0 ] || said 'the hook input could not be read'; then
       bad "$host $name: control: an empty event with no crash (status $status)"
       continue
     fi
@@ -171,7 +171,7 @@ for host in claude codex; do
     reader=$(fork_of "${1:-x}")
     [ -n "$reader" ] || { bad "$host $name: found no forked reader of an empty event"; continue; }
     run_hook "$host" "$sub" /dev/null "$reader" "$NR"
-    if [ "$status" = "$want" ] && said 'could not be read again'; then
+    if [ "$status" = "$want" ] && said 'the hook input could not be read'; then
       ok "$host $name: an event lost to a killed reader follows the policy (status $want)"
     else
       bad "$host $name: an event lost to a killed reader (status $status, want $want)"

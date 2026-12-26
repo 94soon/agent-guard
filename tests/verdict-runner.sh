@@ -132,7 +132,7 @@ cat >"$CASE/plugin/hooks/launch.sh" <<EOF
 echo >>"$CASE/calls"
 case \$(wc -l <"$CASE/calls" | tr -d ' ') in
   1) echo 'allow core-dev' ;;
-  2) echo 'defer deadline core-dev' ;;
+  2) echo 'defer scan-status core-dev' ;;
   3) echo helper ;;
   *) exit 0 ;;
 esac >"\$AGENT_GUARD_NATIVE_TRACE"

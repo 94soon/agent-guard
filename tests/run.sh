@@ -307,6 +307,7 @@ for file in \
   "$ROOT/tests/scan-input-signal.sh" \
   "$ROOT/tests/producer-signal-unit.sh" \
   "$ROOT/tests/gate-producer-signal.sh" \
+  "$ROOT/tests/grep-signal.sh" \
   "$ROOT/tests/hook-input-unit.sh" \
   "$ROOT/tests/hook-input-signal.sh" \
   "$ROOT/tests/hook-extract-unit.sh" \
@@ -2166,7 +2167,8 @@ crash_jq_input pre '{session_id:"crash-jq",cwd:$d,hook_event_name:"PreToolUse",t
 crash_jq_input post '{session_id:"crash-jq",cwd:$d,hook_event_name:"PostToolUse",tool_name:"Read",
   tool_input:{file_path:($d + "/notes.txt")},
   tool_response:{type:"text",file:{filePath:($d + "/notes.txt"),content:$p}}}'
-printf '%s' '[]' >"$CRASH_JQ_DIR/array"
+# Holds an object: a text with none is refused without asking jq.
+printf '%s' '[{}]' >"$CRASH_JQ_DIR/array"
 # $1 hook command, $2 input, $3 deaths, $4 policy (empty: unset). Sets
 # crash_jq_status and crash_jq_left, the deaths the stand-in still owes.
 crash_jq_run() {
@@ -2211,7 +2213,7 @@ crash_jq_run hook-pre-tool pre 1 ''
 crash_jq_check 'hook-pre-tool asks jq again after an object check killed by a signal and allows as with no crash' 0 ''
 crash_jq_run hook-pre-tool pre 2 ''
 crash_jq_check 'hook-pre-tool blocks by default after an object check killed twice, naming the crash' 2 \
-  'Blocking because the secret scan did not run (the default when AGENT_GUARD_INFRA_FAILURE_MODE is unset).' PreToolUse
+  'Blocking because the secret scan did not run, which blocks by default.' PreToolUse
 crash_jq_run hook-pre-tool pre 2 open
 crash_jq_check 'hook-pre-tool open policy continues with a notice after an object check killed twice' 0 \
   'continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open.' PreToolUse
@@ -3501,6 +3503,21 @@ else
   not_ok "PII mask mode blocks Tier-2 PII (US SSN) input (expected 2, got $status)"
   sed 's/^/  stderr: /' "$ERR"
 fi
+
+# mask mode: Tier-2 PII in a Bash tool_input that is no object is not let in
+# unchecked.
+for pii_shape in '"echo ssn 123-45-6789"' '["echo","ssn 123-45-6789"]'; do
+  printf '%s' "{\"tool_name\":\"Bash\",\"tool_input\":$pii_shape}" \
+    | AGENT_GUARD_PII_HOOK_MODE=mask "$AG_CLI" hook-pre-tool \
+      >"$OUT" 2>"$ERR"
+  status=$?
+  if [ "$status" -eq 2 ]; then
+    ok "PII mask mode blocks a Bash tool_input that is no object: $pii_shape"
+  else
+    not_ok "PII mask mode blocks a Bash tool_input that is no object: $pii_shape (expected 2, got $status)"
+    sed 's/^/  stderr: /' "$ERR"
+  fi
+done
 
 # mask mode fails closed: a Tier-2 detector that errors blocks even clean input.
 # The stub fails only the gate's own awk program, so the dependency checks stay
@@ -4865,6 +4882,8 @@ run_expect 0 "a deny-read rule matches whole characters on the hook path under e
   sh "$ROOT/tests/deny-rule-characters.sh"
 run_expect 0 "the failed-process record belongs to one hook call and keeps a marked run out of the caches" \
   sh "$ROOT/tests/producer-signal-unit.sh"
+run_expect 0 "a grep that dies by a signal never turns a block into a pass" \
+  sh "$ROOT/tests/grep-signal.sh"
 run_expect 0 "a hook input lost to a killed reader, a killed git repository check and a killed PII check follow the policy" \
   sh "$ROOT/tests/hook-input-unit.sh"
 run_expect 0 "a hook process that dies by a signal reads the event again or follows the policy, for Claude and Codex" \

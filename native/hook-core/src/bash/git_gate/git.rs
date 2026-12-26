@@ -105,10 +105,10 @@ impl Gate<'_> {
         output.status.success().then_some(out)
     }
 
-    fn list(&mut self, which: &str) -> Vec<u8> {
+    fn list(&mut self, which: &str) -> Option<Vec<u8>> {
         let mut command = self.git();
         command.arg(format!("--list-cmds={which}"));
-        self.run(command).unwrap_or_default()
+        self.run(command)
     }
 
     pub(crate) fn git_is_builtin(&mut self, name: &[u8]) -> bool {
@@ -172,9 +172,12 @@ impl Gate<'_> {
             return true;
         }
         if self.builtins.is_none() {
-            let builtins = self.list("builtins");
-            let deprecated = self.list("deprecated");
-            self.builtins = Some((builtins, deprecated));
+            // Without both lists no name is a built-in, so its alias is
+            // looked up.
+            let lists = self
+                .list("builtins")
+                .and_then(|builtins| Some((builtins, self.list("deprecated")?)));
+            self.builtins = Some(lists.unwrap_or_default());
         }
         let (builtins, deprecated) = self.builtins.as_ref().expect("set above");
         let listed = |names: &[u8]| names.split(|b| *b == b'\n').any(|n| n == name);

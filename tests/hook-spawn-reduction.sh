@@ -35,7 +35,7 @@ sed -n '/^JV_INPUT_TYPE=/,/^JV_NEW_STRING=/p' "$GUARD" >"$CASE/fn/constants.sh"
 EXPRS='.tool_input | type
 .tool_name // .tool // .name // empty
 .tool_input.workdir // .tool_input.cwd // .cwd // empty
-.tool_input.command // .tool_input.cmd // empty
+.tool_input | objects | .command // .cmd // empty
 .tool_input.file_path // .tool_input.path // empty
 .tool_input.content // empty
 .tool_input.new_string // empty
@@ -442,7 +442,7 @@ quoted=$(awk_runs "echo 'see x here'")
 got=$(awk_runs "echo 'see x here' 'and y'")
 check "a second single-quoted word starts no extra awk (one $quoted, got ${got:-none})" \
   [ "${got:-x}" = "${quoted:-y}" ]
-dollar=$(awk_runs "echo 'see \$HOME here'")
+dollar=$(awk_runs "echo 'see \$TERM here'")
 got=$(awk_runs "echo 'see \$USER here'")
 check "a dollar sign without a parenthesis keeps the check closed (${dollar:-none}, got ${got:-none})" \
   [ "${got:-x}" = "${dollar:-y}" ]
@@ -714,12 +714,12 @@ memo_retry=$(
   rm -f "$CASE/awk-failed-once"
   git_command_records_to 'echo fresh-a'; first=$?
   git_command_records_to 'echo fresh-a'; second=$?
-  { [ "$first" -eq 2 ] && [ "$second" -eq 0 ] && [ "$GCR_OUT" = "$(printf '0echo\n0fresh-a')" ]; } \
+  { [ "$first" -eq 255 ] && [ "$second" -eq 0 ] && [ "$GCR_OUT" = "$(printf '0echo\n0fresh-a')" ]; } \
     || printf 'gcr failure memoized\n'
   rm -f "$CASE/awk-failed-once"
   shell_command_words_to 'echo fresh-b'; first=$?
   shell_command_words_to 'echo fresh-b'; second=$?
-  { [ "$first" -eq 2 ] && [ "$second" -eq 0 ] && [ "$SCW_OUT" = "$(printf 'echo\nfresh-b')" ]; } \
+  { [ "$first" -eq 255 ] && [ "$second" -eq 0 ] && [ "$SCW_OUT" = "$(printf 'echo\nfresh-b')" ]; } \
     || printf 'scw failure memoized\n'
   # A failure on another text leaves the kept answer's status alone.
   git_command_records_to 'echo kept-a'
