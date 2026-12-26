@@ -1,7 +1,6 @@
-//! Native hook fast path. Only AGENT_GUARD_NATIVE_HOOKS=ab offers Bash
-//! PreToolUse calls to the seven checks in bash/. Other calls are answered
-//! only on a silent allow. On exit 3 the launcher replays the input through
-//! the CLI. The core never runs the shell itself.
+//! Native hook fast path. Bash PreToolUse calls get the seven checks in bash/.
+//! Other calls are answered only on a silent allow. On exit 3 the launcher
+//! replays the input through the CLI. The core never runs the shell itself.
 //!
 //! For the Read tool, a possible deny-read match defers to the CLI, including
 //! paths it might allow by exception. Bash checks its own exceptions.
@@ -159,6 +158,10 @@ const STATE_CACHE_TTL_SECONDS: u64 = 600;
 const RUNDIR_REAP_INTERVAL_SECONDS: u64 = 3600;
 const AUDIT_RETENTION_SECONDS: u64 = 604_800;
 const AUDIT_KEEP: usize = 999;
+// What a prune takes besides: events this close to the retention, and all
+// but this many.
+const AUDIT_EARLY_SECONDS: u64 = 3600;
+const AUDIT_KEEP_AFTER_PRUNE: usize = 899;
 const AUDIT_LIST_LIMIT: usize = 2000;
 
 #[cfg(target_os = "macos")]
@@ -445,9 +448,6 @@ fn run(hook: Hook, plugin: &OsStr) -> Step<Verdict> {
         _ => parse_prompt(&input)?,
     };
     let bash = matches!(call, Call::Bash { .. });
-    if bash && std::env::var_os("AGENT_GUARD_NATIVE_HOOKS").as_deref() != Some(OsStr::new("ab")) {
-        return Err("bash-disabled");
-    }
     let env = read_env(hook.host, bash)?;
     let root = plugin_root(plugin)?;
     personal_settings_absent(&env.home)?;
@@ -469,12 +469,50 @@ fn run(hook: Hook, plugin: &OsStr) -> Step<Verdict> {
     if path_lookup(&env.path, "stat")? != Path::new("/usr/bin/stat") {
         return Err("stat-not-bsd");
     }
-    state_dir_ok(&env.state_dir, uid)?;
-    audit_prune_idle(&env.state_dir, start)?;
     let key = make_rundir(&env.tmpdir, uid)?;
-    rundir_reap_idle(&env.state_dir, &key, start)?;
-    let gitleaks = resolve_gitleaks(&env)?;
-    let (probe, version) = probe_cache_fresh(&env.state_dir, &gitleaks, start)?;
+    let check_bash = |scanner| match &call {
+        Call::Bash {
+            text,
+            workdir,
+            workdir_here,
+        } => bash::Check {
+            env: &env,
+            root: &root,
+            input: &input,
+            host: hook.host,
+            scanner,
+            start,
+            uid,
+        }
+        .run(text, workdir, *workdir_here),
+        _ => Ok(Verdict::Allow),
+    };
+    // The CLI leaves no protected file out of a folder search. Where the state
+    // directory cannot be written, which no later call changes, a call goes to
+    // it only if this core has nothing to block or to leave out.
+    let without_state = |reason| {
+        if !bash || state_dir_writable(&env.state_dir, uid) {
+            return Err(reason);
+        }
+        match check_bash(None) {
+            Ok(verdict @ Verdict::Block { .. }) => {
+                cleanup();
+                verdict.emit(hook);
+                Ok(verdict)
+            }
+            _ => Err(reason),
+        }
+    };
+    let ready = state_dir_ok(&env.state_dir, uid).and_then(|()| {
+        rundir_reap_idle(&env.state_dir, &key, start)?;
+        let gitleaks = resolve_gitleaks(&env)?;
+        let (probe, version) = probe_cache_fresh(&env.state_dir, &gitleaks, start)?;
+        Ok((gitleaks, probe, version))
+    });
+    let (gitleaks, probe, version) = match ready {
+        Ok(ready) => ready,
+        Err(reason) => return without_state(reason),
+    };
     let mut verdict = Verdict::Allow;
     match &call {
         Call::Read(leaves) => {
@@ -528,23 +566,12 @@ fn run(hook: Hook, plugin: &OsStr) -> Step<Verdict> {
                 scan_output_clean(&env, &root, &gitleaks, &version, &output.strings)?;
             }
         }
-        Call::Bash {
-            text,
-            workdir,
-            workdir_here,
-        } => {
-            verdict = bash::Check {
-                env: &env,
-                root: &root,
-                input: &input,
-                host: hook.host,
+        Call::Bash { .. } => {
+            verdict = check_bash(Some(bash::Scanner {
                 gitleaks: &gitleaks,
                 version: &version,
                 probe: &probe,
-                start,
-                uid,
-            }
-            .run(text, workdir, *workdir_here)?;
+            }))?;
         }
     }
     let mut kept = None;
@@ -555,11 +582,13 @@ fn run(hook: Hook, plugin: &OsStr) -> Step<Verdict> {
         }
         kept = Some(input);
     }
+    // A call left to the CLI leaves this to it too.
+    audit_prune(&env.state_dir, start);
     if let Err(reason) = commit(&env.state_dir, uid, start, hook, &verdict) {
         if let Some(input) = kept {
             bash::recheck::forget(&env.tmpdir, &input, uid);
         }
-        return Err(reason);
+        return without_state(reason);
     }
     cleanup();
     if matches!(
@@ -1128,7 +1157,7 @@ fn bash_call(obj: &serde_json::Map<String, Value>, tool_input: &Value) -> Step<C
 }
 
 fn holds(text: &[u8], word: &[u8]) -> bool {
-    text.windows(word.len()).any(|w| w == word)
+    memchr::memmem::find(text, word).is_some()
 }
 
 // ${LC_ALL:-${NAME:-${LANG:-}}}
@@ -1200,7 +1229,8 @@ fn clean_cache_key(
     let config_field = format!("set:{config_path}");
     // ${#field} counts characters, which is bytes only in ASCII.
     let mut key = b"agent-guard gitleaks clean 1\n".to_vec();
-    for field in [CLI_VERSION, &flags, probe, version, &config_field, ":"] {
+    let release = format!("{CLI_VERSION}:{}", bash::scan::CHECKER_FORMAT);
+    for field in [&release, &flags, probe, version, &config_field, ":"] {
         if !field.is_ascii() {
             return Err(R);
         }
@@ -3246,6 +3276,30 @@ fn state_dir_ok(dir: &str, uid: u32) -> Step<()> {
     Ok(())
 }
 
+// Whether audit_directory create would give the CLI this directory, and a file
+// in it can be written.
+fn state_dir_writable(dir: &str, uid: u32) -> bool {
+    if !bash::scan::plain_absolute_path(dir) {
+        return false;
+    }
+    let _ = fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir);
+    let Ok(suffix) = random_suffix() else {
+        return false;
+    };
+    let path = format!("{dir}/tmp-write.{suffix}");
+    let file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path);
+    let written = file.is_ok_and(|mut file| file.write_all(b"x\n").is_ok());
+    let _ = fs::remove_file(path);
+    written && state_dir_ok(dir, uid).is_ok()
+}
+
 // event-<1..12 digits>-<6 alphanumerics>, the names audit_prune selects.
 fn event_time(name: &str) -> Option<u64> {
     let mut fields = name.split('-');
@@ -3262,32 +3316,38 @@ fn event_time(name: &str) -> Option<u64> {
     b.parse().ok()
 }
 
-// Defers when audit_prune would remove anything this run. That run removes a
-// batch (all but the newest 899 events, and those within an hour of the
-// retention), so the calls after it are not due.
-fn audit_prune_idle(dir: &str, start: u64) -> Step<()> {
+// audit_prune: once an event is past the retention or too many exist, a batch
+// goes, so the calls after it find nothing due. Like the CLI's, it never fails
+// the call. Calls that prune at once see the oldest events go and never one
+// that is new to them, so neither removes a record the other keeps.
+fn audit_prune(dir: &str, start: u64) {
     let cutoff = start.saturating_sub(AUDIT_RETENTION_SECONDS);
-    let mut entries = 0usize;
-    let mut kept = 0usize;
-    for entry in fs::read_dir(dir).map_err(|_| "prune-list")? {
-        let entry = entry.map_err(|_| "prune-list")?;
-        entries += 1;
-        if entries > AUDIT_LIST_LIMIT {
-            return Err("prune-many");
-        }
-        let name = entry.file_name();
-        let Some(time) = name.to_str().and_then(event_time) else {
-            continue;
-        };
-        if time < cutoff {
-            return Err("prune-due");
-        }
-        kept += 1;
-        if kept > AUDIT_KEEP {
-            return Err("prune-due");
-        }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let mut events: Vec<(String, u64)> = entries
+        .take(AUDIT_LIST_LIMIT)
+        .filter_map(|entry| {
+            let name = entry.ok()?.file_name().into_string().ok()?;
+            let time = event_time(&name)?;
+            Some((name, time))
+        })
+        .collect();
+    if events.len() <= AUDIT_KEEP && events.iter().all(|(_, time)| *time >= cutoff) {
+        return;
     }
-    Ok(())
+    events.sort_unstable_by(|a, b| b.cmp(a));
+    let mut kept = 0;
+    for (name, time) in events {
+        if time >= cutoff + AUDIT_EARLY_SECONDS && kept < AUDIT_KEEP_AFTER_PRUNE {
+            kept += 1;
+            continue;
+        }
+        // Only an empty directory: a live probe's marker holds nothing.
+        let run_id = name.trim_start_matches("event-");
+        let _ = fs::remove_dir(format!("{dir}/live-probe-{run_id}"));
+        let _ = fs::remove_file(format!("{dir}/{name}"));
+    }
 }
 
 fn random_suffix() -> Step<String> {
@@ -3733,27 +3793,109 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn prune_is_due_only_when_audit_prune_would_remove_an_event() {
-        let dir = fresh_dir("prune");
-        let path = dir.to_str().unwrap();
+    fn prune_keeps_what_the_clis_audit_prune_keeps() {
+        let part = |from: &str, to: &str| {
+            let text = std::str::from_utf8(CLI_BIN).unwrap();
+            let rest = &text[text.find(from).unwrap()..];
+            rest[..rest.find(to).unwrap() + to.len()].to_string()
+        };
+        let cli = format!(
+            "{}{}AG_AUDIT_START=$1\naudit_prune \"$2\"\n",
+            part("\naudit_run_id_valid() {\n", "\n}\n"),
+            part("\naudit_prune() (\n", "\n)\n")
+        );
         let start = 1_796_000_000;
         let cutoff = start - AUDIT_RETENTION_SECONDS;
-        let touch = |name: String| fs::write(dir.join(name), b"").unwrap();
-        // The oldest event the retention keeps, in a full directory.
-        touch(format!("event-{cutoff}-AbC123"));
-        for i in 1..AUDIT_KEEP {
-            touch(format!("event-{start}-{i:06}"));
+        let full = |time: u64, count: usize| -> Vec<String> {
+            (0..count).map(|i| format!("event-{time}-{i:06}")).collect()
+        };
+        let one = |time: u64| vec![format!("event-{time}-AbC123")];
+        for (names, gone) in [
+            // A full directory with the oldest event the retention keeps.
+            ([full(start, AUDIT_KEEP - 1), one(cutoff)].concat(), 0),
+            ([full(start, AUDIT_KEEP), one(start - 1)].concat(), 101),
+            // One past the retention takes the rest of its hour along.
+            (
+                [
+                    one(cutoff - 1),
+                    one(cutoff),
+                    one(cutoff + AUDIT_EARLY_SECONDS - 1),
+                    one(cutoff + AUDIT_EARLY_SECONDS),
+                    one(start),
+                ]
+                .concat(),
+                3,
+            ),
+            // Times of another length are sorted as text by both.
+            ([full(start, AUDIT_KEEP), one(9_999_999_999)].concat(), 101),
+        ] {
+            let made = |tag: &str| {
+                let dir = fresh_dir(tag);
+                for name in &names {
+                    fs::write(dir.join(name), b"").unwrap();
+                }
+                // Names audit_prune does not select, and live-probe markers.
+                for other in ["event-1-AbC12", "hook-timing.log"] {
+                    fs::write(dir.join(other), b"").unwrap();
+                }
+                let probe = |time: u64| dir.join(format!("live-probe-{time}-AbC123"));
+                fs::create_dir(probe(cutoff - 1)).unwrap();
+                fs::create_dir(probe(cutoff)).unwrap();
+                fs::write(probe(cutoff).join("full"), b"").unwrap();
+                dir
+            };
+            let left = |dir: &Path| -> BTreeSet<String> {
+                let names = fs::read_dir(dir).unwrap();
+                names
+                    .map(|e| e.unwrap().file_name().into_string().unwrap())
+                    .collect()
+            };
+            let (ours, theirs) = (made("prune-core"), made("prune-cli"));
+            audit_prune(ours.to_str().unwrap(), start);
+            let status = std::process::Command::new("sh")
+                .args(["-c", &cli, "sh", &start.to_string()])
+                .arg(&theirs)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            assert_eq!(left(&ours), left(&theirs));
+            let events = left(&ours)
+                .iter()
+                .filter(|n| event_time(n).is_some())
+                .count();
+            assert_eq!(names.len() - events, gone);
+            for dir in [ours, theirs] {
+                fs::remove_dir_all(dir).unwrap();
+            }
         }
-        // Names audit_prune does not select.
-        touch("event-1-AbC12".to_string());
-        touch("hook-timing.log".to_string());
-        assert_eq!(audit_prune_idle(path, start), Ok(()));
-        let extra = format!("event-{start}-{AUDIT_KEEP:06}");
-        touch(extra.clone());
-        assert_eq!(audit_prune_idle(path, start), Err("prune-due"));
-        fs::remove_file(dir.join(extra)).unwrap();
-        assert_eq!(audit_prune_idle(path, start), Ok(()));
-        assert_eq!(audit_prune_idle(path, start + 1), Err("prune-due"));
+    }
+
+    #[test]
+    fn calls_that_prune_at_once_keep_every_new_event() {
+        let dir = fresh_dir("prune-race");
+        let path = dir.to_str().unwrap();
+        let start = 1_796_000_000;
+        for i in 0..AUDIT_KEEP + 200 {
+            fs::write(dir.join(format!("event-{start}-{i:06}")), b"").unwrap();
+        }
+        std::thread::scope(|scope| {
+            for call in 0..8 {
+                scope.spawn(move || {
+                    for turn in 0..20 {
+                        audit_prune(path, start);
+                        let name = format!("{path}/event-{}-c{call}t{turn:03}", start + 1);
+                        fs::write(name, b"").unwrap();
+                    }
+                });
+            }
+        });
+        let names = fs::read_dir(&dir).unwrap();
+        let names = names.map(|e| e.unwrap().file_name().into_string().unwrap());
+        let (new, old): (Vec<_>, Vec<_>) = names.partition(|n| event_time(n) == Some(start + 1));
+        assert_eq!(new.len(), 160);
+        assert!(old.len() <= AUDIT_KEEP_AFTER_PRUNE, "{}", old.len());
+        // The newest of the old ones are the ones that stay.
+        assert!(old.iter().all(|n| n[..] > *format!("event-{start}-000299")));
         fs::remove_dir_all(&dir).unwrap();
     }
 

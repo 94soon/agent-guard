@@ -11,8 +11,13 @@ use std::io::Seek;
 
 // The CLI's GITLEAKS_CLEAN_CACHE_FORMAT, _CHECKER_FORMAT and _MAX_ENTRIES.
 const ENTRY_FORMAT: &str = "1";
-const CHECKER_FORMAT: &str = "1";
+pub(crate) const CHECKER_FORMAT: &str = "1";
 const MAX_ENTRIES: usize = 256;
+// The bundled config, which gitleaks_clean_cache_config_cacheable passes (a
+// test runs it): the clean verdict of any other is not stored. The CLI runs
+// that check, and keeps a marker for the configs it passed; this core needs
+// neither.
+const CONFIG: &[u8] = include_bytes!("../../../../plugins/agent-guard/config/gitleaks.toml");
 
 // The clean-cache miss of a Bash command's text: the block text when gitleaks
 // finds a secret, none when the scan is clean (the verdict is stored), or a
@@ -27,9 +32,6 @@ pub(crate) fn miss(
     text: &str,
     key: &CleanKey,
 ) -> Step<Option<String>> {
-    // The CLI checks a config it has not seen with an awk program and leaves a
-    // marker; this core leaves the first scan of a config and release to it.
-    marker_current(key)?;
     // scan_text_direct: printf '%s\n'.
     let mut scanned = text.as_bytes().to_vec();
     scanned.push(b'\n');
@@ -44,7 +46,9 @@ pub(crate) fn miss(
     )?;
     match code {
         Some(0) if output.metadata().map_err(|_| "scan-file")?.len() == 0 => {
-            store_clean(key, &rundir()?);
+            if cache_digest(CONFIG)? == key.config_sum {
+                store_clean(key, &rundir()?);
+            }
             Ok(None)
         }
         Some(0) => Err("scan-output"),
@@ -103,34 +107,8 @@ fn finding_text(output: &fs::File, label: &str) -> Step<String> {
     Ok(text)
 }
 
-// The marker `config-<sum>` that gitleaks_clean_cache_store reads: this release
-// and checker format have passed gitleaks_clean_cache_config_cacheable on the
-// config of that sum.
-fn marker_current(key: &CleanKey) -> Step<()> {
-    let marker = format!(
-        "{}/config-{}",
-        key.dir,
-        String::from_utf8_lossy(&key.config_sum)
-    );
-    let mut head = Vec::new();
-    // `read -r` needs the newline: a first line that ends the file reads as none.
-    let first = fs::symlink_metadata(&marker)
-        .ok()
-        .filter(|m| m.is_file())
-        .and_then(|_| fs::File::open(&marker).ok())
-        .and_then(|f| f.take(1024).read_to_end(&mut head).ok())
-        .and_then(|_| head.iter().position(|b| *b == b'\n'))
-        .map(|end| &head[..end]);
-    if first == Some(format!("{CLI_VERSION}:{CHECKER_FORMAT}").as_bytes()) {
-        Ok(())
-    } else {
-        Err("scan-marker")
-    }
-}
-
 // gitleaks_clean_cache_store, which never fails the scan: every doubt, and
-// every error, leaves the entry unwritten. The marker is current (miss), so
-// the shell's marker rewrite is not needed. `run` is AGENT_GUARD_RUNDIR.
+// every error, leaves the entry unwritten. `run` is AGENT_GUARD_RUNDIR.
 fn store_clean(key: &CleanKey, run: &Path) {
     let _ = try_store(key, run);
 }
@@ -228,7 +206,11 @@ fn prune(dir: &Path) {
     for (_, _, name) in names.into_iter().skip(MAX_ENTRIES * 3 / 4) {
         let ours = match name.strip_prefix("tmp.") {
             Some(pid) => !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()),
-            None => hex(name.strip_prefix("config-").unwrap_or(&name)),
+            // A marker's hash is followed by a release and a checker format, but
+            // for those of 3.22.7 and before.
+            None => hex(name
+                .strip_prefix("config-")
+                .map_or(&name, |rest| rest.split('-').next().unwrap_or(rest))),
         };
         let path = dir.join(&name);
         if ours && !fs::metadata(&path).is_ok_and(|m| m.is_dir()) {
@@ -239,7 +221,7 @@ fn prune(dir: &Path) {
 
 // plain_absolute_path: absolute, no empty, `.` or `..` component and no link in
 // it. The caller's path is printable ASCII, so no control character.
-fn plain_absolute_path(path: &str) -> bool {
+pub(crate) fn plain_absolute_path(path: &str) -> bool {
     let Some(rest) = path.strip_prefix('/') else {
         return false;
     };
@@ -349,41 +331,23 @@ mod tests {
     }
 
     #[test]
-    fn a_marker_is_current_for_this_release_and_checker_format_only() {
-        let dir = fresh("marker");
-        let Some(key) = key_in(&dir, 2_000_000_000) else {
-            return;
+    fn the_cli_caches_under_the_bundled_config() {
+        let lib = CLI_LIB.iter().find(|(name, _)| *name == "gitleaks.sh");
+        let cli = std::str::from_utf8(lib.unwrap().1).unwrap();
+        let name = "\ngitleaks_clean_cache_config_cacheable() {\n";
+        let check = &cli[cli.find(name).unwrap()..];
+        let check = &check[..check.find("\n}\n").unwrap() + 3];
+        let dir = fresh("cacheable");
+        let passes = |config: &[u8]| {
+            fs::write(dir.join("c.toml"), config).unwrap();
+            let mut sh = std::process::Command::new("sh");
+            sh.arg("-c")
+                .arg(format!("{check}gitleaks_clean_cache_config_cacheable"))
+                .env("GITLEAKS_CONFIG", dir.join("c.toml"));
+            sh.status().unwrap().success()
         };
-        let marker = format!(
-            "{}/config-{}",
-            key.dir,
-            String::from_utf8_lossy(&key.config_sum)
-        );
-        let current = format!("{CLI_VERSION}:{CHECKER_FORMAT}\n");
-        assert_eq!(marker_current(&key), Err("scan-marker"));
-        fs::create_dir(&key.dir).unwrap();
-        let cases = [
-            (current.as_str(), Ok(())),
-            // Only the first line counts, and `read -r` needs its newline.
-            (&format!("{current}more\n"), Ok(())),
-            (
-                &format!("{CLI_VERSION}:{CHECKER_FORMAT}"),
-                Err("scan-marker"),
-            ),
-            (&format!("{CLI_VERSION}:2\n"), Err("scan-marker")),
-            (&format!("1.0.0:{CHECKER_FORMAT}\n"), Err("scan-marker")),
-            (&format!(" {current}"), Err("scan-marker")),
-            ("", Err("scan-marker")),
-        ];
-        for (text, want) in cases {
-            fs::write(&marker, text).unwrap();
-            assert_eq!(marker_current(&key), want, "{text:?}");
-        }
-        // A link is not a marker.
-        fs::remove_file(&marker).unwrap();
-        fs::write(dir.join("elsewhere"), &current).unwrap();
-        symlink(dir.join("elsewhere"), &marker).unwrap();
-        assert_eq!(marker_current(&key), Err("scan-marker"));
+        assert!(passes(CONFIG));
+        assert!(!passes(b"[extend]\npath = \"x.toml\"\n"));
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -526,7 +490,10 @@ mod tests {
             .set_modified(UNIX_EPOCH + Duration::from_secs(1))
             .unwrap();
         touch(dir.join("tmp.4242"), 1);
-        touch(dir.join(format!("config-{}", "b".repeat(64))), 1);
+        let markers = ["", "-3.23.0-1"].map(|end| format!("config-{}{end}", "b".repeat(64)));
+        for marker in &markers {
+            touch(dir.join(marker), 1);
+        }
         prune(&dir);
         // The newest 192 names are the 192 newest entries.
         let kept = MAX_ENTRIES * 3 / 4;
@@ -539,7 +506,7 @@ mod tests {
         }
         assert!(dir.join("e".repeat(64)).is_dir());
         assert!(!dir.join("tmp.4242").exists());
-        assert!(!dir.join(format!("config-{}", "b".repeat(64))).exists());
+        assert!(!markers.iter().any(|marker| dir.join(marker).exists()));
         assert_eq!(count(), kept + theirs.len() + 1);
         fs::remove_dir_all(dir).unwrap();
     }

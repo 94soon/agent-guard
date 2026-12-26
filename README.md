@@ -121,10 +121,11 @@ What happens to a shell command that names a protected file such as `.env`:
 | Cannot be read far enough to tell | Blocked |
 | The check gives no answer | Blocked |
 
-The native core on macOS arm64 decides this way when it answers Bash calls
-(`AGENT_GUARD_NATIVE_HOOKS=ab`). Elsewhere the shell engine matches the text of
-the command, also blocks some commands that only have the name as text, and lets
-a folder search read the protected files. The rules and their limits are in
+The native core decides this way for Claude Code on macOS arm64, by default.
+Elsewhere, and with `AGENT_GUARD_NATIVE_HOOKS=off`, the shell engine matches the
+text of the command, also blocks some commands that only have the name as text,
+and lets a folder search read the protected files. The rules, their limits and
+the way back to the shell engine are in
 [Configuration](docs/configuration.md#protected-names-in-shell-commands).
 
 ## Choose your path

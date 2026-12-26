@@ -33,10 +33,7 @@ pub(crate) fn split_lines(text: &[u8]) -> Vec<&[u8]> {
 }
 
 pub(crate) fn find(text: &[u8], word: &[u8]) -> Option<usize> {
-    if word.is_empty() {
-        return Some(0);
-    }
-    text.windows(word.len()).position(|w| w == word)
+    memchr::memmem::find(text, word)
 }
 
 pub(crate) fn has(text: &[u8], word: &str) -> bool {
@@ -49,12 +46,7 @@ pub(crate) fn has_any(text: &[u8], set: &[u8]) -> bool {
 
 // How many times `word` occurs, one after another.
 pub(crate) fn count(text: &[u8], word: &[u8]) -> usize {
-    let (mut rest, mut found) = (text, 0);
-    while let Some(at) = find(rest, word) {
-        found += 1;
-        rest = &rest[at + word.len()..];
-    }
-    found
+    memchr::memmem::find_iter(text, word).count()
 }
 
 pub(crate) fn is_one_of(word: &[u8], list: &str) -> bool {

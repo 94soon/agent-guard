@@ -1,4 +1,4 @@
-<!-- translated-from: README.md; source-blob: 138b7681616e016f75249359351df3f808f0eacb -->
+<!-- translated-from: README.md; source-blob: 9ae9a53a63e5d5ec7ec96d903a4589cca6f7647d -->
 
 <p align="center">
   <a href="https://github.com/94soon/agent-guard/releases"><img src="docs/assets/icon.png" alt="Agent Guard icon" width="128" height="128"></a>
@@ -65,7 +65,7 @@ Agent Guard는 Claude Code, Codex, Git hook, GitHub Actions와 직접 실행하�
 | 판단할 만큼 읽어 낼 수 없다 | 차단 |
 | 검사가 답을 주지 않는다 | 차단 |
 
-macOS arm64의 네이티브 코어가 Bash 호출에 답할 때(`AGENT_GUARD_NATIVE_HOOKS=ab`) 이렇게 판단합니다. 그 밖에서는 shell 엔진이 명령의 글자를 맞춰 보므로, 이름이 글로만 있는 명령도 일부 차단하고, 폴더를 뒤지는 검색은 보호 파일까지 읽습니다. 규칙과 한계는 [설정](docs/configuration.md#protected-names-in-shell-commands)(영어)에 있습니다.
+macOS arm64의 Claude Code에서는 기본으로 네이티브 코어가 이렇게 판단합니다. 그 밖에서, 그리고 `AGENT_GUARD_NATIVE_HOOKS=off`이면 shell 엔진이 명령의 글자를 맞춰 보므로, 이름이 글로만 있는 명령도 일부 차단하고, 폴더를 뒤지는 검색은 보호 파일까지 읽습니다. 규칙과 한계, shell 엔진으로 되돌리는 방법은 [설정](docs/configuration.md#protected-names-in-shell-commands)(영어)에 있습니다.
 
 <a id="choose-your-path"></a>
 

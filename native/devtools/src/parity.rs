@@ -809,15 +809,9 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
     let native = args.flag("--candidate-native");
     let trace_dir = tempfile::tempdir()?;
     if native {
-        // Untimed ab offers Bash to the core deterministically.
-        let mode = if args.all("--native-allow").iter().any(|t| t == "Bash") {
-            "ab"
-        } else {
-            "on"
-        };
         sides[1]
             .env
-            .push(("AGENT_GUARD_NATIVE_HOOKS".into(), mode.into()));
+            .push(("AGENT_GUARD_NATIVE_HOOKS".into(), "on".into()));
         sides[1].env.push((
             "AGENT_GUARD_NATIVE_TRACE".into(),
             trace_dir.path().join("trace").display().to_string(),

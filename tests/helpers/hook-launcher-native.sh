@@ -11,7 +11,7 @@ unset FAKE_NOW
 # libexec on macOS arm64 when its .sha256 matches; the core's 0 or 2 is the
 # answer, 3 runs the binary on an unread copy of the same input, and a core
 # that gives no answer (a crash, a hang) blocks. A PreToolUse call the core never answers (any tool
-# but Read, Write and Edit) skips the core. Off, nothing changes and no extra
+# but Read, Write, Edit and Bash) skips the core. Off, nothing changes and no extra
 # command runs. uname answers macOS arm64 unless FAKE_UNAME says otherwise,
 # so this runs on any runner.
 NU="$CASE/native-uname"
@@ -26,20 +26,13 @@ EOF
 chmod 755 "$NU/uname"
 PATH="$NU:$PATH"
 # The launcher skips the core for a PreToolUse call that cannot name Read,
-# Write or Edit unless it is Bash, so the core must answer no other tool:
-# parse_call takes only those, and run sends Bash through the engine under
-# ab alone before committing an audit event.
+# Write, Edit or Bash, so the core must answer no other tool: parse_call takes
+# only those, and hands Bash to the engine.
 parse_call=$(sed -n '/^fn parse_call(/,/^}/p' "$ROOT/native/hook-core/src/main.rs")
-core_run=$(sed -n '/^fn run(/,/^}/p' "$ROOT/native/hook-core/src/main.rs")
-pc_label="the core answers a PreToolUse call only for Read, Write, Edit and a checked Bash command, the launcher's list"
+pc_label="the core answers a PreToolUse call only for Read, Write, Edit and Bash, the launcher's list"
 case $parse_call in
   *'if !matches!(tool, Some("Read" | "Write" | "Edit" | "Bash")) {'*'return Err("tool");'*'if tool == Some("Bash") {'*'return bash_call(obj, tool_input);'*)
-    case $core_run in
-      *'if bash && std::env::var_os("AGENT_GUARD_NATIVE_HOOKS").as_deref() != Some(OsStr::new("ab"))'*'return Err("bash-disabled");'*'state_dir_ok('*'Call::Bash {'*'verdict = bash::Check {'*'.run(text, workdir, *workdir_here)?;'*'commit('*)
-        ok "$pc_label" ;;
-      *) bad "$pc_label" ;;
-    esac
-    ;;
+    ok "$pc_label" ;;
   *) bad "$pc_label" ;;
 esac
 # shellcheck disable=SC2016 # expanded by the fake binary, not here

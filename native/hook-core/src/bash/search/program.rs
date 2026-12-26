@@ -38,12 +38,12 @@ impl Search<'_> {
     }
 
     fn residual(&self, kind: &[u8], value: &[u8], suffixes: &[u8]) -> Step<Vec<u8>> {
+        if kind == b"jq" {
+            let text = jq::without_field_names(value, false);
+            let text = jq::without_suffixes(trim_newlines(&text), suffixes);
+            return Ok(trim_newlines(&text).to_vec());
+        }
         let filter = match kind {
-            b"jq" => Some((
-                "jq_filter_without_field_names",
-                "JQ_FILTER",
-                "envonly=\"${2-}\" '",
-            )),
             b"sed" => Some(("sed_script_without_regex", "SED_SCRIPT", "LC_ALL=C awk '")),
             b"pls" => Some(("perl_script_without_regex", "PERL_SCRIPT", "LC_ALL=C awk '")),
             b"awk" => Some(("awk_program_without_regex", "AWK_PROGRAM", "LC_ALL=C awk '")),
@@ -90,7 +90,25 @@ impl Search<'_> {
         base: &[u8],
         original: &[u8],
     ) -> Step<Option<Vec<u8>>> {
-        if !matches!(kind, b"jq" | b"awk" | b"py" | b"js") {
+        let is_safe = |name: &[u8]| {
+            if !allow::has_env_exception(name) {
+                return false;
+            }
+            let path = allow::normalize(name, self.shell.home);
+            allow::is_safe(&path, self.cwd, self.shell.path)
+                && (base.is_empty()
+                    || path.starts_with(b"/")
+                    || allow::is_safe(
+                        &allow::normalize(&[base, b"/", &path].concat(), self.shell.home),
+                        self.cwd,
+                        self.shell.path,
+                    ))
+        };
+        if kind == b"jq" {
+            let out = jq::without_literals(text, original, is_safe);
+            return Ok(out.map(|out| trim_newlines(&out).to_vec()));
+        }
+        if !matches!(kind, b"awk" | b"py" | b"js") {
             return Ok(None);
         }
         let script = parser("program_text_literals", "pel_walk='")?;
@@ -120,25 +138,10 @@ impl Search<'_> {
             let Some(name) = row.strip_prefix(b"N ") else {
                 continue;
             };
-            if !allow::has_env_exception(name) {
-                continue;
+            if is_safe(name) {
+                keep.extend(name);
+                keep.push(b'\n');
             }
-            let path = allow::normalize(name, self.shell.home);
-            if !allow::is_safe(&path, self.cwd, self.shell.path) {
-                continue;
-            }
-            if !base.is_empty()
-                && !path.starts_with(b"/")
-                && !allow::is_safe(
-                    &allow::normalize(&[base, b"/", &path].concat(), self.shell.home),
-                    self.cwd,
-                    self.shell.path,
-                )
-            {
-                continue;
-            }
-            keep.extend(name);
-            keep.push(b'\n');
         }
         if glob || !keep.is_empty() {
             walk(b"1", &keep)

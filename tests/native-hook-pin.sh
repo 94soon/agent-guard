@@ -7,8 +7,8 @@
 # off gives. A UNAME_ variable, which changes what uname answers the CLI,
 # defers too (or, naming another machine, keeps the launcher from starting
 # the core), as do a relative PWD and a setting the core does not know; the
-# shell integration's marker does not. Under ab a Bash call reaches the core,
-# which must leave it to the CLI under on. macOS arm64 only.
+# shell integration's marker does not. A Bash call the core answers ends as
+# with the CLI alone. macOS arm64 only.
 set -u
 src=${1:?plugin root with libexec/agent-guard-hook required}
 [ -x "$src/libexec/agent-guard-hook" ] || { echo "no native core in $src/libexec" >&2; exit 2; }
@@ -131,7 +131,7 @@ else
   echo "not ok - unchanged AGENT_GUARD_SHELL_INIT_VERSION: the core answers as the CLI alone does (trace: $(cat "$work/trace" 2>/dev/null))" >&2
   fail=1
 fi
-# The same command reaches the core under ab, and only the CLI under on.
+# A Bash command reaches the core.
 bash_payload() {
   jq -nc --arg c "$1" --arg d "$work/repo" '{session_id:"pin",hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c},cwd:$d}'
 }
@@ -144,16 +144,11 @@ for bash_case in "0 allow ls -la && wc -l notes.txt" "0 allow git status --short
   [ "$bash_status" != 2 ] || payload=$(printf '%s' "$payload" | jq .)
   run unchanged off
   run unchanged on
-  if [ -e "$work/trace" ] || ! cmp -s "$work/status.off" "$work/status.on" || ! cmp -s "$work/out.off" "$work/out.on" || ! cmp -s "$work/err.off" "$work/err.on"; then
-    echo 'not ok - Bash under on must stay with the CLI' >&2
-    fail=1
-  fi
-  run unchanged ab
   if [ "$(cat "$work/status.off")" = "$bash_status" ] && [ "$(cat "$work/trace" 2>/dev/null)" = "$bash_trace" ] \
-      && cmp -s "$work/status.off" "$work/status.ab" && cmp -s "$work/out.off" "$work/out.ab" && cmp -s "$work/err.off" "$work/err.ab"; then
-    echo "ok - unchanged ab Bash ($bash_trace): the host sees what the CLI alone gives (status $bash_status)"
+      && cmp -s "$work/status.off" "$work/status.on" && cmp -s "$work/out.off" "$work/out.on" && cmp -s "$work/err.off" "$work/err.on"; then
+    echo "ok - unchanged Bash ($bash_trace): the host sees what the CLI alone gives (status $bash_status)"
   else
-    echo "not ok - unchanged ab Bash ($bash_trace): the host sees what the CLI alone gives (status $(cat "$work/status.off"), trace: $(cat "$work/trace" 2>/dev/null))" >&2
+    echo "not ok - unchanged Bash ($bash_trace): the host sees what the CLI alone gives (status $(cat "$work/status.off"), trace: $(cat "$work/trace" 2>/dev/null))" >&2
     fail=1
   fi
 done
@@ -161,9 +156,9 @@ done
 # interpretation of a quoted word beside a non-ASCII blank.
 payload=$(bash_payload "x　'y'　z")
 run unchanged off 9</dev/null
-run unchanged ab 9</dev/null
-if [ "$(cat "$work/trace" 2>/dev/null)" != 'defer env-shell' ] || ! cmp -s "$work/status.off" "$work/status.ab" \
-    || ! cmp -s "$work/out.off" "$work/out.ab" || ! cmp -s "$work/err.off" "$work/err.ab"; then
+run unchanged on 9</dev/null
+if [ "$(cat "$work/trace" 2>/dev/null)" != 'defer env-shell' ] || ! cmp -s "$work/status.off" "$work/status.on" \
+    || ! cmp -s "$work/out.off" "$work/out.on" || ! cmp -s "$work/err.off" "$work/err.on"; then
   echo 'not ok - with fd 9 occupied the CLI must judge non-ASCII spacing' >&2
   fail=1
 fi

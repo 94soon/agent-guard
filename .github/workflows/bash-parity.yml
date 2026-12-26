@@ -11,7 +11,7 @@ name: Bash parity
 # A pull request runs both when it touches the shell code, the core, the
 # fixtures or these tools, with a sample of the calls. Main pushes touching
 # the core or the pinned CLI run the same differential sample. Every day and
-# on request they run with all of the calls, using the release core under ab.
+# on request they run with all of the calls, using the release core.
 on:
   pull_request:
     branches: [main]

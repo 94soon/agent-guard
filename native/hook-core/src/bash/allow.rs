@@ -6,6 +6,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
+use std::sync::LazyLock;
 
 use super::cwd::base;
 use super::deny_path::entries;
@@ -32,17 +33,27 @@ pub(super) fn glob(pattern: &[u8], text: &[u8]) -> bool {
     pattern[p..].iter().all(|b| *b == b'*')
 }
 
-fn rules() -> impl Iterator<Item = &'static [u8]> {
-    entries(DENY_READ_PATHS)
+struct Rule {
+    entry: &'static [u8],
+    // Patterns for a path with a `/` put before it: the entry at its end, and
+    // above something.
+    itself: Vec<u8>,
+    above: Vec<u8>,
 }
 
-fn matches_rule(rule: &[u8], path: &[u8]) -> bool {
-    glob(rule, path) || glob(&[b"*/", rule].concat(), path)
-}
+static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
+    let rule = |entry| Rule {
+        entry,
+        itself: [b"*/", entry].concat(),
+        above: [b"*/", entry, b"/*"].concat(),
+    };
+    entries(DENY_READ_PATHS).map(rule).collect()
+});
 
 /// Whether an entry names this path itself. No exception holds for a directory.
 pub(super) fn is_listed(path: &[u8]) -> bool {
-    rules().any(|rule| matches_rule(rule, path))
+    let rooted = [b"/", path].concat();
+    RULES.iter().any(|rule| glob(&rule.itself, &rooted))
 }
 
 // candidate_is_allowed: an environment placeholder template name.
@@ -124,19 +135,9 @@ pub(super) fn has_env_exception(path: &[u8]) -> bool {
 // candidate_matches_deny.
 pub(crate) fn matches_deny(path: &[u8]) -> bool {
     // candidate_parent_matches_deny: every directory above the path.
-    let mut parent = path
-        .iter()
-        .rposition(|b| *b == b'/')
-        .map_or(&b""[..], |at| &path[..at]);
-    while !parent.is_empty() && parent != b"/" {
-        if rules().any(|rule| matches_rule(rule, parent)) {
-            return true;
-        }
-        parent = match parent.iter().rposition(|b| *b == b'/') {
-            Some(0) => b"/",
-            Some(at) => &parent[..at],
-            None => break,
-        };
+    let rooted = [b"/", path].concat();
+    if RULES.iter().any(|rule| glob(&rule.above, &rooted)) {
+        return true;
     }
     let exception = has_env_exception(path);
     // deny_pattern_allows_env_exception.
@@ -151,7 +152,9 @@ pub(crate) fn matches_deny(path: &[u8]) -> bool {
         b".flaskenv.*",
         b".dev.vars.*",
     ];
-    rules().any(|rule| matches_rule(rule, path) && !(exception && relaxed.contains(&rule)))
+    RULES
+        .iter()
+        .any(|rule| glob(&rule.itself, &rooted) && !(exception && relaxed.contains(&rule.entry)))
 }
 
 // normalize_path.
@@ -209,7 +212,9 @@ mod tests {
     #[test]
     fn candidate_matches_deny_gives_what_the_shell_gives() {
         // The port reads only `*` as a wildcard.
-        assert!(!rules().any(|rule| rule.iter().any(|b| br"?[\".contains(b))));
+        assert!(!RULES
+            .iter()
+            .any(|rule| rule.entry.iter().any(|b| br"?[\".contains(b))));
         for case in cases("candidate_matches_deny") {
             let status = i32::from(!matches_deny(case.input.as_bytes()));
             for (locale, expected) in &case.outcomes {

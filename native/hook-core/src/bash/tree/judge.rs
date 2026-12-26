@@ -4,7 +4,7 @@
 //! a file operand (`echo NAME | xargs cat`), and a name whose role is not
 //! known, block.
 
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
@@ -12,7 +12,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use super::facts::{self, words_of, Around, Value};
-use super::files::{may_open, names_git, Copied, Files, Rest, Source};
+use super::files::{may_open, names_git, Copied, Files, Moment, Rest, Source};
 use super::kept::{self, Runs};
 use super::roles::{self, Role};
 use super::*;
@@ -95,12 +95,14 @@ pub(in crate::bash) fn judge(text: &[u8], world: &World<'_>, names: &mut Names) 
         opened: HashSet::new(),
         any_opened: uses.reads_variables,
         dirs: vec![world.cwd.as_os_str().as_bytes().to_vec()],
+        tried: RefCell::default(),
         parts: HashSet::new(),
         globs: Vec::new(),
         uses,
         whole: (&tree.nodes, text),
         files: OnceCell::new(),
         lower: OnceCell::new(),
+        piped: RefCell::default(),
         at: 0,
         printed: Out::Loose,
     };
@@ -553,6 +555,9 @@ fn is_quiet(name: &[u8]) -> bool {
         )
 }
 
+// A `|`, and what the rest of the command does where it is asked about.
+type Bar = (*const Node, Option<Moment>);
+
 struct Judge<'a> {
     world: &'a World<'a>,
     names: &'a mut Names,
@@ -571,6 +576,8 @@ struct Judge<'a> {
     any_opened: bool,
     // Every directory a command so far may run in: a `cd` can fail.
     dirs: Vec<Vec<u8>>,
+    // How many of those a relative name was tried in, and is no protected file.
+    tried: RefCell<HashMap<Vec<u8>, usize>>,
     // The words that may name files, and whether a directory only the running
     // shell knows can stand before each.
     parts: HashSet<(Vec<u8>, bool)>,
@@ -579,6 +586,9 @@ struct Judge<'a> {
     whole: (&'a [Node], &'a [u8]),
     files: OnceCell<Files>,
     lower: OnceCell<(Vec<u8>, Vec<u8>)>,
+    // Where what comes through each `|` goes, or None for where the last
+    // command prints to.
+    piped: RefCell<HashMap<Bar, Option<Out>>>,
     // Where the part of the whole command starts that is read now.
     at: usize,
     // Where the command that is read now prints to, but for its own files.
@@ -743,7 +753,7 @@ impl Judge<'_> {
         if find(&line, b"$'").is_some() {
             readings.push(quote::decode_ansi(&line));
         }
-        self.dirs.clear();
+        self.forget_dirs();
         self.part(raw);
         if let Some(text) = readings.into_iter().find(|text| self.names.held(text)) {
             self.hit.get_or_insert(Hit {
@@ -765,29 +775,50 @@ impl Judge<'_> {
 
     // The same without the files it writes itself.
     fn pipes(&self, out: &Out, after: &[Node], text: &[u8]) -> Out {
+        let now = self.files.get().map(|files| files.moment(self.at));
         let mut piped = false;
+        // Every command of a long pipeline asks for what follows it: what
+        // follows a `|` is read once, and again only when the rest of the
+        // command does something else.
+        let mut bars = Vec::new();
+        let mut end = None;
         for node in after {
             match &node.kind {
                 Kind::Operator => match &text[node.span.clone()] {
-                    b"|" | b"|&" => piped = true,
+                    b"|" | b"|&" => {
+                        piped = true;
+                        let bar = (std::ptr::from_ref(node), now);
+                        if let Some(known) = self.piped.borrow().get(&bar) {
+                            end = known.clone();
+                            break;
+                        }
+                        bars.push(bar);
+                    }
                     b"\n" if piped => {}
                     _ => break,
                 },
                 Kind::Command(command) if piped => {
-                    match self.stdin_to(command, &Out::Text) {
-                        Out::Text if self.writes_apart(&command.nodes, text) => {}
-                        Out::Text => return Out::Loose,
-                        other => return other,
+                    end = match self.stdin_to(command, &Out::Text) {
+                        Out::Text if self.writes_apart(&command.nodes, text) => continue,
+                        Out::Text => Some(Out::Loose),
+                        other => Some(other),
                     };
+                    break;
                 }
                 Kind::Compound(Shape::Loop, inner) if piped => {
-                    return self.read_by_loop(inner, text)
+                    end = Some(self.read_by_loop(inner, text));
+                    break;
                 }
-                Kind::Compound(..) | Kind::Unread(_) if piped => return Out::Loose,
+                Kind::Compound(..) | Kind::Unread(_) if piped => {
+                    end = Some(Out::Loose);
+                    break;
+                }
                 _ => {}
             }
         }
-        out.clone()
+        let ends = bars.into_iter().map(|bar| (bar, end.clone()));
+        self.piped.borrow_mut().extend(ends);
+        end.unwrap_or_else(|| out.clone())
     }
 
     // Where the standard input of a command goes when it prints to `out`.
@@ -914,7 +945,7 @@ impl Judge<'_> {
             !lower.is_empty()
                 && find(&text[word.span.clone()], name).is_some()
                 && count(all, &lower) == 1
-                && self.files().mentions(&lower) < 2
+                && !self.files().is_named_twice(&lower)
         };
         // A here-document can hold commands too.
         let named = !is_once(&self.lower().0);
@@ -952,7 +983,7 @@ impl Judge<'_> {
         match &command.cwd {
             Fact::Known(dir) if !self.dirs.contains(dir) => self.dirs.push(dir.clone()),
             Fact::Known(_) => {}
-            _ => self.dirs.clear(),
+            _ => self.forget_dirs(),
         }
         let input = self.stdin_to(command, out);
         self.redirects(&command.nodes, text, &input, Some(command));
@@ -1317,9 +1348,21 @@ impl Judge<'_> {
             if path.starts_with(b"/") {
                 return None;
             }
+            let mut tried = self.tried.borrow_mut();
+            let tried = tried.entry(path.clone()).or_default();
             let below = |dir: &Vec<u8>| [dir, &b"/"[..], &path].concat();
-            self.dirs.iter().map(below).find(|full| protected(full))
+            let mut dirs = self.dirs[*tried..].iter().map(below);
+            let held = dirs.find(|full| protected(full));
+            if held.is_none() {
+                *tried = self.dirs.len();
+            }
+            held
         })
+    }
+
+    fn forget_dirs(&mut self) {
+        self.dirs.clear();
+        self.tried.get_mut().clear();
     }
 
     fn is_exempt(&self, name: &[u8]) -> bool {
@@ -1570,14 +1613,10 @@ fn runs_alone(path: &[u8], rest: Rest) -> bool {
     }
 }
 
+// How many times the name is there, where 2 stands for more too.
 fn count(text: &[u8], name: &[u8]) -> usize {
-    let mut rest = text;
-    let mut count = 0;
-    while let Some(at) = find(rest, name).filter(|_| !name.is_empty()) {
-        count += 1;
-        rest = &rest[at + name.len()..];
-    }
-    count
+    let found = memchr::memmem::find_iter(text, name);
+    found.take(if name.is_empty() { 0 } else { 2 }).count()
 }
 
 // `cp -n`, which leaves a file that is there as it is.

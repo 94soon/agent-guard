@@ -40,6 +40,7 @@
 //! | `bash_strip_request_sentence_end`     | `exceptions::request_sentence_end` |
 //! | `search_operand_spans`, `bash_strip_tracked_file_operands`, `tracked_file_exception_applies` | `search::Search::{spans,strip_tracked,tracked}` |
 //! | `bash_strip_program_text`, `program_text_bare_suffixes`, `program_text_residual`, `program_text_literals`, `bash_strip_empty_calls` | `search::Search::{strip_program,suffixes,residual,literals,empty_calls}` |
+//! | `jq_filter_without_field_names`, the awk readers of a jq call | `search::jq` |
 //! | `bash_neutralize_jq_env_members`, `bash_neutralize_runtime_globals`, `shell_neutralize_quoted_brackets_for_policy` | `search::Search::{jq_members,runtime_globals,brackets}` |
 //! | `gh_cache_builtin` | `search::gh_cache_builtin` |
 //! | `bash_matches_deny_path` | `paths::Paths::report`, which asks `tree::judge` instead of the text passes |
@@ -111,11 +112,18 @@ pub(crate) struct Check<'a> {
     pub root: &'a Path,
     pub input: &'a [u8],
     pub host: &'a str,
+    /// None where the state directory cannot be written, and the shell has
+    /// the last word on what the core lets pass.
+    pub scanner: Option<Scanner<'a>>,
+    pub start: u64,
+    pub uid: u32,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Scanner<'a> {
     pub gitleaks: &'a str,
     pub version: &'a str,
     pub probe: &'a str,
-    pub start: u64,
-    pub uid: u32,
 }
 
 fn variable(name: &[u8]) -> Vec<u8> {
@@ -198,22 +206,30 @@ impl Check<'_> {
             host,
             std::str::from_utf8(&mode).unwrap_or("invalid"),
             std::str::from_utf8(&infra).unwrap_or_default(),
-            || mask::block(text, &cwd, env, root, self.gitleaks, self.version),
+            || match self.scanner {
+                Some(s) => mask::block(text, &cwd, env, root, s.gitleaks, s.version),
+                None => Ok(None),
+            },
         )?;
         if matches!(pending, Verdict::Block { .. }) {
             return Ok(pending);
         }
-        let key = crate::clean_cache_key(
-            env,
-            root,
-            text,
-            self.start,
-            self.uid,
-            self.probe,
-            self.version,
-        )?;
+        let world = tree::judge::World::new(step.shell, &cwd);
+        let Some(Scanner {
+            gitleaks,
+            version,
+            probe,
+        }) = self.scanner
+        else {
+            return match tree::folders::plan(cmd, &world, paths.tracked) {
+                Answer::Unchanged => Ok(Verdict::Allow),
+                Answer::Blocked(name) => Ok(protected::folder_search(name, host)),
+                Answer::Rewritten(_) => Ok(protected::state_not_written(&env.state_dir)),
+            };
+        };
+        let key = crate::clean_cache_key(env, root, text, self.start, self.uid, probe, version)?;
         if !crate::clean_cache_entry_hit(&key) {
-            if let Some(stderr) = scan::miss(env, root, self.gitleaks, self.version, text, &key)? {
+            if let Some(stderr) = scan::miss(env, root, gitleaks, version, text, &key)? {
                 return Ok(block(stderr));
             }
         }
@@ -224,7 +240,7 @@ impl Check<'_> {
         };
         let mut notice = None;
         let refusal = git_gate::check(&git, cmd, dir, &mut notice, &mut |label, bytes, from| {
-            scan::repo(env, root, self.gitleaks, self.version, label, bytes, from)
+            scan::repo(env, root, gitleaks, version, label, bytes, from)
         })?;
         if let Some(detail) = notice {
             if matches!(pending, Verdict::AllowWithNotice { .. }) {
@@ -244,7 +260,6 @@ impl Check<'_> {
         } else if let Some(stderr) = refusal {
             return Ok(block(stderr));
         }
-        let world = tree::judge::World::new(step.shell, &cwd);
         match tree::folders::plan(cmd, &world, paths.tracked) {
             Answer::Unchanged => Ok(pending),
             Answer::Blocked(name) => Ok(protected::folder_search(name, host)),

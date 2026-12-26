@@ -5,6 +5,9 @@ separate:
 
 - the portable shell CLI owns policy evaluation, scanning, redaction, exit
   codes, and dependency diagnostics;
+- the native core (`native/hook-core`, macOS arm64) decides Claude's Bash calls
+  by default and leaves to the CLI any call it cannot answer. The CLI decides
+  Bash everywhere else, so a check that both hold changes in both;
 - host adapters (Claude, Codex, Git hooks, and GitHub Actions) translate their
   native event into the CLI contract and must not duplicate policy logic;
 - sub-agent and legacy Task events are inputs to the same boundary checks, not

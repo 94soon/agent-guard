@@ -221,9 +221,11 @@ holding one file created with mode 0600 that never replaces an existing
 name). It opens the file twice and deletes the file and the directory before
 the native core starts, so the input stays readable only through those open
 descriptors: one for the core, one for the CLI if the core leaves the call to
-it. Before deleting it the launcher runs `grep -F` over the file to tell
-whether a `PreToolUse` call could name a tool the core answers; a call that
-cannot goes to the CLI the same way without starting the core. A directory
+it. Before deleting it the launcher runs `grep` over the file to tell
+whether a `PreToolUse` call could name a tool the core answers, among them
+`Bash`; a call that cannot goes to the CLI the same way without starting the
+core. In a timed `ab` call it also looks for the id of a search the core
+changed, to send that search's output to the core. A directory
 left by a launcher that was killed in between is removed by the CLI's
 run-directory cleanup, as for its own scan input files.
 

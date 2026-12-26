@@ -1,8 +1,8 @@
 #!/bin/sh
 # native-hook-differential.sh DEVTOOLS SCANNER JQ OUT: with a built native hook
 # core in plugins/agent-guard/libexec, a hook call through the launcher with
-# AGENT_GUARD_NATIVE_HOOKS=ab (on for corpora without Bash) ends as the CLI
-# alone ends it, including Bash refusals and notices.
+# AGENT_GUARD_NATIVE_HOOKS=on ends as the CLI alone ends it, including Bash
+# refusals and notices.
 # DEVTOOLS is agent-guard-devtools, SCANNER the pinned gitleaks and JQ the
 # reference jq, all absolute; results go to the existing directory OUT.
 # native-redaction.yml, native-platforms.yml and release-candidate.yml run it.
@@ -56,8 +56,7 @@ cmp "$out/native-hook-org-pack.json" tests/fixtures/native-hook-org-pack.json
 sh tests/helpers/native-plugin-copy.sh "$out/plugin"
 # The core must answer each of these at least once over the whole corpus. A
 # part holds only some of it, so a split run leaves the check to
-# .github/scripts/merge-hook-core-parts.sh, which reads this list. Bash stays:
-# without it cli-differential runs with on, not ab, and offers the core no Bash.
+# .github/scripts/merge-hook-core-parts.sh, which reads this list.
 allow_tools='Read Write Edit Bash UserPromptSubmit PostToolUse:Read PostToolUse:Glob
 PostToolUse:WebFetch PostToolUse:Agent PostToolUse:Bash PostToolUse:Write PostToolUse:Edit
 PostToolUse:MultiEdit PostToolUse:NotebookEdit PostToolUse:mcp__notes__read PostToolUse:mcp__notes__write'

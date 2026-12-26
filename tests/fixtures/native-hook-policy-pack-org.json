@@ -81,16 +81,17 @@
     "args": [
      "hook-pre-tool"
     ],
+    "native": "defer bash-workdir",
     "input": {
      "hook_event_name": "PreToolUse",
      "session_id": "parity",
      "cwd": "{{REPO}}",
      "tool_name": "Bash",
      "tool_input": {
-      "command": "ls *.md"
+      "command": "ls *.md",
+      "workdir": "{{REPO}}/src/.."
      }
-    },
-    "native": "defer scan-marker"
+    }
    },
    {
     "args": [

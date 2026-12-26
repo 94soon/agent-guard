@@ -748,9 +748,10 @@ drain_input() {
 }
 # AGENT_GUARD_NATIVE_HOOKS unset, empty or on first offers the call to the
 # native core packaged beside the binary, on macOS arm64 when its shipped
-# checksum matches. The core answers only an allow it can prove the binary
-# would give; for anything else it exits 3 without output or state change,
-# and the binary runs as usual. The input is saved once in a private run directory (mktemp
+# checksum matches. The core decides a Claude Bash call before it runs (allow,
+# block, a notice or a rewritten search); of any other call it answers only an
+# allow it can prove the binary would give. For the rest it exits 3 without
+# output, and the binary runs as usual. The input is saved once in a private run directory (mktemp
 # -d, mode 700, a 600 file created with noclobber), opened twice, and removed
 # before the core starts, so the binary reads its own unread copy; a leftover
 # is removed by the CLI's run-directory reaping, and one that cannot be
@@ -763,8 +764,7 @@ drain_input() {
 # AGENT_GUARD_NATIVE_HOOKS=ab is on, except that a timed call (see
 # AGENT_GUARD_HOOK_TIMING) whose start millisecond is odd skips the core once
 # its input is saved, as a deferral would, so each record compares the two
-# paths on the same kind of call. Under ab a PreToolUse Bash call is offered
-# to it too, and it can also block or return a notice. A timed call passes it a
+# paths on the same kind of call. A timed call passes the core a
 # private trace file (mktemp, removed once the core ends) as
 # AGENT_GUARD_NATIVE_TRACE, unless that is already set, for the record's
 # reason.
@@ -862,10 +862,23 @@ native_run() {
   # may offer extra calls (or fail); the core parses the actual tool name.
   nk=
   if [ "$sub" = hook-pre-tool ]; then
-    set -- -e '"(Read|Write|Edit)"' -e '\\u00'
-    [ "${AGENT_GUARD_NATIVE_HOOKS:-}" != ab ] || set -- "$@" -e '"tool_name"[[:space:]]*:[[:space:]]*"Bash"'
-    LC_ALL=C grep -E -q "$@" "$nd/input" 2>/dev/null
+    LC_ALL=C grep -E -q -e '"(Read|Write|Edit)"' -e '\\u00' \
+      -e '"tool_name"[[:space:]]*:[[:space:]]*"Bash"' "$nd/input" 2>/dev/null
     [ "$?" -ne 1 ] || nk=1
+  fi
+  # Only the core checks that the exclusions it gave a folder search were in
+  # the command that ran (native/hook-core/src/bash/recheck.rs), so an output
+  # that names such a search picks arm n on any millisecond.
+  nw=
+  if [ "$narm:$sub" = -:hook-post-tool ]; then
+    set --
+    for nm in "${AGENT_GUARD_WARNING_DIR:-}"/search-* "${TMPDIR:-/tmp}"/agent-guard-warnings-*/search-*; do
+      [ ! -e "$nm" ] || set -- "$@" -e "${nm##*/search-}"
+    done
+    if [ "$#" -gt 0 ]; then
+      LC_ALL=C grep -F -q "$@" "$nd/input" 2>/dev/null
+      [ "$?" -eq 1 ] || nw=1
+    fi
   fi
   # A third reader, for the timing writer alone: every command this shell
   # starts closes it.
@@ -884,7 +897,7 @@ native_run() {
   fi
   if [ "$narm" = - ]; then
     narm=n
-    case "$t0" in *[13579]) narm=s ;; esac
+    case "$nw:$t0" in :*[13579]) narm=s ;; esac
     if [ "$narm" = s ]; then
       exec 4<&- 3<&5 5<&-
       return 0

@@ -931,13 +931,15 @@
     "args": [
      "hook-pre-tool"
     ],
+    "native": "defer bash-workdir",
     "input": {
      "hook_event_name": "PreToolUse",
      "session_id": "parity",
      "cwd": "{{REPO}}",
      "tool_name": "Bash",
      "tool_input": {
-      "command": "ls -la src"
+      "command": "ls -la src",
+      "workdir": "{{REPO}}/src/.."
      }
     }
    },
@@ -31256,16 +31258,17 @@
     "args": [
      "hook-pre-tool"
     ],
+    "native": "defer bash-workdir",
     "input": {
      "hook_event_name": "PreToolUse",
      "session_id": "parity",
      "cwd": "{{REPO}}",
      "tool_name": "Bash",
      "tool_input": {
-      "command": "ls *.md"
+      "command": "ls *.md",
+      "workdir": "{{REPO}}/src/.."
      }
-    },
-    "native": "defer scan-marker"
+    }
    },
    {
     "args": [
@@ -31320,16 +31323,17 @@
     "args": [
      "hook-pre-tool"
     ],
+    "native": "defer bash-workdir",
     "input": {
      "hook_event_name": "PreToolUse",
      "session_id": "parity",
      "cwd": "{{REPO}}",
      "tool_name": "Bash",
      "tool_input": {
-      "command": "ls *.md"
+      "command": "ls *.md",
+      "workdir": "{{REPO}}/src/.."
      }
-    },
-    "native": "defer scan-marker"
+    }
    },
    {
     "args": [
@@ -31384,16 +31388,17 @@
     "args": [
      "hook-pre-tool"
     ],
+    "native": "defer bash-workdir",
     "input": {
      "hook_event_name": "PreToolUse",
      "session_id": "parity",
      "cwd": "{{REPO}}",
      "tool_name": "Bash",
      "tool_input": {
-      "command": "ls *.md"
+      "command": "ls *.md",
+      "workdir": "{{REPO}}/src/.."
      }
-    },
-    "native": "defer scan-marker"
+    }
    },
    {
     "args": [
@@ -31448,16 +31453,17 @@
     "args": [
      "hook-pre-tool"
     ],
+    "native": "defer bash-workdir",
     "input": {
      "hook_event_name": "PreToolUse",
      "session_id": "parity",
      "cwd": "{{REPO}}",
      "tool_name": "Bash",
      "tool_input": {
-      "command": "ls *.md"
+      "command": "ls *.md",
+      "workdir": "{{REPO}}/src/.."
      }
-    },
-    "native": "defer scan-marker"
+    }
    },
    {
     "args": [
@@ -31512,16 +31518,17 @@
     "args": [
      "hook-pre-tool"
     ],
+    "native": "defer bash-workdir",
     "input": {
      "hook_event_name": "PreToolUse",
      "session_id": "parity",
      "cwd": "{{REPO}}",
      "tool_name": "Bash",
      "tool_input": {
-      "command": "ls *.md"
+      "command": "ls *.md",
+      "workdir": "{{REPO}}/src/.."
      }
-    },
-    "native": "defer scan-marker"
+    }
    },
    {
     "args": [
@@ -31576,16 +31583,17 @@
     "args": [
      "hook-pre-tool"
     ],
+    "native": "defer bash-workdir",
     "input": {
      "hook_event_name": "PreToolUse",
      "session_id": "parity",
      "cwd": "{{REPO}}",
      "tool_name": "Bash",
      "tool_input": {
-      "command": "ls *.md"
+      "command": "ls *.md",
+      "workdir": "{{REPO}}/src/.."
      }
-    },
-    "native": "defer scan-marker"
+    }
    },
    {
     "args": [
@@ -31640,16 +31648,17 @@
     "args": [
      "hook-pre-tool"
     ],
+    "native": "defer bash-workdir",
     "input": {
      "hook_event_name": "PreToolUse",
      "session_id": "parity",
      "cwd": "{{REPO}}",
      "tool_name": "Bash",
      "tool_input": {
-      "command": "ls *.md"
+      "command": "ls *.md",
+      "workdir": "{{REPO}}/src/.."
      }
-    },
-    "native": "defer scan-marker"
+    }
    },
    {
     "args": [
@@ -31704,16 +31713,17 @@
     "args": [
      "hook-pre-tool"
     ],
+    "native": "defer bash-workdir",
     "input": {
      "hook_event_name": "PreToolUse",
      "session_id": "parity",
      "cwd": "{{REPO}}",
      "tool_name": "Bash",
      "tool_input": {
-      "command": "ls *.md"
+      "command": "ls *.md",
+      "workdir": "{{REPO}}/src/.."
      }
-    },
-    "native": "defer scan-marker"
+    }
    },
    {
     "args": [
@@ -31768,16 +31778,17 @@
     "args": [
      "hook-pre-tool"
     ],
+    "native": "defer bash-workdir",
     "input": {
      "hook_event_name": "PreToolUse",
      "session_id": "parity",
      "cwd": "{{REPO}}",
      "tool_name": "Bash",
      "tool_input": {
-      "command": "ls *.md"
+      "command": "ls *.md",
+      "workdir": "{{REPO}}/src/.."
      }
-    },
-    "native": "defer scan-marker"
+    }
    },
    {
     "args": [
@@ -31832,16 +31843,17 @@
     "args": [
      "hook-pre-tool"
     ],
+    "native": "defer bash-workdir",
     "input": {
      "hook_event_name": "PreToolUse",
      "session_id": "parity",
      "cwd": "{{REPO}}",
      "tool_name": "Bash",
      "tool_input": {
-      "command": "ls *.md"
+      "command": "ls *.md",
+      "workdir": "{{REPO}}/src/.."
      }
-    },
-    "native": "defer scan-marker"
+    }
    },
    {
     "args": [
@@ -31896,16 +31908,17 @@
     "args": [
      "hook-pre-tool"
     ],
+    "native": "defer bash-workdir",
     "input": {
      "hook_event_name": "PreToolUse",
      "session_id": "parity",
      "cwd": "{{REPO}}",
      "tool_name": "Bash",
      "tool_input": {
-      "command": "ls *.md"
+      "command": "ls *.md",
+      "workdir": "{{REPO}}/src/.."
      }
-    },
-    "native": "defer scan-marker"
+    }
    },
    {
     "args": [
@@ -31960,16 +31973,17 @@
     "args": [
      "hook-pre-tool"
     ],
+    "native": "defer bash-workdir",
     "input": {
      "hook_event_name": "PreToolUse",
      "session_id": "parity",
      "cwd": "{{REPO}}",
      "tool_name": "Bash",
      "tool_input": {
-      "command": "ls -la"
+      "command": "ls -la",
+      "workdir": "{{REPO}}/src/.."
      }
-    },
-    "native": "defer scan-marker"
+    }
    },
    {
     "args": [
@@ -32009,7 +32023,23 @@
     "args": [
      "hook-pre-tool"
     ],
-    "native": "defer scan-marker",
+    "native": "defer bash-workdir",
+    "input": {
+     "hook_event_name": "PreToolUse",
+     "session_id": "parity",
+     "cwd": "{{REPO}}",
+     "tool_name": "Bash",
+     "tool_input": {
+      "command": "ls *.md",
+      "workdir": "{{REPO}}/src/.."
+     }
+    }
+   },
+   {
+    "args": [
+     "hook-pre-tool"
+    ],
+    "native": "allow",
     "input": {
      "hook_event_name": "PreToolUse",
      "session_id": "parity",
@@ -32044,16 +32074,17 @@
     "args": [
      "hook-pre-tool"
     ],
+    "native": "defer bash-workdir",
     "input": {
      "hook_event_name": "PreToolUse",
      "session_id": "parity",
      "cwd": "{{REPO}}",
      "tool_name": "Bash",
      "tool_input": {
-      "command": "ls *.md"
+      "command": "ls *.md",
+      "workdir": "{{REPO}}/src/.."
      }
-    },
-    "native": "defer scan-marker"
+    }
    },
    {
     "args": [
@@ -32108,16 +32139,17 @@
     "args": [
      "hook-pre-tool"
     ],
+    "native": "defer bash-workdir",
     "input": {
      "hook_event_name": "PreToolUse",
      "session_id": "parity",
      "cwd": "{{REPO}}",
      "tool_name": "Bash",
      "tool_input": {
-      "command": "ls *.md"
+      "command": "ls *.md",
+      "workdir": "{{REPO}}/src/.."
      }
-    },
-    "native": "defer scan-marker"
+    }
    },
    {
     "args": [
@@ -32172,16 +32204,17 @@
     "args": [
      "hook-pre-tool"
     ],
+    "native": "defer bash-workdir",
     "input": {
      "hook_event_name": "PreToolUse",
      "session_id": "parity",
      "cwd": "{{REPO}}",
      "tool_name": "Bash",
      "tool_input": {
-      "command": "ls *.md"
+      "command": "ls *.md",
+      "workdir": "{{REPO}}/src/.."
      }
-    },
-    "native": "defer scan-marker"
+    }
    },
    {
     "args": [
@@ -32236,16 +32269,17 @@
     "args": [
      "hook-pre-tool"
     ],
+    "native": "defer bash-workdir",
     "input": {
      "hook_event_name": "PreToolUse",
      "session_id": "parity",
      "cwd": "{{REPO}}",
      "tool_name": "Bash",
      "tool_input": {
-      "command": "ls *.md"
+      "command": "ls *.md",
+      "workdir": "{{REPO}}/src/.."
      }
-    },
-    "native": "defer scan-marker"
+    }
    },
    {
     "args": [
@@ -32300,16 +32334,17 @@
     "args": [
      "hook-pre-tool"
     ],
+    "native": "defer bash-workdir",
     "input": {
      "hook_event_name": "PreToolUse",
      "session_id": "parity",
      "cwd": "{{REPO}}",
      "tool_name": "Bash",
      "tool_input": {
-      "command": "ls *.md"
+      "command": "ls *.md",
+      "workdir": "{{REPO}}/src/.."
      }
-    },
-    "native": "defer scan-marker"
+    }
    },
    {
     "args": [
@@ -32364,16 +32399,17 @@
     "args": [
      "hook-pre-tool"
     ],
+    "native": "defer bash-workdir",
     "input": {
      "hook_event_name": "PreToolUse",
      "session_id": "parity",
      "cwd": "{{REPO}}",
      "tool_name": "Bash",
      "tool_input": {
-      "command": "ls *.md"
+      "command": "ls *.md",
+      "workdir": "{{REPO}}/src/.."
      }
-    },
-    "native": "defer scan-marker"
+    }
    },
    {
     "args": [
@@ -32428,16 +32464,17 @@
     "args": [
      "hook-pre-tool"
     ],
+    "native": "defer bash-workdir",
     "input": {
      "hook_event_name": "PreToolUse",
      "session_id": "parity",
      "cwd": "{{REPO}}",
      "tool_name": "Bash",
      "tool_input": {
-      "command": "ls *.md"
+      "command": "ls *.md",
+      "workdir": "{{REPO}}/src/.."
      }
-    },
-    "native": "defer scan-marker"
+    }
    },
    {
     "args": [

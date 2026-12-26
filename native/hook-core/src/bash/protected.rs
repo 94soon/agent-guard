@@ -153,6 +153,17 @@ agent-guard: ask the user to check that the disk is not full and that the folder
     }
 }
 
+/// A search that would run with exclusions, where the call has to go to the
+/// shell engine, which leaves nothing out.
+pub(super) fn state_not_written(dir: &str) -> Verdict {
+    Verdict::Block {
+        stderr: format!("agent-guard: blocked folder search that could read a protected file\n\
+agent-guard: reason=bash_protected_path_unresolved_operand; the search reads a folder that holds protected files, and the guard can leave them out only where it can write its state directory; command was not executed\n\
+agent-guard: ask the user to check that the disk is not full and that {dir} is their own with mode 0700 and no link in its path\n"),
+        reason: Some("bash_protected_path_unresolved_operand"),
+    }
+}
+
 /// What the agent is told about a search that ran with exclusions.
 pub(super) fn left_out(names: Option<BTreeSet<String>>) -> String {
     let Some(names) = names else {

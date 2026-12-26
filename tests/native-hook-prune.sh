@@ -1,12 +1,10 @@
 #!/bin/sh
 # native-hook-prune.sh PLUGIN_ROOT: with a built native hook core in
-# PLUGIN_ROOT/libexec, audit retention holds the core back for one call, not
-# for good. In a state directory that holds as many events as retention
-# keeps, as a long-lived one does, and in one with an event past the
-# retention age, the core leaves the next call to the CLI (prune-due); the
-# CLI's retention removes a batch, and the core answers the calls after it.
-# With retention that removed one event for each one added, every call of
-# such a directory was left to the CLI. macOS arm64 only.
+# PLUGIN_ROOT/libexec, audit retention never holds the core back. In a state
+# directory that holds as many events as retention keeps, as a long-lived one
+# does, and in one with an event past the retention age, the core removes the
+# batch the CLI would (its unit tests compare the two) and answers the call.
+# Calls at once leave every one of their events. macOS arm64 only.
 set -u
 src=${1:?plugin root with libexec/agent-guard-hook required}
 [ -x "$src/libexec/agent-guard-hook" ] || { echo "no native core in $src/libexec" >&2; exit 2; }
@@ -64,21 +62,34 @@ event_bytes=${event_bytes%x}
 now=$(date +%s)
 seed 997 "$now"
 call 'a directory one event short of full is answered by the core' allow 1000
-call 'a full directory is left to the CLI, whose retention removes a batch' 'defer prune-due' 900
-call 'the call after that retention is answered by the core' allow 901
-call 'and the one after it' allow 902
-seed 98 "$now"
-call 'a directory that filled up again is left to the CLI once more' 'defer prune-due' 900
-call 'and answered by the core after it' allow 901
+call 'in a full directory the core removes a batch' allow 900
+call 'and nothing with the call after it' allow 901
+seed 99 "$now"
+call 'in a directory that filled up again it removes one more' allow 900
 old="$state/event-$((now - 604810))-old123"
 (umask 077; printf '%s' "$event_bytes" >"$old")
 # A due run removes the whole batch, whichever limit made it due.
-call 'an event past the retention age is left to the CLI, which removes it' 'defer prune-due' 900
+call 'an event past the retention age goes with a batch' allow 900
 if [ -e "$old" ]; then
   echo 'not ok - the event past the retention age is gone' >&2
   fail=1
 else
   echo 'ok - the event past the retention age is gone'
 fi
-call 'and the call after it is answered by the core' allow 901
+# Six calls at once in a full directory, three of them the CLI's: each prunes,
+# and each leaves its own event.
+seed 100 "$now"
+find "$state" -type f -name 'event-*' | sort >"$work/before"
+for setting in on off on off on off; do
+  printf '%s' "$payload" | (cd "$work/repo" && env -i PATH="$PATH" HOME="$work/home" XDG_STATE_HOME="$work/state" TMPDIR="$work/tmp" \
+    AGENT_GUARD_NATIVE_HOOKS=$setting sh "$src/hooks/launch.sh" claude hook-pre-tool "$src") >/dev/null 2>&1 &
+done
+wait
+new=$(find "$state" -type f -name 'event-*' | sort | comm -13 "$work/before" - | grep -c .)
+if [ "$new" = 6 ] && [ "$(events)" -le 906 ]; then
+  echo "ok - calls that prune at once lose no event ($(events) events)"
+else
+  echo "not ok - calls that prune at once lose no event: $new of 6 new ones, $(events) events" >&2
+  fail=1
+fi
 exit "$fail"
