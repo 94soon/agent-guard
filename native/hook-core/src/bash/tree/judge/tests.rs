@@ -317,7 +317,7 @@ fn a_written_file_gives_a_name_back_in_every_way_to_read_it() {
     all(
         &[
             // A file that `make` reads by itself, and words an option gives.
-            "echo 'a: ; cat .env' > Makefile; make",
+            "echo 'a: ; cat .env' > GNUmakefile; make",
             "x='1 .env'; head -n $x",
             "echo '1 .env' > l; head -n $(cat l)",
             "x='a -F .env'; git commit -m $x",
