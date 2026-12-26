@@ -5,10 +5,10 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use super::dirs::{Cwd, Made};
+use super::dirs::{climbs, Cwd, Made};
 use super::roles::{self, Arg, Role};
 use super::*;
-use crate::bash::allow::glob;
+use crate::bash::allow::{glob, has_env_exception};
 use crate::bash::text::{basename, captured, has, is_one_of};
 use crate::bash::{braces, quote};
 
@@ -56,6 +56,11 @@ pub(crate) fn add(script: &mut Script, text: &[u8], around: &Around<'_>) {
         written: Rc::default(),
         depth: 0,
         looking: false,
+        misread: READ_BY
+            .iter()
+            .filter(|(_, name)| (around.is_set)(name.as_bytes()) || has(&plain, name))
+            .map(|(names, _)| *names)
+            .collect(),
     };
     if runs_at_once(text) {
         // A command can go to what a later one makes.
@@ -122,7 +127,18 @@ struct State<'a> {
     depth: usize,
     // This read of a loop body only finds what it changes.
     looking: bool,
+    // The programs whose options read another way here, as in READ_BY.
+    misread: Rc<[&'static str]>,
 }
+
+// Variables that give programs options or change how they read them, with the
+// programs of the table that do so. No program stands for all.
+const READ_BY: [(&str, &str); 4] = [
+    ("", "POSIXLY_CORRECT"),
+    ("grep egrep fgrep", "GREP_OPTIONS"),
+    ("rg", "RIPGREP_CONFIG_PATH"),
+    ("git", "GIT_CONFIG"),
+];
 
 const STANDARD_DIRS: [&[u8]; 5] = [
     b"/bin/",
@@ -435,21 +451,8 @@ impl State<'_> {
                     .any(|dir| full.strip_prefix(*dir) == Some(&name));
             let lower = name.to_ascii_lowercase();
             command.trusted &= !self.written.borrow().iter().any(|w| glob(w, &lower));
-            // Options from the environment can make a search run a program.
-            let options: &[u8] = match name.as_slice() {
-                b"rg" => b"RIPGREP_CONFIG_PATH",
-                b"grep" | b"egrep" | b"fgrep" => b"GREP_OPTIONS",
-                _ => b"",
-            };
-            command.trusted &= options.is_empty()
-                || !(self.around.is_set)(options) && !crate::holds(text, options);
-            if name == b"env" {
-                while words.get(at + 1).is_some_and(|w| assigns(w, text)) {
-                    at += 1;
-                    command.trusted &= !finds_programs(words[at], text);
-                    words[at].role = Role::Name;
-                }
-            }
+            let mut misread = self.misread.iter();
+            command.trusted &= !misread.any(|names| names.is_empty() || is_one_of(&name, names));
             command.name = Fact::Known(name.clone());
             // zsh: `repeat 2 cd x`, and `- cd x`.
             let hands_over = matches!(name.as_slice(), b"repeat" | b"-") && at + 1 < words.len();
@@ -473,11 +476,8 @@ impl State<'_> {
                 let word = &mut words[at + 1 + i];
                 (word.role, word.from) = (role, from);
                 if role == Role::Chdir {
-                    let cwd = match literal(word) {
-                        // A program follows links before it takes `..`.
-                        Some(to) if !climbs(to) => command.cwd.below(&to[from..]),
-                        _ => Cwd::unknown(),
-                    };
+                    let to = literal(word).map(|to| command.cwd.entered(&to[from..]));
+                    let cwd = to.unwrap_or_else(Cwd::unknown);
                     let made = self.made.get();
                     command.cwd = Rc::new(Cwd { made, ..cwd });
                 }
@@ -487,6 +487,31 @@ impl State<'_> {
             }
             command.wrappers.push(name);
             at = next;
+            // `env -u x a=1 cat`, and the same of sudo.
+            while words.get(at).is_some_and(|w| assigns(w, text)) {
+                command.trusted &= !finds_programs(words[at], text);
+                words[at].role = Role::Name;
+                at += 1;
+            }
+        }
+        // A program that is not in the table, or gets an option that is not, may
+        // work in any folder its words name. That only matters for a name that is
+        // no protected one here.
+        let args = words.get(at + 1..).unwrap_or_default();
+        let is_template = |w: &&mut Word| names_in(w).any(has_env_exception);
+        if args.iter().any(|w| w.role == Role::Unknown) && args.iter().any(is_template) {
+            let mut cwd = Cwd::clone(&command.cwd);
+            for word in args {
+                if !matches!(word.value, Fact::Known(_))
+                    || matches!(literal(word), Some(b"-execdir" | b"-okdir"))
+                {
+                    cwd.join(Cwd::unknown());
+                }
+                for name in names_in(word) {
+                    cwd.join(command.cwd.folder(name));
+                }
+            }
+            command.cwd = Rc::new(cwd);
         }
         if !command.trusted && enters(words.iter().map(|w| &**w)) {
             self.cwd.join(Cwd::unknown());
@@ -508,8 +533,13 @@ impl State<'_> {
         self.effects(command, text);
     }
 
-    // The words a shell runs in `cwd`. `eval` and ssh join theirs with blanks.
+    // The words a shell runs in `cwd`. `eval` and ssh join theirs with blanks,
+    // and what `env -S` gets can start with more options of env.
     fn scripts(&mut self, words: &mut [&mut Word], name: &Fact<Vec<u8>>, cwd: &Cwd) {
+        let before: &[u8] = match name {
+            Fact::Known(name) if name == b"env" => b"env ",
+            _ => b"",
+        };
         let joins = matches!(name, Fact::Known(name) if name == b"eval" || name == b"ssh");
         let mut run: Vec<&mut &mut Word> = words
             .iter_mut()
@@ -525,7 +555,7 @@ impl State<'_> {
         }
         for word in run {
             if let Some(text) = literal(word) {
-                let script = self.inner(text[word.from..].to_vec(), cwd.clone());
+                let script = self.inner([before, &text[word.from..]].concat(), cwd.clone());
                 word.script = script.map(|(script, _)| script);
             }
         }
@@ -969,10 +999,6 @@ impl Value {
     }
 }
 
-fn climbs(path: &[u8]) -> bool {
-    path.split(|b| *b == b'/').any(|name| name == b"..")
-}
-
 // `set -P` or `set -o physical`.
 fn turns_physical(word: &Word) -> bool {
     literal(word).is_none_or(|w| w == b"physical" || w.starts_with(b"-") && w.contains(&b'P'))
@@ -1023,6 +1049,24 @@ pub(super) fn literal(word: &Word) -> Option<&[u8]> {
         }
         _ => None,
     }
+}
+
+/// The names of files or folders a word may give its command. Where the role is
+/// not known, `--x=a` and `-xa` may give `a`.
+pub(super) fn names_in(word: &Word) -> impl Iterator<Item = &[u8]> {
+    let values = match &word.value {
+        Fact::Known(values) => &values[..],
+        _ => &[],
+    };
+    let open = matches!(word.role, Role::Unknown | Role::Option);
+    values.iter().flat_map(move |value| {
+        let name = &value.bytes[..];
+        let equals = name.iter().position(|b| *b == b'=').map(|at| at + 1);
+        let glued = name.len() > 2 && name[0] == b'-' && name[1] != b'-';
+        let inside = [equals, glued.then_some(2)].into_iter().flatten();
+        let starts = std::iter::once(word.from).chain(inside.filter(move |_| open));
+        starts.map(|from| &name[from..])
+    })
 }
 
 // What the word gives its command as an argument.

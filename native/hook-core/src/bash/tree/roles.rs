@@ -340,8 +340,14 @@ pub(super) fn assign(name: &[u8], args: &[Arg<'_>]) -> Vec<(Role, usize)> {
         let Some(word) =
             word.filter(|w| !only_operands && (is_option(w) || option_like(&under, w)))
         else {
+            let instead = |options: &str| {
+                let mut options = options.split(' ');
+                options.any(|o| given.iter().any(|row| row.takes(o.as_bytes())))
+            };
             if under.iter().any(|r| {
-                r.role == Some(Role::Command) && r.place == (operands.len() + 1).to_string()
+                r.role == Some(Role::Command)
+                    && r.place == (operands.len() + 1).to_string()
+                    && !instead(r.unless)
             }) {
                 break;
             }

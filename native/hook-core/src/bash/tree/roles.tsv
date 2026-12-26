@@ -138,12 +138,13 @@ nice	-	-n	value	-
 nice	-	1	command	-
 sudo,doas	-	-[nEHSkb]	flag	-
 sudo,doas	-	-u -g	value	-
+sudo	-	-D --chdir	chdir	-
 sudo,doas	-	1	command	-
 env	-	-[i0]	flag	-
 env	-	-u	value	-
-env	-	-C	chdir	-
+env	-	-C --chdir	chdir	-
 env	-	-S --split-string	program:sh	-
-env	-	1	command	-
+env	-	1	command	-S --split-string
 timeout,gtimeout	-	-[v] --preserve-status --foreground	flag	-
 timeout,gtimeout	-	-k -s	value	-
 timeout,gtimeout	-	1	value	-

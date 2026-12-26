@@ -107,12 +107,34 @@ impl Cwd {
         to
     }
 
+    /// Where a program is that goes to `path` from here. It follows links before
+    /// it takes `..`.
+    pub(super) fn entered(&self, path: &[u8]) -> Self {
+        if climbs(path) {
+            return Cwd::unknown();
+        }
+        self.below(path)
+    }
+
+    /// The same if `path` is a folder that is there, and else nowhere.
+    pub(super) fn folder(&self, path: &[u8]) -> Self {
+        let from = |dir: &Vec<u8>| Path::new(OsStr::from_bytes(dir)).join(OsStr::from_bytes(path));
+        if self.dirs.iter().any(|dir| from(dir).is_dir()) {
+            return self.entered(path);
+        }
+        Cwd::default()
+    }
+
     /// Whether it can be a directory that is not among `dirs`, or one of them
     /// that holds what only the running shell knows.
     pub(super) fn is_open(&self) -> bool {
         let missing = |dir: &Vec<u8>| !Path::new(OsStr::from_bytes(dir)).is_dir();
         self.unsure || self.made != Made::Nothing && self.dirs.iter().any(missing)
     }
+}
+
+pub(super) fn climbs(path: &[u8]) -> bool {
+    path.split(|b| *b == b'/').any(|name| name == b"..")
 }
 
 /// `path` without `.`, and without `..` but at the start of a relative one.

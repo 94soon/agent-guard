@@ -1085,8 +1085,8 @@ impl Judge<'_> {
             names.has(Source::PROGRAM) || names.has(Source::ANY)
         };
         let alone = command.name == Fact::Known(Vec::new());
-        // It may be a file of a directory the command changed to.
-        if word.role == Role::Unknown && self.uses.moves && !self.names.personal {
+        // It may be a file.
+        if matches!(word.role, Role::Unknown | Role::Option) && !self.names.personal {
             if let Some(held) = self.names_file(word) {
                 self.found(&Out::Loose, held, None);
             }
@@ -1344,12 +1344,9 @@ impl Judge<'_> {
     // What only the whole path shows: a directory the command changed to, or
     // a template name that links to a protected file.
     fn names_file(&mut self, word: &Word) -> Option<Vec<u8>> {
-        let Fact::Known(values) = &word.value else {
-            return None;
-        };
         let (here, search) = (self.world.cwd, self.world.path);
-        values.iter().find_map(|value| {
-            let path = allow::normalize(&value.bytes[word.from..], self.world.home);
+        facts::names_in(word).find_map(|name| {
+            let path = allow::normalize(name, self.world.home);
             let absolute = path.starts_with(b"/");
             let links = || absolute && allow::has_env_exception(&path);
             if allow::matches_deny(&path) || links() && !allow::is_safe(&path, here, search) {
