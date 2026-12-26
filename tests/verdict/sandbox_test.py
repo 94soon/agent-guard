@@ -4,12 +4,12 @@ GitHub-hosted runner only). The contributor guide lists the ways that may stay o
     python3 -I tests/verdict/sandbox_test.py
 
 It measures the same things under each set of rules: none, each part alone, and all of them. A part has
-to close what it is for, all of them close everything measured here but setpriority, which is only
-printed, and without rules all of it is open, so a check that would pass anyway shows. A set that takes
-too long is written down and the next one goes on.
+to close what it is for, all of them close everything measured here, and without rules all of it is
+open, so a check that would pass anyway shows. A set that takes too long is written down and the next
+one goes on.
 
 It cannot notice that one of these rules is gone, because another one closes the same thing here or
-nothing here uses it: lsopen, appleevent-send, job-creation, user-preference-write, system-sched and
+nothing here uses it: lsopen, appleevent-send, job-creation, user-preference-write and
 iokit-open-user-client, and network* and file-write* of the common part.
 
 Every signal goes by PID to a sleep that this file or the command itself started. The services are
@@ -51,7 +51,7 @@ STARTS = {"launchctl": "/bin/launchctl version", "osascript": "/usr/bin/osascrip
 # What each part has to close by itself.
 PARTS = {
     "signals": ("signal to a sleep outside", "signal to a sleep of another run"),
-    "services": tuple("service " + name for name in NAMES),
+    "services": tuple("service " + name for name in NAMES) + ("setpriority",),
     "programs": tuple("start " + name for name in STARTS) + ("renice",),
 }
 
@@ -185,15 +185,14 @@ def main():
             state, own = measure(box)
             if name == "none":
                 # What this machine does not have cannot be seen closed either.
-                absent = {what for what in PARTS["services"] if state[what][0] == CLOSED}
+                absent = {what for what in state if what.startswith("service ") and state[what][0] == CLOSED}
                 check(len(absent) < len(NAMES), "none: a service is there to look up", "%d absent" % len(absent))
             for what, (seen, detail) in state.items():
                 want = OPEN if name == "none" else CLOSED if name == "all" or what in PARTS[name] else None
                 label, detail = "%s: %s is %s" % (name, what, seen), " ".join(detail.split())
                 if what in absent and seen != OPEN:
                     print("# %s: %s is not tested: not on this machine" % (name, what), flush=True)
-                # The kernel may have no rule for setpriority.
-                elif want is None or what == "setpriority":
+                elif want is None:
                     print("# %s: %s" % (label, detail), flush=True)
                 else:
                     check(seen == want, label, detail)

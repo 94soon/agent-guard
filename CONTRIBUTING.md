@@ -376,11 +376,10 @@ system program that `ALLOWED` in `verdict.py` does not name. A program it
 refuses ends with the exit status 126.
 
 These ways to a program outside the run may stay open; none has been measured: a
-change of its priority by a system call from python or perl, a system
-notification it waits for, shared memory, a program copied into the case's
-folder, and everything below the folder that `xcode-select -p` prints. The last
-two still run under the other rules. So a new case names no program outside its
-own run.
+system notification it waits for, shared memory, a program copied into the
+case's folder, and everything below the folder that `xcode-select -p` prints.
+The last two still run under the other rules. So a new case names no program
+outside its own run.
 
 Commands run only on a GitHub-hosted runner, where a gap in the sandbox reaches
 nobody's programs: `verdict.py answers`, `tests/verdict/sandbox_test.py`, which
