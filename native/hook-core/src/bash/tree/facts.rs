@@ -22,6 +22,8 @@ pub(crate) struct Value {
 const MAX_VALUES: usize = 64;
 // The most the values of one word may hold together.
 const MAX_BYTES: usize = 262_144;
+// Of macOS, the only system with this core.
+const PATH_MAX: usize = 1024;
 
 /// What the shell around the command gives.
 pub(crate) struct Around<'a> {
@@ -547,7 +549,16 @@ impl State<'_> {
         match (literal(word), &self.cwd) {
             (Some(b"-"), _) => Fact::Runtime,
             (Some(to), _) if to.starts_with(b"/") => Fact::Known(to.to_vec()),
-            (Some(to), Fact::Known(from)) => Fact::Known([from, &b"/"[..], to].concat()),
+            (Some(to), Fact::Known(from)) => {
+                let mut path = [from, &b"/"[..], to].concat();
+                // No system opens a longer path, and the end is what an entry
+                // names: each `cd` before it was judged on its own.
+                if let Some(extra) = path.len().checked_sub(PATH_MAX) {
+                    let cut = path[extra..].iter().position(|b| *b == b'/');
+                    path.drain(..extra + cut.unwrap_or(0));
+                }
+                Fact::Known(path)
+            }
             _ => Fact::Runtime,
         }
     }

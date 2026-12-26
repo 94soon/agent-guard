@@ -1128,7 +1128,7 @@ fn bash_call(obj: &serde_json::Map<String, Value>, tool_input: &Value) -> Step<C
 }
 
 fn holds(text: &[u8], word: &[u8]) -> bool {
-    text.windows(word.len()).any(|w| w == word)
+    memchr::memmem::find(text, word).is_some()
 }
 
 // ${LC_ALL:-${NAME:-${LANG:-}}}

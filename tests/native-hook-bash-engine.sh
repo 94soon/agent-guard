@@ -133,6 +133,26 @@ block|2|cp .env.example .env
 block|2|echo x >> ~/.config/agent-guard/settings
 ROWS
 
+# A command near the input limit answers within the core's CPU limit: its time
+# grows with the text, not with a process or a reading of the rest for each
+# command in it.
+while IFS='|' read -r count command; do
+  payload=$(jq -nc --arg c "$command" --argjson n "$count" --arg d "$work/repo" \
+    '{session_id:"engine",hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:([range($n) | $c] | join("\n"))},cwd:$d}')
+  run engine ab state.tree ''
+  if [ "$(cat "$work/status")" = 0 ] && grep -q '^allow core-' "$work/trace"; then
+    echo "ok - $count times $command: the engine answers"
+  else
+    echo "not ok - $count times $command: status $(cat "$work/status"), trace $(cat "$work/trace")" >&2
+    fail=1
+  fi
+done <<'ROWS'
+12000|jq -n 'env.HOME'
+3000|cat a | sort | uniq -c
+9000|cd sub && ls
+4000|echo x > out.txt
+ROWS
+
 # The refusals: the engine ends as the CLI does, and both keep in the audit
 # record the reason they print, or null when they print none. SETTINGS are
 # environment assignments. The container list of $work/unread is a directory.

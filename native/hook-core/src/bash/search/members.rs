@@ -83,47 +83,27 @@ impl Search<'_> {
         {
             return Ok(text.to_vec());
         }
-        let script = parser(
-            "bash_neutralize_jq_env_members",
-            "JE_CMD=$je_cmd LC_ALL=C awk '",
-        )?;
-        let Some(rows) = self.awk(script.as_ref(), &[], &[("JE_CMD", text)], b"")? else {
+        let Some(mut calls) = jq::Calls::of(text) else {
             return Ok(text.to_vec());
         };
-        let mut spans = Vec::new();
         let mut base = Vec::new();
-        for row in rows.split(|&c| c == b'\n') {
-            if row == b"F 0 1" {
-                let Some(target) = cwd::rebase_target(text, false) else {
-                    return Ok(text.to_vec());
-                };
-                base = target;
-            }
-            if let Some(span) = row.strip_prefix(b"S ") {
-                let mut fields = span.split(|&b| b == b' ');
-                spans.push((
-                    number(fields.next().unwrap())? - 1,
-                    number(fields.next().ok_or(INVALID)?)?,
-                ));
-            }
+        if calls.moves && !calls.sources {
+            let Some(target) = cwd::rebase_target(text, false) else {
+                return Ok(text.to_vec());
+            };
+            base = target;
         }
-        if spans.is_empty() || self.conflict(&base, false) {
+        if calls.programs.is_empty() || self.conflict(&base, false) {
             return Ok(text.to_vec());
         }
-        spans.sort_unstable();
-        let filter = parser("jq_filter_without_field_names", "envonly=\"${2-}\" '")?;
-        let mut out = text.to_vec();
-        for (a, b) in spans.into_iter().rev() {
-            let old = out.get(a..b).ok_or(INVALID)?;
-            if let Some(new) = self.raw_awk(
-                filter.as_ref(),
-                &[("envonly", b"env")],
-                &[("JQ_FILTER", old)],
-                b"",
-            )? {
-                out.splice(a..b, new);
-            }
+        calls.programs.sort_unstable();
+        let (mut out, mut at) = (Vec::new(), 0);
+        for (start, end) in calls.programs {
+            out.extend(&text[at..start]);
+            out.extend(jq::without_field_names(&text[start..end], true));
+            at = end;
         }
+        out.extend(&text[at..]);
         Ok(out)
     }
 

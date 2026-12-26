@@ -40,6 +40,7 @@
 //! | `bash_strip_request_sentence_end`     | `exceptions::request_sentence_end` |
 //! | `search_operand_spans`, `bash_strip_tracked_file_operands`, `tracked_file_exception_applies` | `search::Search::{spans,strip_tracked,tracked}` |
 //! | `bash_strip_program_text`, `program_text_bare_suffixes`, `program_text_residual`, `program_text_literals`, `bash_strip_empty_calls` | `search::Search::{strip_program,suffixes,residual,literals,empty_calls}` |
+//! | `jq_filter_without_field_names`, the awk readers of a jq call | `search::jq` |
 //! | `bash_neutralize_jq_env_members`, `bash_neutralize_runtime_globals`, `shell_neutralize_quoted_brackets_for_policy` | `search::Search::{jq_members,runtime_globals,brackets}` |
 //! | `gh_cache_builtin` | `search::gh_cache_builtin` |
 //! | `bash_matches_deny_path` | `paths::Paths::report`, which asks `tree::judge` instead of the text passes |

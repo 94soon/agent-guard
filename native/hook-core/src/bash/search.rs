@@ -6,6 +6,7 @@ use super::{allow, cwd, deny_path, message};
 use crate::*;
 use std::process::Command;
 
+mod jq;
 mod members;
 mod program;
 

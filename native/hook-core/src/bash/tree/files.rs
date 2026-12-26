@@ -14,7 +14,7 @@ use super::*;
 use crate::bash::text::{basename, find, is_one_of};
 
 /// Where text may come from. More than one of these can hold.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(super) struct Source(u8);
 
 impl Source {
@@ -49,7 +49,7 @@ fn all(sources: impl Iterator<Item = Source>) -> Source {
 }
 
 /// What the commands from one place on do.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(super) struct Rest {
     /// Of the names of the files they open, and of the commands they run.
     pub names: Source,
@@ -95,6 +95,7 @@ pub(super) struct Copied {
 }
 
 type Place = (usize, usize);
+pub(super) type Moment = (Rest, Rest, Option<usize>);
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Files {
@@ -189,6 +190,14 @@ impl Files {
         self.after_part(self.first(at))
     }
 
+    /// All that the answers here can take from `at`: two places of one moment
+    /// have the same.
+    pub(super) fn moment(&self, at: usize) -> Moment {
+        let guesses = !self.guesses.is_empty();
+        let part = guesses.then(|| self.first(at));
+        (self.rest(at), self.after(at), part)
+    }
+
     fn after_part(&self, part: usize) -> Rest {
         let next = part + usize::from(!self.unordered);
         self.parts.get(next).copied().unwrap_or_default()
@@ -216,12 +225,12 @@ impl Files {
         }
     }
 
-    /// How many words name `name`, in lower case, once the shell has put them
-    /// together: `li"st"`, or `$n` with a known value. The disk may not tell
-    /// `List` from `list`.
-    pub(super) fn mentions(&self, name: &[u8]) -> usize {
+    /// Whether two words name `name`, in lower case, once the shell has put
+    /// them together: `li"st"`, or `$n` with a known value. The disk may not
+    /// tell `List` from `list`.
+    pub(super) fn is_named_twice(&self, name: &[u8]) -> bool {
         let holds = |(value, _): &&(Vec<u8>, Place)| find(value, name).is_some();
-        self.values.iter().filter(holds).count()
+        self.values.iter().filter(holds).nth(1).is_some()
     }
 
     /// Whether a command that may run a file, move it or hand it on names it.

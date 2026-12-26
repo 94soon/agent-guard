@@ -7,6 +7,8 @@ publish = false
 
 [dependencies]
 serde_json = { version = "=1.0.145", features = ["preserve_order", "arbitrary_precision", "unbounded_depth"] }
+# serde_json's own search of a text.
+memchr = "=2.8.3"
 # Pin the transitive ordered-map dependency to the compiler's supported MSRV.
 indexmap = "=2.11.4"
 
