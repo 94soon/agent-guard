@@ -235,9 +235,15 @@ impl Matcher {
         self.is_match(state)
     }
 
-    /// Where `text` leads to from the start.
-    pub(super) fn after(&mut self, text: &[u8]) -> Place {
-        let state = self.read(0, text);
+    /// Where a line starts.
+    pub(super) fn start(&self) -> Place {
+        Some(self.states[0].at.clone())
+    }
+
+    /// Where `text` leads to from `place`.
+    pub(super) fn after(&mut self, place: &Place, text: &[u8]) -> Place {
+        let from = self.state(place.clone()?);
+        let state = self.read(from, text);
         (state != HIT).then(|| self.states[state as usize].at.clone())
     }
 
