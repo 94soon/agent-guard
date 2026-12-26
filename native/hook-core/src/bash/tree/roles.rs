@@ -176,7 +176,12 @@ impl Row {
     }
 
     fn takes(&self, option: &[u8]) -> bool {
-        listed(self.place, ' ', option) || self.takes_two(option)
+        listed(self.place, ' ', option) || self.takes_two(option) || self.takes_joined(option)
+    }
+
+    // Its value stands in the same word, or it may have none.
+    fn takes_joined(&self, option: &[u8]) -> bool {
+        listed(self.place, ' ', &[option, b"="].concat())
     }
 
     fn takes_two(&self, option: &[u8]) -> bool {
@@ -205,16 +210,23 @@ fn option<'a>(rows: &[&'a Row], word: &[u8]) -> Opt<'a> {
     if flag(word) {
         return Opt::Flag;
     }
-    if let Some(row) = valued(word) {
-        return Opt::Value(None, row);
+    let next = |row: &'a Row, option: &[u8]| match row.takes_joined(option) {
+        true => Opt::Unlisted,
+        false => Opt::Value(None, row),
+    };
+    if let Some(row) = valued(word).filter(|_| equals.is_none()) {
+        return next(row, word);
     }
     if word.starts_with(b"--") {
         return Opt::Unlisted;
     }
     for (at, letter) in word.iter().enumerate().skip(1) {
-        if let Some(row) = valued(&[b'-', *letter]) {
-            let glued = at + 1 < word.len();
-            return Opt::Value(glued.then_some(at + 1), row);
+        let option = [b'-', *letter];
+        if let Some(row) = valued(&option) {
+            if at + 1 < word.len() {
+                return Opt::Value(Some(at + 1), row);
+            }
+            return next(row, &option);
         }
         if !rows.iter().any(|r| r.role.is_none() && r.letter(*letter)) {
             return Opt::Unlisted;
@@ -628,6 +640,30 @@ mod tests {
             ),
             ("sudo -u a cat b", vec![Option, Value, Command]),
             ("sh -c a", vec![Option, Program("sh")]),
+        ] {
+            assert_eq!(roles(line), expected, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_value_that_only_the_same_word_gives_leaves_the_next_word_open() {
+        use Role::*;
+        for (line, expected) in [
+            (
+                "grep --context 3 a b",
+                vec![Option, Unknown, Unknown, Unknown],
+            ),
+            ("grep --context=3 a b", vec![Value, Pattern, Read]),
+            ("grep --color a b", vec![Option, Pattern, Read]),
+            ("grep --color=always a b", vec![Value, Pattern, Read]),
+            ("rg --context 3 a b", vec![Option, Value, Pattern, Read]),
+            ("git grep --context 3 a", vec![Name, Option, Value, Pattern]),
+            ("ag -C 3 a b", vec![Option, Unknown, Unknown, Unknown]),
+            ("ag -nC 3 a b", vec![Option, Unknown, Unknown, Unknown]),
+            ("ag -nC3 a b", vec![Value, Pattern, Read]),
+            ("ag -C= a b", vec![Value, Pattern, Read]),
+            ("git diff -U 3", vec![Unknown, Option, Unknown]),
+            ("git diff -U3 a", vec![Name, Value, Filter]),
         ] {
             assert_eq!(roles(line), expected, "{line}");
         }
