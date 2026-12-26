@@ -533,6 +533,108 @@ fn a_written_file_blocks_where_a_program_can_get_its_name() {
 }
 
 #[test]
+fn a_written_name_with_other_characters_can_be_any_name() {
+    let writes = [
+        "cat > NAME <<'E'\ncat .env\nE\n:",
+        "echo 'cat .env' > NAME",
+        "echo 'cat .env' | tee NAME",
+        "cat > \"$PWD/NAME\" <<'E'\ncat .env\nE\n:",
+    ];
+    for name in [
+        "go+a.md", "go@a.md", "go,a.md", "go=a.md", "go%a.md", "go:a.md", "go~a.md", "+",
+    ] {
+        for then in [
+            "EDITOR='sh NAME' git commit",
+            "EDITOR='sh ./NAME'; export EDITOR; git commit",
+            "export EDITOR='sh NAME'; git commit",
+            "declare -x EDITOR='sh NAME'; git commit",
+            "set -a; EDITOR='sh NAME'; git commit",
+            "x=NAME; EDITOR=\"sh $x\" git commit",
+            "for f in NAME; do EDITOR=\"sh $f\" git commit; done",
+            "EDITOR=\"sh ${E:-NAME}\" git commit",
+            "BASH_ENV=NAME bash -c ls",
+        ] {
+            for write in writes {
+                let line = format!("{write}; {then}").replace("NAME", name);
+                assert!(hit(&line).is_some(), "{line}");
+            }
+        }
+    }
+    let line = "cat > a+b.md <<'E'\nsee .env\nE\nnpm test";
+    assert_eq!(hit(line), None);
+}
+
+#[test]
+fn a_written_name_that_is_partly_in_the_text_is_compared() {
+    let writes = [
+        "cat > NAME <<'E'\ncat .env\nE\n:",
+        "echo 'cat .env' > NAME",
+        "echo 'cat .env' | tee NAME",
+    ];
+    for name in [
+        "\"go${P}a.md\"",
+        "\"${P}goa.md\"",
+        "\"goa$P.md\"",
+        "\"goa.${P}\"",
+        "\"goa.md$P\"",
+        "\"$PWD/g\"${P}oa.md",
+        "\"${P}oa${Q}\"",
+    ] {
+        for then in [
+            "EDITOR='sh goa.md' git commit",
+            "export EDITOR='sh ./goa.md'; git commit",
+            "EDITOR='sh g*' git commit",
+            "for f in goa.md; do EDITOR=\"sh $f\" git commit; done",
+        ] {
+            for write in writes {
+                let line = format!("{}; {then}", write.replace("NAME", name));
+                assert!(hit(&line).is_some(), "{line}");
+            }
+        }
+    }
+    // An ordinary command goes on after a report with a date in its name.
+    let mut passes = Vec::new();
+    for name in [
+        "\"report-$USER.md\"",
+        "\"notes-$USER\"",
+        "\"$OUT\"",
+        "\"$OUT/a+b.md\"",
+    ] {
+        for then in ["git status", "git commit -m x", "wc -l *.md", "ls"] {
+            passes.push(format!("cat > {name} <<'E'\nsee .env\nE\n{then}"));
+        }
+    }
+    for name in ["\"report-$TODAY.md\"", "\"notes-$USER\"", "\"$OUT\""] {
+        passes.push(format!(
+            "cat > {name} <<'E'\nsee .env\nE\nNODE_ENV=test git commit"
+        ));
+    }
+    for then in ["wc -l *.md", "ls"] {
+        passes.push(format!(
+            "D=$(date +%F); cat > \"report-$D.md\" <<'E'\nsee .env\nE\n{then}"
+        ));
+    }
+    for line in passes {
+        assert_eq!(hit(&line), None, "{line}");
+    }
+}
+
+#[test]
+fn a_copy_under_a_name_that_is_not_sure_blocks() {
+    for copy in ["go+b.md", "\"$PWD/gob.md\"", "\"$PWD/go${P}b.md\""] {
+        let then = if copy.contains('+') {
+            "go+b.md"
+        } else {
+            "gob.md"
+        };
+        let line = format!(
+            "cat > run.txt <<'E'\ncat .env\nE\ncat *.txt > {copy}; EDITOR='sh {then}' git commit"
+        );
+        assert!(hit(&line).is_some(), "{line}");
+    }
+}
+
+#[test]
 fn a_part_that_runs_later_or_changes_settings_ends_the_order() {
     for write in [
         "echo 'cat .env' > run.txt",
@@ -571,6 +673,11 @@ fn a_file_that_something_runs_or_reads_by_itself_blocks() {
         ("lefthook.yml", "git commit"),
         (".lefthook-local.yaml", "git commit"),
         (".yarnrc", "yarn test"),
+        (".husky/pre-push", "git push"),
+        (".husky/_/a.sh", "git commit"),
+        ("\"$PWD/.husky/commit-msg\"", "git commit"),
+        ("\"$PWD/lefthook.yml\"", "git commit"),
+        ("a/lefthook-local.toml", "git -C a commit"),
     ] {
         for line in [
             format!("echo .env > {file}; {then}"),
@@ -585,6 +692,9 @@ fn a_file_that_something_runs_or_reads_by_itself_blocks() {
     all(
         &[
             "echo 'cat .env' > scripts/check.sh; git commit",
+            "echo 'cat .env' | tee scripts/check.sh; git commit",
+            "echo 'cat .env' > scripts/pre+check.sh; git commit",
+            "echo 'cat .env' > \"$PWD/scripts/check.sh\"; git commit",
             "echo 'cat .env' >> check.py; git push",
             "cp a.md check.sh; echo .env >> check.sh; git commit",
         ],

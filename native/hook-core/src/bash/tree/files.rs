@@ -429,7 +429,7 @@ impl Files {
             let name = match facts::literal(word) {
                 Some(path) if path.starts_with(b"/dev/") => continue,
                 Some(path) => Some(basename(path).to_ascii_lowercase()),
-                None => last_part(word, text),
+                None => last_part(word, text).filter(|name| is_plain(name)),
             };
             match name {
                 Some(name) => _ = self.written.insert(name),
@@ -489,7 +489,12 @@ impl Files {
                 let name = basename(path).to_ascii_lowercase();
                 self.held.entry(name).or_default().add(from);
             }
-            None => self.held_anywhere.add(from),
+            None => {
+                if let Some(name) = last_part(word, text) {
+                    self.held.entry(name).or_default().add(from);
+                }
+                self.held_anywhere.add(from)
+            }
         }
         let from = from.of_files();
         if from != Source::NONE {
@@ -1148,17 +1153,39 @@ fn is_default(rest: &[u8]) -> bool {
     matches!(rest.first(), Some(b'-' | b'=' | b'+'))
 }
 
-/// The last part of a path that only the running shell knows, in lower case,
-/// where the text has that part: `"$DIR/notes.md"`.
+/// The last part of a path that only the running shell knows, in lower case, as
+/// far as the text has it: `notes.md` of `"$DIR/notes.md"`, `*.md` of
+/// `"x-$DAY.md"`, and None of `"$FILE"`.
 pub(super) fn last_part(word: &Word, text: &[u8]) -> Option<Vec<u8>> {
-    let pieces = word.pieces.iter().filter(|p| p.part != Part::Mark);
-    let end = pieces.rev().take_while(|p| p.part == Part::Text);
-    let mut end: Vec<&[u8]> = end.map(|p| &text[p.span.clone()]).collect();
-    end.reverse();
-    let end = end.concat();
-    let at = end.iter().rposition(|b| *b == b'/')?;
-    let name = end[at + 1..].to_ascii_lowercase();
-    is_plain(&name).then_some(name)
+    // The text around what is not known.
+    let mut known: Vec<Vec<u8>> = vec![Vec::new()];
+    for piece in &word.pieces {
+        match piece.part {
+            Part::Mark => {}
+            Part::Text | Part::Glob | Part::Brace => {
+                let mut raw = &text[piece.span.clone()];
+                if let Some(at) = raw.iter().rposition(|b| *b == b'/') {
+                    known = vec![Vec::new()];
+                    raw = &raw[at + 1..];
+                }
+                known.last_mut()?.extend(raw.to_ascii_lowercase());
+            }
+            // No plain name, so nothing is sure.
+            Part::Unsure => known.last_mut()?.push(b'?'),
+            _ => known.push(Vec::new()),
+        }
+    }
+    // A variable can hold a `/`, and then the name starts in it.
+    let name = match &known[..] {
+        [name] => name.clone(),
+        [.., end] if !end.is_empty() => [b"*", &end[..]].concat(),
+        [start, ..] if !start.is_empty() => [start, &b"*"[..]].concat(),
+        [..] => {
+            let middle = known.iter().find(|part| !part.is_empty())?;
+            [b"*", &middle[..], b"*"].concat()
+        }
+    };
+    (!name.is_empty()).then_some(name)
 }
 
 fn is_v(word: &Word) -> bool {

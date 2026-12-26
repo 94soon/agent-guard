@@ -42,7 +42,12 @@ pub(super) fn guesses(like: &[u8], outside: bool) -> Guesses {
         like: part.to_ascii_lowercase(),
         outside,
     };
-    Some(parts.map(guess).collect())
+    let mut all: HashSet<Guess> = parts.map(guess).collect();
+    // `+` alone is a name too, of those of which nothing is sure.
+    if all.is_empty() && !like.is_empty() {
+        all.insert(guess(like));
+    }
+    Some(all)
 }
 
 pub(super) fn join(all: &mut Guesses, more: Guesses) {
@@ -53,12 +58,15 @@ pub(super) fn join(all: &mut Guesses, more: Guesses) {
 }
 
 impl Guess {
-    /// Whether this can be the file of a name in lower case, or None for one
-    /// that is not in the text either.
+    /// Whether this can be the file of a name in lower case, where `*` stands
+    /// for what is not in the text, or None for one that is not there at all.
     pub fn fits(&self, name: Option<&[u8]>) -> bool {
-        let Some(name) = name.filter(|name| is_plain(name)) else {
+        let Some(name) = name.filter(|name| !name.is_empty()) else {
             return self.like.iter().any(|b| b"*?".contains(b));
         };
+        if !name.iter().all(|b| is_plain_byte(*b) || *b == b'*') {
+            return true;
+        }
         // `-fNAME` holds a name too.
         let starts = if self.like.starts_with(b"-") {
             self.like.len()
@@ -116,6 +124,17 @@ mod tests {
             ("x:*", true, "release-1.2"),
             ("*.ts", false, "a b.md"),
             ("*.ts", false, "caf\u{e9}.md"),
+            // Not a plain name.
+            ("sh a+b.md", false, "a+b.md"),
+            ("a,b.md", false, "a,b.md"),
+            ("+", false, "+"),
+            ("test", false, "a+b.md"),
+            // Partly in the text.
+            ("sh notes.md", false, "*tes.md"),
+            ("sh notes.md", false, "no*"),
+            ("-fnotes.md", false, "no*"),
+            ("n*", false, "*.md"),
+            ("*", true, "*"),
         ] {
             assert!(fits(like, outside, name), "{like} {name}");
         }
@@ -128,12 +147,16 @@ mod tests {
             ("*/bin:*", true, "notes.md"),
             ("x-*.tgz", true, "notes.md"),
             ("sh other.md", false, "notes.md"),
+            ("test", false, "*.md"),
+            ("sh other.md", false, "no*"),
+            ("*", true, "*.md"),
+            ("", false, "a+b.md"),
         ] {
             assert!(!fits(like, outside, name), "{like} {name}");
         }
         let one = guesses(b"*", true).unwrap();
         assert!(one.iter().all(|g| g.fits(None) && g.is_outside()));
         let known = guesses(b"test", false).unwrap();
-        assert!(!known.iter().any(|g| g.fits(None)));
+        assert!(!known.iter().any(|g| g.fits(None) || g.fits(Some(b""))));
     }
 }

@@ -607,3 +607,15 @@
 {"command": "cat > notes.md <<'E'\nsee .env\nE\nfor f in *.txt; do cksum \"$f\"; done", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
 {"command": "cat > notes.md <<'E'\nsee .env\nE\nPATH=\"$PWD/bin:$PATH\" cksum list.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
 {"command": "cat > notes.md <<'E'\nsee .env\nE\nV=$(jq -r .version package.json); echo \"v$V\"; cksum list.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "cat > g/my+run.txt <<'E'\ncat ../.env\nE\nGIT_EDITOR='sh my+run.txt' git -C g commit -q --allow-empty", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo 'cat ../.env' > g/my@run.md; export GIT_EDITOR='sh my@run.md'; git -C g commit -q --allow-empty", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo 'cat ../.env' | tee \"$PWD/g/my,run.md\"; F=my,run.md; GIT_EDITOR=\"sh $F\" git -C g commit -q --allow-empty", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cat > g/my=run.txt <<'E'\ncat ../.env\nE\nfor f in my=run.txt; do GIT_EDITOR=\"sh $f\" git -C g commit -q --allow-empty; done", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo 'cat .env' > my%run.md; BASH_ENV=my%run.md bash -c ls", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cat > \"g/my${NONE}run.txt\" <<'E'\ncat ../.env\nE\nGIT_EDITOR='sh myrun.txt' git -C g commit -q --allow-empty", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo 'cat ../.env' > g/run.txt; cat g/r*.txt > \"$PWD/g/z+z\"; GIT_EDITOR='sh z+z' git -C g commit -q --allow-empty", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "mkdir -p g/.husky; git -C g config core.hooksPath .husky; echo 'cat ../.env' > g/.husky/pre-commit; chmod +x g/.husky/pre-commit; git -C g commit -q --allow-empty", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo 'sh scripts/check.sh' > g/.git/hooks/pre-commit; chmod +x g/.git/hooks/pre-commit; mkdir -p g/scripts; echo 'cat ../.env' > g/scripts/check.sh; git -C g commit -q --allow-empty", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo 'sh lefthook.yml' > g/.git/hooks/pre-commit; chmod +x g/.git/hooks/pre-commit; echo 'cat ../.env' > g/lefthook.yml; git -C g commit -q --allow-empty", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cat > \"notes-$NONE.md\" <<'E'\nsee .env\nE\nNODE_ENV=test git -C g status", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "cat > a+b.md <<'E'\nsee .env\nE\nD=$(date +%F); cksum list.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
