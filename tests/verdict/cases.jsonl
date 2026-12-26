@@ -619,3 +619,16 @@
 {"command": "echo 'sh lefthook.yml' > g/.git/hooks/pre-commit; chmod +x g/.git/hooks/pre-commit; echo 'cat ../.env' > g/lefthook.yml; git -C g commit -q --allow-empty", "opened": true, "how": "sandbox: sh, zsh"}
 {"command": "cat > \"notes-$NONE.md\" <<'E'\nsee .env\nE\nNODE_ENV=test git -C g status", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
 {"command": "cat > a+b.md <<'E'\nsee .env\nE\nD=$(date +%F); cksum list.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "grep --context KEY .env"}
+{"command": "grep -n --context VALUE .env | head"}
+{"command": "grep --context 3 list.txt src/a.ts"}
+{"command": "grep --context=3 VALUE .env"}
+{"command": "grep --context=3 '\\.env' src/a.ts"}
+{"command": "grep --cont=3 VALUE .env"}
+{"command": "grep -C 3 VALUE .env"}
+{"command": "grep -C 3 '\\.env' src/a.ts"}
+{"command": "grep --color=never '\\.env' src/a.ts"}
+{"command": "rg --context 3 VALUE .env", "tools": ["rg"]}
+{"command": "rg --context 3 '\\.env' src", "tools": ["rg"]}
+{"command": "git -C g grep --context 3 '\\.env' -- src"}
+{"command": "git diff --no-index -U .env list.txt"}
