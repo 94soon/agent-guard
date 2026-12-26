@@ -443,15 +443,18 @@ selection before merging, dispatch the workflow on the branch:
 `gh workflow run mutation-check.yml --ref <branch>`.
 
 Main push runs go one at a time, and GitHub cancels every waiting one but the
-newest, so a failed run can cover several merges. Find the last push run that
-passed, then the merges after it:
+newest, so a failed run can cover several merges. Find the newest push run that
+passed before the failed one, then the merges after it:
 
 ```sh
-gh run list --workflow mutation-check.yml --branch main --event push --status success --limit 1 --json headSha
+gh run list --workflow mutation-check.yml --branch main --event push --status success --limit 100 \
+  --json databaseId,headSha --jq 'map(select(.databaseId < <failed-run-id>))[0].headSha'
 git log --first-parent --oneline <passed-sha>..<failed-sha>
 ```
 
-The failed job's log names the surviving mutants. Check out a commit from that
+A cancelled run has no verdict; read the next run that finished. Do not rerun an
+old main push run: it joins the same group and can cancel the newest waiting
+run. Dispatch the workflow instead, as below. The failed job's log names the surviving mutants. Check out a commit from that
 list and run `sh tests/mutation-check.sh ID...` with those ids. To run every
 group at one commit instead, push a temporary branch there, dispatch the
 workflow on it and delete the branch afterwards.
@@ -558,7 +561,7 @@ on a push to `main`, when dispatched, and on a pull request that changes what it
 | Plugin Layout | Codex, Claude, marketplaces, release archive, and submission metadata |
 | HOL Plugin Scanner | Independent plugin scanner |
 | PR ticket | The PR body names a Linear ticket, `94S-<number>`. `Fixes 94S-123` closes the ticket on merge; `Refs 94S-123` or `Part of 94S-123` links it without closing, for the earlier PRs of a multi-PR ticket. Dependabot PRs and the `release/v*` PRs of `github-actions[bot]` pass. An outside contributor has no ticket, so the check fails until a maintainer creates one and edits the PR body, which re-runs it. The release workflow dispatches `pr-ticket.yml` on its release branch because its PR starts no `pull_request` run |
-| Rule mutations fail a test (group) | Each hand-written rule mutant fails a listed test; every group runs on a push to `main` and daily, and release verification dispatches every group at the release SHA, including at a merge commit, where a later merge can cancel the waiting push run. A pull request runs `Rule mutations fail a test (selected)` for its selected mutants instead, behind `Rule mutation gate` |
+| Rule mutations fail a test (group) | Each hand-written rule mutant fails a listed test; every group runs on a push to `main` and daily, and release verification dispatches every group at the release SHA, including at a merge commit, whose push run can wait behind an earlier main run longer than the release's 150-minute wait. A pull request runs `Rule mutations fail a test (selected)` for its selected mutants instead, behind `Rule mutation gate` |
 
 Only the Linux scanner job (partition 4) and the Linux Codex navigation job
 install the pinned, checksum-verified real scanner, the second for the rule

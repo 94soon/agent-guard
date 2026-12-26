@@ -60,18 +60,23 @@ rm -f "$mutant"
 printf 'ok - dispatch runs never share a cancellable group (%s workflows)\n' "$checked"
 
 # Main pushes of the mutation check share one group and never cancel a running
-# run; schedule and dispatch keep a group per run.
+# run; schedule and dispatch keep a group per run. The whole block is compared:
+# a key such as `queue: max` would keep every waiting run.
+mutation_block="  group: \${{ github.workflow }}-\${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  cancel-in-progress: \${{ github.event_name == 'pull_request' }}"
 mutation_queues() {
-  grep -Fxq "  group: \${{ github.workflow }}-\${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}" "$1" \
-    && grep -Fxq "  cancel-in-progress: \${{ github.event_name == 'pull_request' }}" "$1"
+  [ "$(awk '/^concurrency:/ { on = 1; next } on && /^(#|$)/ { next } on && /^[^ ]/ { exit } on' "$1")" = "$mutation_block" ]
 }
 mutation="$ROOT/.github/workflows/mutation-check.yml"
 mutation_queues "$mutation" || fail 'mutation-check.yml: main pushes queue, other events keep their own group'
-# Must fail: a per-run push group, a cancelled push run, an unguarded ref.
+# Must fail: a per-run push group, a cancelled push run, an unguarded ref, a
+# queue that keeps every waiting run.
 mutant=$(mktemp)
 for change in "s/(github.event_name == 'push' && github.ref) || //" \
   "s/cancel-in-progress: .*/cancel-in-progress: \${{ github.event_name == 'pull_request' || github.event_name == 'push' }}/" \
-  "s/(github.event_name == 'push' \&\& github.ref)/github.ref/"; do
+  "s/(github.event_name == 'push' \&\& github.ref)/github.ref/" \
+  's/^  cancel-in-progress: .*/&\
+  queue: max/'; do
   sed "$change" "$mutation" > "$mutant"
   if mutation_queues "$mutant"; then fail "control: not seen: $change"; fi
 done
