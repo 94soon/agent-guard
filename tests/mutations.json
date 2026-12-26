@@ -7004,8 +7004,8 @@
   {
     "id": "check-pii-bash-unread",
     "rule": "check_pii_hook_input: a Bash command that could not be read was not checked",
-    "old": "      content=$(json_value \"$JV_COMMAND\" \"$input\") || return 2\n",
-    "new": "      content=$(json_value \"$JV_COMMAND\" \"$input\")\n",
+    "old": "      content=$(json_value '.tool_input.command // .tool_input.cmd // empty' \"$input\") || return 2\n",
+    "new": "      content=$(json_value '.tool_input.command // .tool_input.cmd // empty' \"$input\")\n",
     "tests": [
       "tests/hook-extract-unit.sh"
     ]

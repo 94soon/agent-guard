@@ -3969,7 +3969,9 @@ check_pii_hook_input() {
       block_on_pii_text "proposed apply_patch added lines" "$content"
       ;;
     Bash)
-      content=$(json_value "$JV_COMMAND" "$input") || return 2
+      # Not JV_COMMAND, for which a tool_input that is no object has no command:
+      # its text was not checked either.
+      content=$(json_value '.tool_input.command // .tool_input.cmd // empty' "$input") || return 2
       block_on_pii_text "Bash command" "$content"
       ;;
     WebFetch|WebSearch|Agent|Task|mcp__*)
