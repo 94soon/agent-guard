@@ -59,6 +59,25 @@ has_push "$mutant" || fail 'control: a push trigger is not seen'
 rm -f "$mutant"
 printf 'ok - dispatch runs never share a cancellable group (%s workflows)\n' "$checked"
 
+# Main pushes of the mutation check share one group and never cancel a running
+# run; schedule and dispatch keep a group per run.
+mutation_queues() {
+  grep -Fxq "  group: \${{ github.workflow }}-\${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}" "$1" \
+    && grep -Fxq "  cancel-in-progress: \${{ github.event_name == 'pull_request' }}" "$1"
+}
+mutation="$ROOT/.github/workflows/mutation-check.yml"
+mutation_queues "$mutation" || fail 'mutation-check.yml: main pushes queue, other events keep their own group'
+# Must fail: a per-run push group, a cancelled push run, an unguarded ref.
+mutant=$(mktemp)
+for change in "s/(github.event_name == 'push' && github.ref) || //" \
+  "s/cancel-in-progress: .*/cancel-in-progress: \${{ github.event_name == 'pull_request' || github.event_name == 'push' }}/" \
+  "s/(github.event_name == 'push' \&\& github.ref)/github.ref/"; do
+  sed "$change" "$mutation" > "$mutant"
+  if mutation_queues "$mutant"; then fail "control: not seen: $change"; fi
+done
+rm -f "$mutant"
+printf 'ok - main mutation runs queue in one group\n'
+
 # The runners are shared with other repositories: the long matrices of a
 # release verification hold at most these many runners at a time.
 job_block() { awk -v job="  $2:" '$0 == job { on = 1; next } on && /^  [a-z][a-z0-9-]*:$/ { exit } on' "$ROOT/.github/workflows/$1"; }

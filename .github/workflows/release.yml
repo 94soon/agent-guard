@@ -356,9 +356,12 @@ jobs:
           elif [ "$SOURCE_SHA" = "$RELEASE_SHA" ]; then
             git fetch origin main
             [ "$(git rev-parse origin/main)" = "$SOURCE_SHA" ] || exit 1
-            # Dispatch the required workflows that do not start on the merge push.
+            # Dispatch the required workflows that do not start on the merge push,
+            # and mutation-check.yml: its main push runs queue in one group, so a
+            # later merge can cancel the run waiting for this commit.
             cut -f1 .github/release-checks.tsv | sort -u | while IFS= read -r workflow; do
-              if awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on' ".github/workflows/$workflow" | grep -Eq '^  push:'; then
+              if [ "$workflow" != mutation-check.yml ] \
+                && awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on' ".github/workflows/$workflow" | grep -Eq '^  push:'; then
                 continue
               fi
               if sh .github/scripts/release-checks.sh "$SOURCE_SHA" 0 "$workflow" > /dev/null 2>&1; then

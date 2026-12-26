@@ -213,6 +213,28 @@ good_checks || fail 'an earlier successful dispatched run satisfies a queued new
 only_ci || fail 'dispatch step skips a workflow with a successful run'
 printf 'ok - a completed successful run at the exact SHA is reused while a newer run is still queued\n'
 
+# The release dispatches mutation-check.yml over the merge push's older run.
+# That run has no check runs here: reading it could not pass.
+mc_suite=$(printf '%s' mutation-check.yml | cksum | cut -d ' ' -f1)
+push_and_dispatch() { # push status, push conclusion, dispatch suite, dispatch status, dispatch conclusion
+  jq -n --arg sha "$head" --arg ps "$1" --arg pc "$2" --argjson ds "$3" --arg s "$4" --arg c "$5" '
+    def run(id; event; suite; status; conclusion): {id:id,event:event,head_sha:$sha,
+      path:".github/workflows/mutation-check.yml",check_suite_id:suite,status:status,
+      conclusion:(if conclusion == "" then null else conclusion end)};
+    [{workflow_runs:[run(1; "push"; 555; $ps; $pc), run(9; "workflow_dispatch"; $ds; $s; $c)]}]' \
+    > "$case_dir/mutation-check.yml.json"
+}
+only_mc() { sh "$ROOT/.github/scripts/release-checks.sh" "$head" 0 mutation-check.yml; }
+for push_state in queued: pending: in_progress: completed:cancelled; do
+  push_and_dispatch "${push_state%:*}" "${push_state#*:}" "$mc_suite" completed success
+  only_mc > /dev/null || fail "the dispatched run is read over a $push_state push run"
+  push_and_dispatch "${push_state%:*}" "${push_state#*:}" 888 queued ''
+  reject only_mc
+  grep -Fq missing "$case_dir/rejected.out" || fail "an unfinished dispatched run over a $push_state push run is awaited"
+done
+checks
+printf 'ok - the dispatched run decides over a waiting, running or cancelled push run\n'
+
 { ci_run 1 workflow_dispatch "$ci_suite" completed success; ci_run 9 workflow_dispatch 888 completed failure; } | ci_runs
 jq -c '.[0].check_runs += [{id:2,name:"Lint",head_sha:"'"$head"'",check_suite:{id:888},app:{slug:"github-actions"},status:"completed",conclusion:"failure"}]' "$case_dir/checks.json" > "$case_dir/changed"
 mv "$case_dir/changed" "$case_dir/checks.json"
@@ -369,13 +391,28 @@ awk '/^      - name: Dispatch candidate verification/ { on = 1; next } on && /^ 
   MODE=publish SOURCE_SHA="$current" RELEASE_SHA="$current" RELEASE_BRANCH=main bash "$case_dir/dispatch-step.sh"
 ) || fail 'the publish fallback dispatch step runs'
 grep -Fxq 'workflow run performance.yml --ref main' "$case_dir/dispatch.log" || fail 'fallback measures the merge commit'
-cut -f1 "$ROOT/.github/release-checks.tsv" | sort -u | while IFS= read -r workflow; do
-  if awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on' "$ROOT/.github/workflows/$workflow" | grep -Eq '^  push:'; then
-    if grep -Fq "workflow run $workflow " "$case_dir/dispatch.log"; then fail "push-triggered $workflow is not dispatched again"; fi
-  else
-    grep -Fxq "workflow run $workflow --ref main" "$case_dir/dispatch.log" || fail "fallback dispatches $workflow, which has no push trigger"
-  fi
-done
+# mutation-check.yml is dispatched despite its push trigger: a later merge can
+# cancel its queued push run.
+dispatched_as_required() {
+  cut -f1 "$ROOT/.github/release-checks.tsv" | sort -u | while IFS= read -r workflow; do
+    if [ "$workflow" != mutation-check.yml ] \
+      && awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on' "$ROOT/.github/workflows/$workflow" | grep -Eq '^  push:'; then
+      if grep -Fq "workflow run $workflow " "$case_dir/dispatch.log"; then echo "push-triggered $workflow is not dispatched again"; exit 1; fi
+    else
+      grep -Fxq "workflow run $workflow --ref main" "$case_dir/dispatch.log" || { echo "fallback dispatches $workflow"; exit 1; }
+    fi
+  done
+}
+dispatched_as_required || fail 'the fallback dispatches what the merge push does not guarantee'
+# Must fail: a step that treats every push-triggered workflow alike.
+sed 's/\[ "\$workflow" != mutation-check\.yml \]/true/' "$case_dir/dispatch-step.sh" > "$case_dir/no-exception-step.sh"
+(
+  cd "$pub"
+  current=$(git rev-parse HEAD)
+  : > "$case_dir/dispatch.log"
+  MODE=publish SOURCE_SHA="$current" RELEASE_SHA="$current" RELEASE_BRANCH=main bash "$case_dir/no-exception-step.sh" > /dev/null
+) || fail 'the control dispatch step runs'
+if dispatched_as_required > /dev/null; then fail 'control: a skipped mutation dispatch is not seen'; fi
 # Both native workflows must be dispatched on the exact source SHA.
 grep -Fxq 'workflow run native-platforms.yml --ref main' "$case_dir/dispatch.log" || fail 'fallback dispatches native platforms'
 requires() { # $1 manifest, $2 workflow, $3 check name
@@ -392,21 +429,25 @@ printf 'ok - release verification dispatches native platforms and the helper mac
 # A retried publication does not dispatch a workflow that already passed there.
 current=$(git -C "$pub" rev-parse HEAD)
 : > "$case_dir/check-rows"
-awk -F '\t' '$1 == "legacy-tools.yml" { print $2 }' "$ROOT/.github/release-checks.tsv" | while IFS= read -r name; do
-  jq -nc --arg name "$name" --arg sha "$current" \
-    '{id:1,name:$name,head_sha:$sha,check_suite:{id:77},app:{slug:"github-actions"},status:"completed",conclusion:"success"}' >> "$case_dir/check-rows"
+for passed in legacy-tools.yml:77 mutation-check.yml:78; do
+  workflow=${passed%:*} suite=${passed#*:}
+  awk -F '\t' -v w="$workflow" '$1 == w { print $2 }' "$ROOT/.github/release-checks.tsv" | while IFS= read -r name; do
+    jq -nc --arg name "$name" --arg sha "$current" --argjson suite "$suite" \
+      '{id:1,name:$name,head_sha:$sha,check_suite:{id:$suite},app:{slug:"github-actions"},status:"completed",conclusion:"success"}' >> "$case_dir/check-rows"
+  done
+  jq -n --arg sha "$current" --arg path ".github/workflows/$workflow" --argjson suite "$suite" \
+    '[{workflow_runs:[{id:3,event:"workflow_dispatch",head_sha:$sha,path:$path,check_suite_id:$suite,status:"completed",conclusion:"success"}]}]' \
+    > "$case_dir/$workflow.json"
 done
 jq -s '[{check_runs:.}]' "$case_dir/check-rows" > "$case_dir/checks.json"
-jq -n --arg sha "$current" '[{workflow_runs:[{id:3,event:"workflow_dispatch",head_sha:$sha,path:".github/workflows/legacy-tools.yml",check_suite_id:77,status:"completed",conclusion:"success"}]}]' \
-  > "$case_dir/legacy-tools.yml.json"
 (
   cd "$pub"
   : > "$case_dir/dispatch.log"
   MODE=publish SOURCE_SHA="$current" RELEASE_SHA="$current" RELEASE_BRANCH=main bash "$case_dir/dispatch-step.sh" > /dev/null
 ) || fail 'the retried publish dispatch step runs'
-if grep -Fq 'workflow run legacy-tools.yml' "$case_dir/dispatch.log"; then fail 'a passed workflow is not dispatched again'; fi
+if grep -Eq 'workflow run (legacy-tools|mutation-check)\.yml' "$case_dir/dispatch.log"; then fail 'a passed workflow is not dispatched again'; fi
 grep -Fxq 'workflow run performance.yml --ref main' "$case_dir/dispatch.log" || fail 'a retry still measures the merge commit'
-rm "$case_dir/legacy-tools.yml.json"
+rm "$case_dir/legacy-tools.yml.json" "$case_dir/mutation-check.yml.json"
 # Main moved after the first check: refuse rather than dispatch a newer commit.
 (
   cd "$pub"
