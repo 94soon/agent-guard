@@ -78,7 +78,9 @@ impl Page {
                     for wrapper in &command.wrappers {
                         line += &format!(" behind {}", quoted(wrapper));
                     }
-                    line += &format!(" in {}", fact(&command.cwd, |d| quoted(d)));
+                    let mut dirs: Vec<_> = command.cwd.dirs.iter().map(|d| quoted(d)).collect();
+                    dirs.extend(command.cwd.unsure.then(|| "at run time".into()));
+                    line += &format!(" in {}", dirs.join(" or "));
                     if !command.trusted {
                         line += ", name not trusted";
                     }

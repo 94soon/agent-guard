@@ -1,15 +1,16 @@
 //! What the words of a tree mean: their values, the program each command runs
 //! and in which directory, and the role of each argument.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use super::dirs::{Cwd, Made};
 use super::roles::{self, Arg, Role};
 use super::*;
 use crate::bash::allow::glob;
-use crate::bash::braces;
 use crate::bash::text::{basename, captured, has, is_one_of};
+use crate::bash::{braces, quote};
 
 /// One value a word may have. `globs` holds the places of its live `*`, `?`
 /// and brackets.
@@ -22,8 +23,6 @@ pub(crate) struct Value {
 const MAX_VALUES: usize = 64;
 // The most the values of one word may hold together.
 const MAX_BYTES: usize = 262_144;
-// Of macOS, the only system with this core.
-const PATH_MAX: usize = 1024;
 
 /// What the shell around the command gives.
 pub(crate) struct Around<'a> {
@@ -40,7 +39,12 @@ pub(crate) fn add(script: &mut Script, text: &[u8], around: &Around<'_>) {
     let mut state = State {
         around,
         vars: HashMap::new(),
-        cwd: Fact::Known(around.cwd.to_vec()),
+        cwd: Cwd::at(around.cwd),
+        left: Cwd::default(),
+        made: Rc::default(),
+        functions: Rc::default(),
+        cdpath: (around.is_set)(b"CDPATH") || crate::holds(&quote::dequote(text, false), b"CDPATH"),
+        physical: false,
         trusted: !script
             .nodes
             .iter()
@@ -49,7 +53,33 @@ pub(crate) fn add(script: &mut Script, text: &[u8], around: &Around<'_>) {
         depth: 0,
         looking: false,
     };
+    if runs_at_once(text) {
+        // A command can go to what a later one makes.
+        let mut ahead = state.clone();
+        (ahead.functions, ahead.written) = Default::default();
+        ahead.looking = true;
+        ahead.nodes(&mut script.nodes.to_vec(), text);
+    }
     state.script(script, text);
+}
+
+// Whether the text may run commands at the same time: `&`, `|`, `<(`, `>(`.
+fn runs_at_once(text: &[u8]) -> bool {
+    ["<(", ">(", "coproc"].iter().any(|word| has(text, word))
+        || (0..text.len()).any(|at| {
+            let near = |other: &[u8]| {
+                let before = at.checked_sub(1).and_then(|at| text.get(at));
+                [before, text.get(at + 1)]
+                    .into_iter()
+                    .flatten()
+                    .any(|b| other.contains(b))
+            };
+            match text[at] {
+                b'|' => !near(b"|"),
+                b'&' => !near(b"&<>"),
+                _ => false,
+            }
+        })
 }
 
 #[derive(Clone)]
@@ -58,7 +88,16 @@ struct State<'a> {
     // Variables this command gave a value, none for one it may have changed.
     // Any other is known at run time.
     vars: HashMap<Vec<u8>, Vec<Value>>,
-    cwd: Fact<Vec<u8>>,
+    // Where the shell is if every `cd` since the last operator other than `&&`
+    // worked, and where it is if one of them failed.
+    cwd: Cwd,
+    left: Cwd,
+    made: Rc<Cell<Made>>,
+    functions: Rc<RefCell<HashSet<Vec<u8>>>>,
+    // `cd x` may look for x in other directories than this one.
+    cdpath: bool,
+    // `cd ..` may follow links.
+    physical: bool,
     trusted: bool,
     // The names of the files any command so far may have written.
     written: Rc<RefCell<HashSet<Vec<u8>>>>,
@@ -110,9 +149,14 @@ impl State<'_> {
         if moved {
             self.forget(b"HOME");
         }
-        if self.cwd != inner.cwd {
-            self.cwd = Fact::Runtime;
-        }
+        self.cwd.join(inner.cwd.clone());
+        self.physical |= inner.physical;
+    }
+
+    // What comes next runs whether every `cd` worked or not.
+    fn settle(&mut self) {
+        let left = std::mem::take(&mut self.left);
+        self.cwd.join(left);
     }
 
     fn nodes(&mut self, nodes: &mut [Node], text: &[u8]) {
@@ -120,18 +164,20 @@ impl State<'_> {
         let mut readers: HashMap<usize, Option<Role>> = HashMap::new();
         // The state before a chain of `&&`, whose later commands may not run.
         let mut chain: Option<State<'_>> = None;
+        let around = std::mem::take(&mut self.left);
         for i in 0..nodes.len() {
             let operator = |n: Option<&Node>| {
                 n.filter(|n| n.kind == Kind::Operator)
                     .map_or(&b""[..], |n| &text[n.span.clone()])
             };
             let after = operator(nodes.get(i + 1));
-            let before = operator(
-                i.checked_sub(1)
-                    .and_then(|i| nodes[..=i].iter().rfind(|n| !matches!(n.kind, Kind::Blank))),
-            );
+            let last = nodes[..i].iter().rfind(|n| !matches!(n.kind, Kind::Blank));
+            let before = operator(last);
+            let negated =
+                last.is_some_and(|n| n.kind == Kind::Keyword && &text[n.span.clone()] == b"!");
             let alone =
                 matches!(before, b"|" | b"|&" | b"||") || matches!(after, b"|" | b"|&" | b"&");
+            let goes_on = |operator: &[u8]| matches!(operator, b"&&" | b"|" | b"|&");
             let node = &mut nodes[i];
             match &mut node.kind {
                 Kind::Command(command) => {
@@ -140,7 +186,12 @@ impl State<'_> {
                     }
                     if alone {
                         let mut inner = self.clone();
+                        inner.left = Cwd::default();
                         inner.command(command, text, &mut readers);
+                        inner.settle();
+                        if after == b"&" {
+                            inner.cwd = self.cwd.clone();
+                        }
                         self.trusted &= inner.trusted;
                         self.unsure_after(&inner);
                     } else {
@@ -151,24 +202,41 @@ impl State<'_> {
                 Kind::Word(word) => self.word(word, text),
                 Kind::Redirect(redirect) => self.word(&mut redirect.target, text),
                 Kind::Operator => {
-                    let ends = !matches!(&text[node.span.clone()], b"&&");
-                    if let Some(before) = chain.take_if(|_| ends) {
+                    let raw = &text[node.span.clone()];
+                    if let Some(before) = chain.take_if(|_| raw != b"&&") {
                         let ran = self.clone();
-                        (self.vars, self.cwd) = (before.vars, before.cwd);
+                        self.vars = before.vars;
                         self.unsure_after(&ran);
+                    }
+                    if !goes_on(if raw == b"\n" { before } else { raw }) {
+                        self.settle();
                     }
                 }
                 Kind::Body(body) => self.body(body, readers.get(&body.id).copied().flatten(), text),
-                Kind::Blank | Kind::Comment | Kind::Keyword | Kind::Unread(_) => {}
+                Kind::Unread(_) => {
+                    self.cwd = Cwd::unknown();
+                    self.makes(Made::Any);
+                }
+                Kind::Blank | Kind::Comment | Kind::Keyword => {}
+            }
+            if negated && nodes[i].kind != Kind::Blank {
+                self.settle();
             }
         }
+        self.settle();
+        self.left = around;
     }
 
     fn compound(&mut self, shape: Shape, nodes: &mut [Node], text: &[u8]) {
         match shape {
             Shape::Group => return self.nodes(nodes, text),
             Shape::Subshell => return self.clone().nodes(nodes, text),
-            Shape::Function => self.distrust(),
+            Shape::Function => {
+                let name = nodes.iter().find(|n| matches!(n.kind, Kind::Word(_)));
+                let name = name.map(|n| text[n.span.clone()].to_vec());
+                self.functions.borrow_mut().extend(name);
+                self.distrust();
+            }
             Shape::Loop => {
                 // The body may have run before: look for what it changes first,
                 // once for all the loops in it.
@@ -177,6 +245,8 @@ impl State<'_> {
                     after.looking = true;
                     after.nodes(&mut nodes.to_vec(), text);
                     self.trusted &= after.trusted;
+                    // Each round may go on from where the last one ended.
+                    after.cwd.unsure |= after.cwd != self.cwd;
                     self.unsure_after(&after);
                 }
                 self.loop_variable(nodes, text);
@@ -216,11 +286,19 @@ impl State<'_> {
         }
     }
 
+    fn makes(&self, made: Made) {
+        if made > self.made.get() {
+            self.made.set(made);
+        }
+    }
+
     // Any name may run something else from here on.
     fn distrust(&mut self) {
         self.trusted = false;
         self.forget_all();
-        self.cwd = Fact::Runtime;
+        self.cwd.join(Cwd::unknown());
+        self.physical = true;
+        self.makes(Made::Any);
     }
 
     fn command(
@@ -272,7 +350,7 @@ impl State<'_> {
                 self.forget(&raw[..name_len(raw)]);
             }
         }
-        command.cwd = self.cwd.clone();
+        command.cwd = self.here(self.cwd.clone());
         // `IFS= read` splits only what it reads.
         let reads = words
             .get(at)
@@ -335,7 +413,11 @@ impl State<'_> {
                 let word = &mut words[at + 1 + i];
                 (word.role, word.from) = (role, from);
                 if role == Role::Chdir {
-                    command.cwd = self.moved(word);
+                    command.cwd = self.here(match literal(word) {
+                        // A program follows links before it takes `..`.
+                        Some(to) if !climbs(to) => self.cwd.below(&to[from..]),
+                        _ => Cwd::unknown(),
+                    });
                 }
             }
             if next == words.len() {
@@ -459,24 +541,24 @@ impl State<'_> {
             // It may be `source` or `alias`.
             return self.distrust();
         };
+        self.makes(makes(name));
+        if self.functions.borrow().contains(name) {
+            self.cwd.join(Cwd::unknown());
+            return;
+        }
         match name.as_slice() {
+            b"set" if words[1..].iter().any(|w| turns_physical(w)) => self.physical = true,
             // `env cd /` moves a process of its own.
             b"cd" if command.wrappers.iter().any(|w| w == b"env") => {}
-            b"cd" | b"pushd" => {
-                let target = words.iter().find(|w| w.role == Role::Folder);
-                self.cwd = match target {
-                    Some(word) => self.moved(word),
-                    None if words.len() == 1 => match self.home().as_deref() {
-                        Some([home]) => Fact::Known(home.bytes.clone()),
-                        _ => Fact::Runtime,
-                    },
-                    None => Fact::Runtime,
-                };
+            b"cd" | b"pushd" | b"popd" => {
+                let is_name = |w: &&Word| w.role == Role::Name;
+                let at = words.iter().rposition(is_name).map_or(0, |at| at + 1);
+                let to = self.moved(name, &words[at..]);
+                self.left.join(std::mem::replace(&mut self.cwd, to));
                 if !self.around.path_is_absolute {
                     self.distrust();
                 }
             }
-            b"popd" => self.cwd = Fact::Runtime,
             // An alias or an extension can stand for any command of theirs.
             b"gh" | b"git"
                 if words
@@ -486,8 +568,14 @@ impl State<'_> {
             {
                 self.written.borrow_mut().insert(name.clone());
             }
-            b"eval" | b"source" | b"." | b"alias" | b"unalias" | b"enable" | b"hash" | b"trap"
-            | b"setopt" | b"shopt" | b"emulate" | b"autoload" => self.distrust(),
+            // What a sourced file does is not in the text: it could open a file
+            // itself just as well as go to another directory.
+            b"source" | b"." | b"unalias" | b"enable" | b"hash" | b"autoload" => {
+                let cwd = self.cwd.clone();
+                self.distrust();
+                self.cwd = cwd;
+            }
+            b"eval" | b"alias" | b"trap" | b"setopt" | b"shopt" | b"emulate" => self.distrust(),
             b"export" | b"declare" | b"typeset" | b"local" | b"readonly" | b"read" | b"unset"
             | b"mapfile" | b"readarray" | b"getopts" | b"let" | b"printf" => {
                 // Other options (`typeset -L4`) change the value on its way.
@@ -545,22 +633,35 @@ impl State<'_> {
         self.vars.insert(name.to_vec(), values);
     }
 
-    fn moved(&self, word: &Word) -> Fact<Vec<u8>> {
-        match (literal(word), &self.cwd) {
-            (Some(b"-"), _) => Fact::Runtime,
-            (Some(to), _) if to.starts_with(b"/") => Fact::Known(to.to_vec()),
-            (Some(to), Fact::Known(from)) => {
-                let mut path = [from, &b"/"[..], to].concat();
-                // No system opens a longer path, and the end is what an entry
-                // names: each `cd` before it was judged on its own.
-                if let Some(extra) = path.len().checked_sub(PATH_MAX) {
-                    let cut = path[extra..].iter().position(|b| *b == b'/');
-                    path.drain(..extra + cut.unwrap_or(0));
-                }
-                Fact::Known(path)
+    fn here(&self, cwd: Cwd) -> Rc<Cwd> {
+        let made = self.made.get();
+        Rc::new(Cwd { made, ..cwd })
+    }
+
+    // Where a `cd` or `pushd` with these arguments leads if it works.
+    fn moved(&mut self, name: &[u8], args: &[&Word]) -> Cwd {
+        let mut to = None;
+        for word in args {
+            match literal(word) {
+                Some(b"-P") => self.physical = true,
+                Some(b"-L" | b"--") => {}
+                // `cd -`, `pushd +1`, and `cd old new` of zsh.
+                Some([b'-' | b'+', ..]) | None => return Cwd::unknown(),
+                Some(path) if to.is_none() => to = Some(path.to_vec()),
+                Some(_) => return Cwd::unknown(),
             }
-            _ => Fact::Runtime,
         }
+        let to = match (to, self.home().as_deref()) {
+            (Some(to), _) if name != b"popd" => to,
+            (None, Some([home])) if name == b"cd" => home.bytes.clone(),
+            _ => return Cwd::unknown(),
+        };
+        let first = to.split(|b| *b == b'/').next();
+        let elsewhere = self.cdpath && !matches!(first, Some(b"" | b"." | b".."));
+        if elsewhere || self.physical && climbs(&to) {
+            return Cwd::unknown();
+        }
+        self.cwd.below(&to)
     }
 
     fn body(&mut self, body: &mut Body, reader: Option<Role>, text: &[u8]) {
@@ -721,11 +822,11 @@ impl State<'_> {
 
     // None when only the shell knows it, or it may be several words.
     fn variable(&self, name: &[u8], quote: Quote) -> Option<Vec<Value>> {
-        let values = match (self.vars.get(name), name, &self.cwd) {
+        let values = match (self.vars.get(name), name, self.cwd.one()) {
             (Some(values), ..) if values.is_empty() => return None,
             (Some(values), ..) => values.clone(),
             (None, b"HOME", _) => vec![plain(self.around.home.to_vec())],
-            (None, b"PWD", Fact::Known(cwd)) => vec![plain(cwd.clone())],
+            (None, b"PWD", Some(cwd)) => vec![plain(cwd.to_vec())],
             _ => return None,
         };
         if quote == Quote::Double {
@@ -752,6 +853,28 @@ impl Value {
         let at = self.bytes.len();
         self.globs.extend(more.globs.iter().map(|glob| glob + at));
         self.bytes.extend_from_slice(&more.bytes);
+    }
+}
+
+fn climbs(path: &[u8]) -> bool {
+    path.split(|b| *b == b'/').any(|name| name == b"..")
+}
+
+// `set -P` or `set -o physical`.
+fn turns_physical(word: &Word) -> bool {
+    literal(word).is_none_or(|w| w == b"physical" || w.starts_with(b"-") && w.contains(&b'P'))
+}
+
+// What a program makes that `cd` can go to.
+fn makes(name: &[u8]) -> Made {
+    const NOTHING: &str = "pushd popd [ test : printf export unset set read local declare typeset \
+         readonly shift wait exit return break continue mkdir touch";
+    if is_one_of(name, "cp mv ln install rsync ditto") {
+        Made::Copies
+    } else if name.is_empty() || is_inert(name) || is_one_of(name, NOTHING) {
+        Made::Nothing
+    } else {
+        Made::Any
     }
 }
 

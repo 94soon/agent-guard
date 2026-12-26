@@ -6,6 +6,8 @@
 //! `facts` adds what the words mean, and `judge` decides from them whether a
 //! command may open a protected file.
 
+use std::rc::Rc;
+
 use super::text::name_len;
 
 mod dirs;
@@ -92,7 +94,7 @@ pub(crate) struct Command {
     pub wrappers: Vec<Vec<u8>>,
     /// Nothing before this command can have changed what the name runs.
     pub trusted: bool,
-    pub cwd: Fact<Vec<u8>>,
+    pub cwd: Rc<dirs::Cwd>,
 }
 
 /// `fd`, `op` and `target` in this order, blanks between the last two. The
@@ -655,7 +657,7 @@ impl<'a> Reader<'a> {
             name: Fact::Unread,
             wrappers: Vec::new(),
             trusted: false,
-            cwd: Fact::Unread,
+            cwd: Rc::default(),
         };
         nodes.push(node(start..self.at, Kind::Command(command)));
         Ok(())

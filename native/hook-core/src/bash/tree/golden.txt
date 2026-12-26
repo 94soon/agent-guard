@@ -133,25 +133,25 @@ $ cd lib && cat a; (cd /tmp; cat b); cat c; cd "$x"; cat d
   operator ";"
   subshell
     operator "("
-    command "cd" in "/w/lib"
+    command "cd" in "/w/lib" or "/w"
       word "cd" name = "cd"
       word "/tmp" folder = "/tmp"
     operator ";"
-    command "cat" in "/tmp"
+    command "cat" in "/tmp" or "/w/lib" or "/w"
       word "cat" name = "cat"
       word "b" read = "b"
     operator ")"
   operator ";"
-  command "cat" in "/w/lib"
+  command "cat" in "/w/lib" or "/w"
     word "cat" name = "cat"
     word "c" read = "c"
   operator ";"
-  command "cd" in "/w/lib"
+  command "cd" in "/w/lib" or "/w"
     word "cd" name = "cd"
     word "\"$x\"" = at run time
       - double param "$x": "x"
   operator ";"
-  command "cat" in at run time
+  command "cat" in "/w/lib" or at run time
     word "cat" name = "cat"
     word "d" read = "d"
 $ test -d lib && cd lib; cat a
@@ -164,7 +164,7 @@ $ test -d lib && cd lib; cat a
     word "cd" name = "cd"
     word "lib" folder = "lib"
   operator ";"
-  command "cat" in at run time
+  command "cat" in "/w/lib" or "/w"
     word "cat" name = "cat"
     word "a" read = "a"
 
@@ -201,7 +201,7 @@ $ bash -c 'cd /tmp; cat "a b"' x
           word "cd" name = "cd"
           word "/tmp" folder = "/tmp"
         operator ";"
-        command "cat" in "/tmp"
+        command "cat" in "/tmp" or "/w"
           word "cat" name = "cat"
           word "\"a b\"" read = "a b"
             - double text "a b"
@@ -216,7 +216,7 @@ $ eval cat a; cat b
           word "a" read = "a"
     word "a" program("sh") = "a"
   operator ";"
-  command "cat" in at run time, name not trusted
+  command "cat" in "/w" or at run time, name not trusted
     word "cat" name = "cat"
     word "b" = "b"
 $ bash <<'EOF'
@@ -379,16 +379,16 @@ $ f() { cat a; }; f; cat b
     operator ")"
     group
       keyword "{"
-      command "cat" in at run time, name not trusted
+      command "cat" in "/w" or at run time, name not trusted
         word "cat" name = "cat"
         word "a" = "a"
       operator ";"
       keyword "}"
   operator ";"
-  command "f" in at run time, name not trusted
+  command "f" in "/w" or at run time, name not trusted
     word "f" name = "f"
   operator ";"
-  command "cat" in at run time, name not trusted
+  command "cat" in "/w" or at run time, name not trusted
     word "cat" name = "cat"
     word "b" = "b"
 
@@ -446,7 +446,7 @@ $ alias cat=rm; cat a
     word "alias" name = "alias"
     word "cat=rm" = "cat=rm"
   operator ";"
-  command "cat" in at run time, name not trusted
+  command "cat" in "/w" or at run time, name not trusted
     word "cat" name = "cat"
     word "a" = "a"
 $ ./cat a
@@ -454,12 +454,12 @@ $ ./cat a
     word "./cat" name = "./cat"
     word "a" = "a"
 $ PATH=/tmp:$PATH; cat a
-  command "" in at run time, name not trusted
+  command "" in "/w" or at run time, name not trusted
     word "PATH=/tmp:$PATH" name = at run time
       - text "PATH=/tmp:"
       - param "$PATH": "PATH"
   operator ";"
-  command "cat" in at run time, name not trusted
+  command "cat" in "/w" or at run time, name not trusted
     word "cat" name = "cat"
     word "a" = "a"
 

@@ -246,7 +246,7 @@ mod tests {
             let rooted = [b"/", path].concat();
             let matcher = &mut matchers[usize::from(has_env_exception(path))];
             for at in 0..=rooted.len() {
-                let place = matcher.after(&rooted[..at]);
+                let place = matcher.after(&matcher.start(), &rooted[..at]);
                 let held = matcher.matches_after(&place, &rooted[at..]);
                 assert_eq!(status, i32::from(!held), "{:?} at {at}", case.input);
             }
