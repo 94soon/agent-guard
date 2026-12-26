@@ -632,3 +632,12 @@
 {"command": "rg --context 3 '\\.env' src", "tools": ["rg"]}
 {"command": "git -C g grep --context 3 '\\.env' -- src"}
 {"command": "git diff --no-index -U .env list.txt"}
+{"command": "POSIXLY_CORRECT=1 grep PORT -e .env"}
+{"command": "POSIXLY_CORRECT=1 grep PORT src/a.ts"}
+{"command": "env -C g cat .env"}
+{"command": "env -S '-C g cat .env'"}
+{"command": "env -C g A=1 sh -c 'cat .env'"}
+{"command": "env -C g cat src/a.ts"}
+{"command": "bsdtar -C g -cf /dev/null .env"}
+{"command": "bsdtar -C g -cf /dev/null src"}
+{"command": "find g -name src -execdir cat .env \\;"}

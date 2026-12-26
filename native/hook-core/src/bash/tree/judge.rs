@@ -84,10 +84,7 @@ pub(in crate::bash) fn judge(text: &[u8], world: &World<'_>, names: &mut Names) 
     let tree = world.read(text);
     let mut outside = Vec::new();
     without_bodies(&tree.nodes, text, &mut outside);
-    let mut uses = Uses {
-        moves: facts::names_cd(&quote::dequote(text, false)),
-        ..Uses::default()
-    };
+    let mut uses = Uses::default();
     uses.nodes(&tree.nodes, text);
     let mut judge = Judge {
         world,
@@ -301,8 +298,7 @@ struct Uses {
     readers: usize,
     /// The variables that `mktemp -d` gives a value.
     temporary: Vec<Vec<u8>>,
-    /// A command may run in another directory, and where the `cd`s go.
-    moves: bool,
+    /// Where the `cd`s go.
     steps: IndexSet<Vec<u8>>,
 }
 
@@ -382,7 +378,6 @@ impl Uses {
         // Where a name may run something else, these have no roles.
         let moves = matches!(name.as_slice(), b"cd" | b"pushd" | b"popd")
             || !command.trusted && facts::enters(words_of(command));
-        self.moves |= moves || words_of(command).any(|w| w.role == Role::Chdir);
         for word in words_of(command) {
             let leads = match word.role {
                 Role::Folder | Role::Chdir => true,

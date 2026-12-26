@@ -1048,6 +1048,14 @@ fn a_file_is_looked_for_in_every_folder_a_series_of_cd_may_end_in() {
         "trap \"$move\" USR1; cd /w/plain && @",
         "chpwd() { cd /w/held; }; cd /w/plain && @",
         "TRAPDEBUG() { cd /w/held; }; cd /w/plain && @",
+        // An option takes the program there.
+        "env --chdir=held @",
+        "env --chdir held @",
+        "env -C held -u X A=1 sh -c \"@\"",
+        "env -S \"-C held @\"",
+        "sudo -D held A=1 @",
+        "sudo --odd held @",
+        "find held -name x -execdir @ \\;",
     ];
     let is_elsewhere = [
         "cd /w/no1\ncd /w/no2\ncd /w/plain\n@",
@@ -1075,7 +1083,37 @@ fn a_file_is_looked_for_in_every_folder_a_series_of_cd_may_end_in() {
             assert_eq!(hit.is_some(), blocked, "{text}");
         }
     }
+    // A program that is not in the table may work in any folder it gets.
+    for text in [
+        "tar -C @ -cf - .env.example",
+        "tar -C@ -cf - .env.example",
+        "tar --directory=@ -cf - .env.example",
+        "make -C @ .env.example",
+        "make -C @ show F=.env.example",
+        "x --file=@/.env.example",
+        "env -S cat @/.env.example",
+    ] {
+        for (dir, blocked) in [("held", true), ("$D", true), ("plain", false)] {
+            let text = text.replace('@', dir);
+            let hit = judge(text.as_bytes(), &world, &mut Names::default());
+            assert_eq!(hit.is_some(), blocked, "{text}");
+        }
+    }
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_variable_that_changes_how_options_read_leaves_the_words_open() {
+    for (text, blocked) in [
+        ("POSIXLY_CORRECT=1 grep a -e .env", true),
+        ("export POSIXLY_CORRECT=1; grep a -e .env", true),
+        ("POSIXLY_CORRECT=1 sh -c 'grep a -e .env'", true),
+        ("GREP_OPTIONS='-e a' sh -c 'grep .env b'", true),
+        ("GREP_OPTIONS='-e a' rg .env b", false),
+        ("LC_ALL=C grep a -e .env", false),
+    ] {
+        assert_eq!(hit(text).is_some(), blocked, "{text}");
+    }
 }
 
 #[test]

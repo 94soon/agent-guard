@@ -72,8 +72,8 @@ pub(crate) fn add(script: &mut Script, text: &[u8], around: &Around<'_>) {
     state.script(script, text);
 }
 
-/// Whether a word of the text is `cd`, `pushd` or `popd`, also inside a script.
-pub(super) fn names_cd(text: &[u8]) -> bool {
+// Whether a word of the text is `cd`, `pushd` or `popd`, also inside a script.
+fn names_cd(text: &[u8]) -> bool {
     text.split(|b| !b.is_ascii_alphanumeric())
         .any(|word| matches!(word, b"cd" | b"pushd" | b"popd"))
 }
@@ -495,8 +495,8 @@ impl State<'_> {
             }
         }
         // A program that is not in the table, or gets an option that is not, may
-        // work in any folder its words name. That only matters for a name that is
-        // no protected one here.
+        // work in any folder its words name. Only a template name needs this: a
+        // protected one blocks in any folder.
         let args = words.get(at + 1..).unwrap_or_default();
         let is_template = |w: &&mut Word| names_in(w).any(has_env_exception);
         if args.iter().any(|w| w.role == Role::Unknown) && args.iter().any(is_template) {
