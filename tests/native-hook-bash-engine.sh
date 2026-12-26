@@ -128,10 +128,10 @@ ROWS
 
 # A command near the input limit answers within the core's CPU limit: its time
 # grows with the text, not with a process or a reading of the rest for each
-# command in it.
+# command in it. {n} is another number each time.
 while IFS='|' read -r count command; do
   payload=$(jq -nc --arg c "$command" --argjson n "$count" --arg d "$work/repo" \
-    '{session_id:"engine",hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:([range($n) | $c] | join("\n"))},cwd:$d}')
+    '{session_id:"engine",hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:([range($n) as $i | $c | split("{n}") | join("\($i)")] | join("\n"))},cwd:$d}')
   run engine on state.tree ''
   if [ "$(cat "$work/status")" = 0 ] && grep -q '^allow core-' "$work/trace"; then
     echo "ok - $count times $command: the engine answers"
@@ -143,6 +143,7 @@ done <<'ROWS'
 12000|jq -n 'env.HOME'
 3000|cat a | sort | uniq -c
 9000|cd sub && ls
+8000|cd pkgs/d{n}; make; cd ../..
 4000|echo x > out.txt
 ROWS
 

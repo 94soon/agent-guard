@@ -8,6 +8,7 @@
 
 use super::text::name_len;
 
+mod dirs;
 mod facts;
 mod files;
 pub(crate) mod folders;

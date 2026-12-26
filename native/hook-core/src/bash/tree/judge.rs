@@ -11,6 +11,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::rc::Rc;
 
+use super::dirs::Dirs;
 use super::facts::{self, words_of, Around, Value};
 use super::files::{may_open, names_git, Copied, Files, Moment, Rest, Source};
 use super::kept::{self, Runs};
@@ -94,10 +95,10 @@ pub(in crate::bash) fn judge(text: &[u8], world: &World<'_>, names: &mut Names) 
         passed_on: Vec::new(),
         opened: HashSet::new(),
         any_opened: uses.reads_variables,
-        dirs: vec![world.cwd.as_os_str().as_bytes().to_vec()],
-        tried: RefCell::default(),
+        dirs: Dirs::default(),
         parts: HashSet::new(),
-        globs: Vec::new(),
+        glob: None,
+        names_any: None,
         uses,
         whole: (&tree.nodes, text),
         files: OnceCell::new(),
@@ -111,8 +112,9 @@ pub(in crate::bash) fn judge(text: &[u8], world: &World<'_>, names: &mut Names) 
     } else {
         Out::Text
     };
+    judge.dirs.add(world.cwd.as_os_str().as_bytes());
     judge.nodes(&tree.nodes, text, &out, &Out::Loose);
-    judge.answer(text)
+    judge.answer()
 }
 
 /// Whether a command that names the personal configuration may change it: not
@@ -575,14 +577,14 @@ struct Judge<'a> {
     opened: HashSet<Vec<u8>>,
     any_opened: bool,
     // Every directory a command so far may run in: a `cd` can fail.
-    dirs: Vec<Vec<u8>>,
-    // How many of those a relative name was tried in, and is no protected file.
-    tried: RefCell<HashMap<Vec<u8>, usize>>,
+    dirs: Dirs,
     // The words that may name files, and whether a directory only the running
     // shell knows can stand before each.
     parts: HashSet<(Vec<u8>, bool)>,
-    // The globs of the files a command reads.
-    globs: Vec<Vec<u8>>,
+    // The first glob of a command that stands for a protected file, and
+    // whether the text names one anywhere.
+    glob: Option<Vec<u8>>,
+    names_any: Option<bool>,
     whole: (&'a [Node], &'a [u8]),
     files: OnceCell<Files>,
     lower: OnceCell<(Vec<u8>, Vec<u8>)>,
@@ -596,23 +598,12 @@ struct Judge<'a> {
 }
 
 impl Judge<'_> {
-    fn answer(mut self, text: &[u8]) -> Option<Hit> {
+    fn answer(mut self) -> Option<Hit> {
         if self.hit.is_none() && !self.names.personal {
             self.hit = self.named_in_parts();
         }
-        // The command names a protected file somewhere, and a bare `*` of it
-        // stands for one.
-        if self.hit.is_none()
-            && !self.names.personal
-            && !self.globs.is_empty()
-            && self.names.held(text)
-        {
-            let glob = self.globs.iter().find(|glob| opens(Path::new("/"), glob));
-            self.hit = glob.map(|glob| Hit {
-                text: glob.clone(),
-                advice: None,
-                unread: false,
-            });
+        if let Some(text) = self.glob.take() {
+            self.found(&Out::Loose, text, None);
         }
         // The shell runs what stands in the prompt of `set -x`, and a program
         // sees the variables that were exported before.
@@ -753,7 +744,7 @@ impl Judge<'_> {
         if find(&line, b"$'").is_some() {
             readings.push(quote::decode_ansi(&line));
         }
-        self.forget_dirs();
+        self.dirs.forget();
         self.part(raw);
         if let Some(text) = readings.into_iter().find(|text| self.names.held(text)) {
             self.hit.get_or_insert(Hit {
@@ -981,9 +972,8 @@ impl Judge<'_> {
 
     fn command(&mut self, command: &Command, text: &[u8], out: &Out) {
         match &command.cwd {
-            Fact::Known(dir) if !self.dirs.contains(dir) => self.dirs.push(dir.clone()),
-            Fact::Known(_) => {}
-            _ => self.forget_dirs(),
+            Fact::Known(dir) => self.dirs.add(dir),
+            _ => self.dirs.forget(),
         }
         let input = self.stdin_to(command, out);
         self.redirects(&command.nodes, text, &input, Some(command));
@@ -1283,7 +1273,7 @@ impl Judge<'_> {
         if let Some(held) = held.or_else(|| self.names_file(word, unsure)) {
             self.found(&Out::Loose, held, advice);
         }
-        self.keep_globs(word);
+        self.look_for_glob(word);
         self.inside(word, text, read);
     }
 
@@ -1310,59 +1300,51 @@ impl Judge<'_> {
             || self.uses.temporary.iter().any(made)
     }
 
-    fn keep_globs(&mut self, word: &Word) {
+    // Whether a glob stands for a protected file that is there. It only
+    // counts where the command also names one somewhere.
+    fn look_for_glob(&mut self, word: &Word) {
         let Fact::Known(values) = &word.value else {
             return;
         };
         for value in values.iter().filter(|v| !v.globs.is_empty()) {
-            let path = allow::normalize(&live(value)[word.from..], self.world.home);
-            if path.starts_with(b"/") {
-                self.globs.push(path);
-            } else {
-                let below = |dir: &Vec<u8>| [dir, &b"/"[..], &path].concat();
-                self.globs.extend(self.dirs.iter().map(below));
+            let held = || self.names.held(self.whole.1);
+            if self.glob.is_some() || !*self.names_any.get_or_insert_with(held) {
+                return;
             }
+            let path = allow::normalize(&live(value)[word.from..], self.world.home);
+            let paths = if path.starts_with(b"/") {
+                vec![path]
+            } else {
+                self.dirs.globs(&path, self.world.cwd)
+            };
+            let mut paths = paths.into_iter();
+            self.glob = paths.find(|glob| opens(Path::new("/"), glob));
         }
     }
 
     // What only the whole path shows: a directory the command changed to, or
     // a template name that links to a protected file.
-    fn names_file(&self, word: &Word, unsure: bool) -> Option<Vec<u8>> {
+    fn names_file(&mut self, word: &Word, unsure: bool) -> Option<Vec<u8>> {
         let Fact::Known(values) = &word.value else {
             return None;
         };
-        let here = self.world.cwd;
+        let (here, search) = (self.world.cwd, self.world.path);
         values.iter().find_map(|value| {
             let path = allow::normalize(&value.bytes[word.from..], self.world.home);
-            let template = allow::has_env_exception(&path);
-            let protected = |full: &[u8]| {
-                if template {
-                    !allow::is_safe(full, here, self.world.path)
-                } else {
-                    allow::matches_deny(full)
-                }
+            let absolute = path.starts_with(b"/");
+            let protected = if allow::has_env_exception(&path) {
+                unsure && !absolute || !allow::is_safe(&path, here, search)
+            } else {
+                allow::matches_deny(&path)
             };
-            if protected(&path) || unsure && template && !path.starts_with(b"/") {
-                return Some(path);
+            if protected {
+                Some(path)
+            } else if absolute {
+                None
+            } else {
+                self.dirs.protected(&path, here, search)
             }
-            if path.starts_with(b"/") {
-                return None;
-            }
-            let mut tried = self.tried.borrow_mut();
-            let tried = tried.entry(path.clone()).or_default();
-            let below = |dir: &Vec<u8>| [dir, &b"/"[..], &path].concat();
-            let mut dirs = self.dirs[*tried..].iter().map(below);
-            let held = dirs.find(|full| protected(full));
-            if held.is_none() {
-                *tried = self.dirs.len();
-            }
-            held
         })
-    }
-
-    fn forget_dirs(&mut self) {
-        self.dirs.clear();
-        self.tried.get_mut().clear();
     }
 
     fn is_exempt(&self, name: &[u8]) -> bool {

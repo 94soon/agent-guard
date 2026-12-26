@@ -131,6 +131,10 @@ struct State {
     ends: bool,
 }
 
+/// How far a text leads into the patterns, or None where it matches whatever
+/// comes after it.
+pub(super) type Place = Option<Vec<usize>>;
+
 /// A DFA over all the patterns, built as the lines need it.
 pub(super) struct Matcher {
     ops: Vec<Op>,
@@ -227,8 +231,30 @@ impl Matcher {
     }
 
     pub(super) fn may_match(&mut self, line: &[u8]) -> bool {
-        let mut state = 0;
-        for &c in line {
+        let state = self.read(0, line);
+        self.is_match(state)
+    }
+
+    /// Where `text` leads to from the start.
+    pub(super) fn after(&mut self, text: &[u8]) -> Place {
+        let state = self.read(0, text);
+        (state != HIT).then(|| self.states[state as usize].at.clone())
+    }
+
+    /// Whether a text that leads to `place` matches with `rest` after it.
+    pub(super) fn matches_after(&mut self, place: &Place, rest: &[u8]) -> bool {
+        let Some(at) = place else { return true };
+        let from = self.state(at.clone());
+        let state = self.read(from, rest);
+        self.is_match(state)
+    }
+
+    fn is_match(&self, state: u32) -> bool {
+        state == HIT || self.states[state as usize].ends
+    }
+
+    fn read(&mut self, mut state: u32, text: &[u8]) -> u32 {
+        for &c in text {
             let c = usize::from(c).min(HIGH);
             let mut next = self.states[state as usize].next[c];
             if next == UNKNOWN {
@@ -239,11 +265,11 @@ impl Matcher {
                 }
             }
             if next == HIT {
-                return true;
+                return HIT;
             }
             state = next;
         }
-        self.states[state as usize].ends
+        state
     }
 }
 
