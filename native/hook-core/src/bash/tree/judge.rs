@@ -842,11 +842,14 @@ impl Judge<'_> {
             }
             let name = basename(path);
             // The text names the file here and nowhere else.
+            let lower = name.to_ascii_lowercase();
             let is_once = |all: &[u8]| {
+                let all = all.to_ascii_lowercase();
                 !name.is_empty()
                     && find(&text[word.span.clone()], name).is_some()
-                    && find(all, name)
-                        .is_some_and(|at| find(&all[at + name.len()..], name).is_none())
+                    && find(&all, &lower)
+                        .is_some_and(|at| find(&all[at + lower.len()..], &lower).is_none())
+                    && self.files().mentions(&lower) < 2
             };
             let once = is_once(&self.outside);
             let comes_back = match self.files().names {

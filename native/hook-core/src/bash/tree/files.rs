@@ -1,12 +1,12 @@
 //! Whether text that a command writes to a file can come back as the name of a
 //! file another part of it opens: `ls > list; read x < list; cat < "$x"`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::facts::{self, words_of};
 use super::roles::{self, Role};
 use super::*;
-use crate::bash::text::is_one_of;
+use crate::bash::text::{find, is_one_of};
 
 /// Where text may come from.
 #[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
@@ -34,6 +34,10 @@ pub(super) struct Files {
     given: HashMap<Vec<u8>, Source>,
     // What it may have put into a variable of any name.
     any_variable: Source,
+    // What the command puts into files, which it can name again.
+    copied: Source,
+    // The values of the words in lower case, each with its place.
+    values: HashSet<(Vec<u8>, usize, usize)>,
     bodies: HashMap<usize, Source>,
     // The standard input, and what `exec` may have made of it.
     input: Source,
@@ -73,6 +77,34 @@ impl Files {
         }
     }
 
+    /// How many words name `name`, in lower case, once the shell has put them
+    /// together: `li"st"`, or `$n` with a known value. The disk may not tell
+    /// `List` from `list`.
+    pub(super) fn mentions(&self, name: &[u8]) -> usize {
+        let holds = |(value, ..): &&(Vec<u8>, usize, usize)| find(value, name).is_some();
+        self.values.iter().filter(holds).count()
+    }
+
+    fn note(&mut self, word: &Word, text: &[u8]) {
+        if let (Fact::Known(values), None) = (&word.value, &word.script) {
+            let place = (text.as_ptr() as usize, word.span.start);
+            let lower = |v: &facts::Value| (v.bytes.to_ascii_lowercase(), place.0, place.1);
+            self.values.extend(values.iter().map(lower));
+        }
+    }
+
+    // What goes into the files that these nodes write.
+    fn copies(&mut self, nodes: &[Node], text: &[u8], from: Source) {
+        let writes = |n: &Node| match &n.kind {
+            Kind::Redirect(r) => text[r.op.clone()].contains(&b'>') && &text[r.op.clone()] != b">&",
+            Kind::Word(word) => word.role == Role::Write,
+            _ => false,
+        };
+        if nodes.iter().any(writes) {
+            self.copied = raise(self.copied, from);
+        }
+    }
+
     // What these nodes print, with `input` as their standard input.
     fn nodes(&mut self, nodes: &[Node], text: &[u8], input: Source) -> Source {
         let mut printed = Source::None;
@@ -100,9 +132,11 @@ impl Files {
                     let stdin = self.redirects(inner, text, stdin);
                     self.compound(*shape, inner, text);
                     last = self.nodes(inner, text, stdin);
+                    self.copies(inner, text, last);
                     printed = raise(printed, last);
                 }
                 Kind::Word(word) => {
+                    self.note(word, text);
                     self.word(word, text);
                 }
                 Kind::Body(body) => {
@@ -198,7 +232,7 @@ impl Files {
                 let of = |v: &facts::Value| match v.bytes.get(word.from..) {
                     Some(b"-") => self.input,
                     Some(path) if path.starts_with(b"/dev/") => Any,
-                    _ => Named,
+                    _ => raise(Named, self.copied),
                 };
                 most(values.iter().filter(|v| device(v)).map(of))
             }
@@ -234,6 +268,7 @@ impl Files {
             };
             let word = &redirect.target;
             let op = &text[redirect.op.clone()];
+            self.note(word, text);
             let from = self.word(word, text);
             self.script(word.script.as_ref(), text, Source::None);
             if roles::redirect_opens(op) && !is_process(word, text) {
@@ -262,6 +297,14 @@ impl Files {
         self.input = raise(input, self.moved);
         let stdin = self.redirects(&command.nodes, text, input);
         let printed = self.prints(command, text, stdin);
+        let mut content = raise(printed, stdin);
+        // `cp`, which prints nothing.
+        if words_of(command).any(|w| w.role == Role::Write) {
+            for word in words_of(command).filter(|w| w.role == Role::Read) {
+                content = raise(content, self.reads(word, text));
+            }
+        }
+        self.copies(&command.nodes, text, content);
         self.input = outer;
         printed
     }
@@ -284,6 +327,7 @@ impl Files {
         let mut words = Source::None;
         let mut runs = Source::None;
         for word in words_of(command) {
+            self.note(word, text);
             let from = self.word(word, text);
             words = raise(words, from);
             if word.script.is_some() {
@@ -374,7 +418,8 @@ impl Files {
              [ true false : uname whoami hostname id seq sleep echo printf touch mkdir rm cp mv \
              ln chmod chown du tree export declare typeset local readonly integer unset set shift \
              return exit wait kill let",
-        ) || name == b"find" && !has(Role::Unknown);
+        ) && !(name == b"date" && option("--file", Some(b'f')))
+            || name == b"find" && !has(Role::Unknown);
         // `$(< FILE)`
         if name.is_empty() {
             return raise(words, stdin);
