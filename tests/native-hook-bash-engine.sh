@@ -129,23 +129,26 @@ ROWS
 
 # A command near the input limit answers within the core's CPU limit: its time
 # grows with the text, not with a process or a reading of the rest for each
-# command in it. {n} is another number each time.
-while IFS='|' read -r count command; do
-  payload=$(jq -nc --arg c "$command" --argjson n "$count" --arg d "$work/repo" \
-    '{session_id:"engine",hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:([range($n) as $i | $c | split("{n}") | join("\($i)")] | join("\n"))},cwd:$d}')
+# command in it. {n} is another number each time. The second column is how many
+# folders a cd goes to first.
+for n in $(seq 0 61); do mkdir -p "$work/repo/e$n/src"; done
+while IFS='|' read -r count folders command; do
+  payload=$(jq -nc --arg c "$command" --argjson n "$count" --argjson f "$folders" --arg d "$work/repo" \
+    '{session_id:"engine",hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:([range($f) | "cd \($d)/e\(.)"] + [range($n) as $i | $c | split("{n}") | join("\($i)")] | join("\n"))},cwd:$d}')
   run engine on state.tree ''
   if [ "$(cat "$work/status")" = 0 ] && grep -q '^allow core-' "$work/trace"; then
-    echo "ok - $count times $command: the engine answers"
+    echo "ok - $folders folders, $count times $command: the engine answers"
   else
-    echo "not ok - $count times $command: status $(cat "$work/status"), trace $(cat "$work/trace")" >&2
+    echo "not ok - $folders folders, $count times $command: status $(cat "$work/status"), trace $(cat "$work/trace")" >&2
     fail=1
   fi
 done <<'ROWS'
-12000|jq -n 'env.HOME'
-3000|cat a | sort | uniq -c
-9000|cd sub && ls
-8000|cd pkgs/d{n}; make; cd ../..
-4000|echo x > out.txt
+12000|0|jq -n 'env.HOME'
+3000|0|cat a | sort | uniq -c
+9000|0|cd sub && ls
+8000|0|cd pkgs/d{n}; make; cd ../..
+4000|0|echo x > out.txt
+8000|62|grep -r --include=*.{n} a .
 ROWS
 
 # The refusals: the engine ends as the CLI does, and both keep in the audit

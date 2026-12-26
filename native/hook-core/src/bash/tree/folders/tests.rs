@@ -189,6 +189,7 @@ fn a_search_without_a_sure_place_blocks_where_a_protected_file_is() {
     let _one = crate::RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
     let with = Repo::new(&["a.ts", "src/b.ts", "src/server.key"]);
     let without = Repo::new(&["a.ts", "src/b.ts", ".env.example"]);
+    let many: Vec<_> = (0..70).map(|n| format!("cd d{n}; ")).collect();
     for text in [
         "find . -type f | xargs grep x",
         "find src -name '*.k*' | xargs -n1 rg x",
@@ -206,6 +207,10 @@ fn a_search_without_a_sure_place_blocks_where_a_protected_file_is() {
         "grep() { cat; }; grep -r x .",
         "echo `grep -r x .`",
         "cd src; grep -r 'x .",
+        "cd empty; cd -; find . -type f | xargs grep x",
+        "pushd empty; make; popd; sh -c 'grep -r x .'",
+        &format!("{}sh -c 'grep -r x .'", "cd empty; ".repeat(70)),
+        &format!("cd src; {}sh -c 'grep -r x .'", many.concat()),
     ] {
         assert!(matches!(with.plan(text), Answer::Blocked(_)), "{text}");
         assert_eq!(without.plan(text), Answer::Unchanged, "{text}");

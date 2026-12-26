@@ -11,7 +11,9 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::rc::Rc;
 
-use super::dirs::Dirs;
+use indexmap::IndexSet;
+
+use super::dirs::{clean, Cwd, Dirs};
 use super::facts::{self, words_of, Around, Value};
 use super::files::{may_open, names_git, Copied, Files, Moment, Rest, Source};
 use super::kept::{self, Runs};
@@ -82,7 +84,10 @@ pub(in crate::bash) fn judge(text: &[u8], world: &World<'_>, names: &mut Names) 
     let tree = world.read(text);
     let mut outside = Vec::new();
     without_bodies(&tree.nodes, text, &mut outside);
-    let mut uses = Uses::default();
+    let mut uses = Uses {
+        moves: facts::names_cd(&quote::dequote(text, false)),
+        ..Uses::default()
+    };
     uses.nodes(&tree.nodes, text);
     let mut judge = Judge {
         world,
@@ -95,7 +100,7 @@ pub(in crate::bash) fn judge(text: &[u8], world: &World<'_>, names: &mut Names) 
         passed_on: Vec::new(),
         opened: HashSet::new(),
         any_opened: uses.reads_variables,
-        dirs: Dirs::default(),
+        dirs: Dirs::new(world.cwd, world.home, std::mem::take(&mut uses.steps)),
         parts: HashSet::new(),
         glob: None,
         names_any: None,
@@ -112,7 +117,6 @@ pub(in crate::bash) fn judge(text: &[u8], world: &World<'_>, names: &mut Names) 
     } else {
         Out::Text
     };
-    judge.dirs.add(world.cwd.as_os_str().as_bytes());
     judge.nodes(&tree.nodes, text, &out, &Out::Loose);
     judge.answer()
 }
@@ -297,6 +301,9 @@ struct Uses {
     readers: usize,
     /// The variables that `mktemp -d` gives a value.
     temporary: Vec<Vec<u8>>,
+    /// A command may run in another directory, and where the `cd`s go.
+    moves: bool,
+    steps: IndexSet<Vec<u8>>,
 }
 
 impl Uses {
@@ -372,6 +379,20 @@ impl Uses {
             return;
         };
         self.runs_text |= !command.trusted || runs_files(name) || runs_words(name);
+        // Where a name may run something else, these have no roles.
+        let moves = matches!(name.as_slice(), b"cd" | b"pushd" | b"popd")
+            || !command.trusted && facts::enters(words_of(command));
+        self.moves |= moves || words_of(command).any(|w| w.role == Role::Chdir);
+        for word in words_of(command) {
+            let leads = match word.role {
+                Role::Folder | Role::Chdir => true,
+                role => moves && role == Role::Unknown,
+            };
+            if let (true, Fact::Known(values)) = (leads, &word.value) {
+                let to = values.iter().map(|v| clean(&v.bytes[word.from..]));
+                self.steps.extend(to);
+            }
+        }
         for word in words_of(command)
             .filter(|w| name.is_empty() && command.trusted && facts::assigns(w, text))
         {
@@ -576,7 +597,6 @@ struct Judge<'a> {
     passed_on: Vec<(Vec<u8>, Variables)>,
     opened: HashSet<Vec<u8>>,
     any_opened: bool,
-    // Every directory a command so far may run in: a `cd` can fail.
     dirs: Dirs,
     // The words that may name files, and whether a directory only the running
     // shell knows can stand before each.
@@ -663,7 +683,7 @@ impl Judge<'_> {
             }
         }
         words.push(&text[start..]);
-        let unknown_dir = self.dirs.is_empty()
+        let unknown_dir = self.dirs.now.unsure
             || words.len() > 1 && words.iter().any(|w| matches!(*w, b"cd" | b"pushd"));
         for word in words {
             let varies = word.contains(&b'$') || word.starts_with(b"~") || word.contains(&b'`');
@@ -699,6 +719,7 @@ impl Judge<'_> {
     // commands print.
     fn nodes(&mut self, nodes: &[Node], text: &[u8], out: &Out, words: &Out) {
         let printed = self.printed.clone();
+        let now = self.dirs.now.clone();
         for (i, node) in nodes.iter().enumerate() {
             let raw = &text[node.span.clone()];
             if std::ptr::eq(nodes, self.whole.0) {
@@ -724,7 +745,11 @@ impl Judge<'_> {
                         Shape::Loop => self.read_by_loop(inner, text),
                         _ => Out::Loose,
                     };
-                    self.redirects(inner, text, &input, None);
+                    // Its redirections are read where its first command runs.
+                    if let Some(first) = first_command(inner) {
+                        self.dirs.now = first.cwd.clone();
+                    }
+                    self.redirects(inner, text, &input);
                     self.nodes(inner, text, &out, &words);
                 }
                 Kind::Word(word) => self.text(word, text, words),
@@ -734,6 +759,7 @@ impl Judge<'_> {
             }
         }
         self.printed = printed;
+        self.dirs.now = now;
     }
 
     // What this reader could not follow is read as one text, quoted or not.
@@ -744,7 +770,7 @@ impl Judge<'_> {
         if find(&line, b"$'").is_some() {
             readings.push(quote::decode_ansi(&line));
         }
-        self.dirs.forget();
+        self.dirs.now = Rc::new(Cwd::unknown());
         self.part(raw);
         if let Some(text) = readings.into_iter().find(|text| self.names.held(text)) {
             self.hit.get_or_insert(Hit {
@@ -971,12 +997,9 @@ impl Judge<'_> {
     }
 
     fn command(&mut self, command: &Command, text: &[u8], out: &Out) {
-        match &command.cwd {
-            Fact::Known(dir) => self.dirs.add(dir),
-            _ => self.dirs.forget(),
-        }
+        self.dirs.now = command.cwd.clone();
         let input = self.stdin_to(command, out);
-        self.redirects(&command.nodes, text, &input, Some(command));
+        self.redirects(&command.nodes, text, &input);
         self.passes_on(command, text);
         // `printf -v x` prints into x.
         let printed = printed_variable(command);
@@ -1062,6 +1085,13 @@ impl Judge<'_> {
             names.has(Source::PROGRAM) || names.has(Source::ANY)
         };
         let alone = command.name == Fact::Known(Vec::new());
+        // It may be a file of a directory the command changed to.
+        if word.role == Role::Unknown && self.uses.moves && !self.names.personal {
+            if let Some(held) = self.names_file(word) {
+                self.found(&Out::Loose, held, None);
+            }
+            self.look_for_glob(word);
+        }
         match word.role {
             Role::Pattern if several => {
                 // `{a,b}`: a is the pattern, b a file.
@@ -1105,7 +1135,7 @@ impl Judge<'_> {
                 if self.names.personal && only_read {
                     return self.inside(word, text, read);
                 }
-                self.path(word, Some(command), text, None, read);
+                self.path(word, text, None, read);
             }
             Role::Write => self.written(word, command, text),
             Role::Unknown | Role::Option if self.is_taken_as_written(word, command) => {
@@ -1119,9 +1149,7 @@ impl Judge<'_> {
             {
                 self.text(word, text, &Out::Loose)
             }
-            Role::Folder | Role::Chdir | Role::List => {
-                self.path(word, Some(command), text, None, &Out::Loose)
-            }
+            Role::Folder | Role::Chdir | Role::List => self.path(word, text, None, &Out::Loose),
             Role::Name if alone && facts::assigns(word, text) => {
                 let raw = &text[word.span.clone()];
                 let name = raw[..name_len(raw)].to_vec();
@@ -1165,19 +1193,19 @@ impl Judge<'_> {
         let new_only = match name {
             b"touch" => true,
             b"cp" => copies_new(command),
-            b"openssl" => self.is_new(word, &command.cwd),
+            b"openssl" => self.is_new(word, command.cwd.one()),
             _ => false,
         };
         if new_only && !self.names.personal && matches!(word.value, Fact::Known(_)) {
             return self.inside(word, text, &Out::Loose);
         }
         let advice = (name == b"cp").then_some(Advice::CopyNew);
-        self.path(word, Some(command), text, advice, &Out::Loose);
+        self.path(word, text, advice, &Out::Loose);
     }
 
     // Whether no file has this name yet.
-    fn is_new(&self, word: &Word, cwd: &Fact<Vec<u8>>) -> bool {
-        let (Some(name), Fact::Known(cwd)) = (facts::literal(word), cwd) else {
+    fn is_new(&self, word: &Word, cwd: Option<&[u8]>) -> bool {
+        let (Some(name), Some(cwd)) = (facts::literal(word), cwd) else {
             return false;
         };
         let path = allow::normalize(&name[word.from..], self.world.home);
@@ -1186,7 +1214,7 @@ impl Judge<'_> {
     }
 
     // The redirections among these nodes. `input` is where what they read goes.
-    fn redirects(&mut self, nodes: &[Node], text: &[u8], input: &Out, command: Option<&Command>) {
+    fn redirects(&mut self, nodes: &[Node], text: &[u8], input: &Out) {
         for node in nodes {
             let Kind::Redirect(redirect) = &node.kind else {
                 continue;
@@ -1205,7 +1233,7 @@ impl Judge<'_> {
             } else {
                 let advice = op.contains(&b'>').then_some(Advice::WriteTool);
                 let read = if op == b"<" { input } else { &Out::Loose };
-                self.path(word, command, text, advice, printed_into(word, text, read));
+                self.path(word, text, advice, printed_into(word, text, read));
             }
         }
     }
@@ -1243,14 +1271,7 @@ impl Judge<'_> {
 
     // A word that names a file. `read` is where the output of a command that
     // stands for the file goes.
-    fn path(
-        &mut self,
-        word: &Word,
-        command: Option<&Command>,
-        text: &[u8],
-        advice: Option<Advice>,
-        read: &Out,
-    ) {
+    fn path(&mut self, word: &Word, text: &[u8], advice: Option<Advice>, read: &Out) {
         if self.names.personal {
             if !self.is_temporary(word, text) {
                 self.text(word, text, &Out::Loose);
@@ -1269,8 +1290,7 @@ impl Judge<'_> {
             }
             _ => self.holds_name(word, text),
         };
-        let unsure = command.is_some_and(|c| !matches!(c.cwd, Fact::Known(_)));
-        if let Some(held) = held.or_else(|| self.names_file(word, unsure)) {
+        if let Some(held) = held.or_else(|| self.names_file(word)) {
             self.found(&Out::Loose, held, advice);
         }
         self.look_for_glob(word);
@@ -1312,19 +1332,18 @@ impl Judge<'_> {
                 return;
             }
             let path = allow::normalize(&live(value)[word.from..], self.world.home);
-            let paths = if path.starts_with(b"/") {
-                vec![path]
+            let opens = |glob: &[u8]| opens(Path::new("/"), glob);
+            self.glob = if path.starts_with(b"/") {
+                opens(&path).then_some(path)
             } else {
-                self.dirs.globs(&path, self.world.cwd)
+                self.dirs.glob(&path, opens)
             };
-            let mut paths = paths.into_iter();
-            self.glob = paths.find(|glob| opens(Path::new("/"), glob));
         }
     }
 
     // What only the whole path shows: a directory the command changed to, or
     // a template name that links to a protected file.
-    fn names_file(&mut self, word: &Word, unsure: bool) -> Option<Vec<u8>> {
+    fn names_file(&mut self, word: &Word) -> Option<Vec<u8>> {
         let Fact::Known(values) = &word.value else {
             return None;
         };
@@ -1332,12 +1351,8 @@ impl Judge<'_> {
         values.iter().find_map(|value| {
             let path = allow::normalize(&value.bytes[word.from..], self.world.home);
             let absolute = path.starts_with(b"/");
-            let protected = if allow::has_env_exception(&path) {
-                unsure && !absolute || !allow::is_safe(&path, here, search)
-            } else {
-                allow::matches_deny(&path)
-            };
-            if protected {
+            let links = || absolute && allow::has_env_exception(&path);
+            if allow::matches_deny(&path) || links() && !allow::is_safe(&path, here, search) {
                 Some(path)
             } else if absolute {
                 None
@@ -1674,6 +1689,14 @@ fn opens(dir: &Path, glob: &[u8]) -> bool {
             allow::matches_deny(path.as_os_str().as_bytes())
                 || !rest.is_empty() && opens(&path, rest)
         }
+    })
+}
+
+fn first_command(nodes: &[Node]) -> Option<&Command> {
+    nodes.iter().find_map(|node| match &node.kind {
+        Kind::Command(command) => Some(command),
+        Kind::Compound(_, inner) => first_command(inner),
+        _ => None,
     })
 }
 

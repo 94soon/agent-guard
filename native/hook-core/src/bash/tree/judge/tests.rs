@@ -959,12 +959,13 @@ fn a_name_is_read_in_every_directory_the_command_was_in() {
 }
 
 #[test]
-fn a_file_is_looked_for_in_a_folder_named_after_missing_ones() {
+fn a_file_is_looked_for_in_every_folder_a_series_of_cd_may_end_in() {
     let _one = crate::RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
     let folder = std::fs::canonicalize(crate::tests::fresh_dir("judge-dirs")).unwrap();
-    for dir in ["held", "plain"] {
-        std::fs::create_dir(folder.join(dir)).unwrap();
+    for dir in ["held/sub", "plain"] {
+        std::fs::create_dir_all(folder.join(dir)).unwrap();
     }
+    std::os::unix::fs::symlink("../held/sub", folder.join("plain/link")).unwrap();
     std::fs::write(folder.join("held/tls.key"), "").unwrap();
     std::os::unix::fs::symlink("tls.key", folder.join("held/.env.example")).unwrap();
     for name in ["tls.txt", ".env.example"] {
@@ -977,10 +978,99 @@ fn a_file_is_looked_for_in_a_folder_named_after_missing_ones() {
         path_is_absolute: true,
         is_set: &|_| false,
     };
+    // `@` stands for the command.
+    let may_be_there = [
+        "cd /w/no1\ncd /w/no2\ncd /w/held\n@",
+        "cd no1\ncd no2\ncd held\n@",
+        "cd no1; cd held; @",
+        "cd no1 || cd held; @",
+        "! cd no1 && cd held; @",
+        "cd held; cd no1 && ls; @",
+        "cd held && cd no1; @",
+        "cd plain; cd ../held; @",
+        "cd no1 & cd held; @",
+        "(cd no1; cd held; @)",
+        "{ cd no1; cd held; }; @",
+        "if true; then cd no1; cd held; fi; @",
+        "for i in 1 2; do @; cd no1; cd held; done",
+        "f() { cd held; }; f; @",
+        "ls | cd held; @",
+        "sh -c 'cd no1\ncd held\n@'",
+        "pushd held; cd ../plain; popd; @",
+        "cd held; cd ../plain; cd -; @",
+        "CDPATH=held; cd sub; @",
+        "HOME=$PWD/held; cd; @",
+        "cd h*; @",
+        "cd $D; @",
+        "cp -R held new; cd new; @",
+        "{ sleep 1; cd new && @; } & mv held new",
+        // A script runs where its command does.
+        "env -C held sh -c \"@\"",
+        "env -C held nice timeout 5 sh -c \"@\"",
+        "env -C held xargs sh -c \"@\"",
+        "env -C plain env -C ../held sh -c \"@\"",
+        "env -C held sh <<'E'\n@\nE",
+        "env -C held sh <<'E' && cd plain\n@\nE",
+        "env -C held bash <<< \"@\"",
+        "env -C plain/link sh -c \"cd .. && @\"",
+        "env -C plain/link sh <<'E'\ncd .. && @\nE",
+        "f() { ls; }; nice env -C held @",
+        "IFS=x command cd held; @",
+        // A `cd` of another process leaves the shell where it is.
+        "cd held; nice cd ../plain && @",
+        "cd held; nohup cd ../plain && @",
+        "cd held; timeout 1 cd ../plain && @",
+        "cd held; sudo cd ../plain && @",
+        "cd held; xargs cd ../plain && @",
+        "cd held; /usr/bin/cd ../plain && @",
+        "cd held; /usr/bin/command cd ../plain && @",
+        "cd held; command cd ../plain && @",
+        "cd held; noglob command -p cd ../plain && @",
+        "cd held; coproc cd ../plain && @",
+        "cd held; time -p cd ../plain && @",
+        "cd held; ! time cd no1 && @",
+        "cd held; true ||\ncd ../plain && @",
+        // A value that a command may not have given.
+        "D=held; false && { D=plain; }; cd $D; @",
+        "D=held; false && ! D=plain; cd $D; @",
+        "D=held; true || { D=plain; }; cd $D; @",
+        "D=held; true ||\nD=plain\ncd $D; @",
+        "D=held; { D=plain; } & cd $D; @",
+        "D=held; D=plain && ls & cd $D; @",
+        "D=held; { D=plain; } | cat; cd $D; @",
+        "D=held; coproc D=plain; cd $D; @",
+        // What moves the shell in another way.
+        "for i in 1 2; do eval 'cd held'; done; @",
+        "repeat 2 cd held; @",
+        "repeat 2 @; cd held",
+        "- cd held; @",
+        "trap 'cd /w/held' DEBUG; cd /w/plain && @",
+        "trap \"$move\" USR1; cd /w/plain && @",
+        "chpwd() { cd /w/held; }; cd /w/plain && @",
+        "TRAPDEBUG() { cd /w/held; }; cd /w/plain && @",
+    ];
+    let is_elsewhere = [
+        "cd /w/no1\ncd /w/no2\ncd /w/plain\n@",
+        "cd no1 && @",
+        "cd held && cd ../plain && @",
+        "(cd held; ls); cd plain; @",
+        "cd held & cd plain; @",
+        "cd plain; @; cd ..; cd plain; @",
+        "cd plain && ! if true; then cd no1/../no2; fi\n@",
+        "mkdir -p new; cd new; cd ../plain; @",
+        "cd held; env -C /w/plain sh -c \"@\"",
+        "command cd /w/plain && @",
+        "cd held; time cd ../plain && @",
+        "nice cd held && @",
+        "D=held; D=plain && cd $D && @",
+        "trap 'rm -rf \"$tmp\"' EXIT INT TERM; cd /w/plain && cat .env.example",
+        "trap 'cd /' EXIT; cd /w/plain && cat .env.example",
+    ];
     for command in ["grep 'tls\\.key' t*", "cat .env.example"] {
-        for (dir, blocked) in [("held", true), ("plain", false)] {
-            let to = ["no1", "no2", dir].map(|dir| format!("cd {}/{dir}\n", folder.display()));
-            let text = to.concat() + command;
+        let blocked = may_be_there.iter().map(|text| (text, true));
+        for (text, blocked) in blocked.chain(is_elsewhere.iter().map(|text| (text, false))) {
+            let text = text.replace('@', command);
+            let text = text.replace("/w", &folder.display().to_string());
             let hit = judge(text.as_bytes(), &world, &mut Names::default());
             assert_eq!(hit.is_some(), blocked, "{text}");
         }
