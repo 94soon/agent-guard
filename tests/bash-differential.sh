@@ -97,5 +97,89 @@ oracle_control() {
 }
 oracle_control oracle-must-fail bash-x '{}' 2 8
 oracle_control oracle-must-pass foo '' 3 0
+# Three differences the oracle allows and counts. The CLI passes and the core
+# blocks: it says it could not read the command, and every shell says its syntax
+# is wrong. Neither the other direction, nor a command one shell reads, nor
+# another reason will do. And both block: the CLI under closed as it cannot tell
+# what runs, the core for a protected path. No other reason of either will do,
+# nor a call one of them passes. The third: one side lacks the place of the
+# match, as its grep died, or both do and the CLI reports the signal, and a
+# repeat ends alike with no signal. A block of one side alone or another reason
+# fails without a repeat, and a place that is always missing, or a signal that
+# is always reported, fails after the last.
+python3 -I - "$ROOT/native/hook-core" <<'EOF'
+import sys
+sys.path.insert(0, sys.argv[1])
+import bash_parity
+passes, blocks = (0, b"", b""), (2, b"", b"agent-guard: blocked" + bash_parity.UNREAD)
+for command, cli, core, allowed in [
+    ("if echo a; then echo b", passes, blocks, True),
+    ("echo 'a", passes, blocks, True),
+    ("echo a", passes, blocks, False),
+    ("cat <<EOF\na", passes, blocks, False),
+    ("for i (1 2) echo $i", passes, blocks, False),  # zsh
+    ("function f-g { echo a; }", passes, blocks, False),  # bash and zsh
+    ("echo 'a", blocks, passes, False),
+    ("echo 'a", blocks, blocks, False),
+    ("echo 'a", passes, (2, b"", b"agent-guard: blocked"), False),
+    ("echo 'a", passes, passes, False),
+]:
+    if bash_parity.unread(command, cli, core) != allowed:
+        sys.exit("::error::bash_parity.unread answers wrong for %r, CLI %d, core %d" % (command, cli[0], core[0]))
+closed = b" Blocking because AGENT_GUARD_INFRA_FAILURE_MODE=closed.\n"
+cannot_tell = (2, b"", b"agent-guard: a git commit or push could not be resolved safely (x); run it alone;" + closed)
+path = (2, b"", b"agent-guard: blocked\nagent-guard: reason=bash_protected_path_text_match; x\n")
+other = (2, b"", b"agent-guard: blocked risky shell command by deny pattern\n")
+for cli, core, allowed in [
+    (cannot_tell, path, True),
+    (cannot_tell, passes, False),
+    (passes, path, False),
+    (other, path, False),
+    ((2, b"", b"agent-guard: gitleaks is missing;" + closed), path, False),
+    ((2, b"", cannot_tell[2].replace(b"=closed", b"=open")), path, False),
+    ((2, b"", cannot_tell[2] + b"agent-guard: more\n"), path, False),
+    (cannot_tell, other, False),
+    (cannot_tell, (2, b"", b""), False),
+    (cannot_tell, (2, b"{}", path[2]), False),
+    (path, cannot_tell, False),
+]:
+    if bash_parity.blocked_first(cli, core) != allowed:
+        sys.exit("::error::bash_parity.blocked_first answers wrong for CLI %r, core %r" % (cli, core))
+place = b" at word 1 of the command (counted over the full command text; operators such as && and ; count as words)"
+text = b"agent-guard: blocked\n%sagent-guard: matched line 1%s\nagent-guard: more\n"
+whole, lost = (2, b"", text % (b"", place)), (2, b"", text % (b"", b""))
+crashed = (2, b"", text % (b"Segmentation fault: 11\n", b""))
+reason = (2, b"", lost[2].replace(b"line 1", b"line 2"))
+alike, limit = (whole, whole), bash_parity.PLACE_RETRIES
+for name, cli, core, later, allowed, asked in [
+    ("the core's place lost once", whole, lost, [alike], True, 1),
+    ("the CLI's place lost once", crashed, whole, [alike], True, 1),
+    ("a place lost until the last repeat", whole, lost, [(crashed, whole)] * (limit - 1) + [alike], True, limit),
+    ("both places lost once", crashed, lost, [alike], True, 1),
+    ("both places lost in a repeat", whole, lost, [(crashed, lost), alike], True, 2),
+    ("a place always lost on one side", whole, lost, [(whole, lost)] * limit + [alike], False, limit),
+    ("both places always lost", crashed, lost, [(crashed, lost)] * limit + [alike], False, limit),
+    ("a signal always reported by both", crashed, crashed, [(crashed, crashed)] * limit + [alike], False, limit),
+    ("no place, no signal, another text", lost, (2, b"", lost[2] + b"agent-guard: x\n"), [alike], False, 0),
+    ("no place, a signal, another reason", crashed, reason, [alike], False, 0),
+    ("no place, a signal from the core alone", lost, crashed, [alike], False, 0),
+    ("only the CLI blocks", whole, passes, [alike], False, 0),
+    ("only the core blocks", passes, lost, [alike], False, 0),
+    ("another reason", whole, reason, [alike], False, 0),
+    ("another output", whole, (2, b"{}", lost[2]), [alike], False, 0),
+    ("another place", whole, (2, b"", whole[2].replace(b"word 1", b"word 2")), [alike], False, 0),
+    ("only the core blocks in a repeat", whole, lost, [(passes, whole), alike], False, 1),
+    ("another reason in a repeat", whole, lost, [(whole, reason), alike], False, 1),
+]:
+    left = list(later)
+    if bash_parity.place_lost(cli, core, lambda: left.pop(0)) != allowed or len(later) - len(left) != asked:
+        sys.exit("::error::bash_parity.place_lost answers wrong, or repeats another number of times, for %s" % name)
+bash_parity.SHELLS += ("/bin/no-such-shell",)
+try:
+    bash_parity.unread("echo 'a", passes, blocks)
+except FileNotFoundError:
+    sys.exit(0)
+sys.exit("::error::bash_parity.unread went on without one of its shells")
+EOF
 python3 -I native/hook-core/bash_oracle.py "$out/plugin" "$scanner" "$jq" "$oracle" "${ORACLE_INDEX:-0}" "${ORACLE_PARTS:-1}" >"$out/bash-oracle.json"
 "$jq" -c 'del(.violations)' "$out/bash-oracle.json"

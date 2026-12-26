@@ -109,6 +109,24 @@ client through a container `exec`, is refused. Any other session is not
 affected (see
 [Configuration](docs/configuration.md#containers-other-sessions-own)).
 
+## Protected files in shell commands
+
+What happens to a shell command that names a protected file such as `.env`:
+
+| The command | Result |
+| --- | --- |
+| Opens the file or sends it out | Blocked |
+| Only has the name as text, such as a search pattern or a commit message | Passes, wherever the text stands |
+| Searches a folder that holds one, such as `grep -r` | Runs with the protected files left out |
+| Cannot be read far enough to tell | Blocked |
+| The check gives no answer | Blocked |
+
+The native core on macOS arm64 decides this way when it answers Bash calls
+(`AGENT_GUARD_NATIVE_HOOKS=ab`). Elsewhere the shell engine matches the text of
+the command, also blocks some commands that only have the name as text, and lets
+a folder search read the protected files. The rules and their limits are in
+[Configuration](docs/configuration.md#protected-names-in-shell-commands).
+
 ## Choose your path
 
 | I need to… | Start here |

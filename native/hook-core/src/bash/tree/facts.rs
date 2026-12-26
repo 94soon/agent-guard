@@ -5,11 +5,11 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use super::roles::{self, Role};
+use super::roles::{self, Arg, Role};
 use super::*;
 use crate::bash::allow::glob;
 use crate::bash::braces;
-use crate::bash::text::{basename, captured, is_one_of};
+use crate::bash::text::{basename, captured, has, is_one_of};
 
 /// One value a word may have. `globs` holds the places of its live `*`, `?`
 /// and brackets.
@@ -29,6 +29,8 @@ pub(crate) struct Around<'a> {
     pub cwd: &'a [u8],
     /// No PATH entry depends on the working directory.
     pub path_is_absolute: bool,
+    /// Whether the environment holds a variable.
+    pub is_set: &'a dyn Fn(&[u8]) -> bool,
 }
 
 /// Fills in the facts of `script`, which is read over `text`.
@@ -51,7 +53,8 @@ pub(crate) fn add(script: &mut Script, text: &[u8], around: &Around<'_>) {
 #[derive(Clone)]
 struct State<'a> {
     around: &'a Around<'a>,
-    // Variables this command gave a value. Any other is known at run time.
+    // Variables this command gave a value, none for one it may have changed.
+    // Any other is known at run time.
     vars: HashMap<Vec<u8>, Vec<Value>>,
     cwd: Fact<Vec<u8>>,
     trusted: bool,
@@ -84,9 +87,27 @@ impl State<'_> {
         self.unsure_after(&inner);
     }
 
+    // Only HOME has a value the command did not give it.
+    fn forget(&mut self, name: &[u8]) {
+        self.vars.remove(name);
+        if name == b"HOME" {
+            self.vars.insert(name.to_vec(), Vec::new());
+        }
+    }
+
+    fn forget_all(&mut self) {
+        self.vars.clear();
+        self.forget(b"HOME");
+    }
+
     fn unsure_after(&mut self, inner: &State<'_>) {
+        let home = |state: &State<'_>| state.vars.get(&b"HOME"[..]).cloned();
+        let moved = home(self) != home(inner);
         self.vars
             .retain(|name, value| inner.vars.get(name) == Some(value));
+        if moved {
+            self.forget(b"HOME");
+        }
         if self.cwd != inner.cwd {
             self.cwd = Fact::Runtime;
         }
@@ -196,7 +217,7 @@ impl State<'_> {
     // Any name may run something else from here on.
     fn distrust(&mut self) {
         self.trusted = false;
-        self.vars.clear();
+        self.forget_all();
         self.cwd = Fact::Runtime;
     }
 
@@ -206,9 +227,16 @@ impl State<'_> {
         text: &[u8],
         readers: &mut HashMap<usize, Option<Role>>,
     ) {
+        // `a=x b=$a` gives each its value in turn.
+        let in_turn = words_of(command).all(|w| assigns(w, text));
         for node in &mut command.nodes {
             match &mut node.kind {
-                Kind::Word(word) => self.word(word, text),
+                Kind::Word(word) => {
+                    self.word(word, text);
+                    if in_turn {
+                        self.assignment(word, text);
+                    }
+                }
                 Kind::Redirect(redirect) => self.word(&mut redirect.target, text),
                 _ => {}
             }
@@ -235,12 +263,20 @@ impl State<'_> {
         }
         if at == words.len() {
             command.name = Fact::Known(Vec::new());
-            for word in &words {
-                self.assignment(word, text);
+        } else {
+            // Some shells keep `a=x` before a builtin.
+            for word in &words[..at] {
+                let raw = &text[word.span.clone()];
+                self.forget(&raw[..name_len(raw)]);
             }
         }
         command.cwd = self.cwd.clone();
-        command.trusted = self.trusted && !words[..at].iter().any(|w| finds_programs(w, text));
+        // `IFS= read` splits only what it reads.
+        let reads = words
+            .get(at)
+            .is_some_and(|w| &text[w.span.clone()] == b"read");
+        command.trusted =
+            self.trusted && (reads || !words[..at].iter().any(|w| finds_programs(w, text)));
         // One pass for each program: a wrapper hands over to the next one.
         while at < words.len() {
             let name = words[at].value.clone();
@@ -263,6 +299,14 @@ impl State<'_> {
                     .any(|dir| full.strip_prefix(*dir) == Some(&name));
             let lower = name.to_ascii_lowercase();
             command.trusted &= !self.written.borrow().iter().any(|w| glob(w, &lower));
+            // Options from the environment can make a search run a program.
+            let options: &[u8] = match name.as_slice() {
+                b"rg" => b"RIPGREP_CONFIG_PATH",
+                b"grep" | b"egrep" | b"fgrep" => b"GREP_OPTIONS",
+                _ => b"",
+            };
+            command.trusted &= options.is_empty()
+                || !(self.around.is_set)(options) && !crate::holds(text, options);
             if name == b"env" {
                 while words.get(at + 1).is_some_and(|w| assigns(w, text)) {
                     at += 1;
@@ -271,23 +315,8 @@ impl State<'_> {
                 }
             }
             command.name = Fact::Known(name.clone());
-            let args: Vec<Option<&[u8]>> = words[at + 1..]
-                .iter()
-                .map(|w| match &w.value {
-                    Fact::Known(values) if values.len() == 1 => Some(&values[0].bytes[..]),
-                    _ => None,
-                })
-                .collect();
-            // One of several values may be an option that gives the others a role.
-            let may_be_option = |w: &&mut Word| {
-                matches!(&w.value, Fact::Known(values) if values.len() > 1
-                    && values.iter().any(|v| v.bytes.starts_with(b"-")))
-            };
-            let assigned = if command.trusted && !words[at + 1..].iter().any(may_be_option) {
-                roles::assign(&name, &args)
-            } else {
-                roles::assign(b"", &args)
-            };
+            let args: Vec<Arg<'_>> = words[at + 1..].iter().map(|w| arg(w, text)).collect();
+            let assigned = roles::assign(if command.trusted { &name } else { b"" }, &args);
             let stdin = roles::stdin(&name, &args).filter(|_| command.trusted);
             for id in &heredocs {
                 readers.insert(*id, stdin);
@@ -348,8 +377,14 @@ impl State<'_> {
             return None;
         }
         let mut script = super::read_at(&text, self.depth * 4);
+        let home = |(name, _): &(&Vec<u8>, &Vec<Value>)| name.as_slice() == b"HOME";
         let mut inner = State {
-            vars: HashMap::new(),
+            vars: self
+                .vars
+                .iter()
+                .filter(home)
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect(),
             depth: self.depth + 1,
             ..self.clone()
         };
@@ -368,6 +403,14 @@ impl State<'_> {
         for node in &command.nodes {
             match &node.kind {
                 Kind::Word(word) => {
+                    // `sed 'w bin/jq'`: any name in the program.
+                    if let (Role::Program(language), Some(program)) = (word.role, literal(word)) {
+                        if language != "sh" && roles::can_open(language, program) {
+                            let apart = |b: &u8| b"/ \t\n;\"'>".contains(b);
+                            let names = program.split(apart).map(<[u8]>::to_ascii_lowercase);
+                            self.written.borrow_mut().extend(names);
+                        }
+                    }
                     writes |= matches!(word.role, Role::Write | Role::Unknown);
                     if matches!(word.role, Role::Write | Role::Unknown | Role::Read) {
                         named.push(word);
@@ -385,7 +428,9 @@ impl State<'_> {
                 continue;
             };
             let names = values.iter().filter_map(|v| {
-                let name = v.bytes.rsplit(|b| b"/=:".contains(b)).next()?;
+                // `:` can stand in the brackets of a glob.
+                let ends: &[u8] = if v.globs.is_empty() { b"/=:" } else { b"/" };
+                let name = v.bytes.rsplit(|b| ends.contains(b)).next()?;
                 // A bare `*` says nothing about a name.
                 let says = name.iter().any(u8::is_ascii_alphanumeric);
                 let mut name = name.to_ascii_lowercase();
@@ -409,14 +454,20 @@ impl State<'_> {
             _ => self.vars.remove(&b"_"[..]),
         };
         let Fact::Known(name) = &command.name else {
-            return;
+            // It may be `source` or `alias`.
+            return self.distrust();
         };
         match name.as_slice() {
+            // `env cd /` moves a process of its own.
+            b"cd" if command.wrappers.iter().any(|w| w == b"env") => {}
             b"cd" | b"pushd" => {
                 let target = words.iter().find(|w| w.role == Role::Folder);
                 self.cwd = match target {
                     Some(word) => self.moved(word),
-                    None if words.len() == 1 => Fact::Known(self.around.home.to_vec()),
+                    None if words.len() == 1 => match self.home().as_deref() {
+                        Some([home]) => Fact::Known(home.bytes.clone()),
+                        _ => Fact::Runtime,
+                    },
                     None => Fact::Runtime,
                 };
                 if !self.around.path_is_absolute {
@@ -437,13 +488,21 @@ impl State<'_> {
             | b"setopt" | b"shopt" | b"emulate" | b"autoload" => self.distrust(),
             b"export" | b"declare" | b"typeset" | b"local" | b"readonly" | b"read" | b"unset"
             | b"mapfile" | b"readarray" | b"getopts" | b"let" | b"printf" => {
+                // Other options (`typeset -L4`) change the value on its way.
+                let as_given = words[1..].iter().all(|w| match literal(w) {
+                    Some([b'-', letters @ ..]) => letters.iter().all(|b| b"rxg".contains(b)),
+                    _ => true,
+                });
                 for word in &words[1..] {
-                    if assigns(word, text) {
+                    if !as_given {
+                        self.forget_all();
+                    } else if assigns(word, text) {
                         self.assignment(word, text);
                     } else if let Some(value) = literal(word) {
-                        self.vars.remove(value);
+                        let value = value.to_vec();
+                        self.forget(&value);
                     } else if name != b"printf" {
-                        self.vars.clear();
+                        self.forget_all();
                     }
                 }
             }
@@ -457,19 +516,18 @@ impl State<'_> {
         if finds_programs(word, text) {
             return self.distrust();
         }
-        let plain = raw.get(name.len()) == Some(&b'=');
+        let sets = raw.get(name.len()) == Some(&b'=');
         let appends = raw.get(name.len()) == Some(&b'+');
         let before = match self.vars.get(name).map(Vec::as_slice) {
             Some([one]) if appends => Some(one),
             _ => None,
         };
         let value = match &word.value {
-            Fact::Known(values) if plain || before.is_some() => Some(values),
+            Fact::Known(values) if sets || before.is_some() => Some(values),
             _ => None,
         };
         let Some(values) = value else {
-            self.vars.remove(name);
-            return;
+            return self.forget(name);
         };
         let skip = name.len() + 1 + usize::from(appends);
         let values = values.iter().map(|v| {
@@ -477,10 +535,8 @@ impl State<'_> {
                 Some(before) => before.clone(),
                 None => Value::default(),
             };
-            value.push(&Value {
-                bytes: v.bytes[skip..].to_vec(),
-                globs: v.globs.iter().map(|at| at - skip).collect(),
-            });
+            // An assignment expands no glob.
+            value.push(&plain(v.bytes[skip..].to_vec()));
             value
         });
         let values = values.collect();
@@ -528,10 +584,14 @@ impl State<'_> {
     fn pieces(&mut self, pieces: &mut [Piece], text: &[u8]) {
         for piece in pieces {
             // `${a:=b}` and `$((a = 1))` give a variable another value.
-            if matches!(piece.part, Part::Param(None, _) | Part::Arithmetic(_))
-                && text[piece.span.clone()].iter().any(|b| b"=+-".contains(b))
-            {
-                self.vars.clear();
+            let raw = &text[piece.span.clone()];
+            let counts = |raw: &[u8]| has(raw, "++") || has(raw, "--");
+            if match piece.part {
+                Part::Param(None, _) => raw.contains(&b'='),
+                Part::Arithmetic(_) => raw.contains(&b'=') || counts(raw),
+                _ => false,
+            } {
+                self.forget_all();
             }
             match &mut piece.part {
                 Part::Code(script) => {
@@ -587,7 +647,13 @@ impl State<'_> {
                     bytes: raw.to_vec(),
                     globs: vec![0],
                 }],
-                Part::Tilde => vec![plain(self.around.home.to_vec())],
+                Part::Tilde => match self.home() {
+                    Some(home) => home,
+                    None => {
+                        runtime = true;
+                        continue;
+                    }
+                },
                 Part::Unsure => return Fact::Unread,
                 Part::Param(Some(name), _) => match self.variable(name, piece.quote) {
                     Some(values) => values,
@@ -638,16 +704,22 @@ impl State<'_> {
         }
     }
 
+    fn home(&self) -> Option<Vec<Value>> {
+        self.variable(b"HOME", Quote::Double)
+    }
+
     // None when only the shell knows it, or it may be several words.
     fn variable(&self, name: &[u8], quote: Quote) -> Option<Vec<Value>> {
         let values = match (self.vars.get(name), name, &self.cwd) {
+            (Some(values), ..) if values.is_empty() => return None,
             (Some(values), ..) => values.clone(),
-            (None, b"HOME", _) if self.trusted => vec![plain(self.around.home.to_vec())],
+            (None, b"HOME", _) => vec![plain(self.around.home.to_vec())],
             (None, b"PWD", Fact::Known(cwd)) => vec![plain(cwd.clone())],
             _ => return None,
         };
         if quote == Quote::Double {
-            return Some(values.into_iter().map(|v| plain(v.bytes)).collect());
+            // A loop over a glob gives the names it found, quoted or not.
+            return Some(values);
         }
         let splits = |v: &Value| v.bytes.is_empty() || v.bytes.iter().any(|b| b" \t\n".contains(b));
         if values.iter().any(splits) {
@@ -693,6 +765,26 @@ pub(super) fn literal(word: &Word) -> Option<&[u8]> {
             Some(&values[0].bytes)
         }
         _ => None,
+    }
+}
+
+// What the word gives its command as an argument.
+pub(super) fn arg<'a>(word: &'a Word, text: &[u8]) -> Arg<'a> {
+    match &word.value {
+        Fact::Known(values) => match &values[..] {
+            // `--include=*.ts` stays as it is where no file has such a name.
+            [one] if one.globs.is_empty() || one.bytes.starts_with(b"-") => Arg::Known(&one.bytes),
+            _ if values.iter().any(|v| v.bytes.starts_with(b"-")) => Arg::Any,
+            _ => Arg::Many,
+        },
+        _ => {
+            let first = word.pieces.iter().find(|p| p.part != Part::Mark);
+            if first.is_some_and(|p| p.part == Part::Text && text[p.span.start] != b'-') {
+                Arg::One
+            } else {
+                Arg::Any
+            }
+        }
     }
 }
 

@@ -55,6 +55,8 @@ FILES = {
     "w/notes.txt": "see https://example.net/docs\n",
     "w/s.json": '{"a":{"key":1}}\n',
     "w/src/a.ts": "const p = process.env.PORT\n",
+    "w/src/env.ts": "export const PORT = 1\n",
+    "w/sub/.env.example": "KEY=\n",
     "w/sub/b.txt": "b\n",
     "w/g/src/a.ts": "const p = process.env.PORT\n",
 }
@@ -280,8 +282,9 @@ def read_reviewed(path):
     with open(path, encoding="utf-8") as f:
         codes = {line.split("\t")[0] for line in f if line.strip() and not line.startswith("#")}
     for code in codes:
-        if code.endswith(" no_reason"):
-            sys.exit("verdict: the reviewed list holds a difference for which judge B gives no reason: " + code)
+        direction, a, b = code.split(" ")
+        if (a if direction == "a_blocks_b_allows" else b) == "no_reason":
+            sys.exit("verdict: the reviewed list holds a difference for which the judge that blocks gives no reason: " + code)
     return codes
 
 

@@ -13,6 +13,8 @@ const NL: u8 = 0x1c;
 struct Words {
     out: Vec<u8>,
     word: Vec<u8>,
+    // A body was not read to its end.
+    unread: bool,
 }
 
 impl Words {
@@ -67,7 +69,11 @@ impl Words {
                     self.raw(&text[r.target.span.clone()]);
                 }
                 // That reader takes a body for more commands.
-                Kind::Body(_) => self.nodes(&loose_words(raw), raw),
+                Kind::Body(_) => {
+                    let words = loose_words(raw);
+                    self.unread |= ends_unread(&words);
+                    self.nodes(&words, raw);
+                }
                 Kind::Command(Command { nodes, .. }) | Kind::Compound(_, nodes) => {
                     self.nodes(nodes, text);
                 }
@@ -489,7 +495,12 @@ impl Records {
             }
             self.plain(at..body.text.span.end, text);
             self.end();
-            self.record(b'3', if open == b'[' { b"]" } else { b")" });
+            if open == b'[' {
+                self.record(b'3', b"]");
+            } else if !body.end.is_empty() {
+                // Only the last line of the body closes this one.
+                self.record(b'3', b")");
+            }
             self.out.extend(self.body_code.take().unwrap_or_default());
         }
         if text[body.end.clone()].ends_with(b"\n") {
@@ -580,7 +591,7 @@ fn the_tree_gives_the_golden_records() {
             let text = case.input.as_bytes();
             let expected = &case.outcomes[0].1;
             let script = read(text);
-            let unread = ends_unread(&script.nodes);
+            let mut unread = ends_unread(&script.nodes);
             let out = if table == "shell_command_words" {
                 if text.contains(&NL) {
                     same += usize::from(expected.status == 1);
@@ -588,6 +599,7 @@ fn the_tree_gives_the_golden_records() {
                 }
                 let mut words = Words::default();
                 words.nodes(&script.nodes, text);
+                unread |= words.unread;
                 if !unread {
                     words.end();
                 }

@@ -22,9 +22,11 @@ same state (HOME, state directory and TMPDIR are a short directory under /tmp,
 set back from a snapshot before every run; the real state directory is never
 touched) and from a working directory that is the sandbox's own, by its
 absolute path. Classes: same; shell-unstable (the two shell runs differ, so
-nothing is said of the core); core-allows-shell-blocks (stop: a bypass);
+nothing is said of the core); reviewed-allow and reviewed-block (the core
+passes, or blocks in other words, what the shell blocks for its text:
+bash_parity.reviewed); core-allows-shell-blocks (stop: a bypass);
 core-blocks-shell-allows; text-differs (same decision, other bytes); other.
-The run fails when a command has a class other than same and shell-unstable,
+The run fails when a command has a class from core-allows-shell-blocks on,
 and when a launcher run ends with status -9 or 137 or reports "Killed: 9" on
 standard error. A process killed inside a command substitution or a background
 job can show neither, so this program alone does not prove that nothing was
@@ -61,6 +63,8 @@ def classify(shell, again, core):
         return "shell-unstable"
     if shell == core:
         return "same"
+    if bash_parity.reviewed(shell, core):
+        return "reviewed-" + decision(core)
     if decision(shell) == "block" and decision(core) == "allow":
         return "core-allows-shell-blocks"
     if decision(shell) == "allow" and decision(core) == "block":
@@ -165,7 +169,7 @@ with open(os.path.join(out_dir, "results.jsonl"), "w", encoding="utf-8") as publ
         if kind != "same":
             kept.write(json.dumps({"command": command, "class": kind, "shell": text(shell), "shell_again": text(again),
                                    "core": text(core)}, ensure_ascii=False) + "\n")
-failed = sum(n for kind, n in counts.items() if kind not in ("same", "shell-unstable"))
+failed = sum(n for kind, n in counts.items() if kind not in ("same", "shell-unstable", "reviewed-allow", "reviewed-block"))
 summary = {"commands": len(commands), "skipped_lines": skipped, "classes": counts,
            "core_answered": sum(1 for r in results if r[3] and not r[3].startswith("defer "))}
 json.dump(summary, open(os.path.join(out_dir, "summary.json"), "w"), indent=1)

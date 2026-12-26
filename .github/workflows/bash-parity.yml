@@ -100,7 +100,6 @@ jobs:
           done
           [ "$#" -gt 0 ]
           if [ "$SHARD" = other ]; then
-            command -v grealpath >/dev/null || brew install coreutils
             set -- --controls "$@"
           fi
           sh tests/bash-fn-golden.sh "$@"

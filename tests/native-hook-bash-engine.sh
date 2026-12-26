@@ -97,32 +97,41 @@ for ai_agent in claude-code_2-1-300_harness claude-code_2-1-213_harness ''; do
   fi
 done
 
-# A missing deny-path regex cache: the engine writes the files the CLI writes,
-# under the same names, and answers; on stays with the CLI. The backslash
-# makes the CLI build the shell-expanded file too.
-mkdir -p "$work/state.cache"
-chmod 700 "$work/state.cache"
-for command in 'ls -la' 'ls a\ b'; do
+# A name that is only text passes in the engine and leaves one passed event; a
+# file is blocked for the reason the CLI gives.
+mkdir -p "$work/state.tree"
+chmod 700 "$work/state.tree"
+# The first scan with a gitleaks config is the CLI's.
+payload=$(jq -nc --arg d "$work/repo" \
+  '{session_id:"engine",hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"ls"},cwd:$d}')
+run engine off state.tree ''
+while IFS='|' read -r want cli command; do
   payload=$(jq -nc --arg c "$command" --arg d "$work/repo" \
     '{session_id:"engine",hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c},cwd:$d}')
-  rm -rf "$work/cache.engine.cli" "$work/cache.engine"
-  mkdir "$work/cache.engine.cli" "$work/cache.engine"
-  rm -f "$work/state.cache/agent-guard"/deny-path-regex-*
-  run engine off state.cache ''
-  cp "$work/state.cache/agent-guard"/deny-path-regex-* "$work/cache.engine.cli/"
-  rm -f "$work/state.cache/agent-guard"/deny-path-regex-*
-  run engine ab state.cache ''
-  cp "$work/state.cache/agent-guard"/deny-path-regex-* "$work/cache.engine/"
-  if [ -n "$(ls "$work/cache.engine.cli")" ] && diff -r "$work/cache.engine.cli" "$work/cache.engine" >&2 \
-    && grep -Eq '^allow core-[0-9a-z]+$' "$work/trace"; then
-    echo "ok - $command: the engine builds the CLI's $(ls "$work/cache.engine" | wc -l | tr -d ' ') deny-path cache file(s)"
+  run engine off state.tree ''
+  off=$(cat "$work/status")
+  before=$(event_names state.tree)
+  run engine ab state.tree ''
+  new=$(printf '%s\n%s\n' "$before" "$(event_names state.tree)" | sort | uniq -u)
+  if [ "$off" = "$cli" ] && grep -Eq "^$want core-[0-9a-z]+\$" "$work/trace" \
+    && case $want:$(cat "$work/status"):$(jq -r 'select(.phase == "finished") | .reason' "$new") in
+      allow:0:null|block:2:bash_protected_path_text_match|block:2:bash_personal_config_write) true ;;
+      *) false ;;
+    esac; then
+    echo "ok - $command: the engine ends with $want, the CLI with $off"
   else
-    echo "not ok - $command: the engine builds the CLI's deny-path cache files" >&2
-    ls "$work/cache.engine.cli" "$work/cache.engine" >&2
-    cat "$work/trace" >&2
+    echo "not ok - $command: the engine ends with $want, the CLI with $cli (CLI $off, engine $(cat "$work/status"), trace $(cat "$work/trace"))" >&2
     fail=1
   fi
-done
+done <<'ROWS'
+allow|2|make; grep -n '\.env' notes.md
+allow|2|ls -l .env
+allow|2|cp -n .env.example .env
+allow|2|echo 'see ~/.config/agent-guard/settings' >> notes.md
+block|2|make; cat .env
+block|2|cp .env.example .env
+block|2|echo x >> ~/.config/agent-guard/settings
+ROWS
 
 # The refusals: the engine ends as the CLI does, and both keep in the audit
 # record the reason they print, or null when they print none. SETTINGS are

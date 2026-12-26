@@ -23,7 +23,21 @@ pub(crate) enum Verdict {
         stderr: String,
         reason: Option<&'static str>,
     },
+    // The call passes with `input` in place of its tool input. `added` is what
+    // the command that runs must still hold.
+    Rewrite {
+        input: Value,
+        note: String,
+        added: Vec<String>,
+        notice: Option<(&'static str, String)>,
+    },
+    // PostToolUse: `output` in place of what the tool printed.
+    Withhold {
+        output: Value,
+    },
 }
+
+const WITHHELD: &str = "agent-guard: withheld the output of a folder search: another hook changed the command after agent-guard left the protected files out of it, so the output may hold their content. Ask the user to check the hooks that rewrite Bash commands.";
 
 // The hook event name the host's JSON output names.
 fn event_name(hook: Hook) -> &'static str {
@@ -88,12 +102,14 @@ impl Verdict {
             Verdict::Allow => "allow",
             Verdict::AllowWithNotice { .. } => "notice",
             Verdict::Block { .. } => "block",
+            Verdict::Rewrite { .. } => "rewrite",
+            Verdict::Withhold { .. } => "withhold",
         }
     }
 
     pub(crate) fn exit(&self) -> i32 {
         match self {
-            Verdict::Block { .. } => 2,
+            Verdict::Block { .. } | Verdict::Withhold { .. } => 2,
             _ => 0,
         }
     }
@@ -103,9 +119,10 @@ impl Verdict {
     // recorded beside a nonzero exit only.
     pub(crate) fn audit(&self) -> (&'static str, i32, Option<&'static str>) {
         match self {
-            Verdict::Allow => ("pass", 0, None),
-            Verdict::AllowWithNotice { .. } => ("degraded", 0, None),
+            Verdict::Allow | Verdict::Rewrite { notice: None, .. } => ("pass", 0, None),
+            Verdict::AllowWithNotice { .. } | Verdict::Rewrite { .. } => ("degraded", 0, None),
             Verdict::Block { reason, .. } => ("blocked", 2, *reason),
+            Verdict::Withhold { .. } => ("blocked", 2, None),
         }
     }
 
@@ -143,6 +160,40 @@ impl Verdict {
                     String::new()
                 };
                 (stdout, stderr.clone())
+            }
+            Verdict::Rewrite {
+                input,
+                note,
+                notice,
+                ..
+            } => {
+                let mut said = serde_json::json!({"hookEventName": "PreToolUse"});
+                // Codex takes the new input only with this. In Claude Code it
+                // would skip the user's own approval.
+                if hook.host == "codex" {
+                    said["permissionDecision"] = "allow".into();
+                }
+                said["updatedInput"] = input.clone();
+                let notice = notice.as_ref().map(|(_, notice)| notice);
+                said["additionalContext"] = match notice {
+                    Some(notice) => format!("{note}\n{notice}").into(),
+                    None => note.as_str().into(),
+                };
+                let mut out = serde_json::json!({});
+                if let Some(notice) = notice.filter(|_| hook.host != "codex") {
+                    out["systemMessage"] = notice.as_str().into();
+                }
+                out["hookSpecificOutput"] = said;
+                let stderr = notice.map(|notice| format!("{notice}\n"));
+                (format!("{out}\n"), stderr.unwrap_or_default())
+            }
+            // Claude Code takes a replacement beside exit 2.
+            Verdict::Withhold { output } => {
+                let out = serde_json::json!({"hookSpecificOutput": {
+                    "hookEventName": "PostToolUse",
+                    "updatedToolOutput": output,
+                }});
+                (format!("{out}\n"), format!("{WITHHELD}\n"))
             }
         }
     }

@@ -3,16 +3,20 @@
 //! reader cannot follow the text, or where shells read it differently, the rest
 //! of the text is one `Unread` node: a check then falls back to the raw text.
 //!
-//! `facts` adds what the words mean, and `shadow` judges the tree beside the
-//! real check without a say in the answer.
+//! `facts` adds what the words mean, and `judge` decides from them whether a
+//! command may open a protected file.
 
 use super::text::name_len;
 
 mod facts;
+mod files;
+pub(crate) mod folders;
+mod guess;
+pub(crate) mod judge;
+mod kept;
 #[cfg(test)]
 mod lower;
 mod roles;
-pub(crate) mod shadow;
 #[cfg(test)]
 mod tests;
 
@@ -168,6 +172,12 @@ const MAX_NODES: usize = 100_000;
 
 type Read<T> = Result<T, Why>;
 
+/// The operators of a redirection, each before those it starts with.
+/// `roles::redirect_opens` says which open a file.
+const REDIRECTIONS: [&[u8]; 13] = [
+    b"&>>", b"<<<", b"<<-", b"&>", b"<<", b">>", b">&", b"<&", b">|", b">!", b"<>", b">", b"<",
+];
+
 /// The tree of `text`. It always covers the whole text.
 pub(crate) fn read(text: &[u8]) -> Script {
     read_at(text, 0)
@@ -196,27 +206,8 @@ fn read_at(text: &[u8], depth: usize) -> Script {
             break;
         }
     }
-    if !reader.pending.is_empty() {
-        // The here-document never starts: its command is not read either.
-        let at = nodes
-            .iter()
-            .position(|n| holds_redirect(n, reader.pending[0].id))
-            .unwrap_or(0);
-        let start = nodes.get(at).map_or(0, |n| n.span.start);
-        nodes.truncate(at);
-        nodes.push(node(start..text.len(), Kind::Unread(Why::Open)));
-    }
+    // A here-document still pending has no line: it is empty, and has no `Body`.
     Script { text: None, nodes }
-}
-
-fn holds_redirect(node: &Node, id: usize) -> bool {
-    match &node.kind {
-        Kind::Redirect(r) => r.body == Some(id),
-        Kind::Command(Command { nodes, .. }) | Kind::Compound(_, nodes) => {
-            nodes.iter().any(|n| holds_redirect(n, id))
-        }
-        _ => false,
-    }
 }
 
 fn node(span: Span, kind: Kind) -> Node {
@@ -364,9 +355,13 @@ impl<'a> Reader<'a> {
         for heredoc in std::mem::take(&mut self.pending) {
             let start = self.at;
             let mut line = start;
+            // An unquoted here-document joins the lines a backslash ends, and
+            // not every shell looks for the last line at the same point then.
+            let mut joined: Vec<u8> = Vec::new();
             let (body, end) = loop {
+                // Without its last line it goes on to the end of the text.
                 if line >= self.end {
-                    return Err(Why::Open);
+                    break (start..self.end, self.end..self.end);
                 }
                 let rest = &self.text[line..self.end];
                 let len = rest.iter().position(|b| *b == b'\n').unwrap_or(rest.len());
@@ -375,7 +370,22 @@ impl<'a> Reader<'a> {
                 } else {
                     0
                 };
-                if rest[tabs.min(len)..len] == heredoc.delimiter {
+                let is_last = rest[tabs.min(len)..len] == heredoc.delimiter;
+                if !heredoc.quoted {
+                    let apart = joined.is_empty();
+                    joined.extend(rest[..len].iter().filter(|b| **b != b'\t'));
+                    let goes_on = joined.last() == Some(&b'\\');
+                    let end = heredoc.delimiter.iter().filter(|b| **b != b'\t');
+                    if !apart && (is_last || !goes_on && end.eq(&joined)) {
+                        return Err(Why::Shells);
+                    }
+                    if goes_on {
+                        joined.pop();
+                    } else {
+                        joined.clear();
+                    }
+                }
+                if is_last {
                     let newline = usize::from(rest.len() > len);
                     break (start..line, line..line + len + newline);
                 }
@@ -668,15 +678,10 @@ impl<'a> Reader<'a> {
             _ => rest.iter().take_while(|b| b.is_ascii_digit()).count(),
         };
         let rest = &rest[fd..];
-        const OPS: [&[u8]; 14] = [
-            b"&>>", b"<<<", b"<<-", b"&>", b"<<", b">>", b">&", b"<&", b">|", b">!", b"<>", b">",
-            b"<", b"",
-        ];
-        let op = OPS
-            .iter()
-            .find(|op| rest.starts_with(op))
-            .unwrap_or(&OPS[13]);
-        if op.is_empty() || op.len() == 1 && rest.get(1) == Some(&b'(') {
+        let Some(op) = REDIRECTIONS.iter().find(|op| rest.starts_with(op)) else {
+            return Ok(false);
+        };
+        if op.len() == 1 && rest.get(1) == Some(&b'(') {
             return Ok(false);
         }
         // `>!` is csh and zsh; other shells write a file whose name starts so.
@@ -692,10 +697,11 @@ impl<'a> Reader<'a> {
         let mut body = None;
         if matches!(*op, b"<<" | b"<<-") {
             let quoted = target.pieces.iter().any(|p| p.quote != Quote::None);
+            // What `$'...'` stands for depends on the shell.
             if target
                 .pieces
                 .iter()
-                .any(|p| !matches!(p.part, Part::Mark | Part::Text))
+                .any(|p| !matches!(p.part, Part::Mark | Part::Text) || p.quote == Quote::Ansi)
             {
                 return Err(Why::Shells);
             }
@@ -860,8 +866,11 @@ impl<'a> Reader<'a> {
                 b'{' | b',' | b'}' if until == Until::Word => {
                     self.piece(out, 1, Quote::None, Part::Brace)?;
                 }
-                b'~' if shell_word && self.tilde_expands(start) => {
-                    self.piece(out, 1, Quote::None, Part::Tilde)?;
+                b'~' if shell_word && self.tilde_starts(start) => {
+                    // `~+` and `~name` are directories only the shell knows.
+                    let plain = ends_word(next) || next == Some(b'/');
+                    let part = if plain { Part::Tilde } else { Part::Unsure };
+                    self.piece(out, 1, Quote::None, part)?;
                 }
                 _ => {
                     let special: &[u8] = match until {
@@ -899,12 +908,11 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    fn tilde_expands(&self, start: usize) -> bool {
+    fn tilde_starts(&self, start: usize) -> bool {
         let before = &self.text[start..self.at];
         let name = name_len(before);
         let assigns = name > 0 && before.get(name) == Some(&b'=');
-        (before.is_empty() || assigns && matches!(before.last(), Some(b'=' | b':')))
-            && (ends_word(self.peek(1)) || self.peek(1) == Some(b'/'))
+        before.is_empty() || assigns && matches!(before.last(), Some(b'=' | b':'))
     }
 
     fn array(&mut self, out: &mut Vec<Piece>) -> Read<()> {
@@ -931,6 +939,10 @@ impl<'a> Reader<'a> {
         let start = self.at;
         if self.peek(0) == Some(b'`') {
             return self.backquoted(quote, out);
+        }
+        // `$`, a joined line and `'` are `$'`.
+        if self.starts(b"$\\\n") {
+            return Err(Why::Shells);
         }
         let part = match self.peek(1) {
             Some(b'(') if self.peek(2) == Some(b'(') && self.is_arithmetic(2) => {
@@ -964,6 +976,10 @@ impl<'a> Reader<'a> {
             Some(b) if b.is_ascii_digit() || b"@*#?-$!".contains(&b) => {
                 self.at += 2;
                 Part::Param(None, Vec::new())
+            }
+            // zsh reads flags here: `$=x` and `$~x`.
+            Some(b'=' | b'~' | b'^') if quote == Quote::None => {
+                return self.piece(out, 1, quote, Part::Unsure)
             }
             _ => return self.piece(out, 1, quote, Part::Text),
         };

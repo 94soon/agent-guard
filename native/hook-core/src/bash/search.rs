@@ -2,12 +2,11 @@
 //! grammar reports byte ranges only. Rust checks the filesystem and Git
 //! before replacing any operand and rerunning the protected-path passes.
 
-use super::{allow, cwd, deny_path, message, text::captured};
+use super::{allow, cwd, deny_path, message};
 use crate::*;
 use std::process::Command;
 
 mod members;
-mod pipeline;
 mod program;
 
 pub(super) struct Search<'a> {
@@ -149,48 +148,6 @@ impl Search<'_> {
             .unwrap_or_else(|| gh_cache_builtin(text, self.shell.home, |key| std::env::var_os(key)))
     }
 
-    fn mover_segments(&self, text: &[u8]) -> Step<Option<Vec<u8>>> {
-        if text.contains(&b'\n')
-            || holds(text, b"<<")
-            || !(holds(text, b"&&") || text.contains(&b';'))
-            || !["cp ", "mv ", "mkdir "]
-                .iter()
-                .any(|m| holds(text, m.as_bytes()))
-            || !self.shell.path_entries_absolute()
-            || self
-                .shell
-                .path
-                .split(|&c| c == b':')
-                .any(|path| Path::new(OsStr::from_bytes(path)).starts_with(self.cwd))
-        {
-            return Ok(None);
-        }
-        let Some(words) = crate::bash::words::shell_command_words(text) else {
-            return Ok(None);
-        };
-        let script = parser("bash_file_mover_segments", "LC_ALL=C awk '")?;
-        self.awk(
-            script.as_ref(),
-            &[],
-            &[],
-            &[trim_newlines(&words), b"\n"].concat(),
-        )
-    }
-
-    pub(super) fn data_operands(&self, text: &[u8]) -> Step<Vec<u8>> {
-        let movers = self.mover_segments(text)?;
-        let hidden = movers.as_deref().and_then(|rows| swap(text, rows, true));
-        let stripped = captured(message::strip_message_values(
-            self.shell,
-            hidden.as_deref().unwrap_or(text),
-        ));
-        let out = self.strip_operands(&stripped, false)?;
-        Ok(match (hidden, movers) {
-            (Some(_), Some(rows)) => swap(&out, &rows, false).unwrap_or_else(|| text.to_vec()),
-            _ => out,
-        })
-    }
-
     pub(super) fn spans(&self, text: &[u8], mode: &[u8]) -> Step<Vec<u8>> {
         static SPANS: std::sync::OnceLock<Step<OsString>> = std::sync::OnceLock::new();
         let program = SPANS
@@ -234,25 +191,6 @@ impl Search<'_> {
             .awk(program, &vars, &[], &[text, b"\n"].concat())?
             .unwrap_or_default())
     }
-}
-
-fn swap(text: &[u8], rows: &[u8], hide: bool) -> Option<Vec<u8>> {
-    let mut out = text.to_vec();
-    for (i, row) in rows
-        .split(|&c| c == b'\n')
-        .filter(|r| !r.is_empty())
-        .enumerate()
-    {
-        let mark = format!("true agent-guard-file-mover-{}", i + 1);
-        let (from, to) = if hide {
-            (row, mark.as_bytes())
-        } else {
-            (mark.as_bytes(), row)
-        };
-        let pos = out.windows(from.len()).position(|s| s == from)?;
-        out.splice(pos..pos + from.len(), to.iter().copied());
-    }
-    Some(out)
 }
 
 fn number(n: &[u8]) -> Step<usize> {
@@ -354,59 +292,42 @@ fn base_dir(text: &[u8]) -> Option<Vec<u8>> {
 }
 
 impl Search<'_> {
-    pub(super) fn strip_operands(&self, text: &[u8], tracked: bool) -> Step<Vec<u8>> {
-        // Without quoting or escapes a command name that can produce a
-        // non-read span must be present verbatim.
-        if !tracked
-            && !text.iter().any(|c| b"'\"\\".contains(c))
-            && !text.split(|c| b" \t\n;&|".contains(c)).any(|word| {
-                matches!(
-                    word,
-                    b"grep" | b"fgrep" | b"egrep" | b"rg" | b"find" | b"gh" | b"openssl"
-                )
-            })
-        {
-            return Ok(text.to_vec());
-        }
-        let rows = self.spans(text, if tracked { b"tracked" } else { b"" })?;
+    // The command without the operands that git keeps as they are.
+    pub(super) fn strip_tracked(&self, text: &[u8]) -> Step<Vec<u8>> {
+        let rows = self.spans(text, b"tracked")?;
         if rows.is_empty() {
             return Ok(text.to_vec());
         }
         let base = base_dir(text);
         let mut ranges = Vec::new();
         for row in rows.split(|&c| c == b'\n') {
-            let path = row.starts_with(b"O ") || row.starts_with(b"T ");
-            let mut fields = row[if path { 2 } else { 0 }..].splitn(3, |&c| c == b' ');
+            let row = row.strip_prefix(b"T ").ok_or(INVALID)?;
+            let mut fields = row.splitn(3, |&c| c == b' ');
             let start = number(fields.next().ok_or(INVALID)?)? - 1;
             let end = number(fields.next().ok_or(INVALID)?)?;
             if start >= end || end > text.len() {
                 return Err(INVALID);
             }
-            if path {
-                let name = fields.next().ok_or(INVALID)?;
-                let mut targets = vec![name.to_vec()];
-                if !name.starts_with(b"/") {
-                    let Some(base) = &base else { continue };
-                    if !base.is_empty() {
-                        targets.push([base.as_slice(), b"/", name].concat());
-                    }
+            let name = fields.next().ok_or(INVALID)?;
+            let mut targets = vec![name.to_vec()];
+            if !name.starts_with(b"/") {
+                let Some(base) = &base else { continue };
+                if !base.is_empty() {
+                    targets.push([base.as_slice(), b"/", name].concat());
                 }
-                let mut found = false;
-                let mut other = false;
-                for t in targets {
-                    if tracked && self.tracked(&t)? {
-                        found = true;
-                    } else if exists(&self.cwd.join(OsStr::from_bytes(&t))) {
-                        other = true;
-                    }
-                }
-                if other || tracked && !found {
-                    continue;
-                }
-            } else if tracked {
-                return Err(INVALID);
             }
-            ranges.push((start, end));
+            let mut found = false;
+            let mut other = false;
+            for t in targets {
+                if self.tracked(&t)? {
+                    found = true;
+                } else if exists(&self.cwd.join(OsStr::from_bytes(&t))) {
+                    other = true;
+                }
+            }
+            if found && !other {
+                ranges.push((start, end));
+            }
         }
         let mut out = Vec::new();
         let mut at = 0;
@@ -460,11 +381,28 @@ impl Search<'_> {
                 return Ok(false);
             }
         }
-        let git = path_lookup(self.shell.path, "git")?;
-        let run = |dir: &Path, args: &[&str], path: Option<&Path>| -> Step<Option<Vec<u8>>> {
+        Ok(InGit::of(self.shell.path, &here, &[&real])?.is_some_and(|git| git.kept == [true]))
+    }
+}
+
+/// What the repository around a directory says of some files.
+pub(super) struct InGit {
+    /// The file is in the index.
+    pub indexed: Vec<bool>,
+    /// The file has the content it has in HEAD.
+    pub kept: Vec<bool>,
+}
+
+impl InGit {
+    /// `here` and `files` are canonical paths. None where no repository
+    /// answers for them.
+    pub(super) fn of(search: &[u8], here: &Path, files: &[&Path]) -> Step<Option<InGit>> {
+        let git = path_lookup(search, "git")?;
+        let run = |dir: &Path, args: &[&str], paths: &[&Path]| -> Step<Option<Vec<u8>>> {
             let mut cmd = Command::new(&git);
             cmd.current_dir(dir)
                 .args(args)
+                .args(paths)
                 .env("PWD", dir)
                 .env("GIT_OPTIONAL_LOCKS", "0")
                 .env("GIT_NO_LAZY_FETCH", "1")
@@ -484,66 +422,67 @@ impl Search<'_> {
             ] {
                 cmd.env_remove(key);
             }
-            if let Some(path) = path {
-                cmd.arg(path);
-            }
             let (status, out) = crate::git_command_output(cmd, INPUT_LIMIT)?;
             Ok((status == Some(0)).then(|| trim_newlines(&out).to_vec()))
         };
-        let Some(top) = run(&here, &["rev-parse", "--show-toplevel"], None)? else {
-            return Ok(false);
+        let Some(top) = run(here, &["rev-parse", "--show-toplevel"], &[])? else {
+            return Ok(None);
         };
         let Ok(top) = fs::canonicalize(OsStr::from_bytes(&top)) else {
-            return Ok(false);
+            return Ok(None);
+        };
+        let below = files.iter().map(|file| file.strip_prefix(&top).ok());
+        let Some(below) = below.collect::<Option<Vec<&Path>>>() else {
+            return Ok(None);
         };
         if !here.starts_with(&top) {
-            return Ok(false);
+            return Ok(None);
         }
-        let Ok(rel) = real.strip_prefix(&top) else {
-            return Ok(false);
+        let list = [
+            "-c",
+            "core.fsmonitor=false",
+            "--literal-pathspecs",
+            "ls-files",
+            "-z",
+            "--",
+        ];
+        let Some(listed) = run(&top, &list, &below)? else {
+            return Ok(None);
         };
-        if run(
-            &top,
-            &[
-                "-c",
-                "core.fsmonitor=false",
-                "--literal-pathspecs",
-                "ls-files",
-                "--error-unmatch",
-                "--",
-            ],
-            Some(rel),
-        )?
-        .is_none()
-        {
-            return Ok(false);
-        }
-        let Some(tree) = run(
-            &top,
-            &[
+        let listed: BTreeSet<&[u8]> = listed.split(|b| *b == 0).collect();
+        let is_listed = |file: &&Path| listed.contains(file.as_os_str().as_bytes());
+        let indexed: Vec<bool> = below.iter().map(is_listed).collect();
+        let mut kept = vec![false; files.len()];
+        if indexed.contains(&true) {
+            let tree = [
                 "--literal-pathspecs",
                 "ls-tree",
+                "-z",
                 "--full-tree",
                 "HEAD",
                 "--",
-            ],
-            Some(rel),
-        )?
-        else {
-            return Ok(false);
-        };
-        let Some(blob) = tree
-            .strip_prefix(b"100644 blob ")
-            .or_else(|| tree.strip_prefix(b"100755 blob "))
-        else {
-            return Ok(false);
-        };
-        let mut parts = blob.splitn(2, |&b| b == b'\t');
-        let id = parts.next().unwrap();
-        if tree.contains(&b'\n') || parts.next() != Some(rel.as_os_str().as_bytes()) {
-            return Ok(false);
+            ];
+            let tree = run(&top, &tree, &below)?.unwrap_or_default();
+            let blob = |file: &Path| {
+                tree.split(|b| *b == 0).find_map(|line| {
+                    let blob = line
+                        .strip_prefix(b"100644 blob ")
+                        .or_else(|| line.strip_prefix(b"100755 blob "))?;
+                    let (id, name) = blob.split_at(blob.iter().position(|b| *b == b'\t')?);
+                    (name[1..] == *file.as_os_str().as_bytes()).then_some(id)
+                })
+            };
+            let blobs: Vec<Option<&[u8]>> = below.iter().map(|file| blob(file)).collect();
+            let hash = ["hash-object", "--no-filters", "--"];
+            let hashes = run(&top, &hash, files)?.unwrap_or_default();
+            let hashes: Vec<&[u8]> = hashes.split(|b| *b == b'\n').collect();
+            if hashes.len() == files.len() {
+                for (at, hash) in hashes.into_iter().enumerate() {
+                    kept[at] = indexed[at] && blobs[at] == Some(hash);
+                }
+            }
         }
-        Ok(run(&top, &["hash-object", "--no-filters", "--"], Some(&real))?.as_deref() == Some(id))
+        Ok(Some(InGit { indexed, kept }))
     }
 }
 
@@ -566,50 +505,16 @@ mod tests {
     }
 
     #[test]
-    fn file_movers_are_restored_before_the_scan() {
-        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = fresh_dir("movers");
-        let s = search(&dir);
-        for case in cases("bash_file_mover_segments") {
-            let input = case.input.as_bytes();
-            let rows = s.mover_segments(input).unwrap();
-            let status = if rows.is_some() { 0 } else { 1 };
-            let mut stdout = rows.unwrap_or_default();
-            if status == 0 {
-                let hidden = swap(input, &stdout, true).unwrap();
-                assert_eq!(swap(&hidden, &stdout, false).unwrap(), input);
-                stdout.push(b'\n');
-            }
-            let got = Outcome {
-                status,
-                stdout,
-                stderr: vec![],
-                globals: vec![],
-            };
-            for (locale, expected) in case.outcomes {
-                assert_eq!(got, expected, "{locale} {:?}", case.input);
-            }
-        }
-        assert_eq!(
-            s.data_operands(b"cp a b; grep .key file").unwrap(),
-            b"cp a b; grep _ file"
-        );
-        fs::remove_dir(dir).unwrap();
-    }
-
-    #[test]
     fn operand_spans_match_the_shell() {
         let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let dir = fresh_dir("spans");
         let mut s = search(&dir);
         for name in [
-            "bash_strip_non_read_operands",
             "bash_strip_tracked_file_operands",
             "bash_strip_program_text",
             "bash_strip_empty_calls",
             "bash_neutralize_jq_env_members",
             "bash_neutralize_runtime_globals",
-            "bash_neutralize_jq_field_names",
             "shell_neutralize_quoted_brackets_for_policy",
         ] {
             for case in cases(name) {
@@ -617,13 +522,11 @@ mod tests {
                 s.gh_cache = allow::glob(b"*gh*cache*", input)
                     .then(|| gh_cache_builtin(input, s.shell.home, |_| None));
                 let stdout = match name {
-                    "bash_strip_non_read_operands" => s.strip_operands(input, false),
-                    "bash_strip_tracked_file_operands" => s.strip_operands(input, true),
+                    "bash_strip_tracked_file_operands" => s.strip_tracked(input),
                     "bash_strip_program_text" => s.strip_program(input),
                     "bash_strip_empty_calls" => s.empty_calls(input),
                     "bash_neutralize_jq_env_members" => s.jq_members(input),
                     "bash_neutralize_runtime_globals" => s.runtime_globals(input),
-                    "bash_neutralize_jq_field_names" => s.fields(input),
                     _ => s.brackets(input, b"").map(|mut v| {
                         v.push(b'\n');
                         v
@@ -671,10 +574,7 @@ mod tests {
         git(&["add", "example.txt"]);
         git(&["commit", "-qm", "fixture"]);
         assert!(s.tracked(b"./example.txt").unwrap());
-        assert_eq!(
-            s.strip_operands(b"cat example.txt", true).unwrap(),
-            b"cat _"
-        );
+        assert_eq!(s.strip_tracked(b"cat example.txt").unwrap(), b"cat _");
         std::os::unix::fs::symlink("example.txt", dir.join("link")).unwrap();
         assert!(!s.tracked(b"link").unwrap());
         // A workdir reached by a link is the directory it leads to; a path

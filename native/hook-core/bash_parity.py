@@ -249,6 +249,76 @@ def generate(seed_commands, count, seed=SEED):
     return out
 
 
+# The shell engine makes these checks on the text of a command, the core on its tree.
+TREE_REASONS = re.compile(rb"reason=(bash_protected_path_text_match|bash_protected_path_unresolved_operand|"
+                          rb"bash_personal_config_write);")
+
+
+def reviewed(cli, core):
+    """Whether the core may end a call in another way than the CLI, each given as (status, standard
+    output, standard error): it may pass what the CLI blocks for one of these reasons, block it in
+    other words, or block what the CLI passes with a notice that it cannot tell. tests/verdict and the
+    core's own tests say which commands those are. A folder search the CLI passes may run without the
+    protected files, or block (tests/helpers/folder-search.py)."""
+    if cli[0] == 0 and (core[0] == 0 and b'"updatedInput":' in core[1]
+                        or core[0] == 2 and core[2].startswith(b"agent-guard: blocked folder search ")):
+        return True
+    if cli[0] == 2 and core[0] in (0, 2):
+        return bool(TREE_REASONS.search(cli[2])) and (core[0] == 0 or core[2].startswith(b"agent-guard: "))
+    notice = b"continuing because AGENT_GUARD_INFRA_FAILURE_MODE=open"
+    return cli[0] == 0 and core[0] == 2 and notice in cli[2] and bool(TREE_REASONS.search(core[2]))
+
+
+UNREAD = b"\nagent-guard: the guard could not read this command to its end, "
+SHELLS = ("/bin/bash", "/bin/dash", "/bin/zsh")
+
+
+def unread(command, cli, core):
+    """Whether the core blocks, because it could not read it, a command the CLI passes and no shell runs:
+    each of SHELLS, asked with -n, which runs nothing, says its syntax is wrong. One that is missing
+    raises, for the others alone do not answer."""
+    if cli[0] != 0 or core[0] != 2 or UNREAD not in core[2]:
+        return False
+    checks = [subprocess.run([shell, "-n", "-c", command], stdin=subprocess.DEVNULL, capture_output=True,
+                             env={"PATH": "/usr/bin:/bin"}, timeout=10) for shell in SHELLS]
+    return all(check.returncode > 0 and check.stderr for check in checks)
+
+
+UNRESOLVED_BLOCK = re.compile(rb"could not be resolved safely [^\n]* Blocking because "
+                              rb"AGENT_GUARD_INFRA_FAILURE_MODE=closed\.\n\Z")
+
+
+def blocked_first(cli, core):
+    """Whether both block, the CLI under closed because it cannot tell what runs and the core for one of
+    TREE_REASONS: what reviewed lets the core block where the default mode has the CLI give a notice."""
+    return (cli[0] == core[0] == 2 and cli[1] == core[1] and bool(UNRESOLVED_BLOCK.search(cli[2]))
+            and bool(TREE_REASONS.search(core[2])))
+
+
+PLACE = re.compile(rb" at words? [0-9]+(?:, [0-9]+)* of the command \(counted over the full command text; "
+                   rb"operators such as && and ; count as words\)")
+CRASH = re.compile(rb"^Segmentation fault: 11\n", re.M)
+PLACE_RETRIES = 5
+
+
+def place_lost(cli, core, again):
+    """Whether both block with the same message, but for the place of the match, which one of them lacks, or
+    both: macOS grep dies by signal 11 now and then, on either side. Only the CLI's shell reports the signal,
+    so it must have when both lack the place. AGAIN asks both once more and returns (cli, core). They must end
+    alike, no signal reported, within PLACE_RETRIES, and every difference until then must be this one."""
+    for retries in range(PLACE_RETRIES + 1):
+        if retries:
+            cli, core = again()
+            if cli == core and not CRASH.search(cli[2]):
+                return True
+        plain = [PLACE.sub(b"", CRASH.sub(b"", side[2])) for side in (cli, core)]
+        placed = [bool(PLACE.search(side[2])) for side in (cli, core)]
+        if not (cli[0] == core[0] == 2 and cli[1] == core[1] and plain[0] == plain[1]
+                and (placed[0] != placed[1] or not any(placed) and CRASH.search(cli[2]))):
+            return False
+    return False
+
+
 def payload(command, cwd):
     return json.dumps({"session_id": "oracle", "hook_event_name": "PreToolUse", "tool_name": "Bash",
                        "tool_input": {"command": command}, "cwd": cwd},
@@ -283,7 +353,7 @@ def sandbox(base, scanner, jq):
 def workdir_cases(base, env):
     """Make directories under BASE and return (cwd, command, status, to_cli): calls
     whose answer hangs on where the workdir is and what is in it, with the exit
-    status both sides must give (0 allow, 2 block) and whether the core must leave
+    status the launcher must give (0 allow, 2 block) and whether the core must leave
     the call to the CLI. generate() varies only the command."""
     base = os.path.join(os.path.realpath(base), "d")
     repo, other, plain, named, folder = (os.path.join(base, d) for d in ("repo", "other", "plain", "named", "folder"))
@@ -334,8 +404,8 @@ def workdir_cases(base, env):
         (repo + "/link.pem/..", "cat a/demo.pem", 2), (linked + "/changed.pem/..", "cat a/demo.pem", 2),
         (repo + "/closed/..", "cat a/demo.pem", 2),
         (repo + "/a/..", "cat a/demo.pem", 0), (repo + "/a/..", "cat changed.pem", 2),
-        # /.env/ names nothing beside a file .env; it names a directory .env.
-        (named, "awk '/.env/' README.md", 0), (folder, "awk '/.env/' README.md", 2),
+        # A program is text, also beside a directory .env, where the CLI blocks it.
+        (named, "awk '/.env/' README.md", 0), (folder, "awk '/.env/' README.md", 0),
         (named, "cat .env", 2), (named, "cat .env/", 2), (named, "awk '/.env/' .env", 2),
         (named, "awk '/.env/' README.md .env", 2),
     ]

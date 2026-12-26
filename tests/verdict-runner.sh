@@ -3,7 +3,8 @@
 # protected file, and the runner catches a judge that is wrong, in any case, in
 # either direction. A replay prints no command text.
 # `verdict-runner.sh sandbox` (macOS, run by bash-parity.yml) finds every stored
-# answer again instead, and shows that a wrong one is caught.
+# answer again instead, shows that a wrong one is caught, and runs the folder
+# searches the built core changes.
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 RUNNER=$ROOT/tests/verdict/verdict.py
@@ -77,6 +78,13 @@ if [ "${1:-}" = sandbox ]; then
   run 1 '.tool_missing == 1 and .wrong == 0' 'a case whose tool is missing fails in CI' answers --cases "$CASE/no-tool"
   export CI=
   run 0 '.tool_missing == 1 and .wrong == 0' 'and is a counted skip elsewhere' answers --cases "$CASE/no-tool"
+  # The core changes these searches, so an exit status alone does not judge them.
+  if python3 -I "$ROOT/tests/helpers/folder-search.py" "$ROOT/plugins/agent-guard"; then
+    echo 'ok - a folder search reads no protected file and finds every other one'
+  else
+    failed=1
+    echo 'not ok - a folder search reads no protected file and finds every other one'
+  fi
   exit "$failed"
 fi
 
@@ -103,7 +111,7 @@ compare 1 '.differences == {"a_allows_b_blocks not_opened no_reason": 1}' 'a dif
   "exec:$CASE/right" "exec:$CASE/silent" --cases "$CASE/one"
 printf 'a_allows_b_blocks not_opened no_reason\twhy\n' >"$CASE/reviewed"
 if python3 -I "$RUNNER" compare "exec:$CASE/right" "exec:$CASE/silent" --scanner "$CASE/bin/gitleaks" \
-    --cases "$CASE/one" --reviewed "$CASE/reviewed" 2>&1 | grep -q 'judge B gives no reason'; then
+    --cases "$CASE/one" --reviewed "$CASE/reviewed" 2>&1 | grep -q 'the judge that blocks gives no reason'; then
   echo 'ok - the reviewed list cannot hold a difference without a reason'
 else
   failed=1

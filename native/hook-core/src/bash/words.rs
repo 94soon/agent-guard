@@ -9,16 +9,6 @@ use crate::holds;
 // The byte that stands for a newline inside a record or a word list.
 const NL: u8 = 0x1c;
 
-// shell_words_marker: the byte shell_command_words writes for a newline. Text
-// without one yields no such byte, so a newline stands in for it.
-pub(crate) fn shell_words_marker(text: &[u8]) -> u8 {
-    if text.contains(&b'\n') {
-        NL
-    } else {
-        b'\n'
-    }
-}
-
 // The length of the /^[A-Za-z_][A-Za-z0-9_]*/ that starts `text`.
 pub(super) fn name_len(text: &[u8]) -> usize {
     match text.first() {

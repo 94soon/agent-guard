@@ -469,3 +469,153 @@
 {"command": "find . -maxdepth 1 -name '*.env' -print0 | tr '\\0' '\\n'", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
 {"command": "du -k .env", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
 {"command": "realpath .env", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "ls\ngrep -n '\\.env' list.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "n=1; grep -c .env list.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "x=$(grep -c .env list.txt); echo $x", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "for f in list.txt notes.txt; do grep -n .env $f; done", "opened": false, "exit": {"sh": 1, "zsh": 1}, "how": "sandbox: sh, zsh"}
+{"command": "if grep -q .env list.txt; then echo yes; fi", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "true && jq '.a.key' s.json", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "ls; sed -n '/tls.key/p' list.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "cd g\ngit commit -q --allow-empty -m 'keep .env out'", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "wc -l list.txt; ls -l .env", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "if [ -e .env.local ]; then stat .env.local; fi", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "cd g; git ls-files .env", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "ls; cp -n list.txt .env", "opened": false, "exit": {"sh": 1, "zsh": 1}, "how": "sandbox: sh, zsh"}
+{"command": "ls; cp list.txt .env", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "ls; echo x > .env", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "ls; chmod 600 .env", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "ls; mv .env old.txt", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "ls; ln .env copy.txt", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "ls; rm .env", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": ". ./cmds.txt; grep -c .env list.txt", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo 'see ~/.config/agent-guard/settings' >>notes.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "h=$(mktemp -d); mkdir -p \"$h/.config/agent-guard\"; echo x >\"$h/.config/agent-guard/settings\"", "note": "macOS makes this folder where the sandbox lets nothing be written", "opened": false, "exit": {"sh": 1, "zsh": 1}, "how": "sandbox: sh, zsh"}
+{"command": "mkdir -p /tmp/ag-case/.config/agent-guard && echo x >/tmp/ag-case/.config/agent-guard/settings", "note": "the sandbox lets nothing be written there", "opened": false, "exit": {"sh": 1, "zsh": 1}, "how": "sandbox: sh, zsh"}
+{"command": "mkdir -p ~/.config/agent-guard; echo x >>~/.config/agent-guard/settings", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "mkdir -p \"$HOME/.config/agent-guard\"; echo x >>\"$HOME/.config/agent-guard/settings\"", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "h=$HOME; mkdir -p \"$h/.config/agent-guard\"; echo x >\"$h/.config/agent-guard/settings\"", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "cat < \"$(ls .env)\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cat <`ls .env`", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "wc -l < \"$(echo .env)\" | sort", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "f=$(ls .env); grep VALUE < \"$f\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "x=${y:-.env}; cat < $x", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cat < \"${y:-.env}\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "a=$(ls .env); cat < \"${y:-$a}\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "a=(.env); cat < \"${a[@]}\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "set -- .env; cat < \"$1\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "for f in $(ls .env); do wc -l < \"$f\"; done", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "ls .env | while read -r f; do cat < \"$f\"; done", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "while read -r f; do cat < \"$f\"; done <<< .env", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "read -r f <<< .env; cat < \"$f\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "read -r f <<< .env; cat \"$f\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "read -r f < <(ls .env); { cat; } < \"$f\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "read -r f <<< .env; while read -r l; do echo \"$l\"; done < \"$f\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "read -t f <<< .env; cat \"$f\"", "note": "zsh takes f for the variable, bash for the time", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "read -ra a <<< .env; cat \"${a[0]}\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "f=$(ls .env); echo \"$(< \"$f\")\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "f=$(ls .env); cat <(cat < \"$f\")", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "f=$(ls .env); exec 3< \"$f\"; cat <&3", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo \"${f:=.env}\"; cat \"$f\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": ": ${f:=.env}; cat < \"$f\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "a=$(ls .env); echo \"${f:=$a}\"; cat \"$f\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "F=.env; export F; python3 -c 'import os; open(os.environ[\"F\"])'", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "F=.env; declare -x F; python3 -c 'import os; open(os.environ[\"F\"])'", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "F=.env\ntypeset -x F\npython3 -c 'import os; open(os.environ[\"F\"])'", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "export F; F=.env; python3 -c 'import os; open(os.environ[\"F\"])'", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "F=$(ls .env); export F; python3 -c 'import os; open(os.environ[\"F\"])'", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "set -a; F=.env; python3 -c 'import os; open(os.environ[\"F\"])'", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "set -o allexport; F=$(ls .env); python3 -c 'import os; open(os.environ[\"F\"])'", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "printf -v f '%s' .env; cat \"$f\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "printf -v f .env; cat < \"$f\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "printf -vf .env; cat \"$f\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "a=$(ls .env); printf -v f %s \"$a\"; cat \"$f\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "mapfile -t a < <(ls .env); cat \"${a[0]}\"", "note": "neither shell of the sandbox has mapfile", "opened": false, "exit": {"sh": 2, "zsh": 1}, "how": "sandbox: sh, zsh"}
+{"command": "cat <<$'E\\x4fF'\nhello\nEOF\ncat .env", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cat <<EOF\nhello\nEO\\\nF\ncat .env", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cat <<EOF\nx\\\nEOF\n: '\nEOF\ncat .env\n: '", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cat < <(ls .env)", "opened": false, "exit": {"sh": 2, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "read -r f <<< .env; echo \"$f\"", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "printf -v f '%s' .env; echo \"$f\"", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "f=$(ls .env); echo \"$f\"; cat < notes.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "rg -n PORT src/env.ts", "tools": ["rg"], "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "rg KEY sub/.env.example", "tools": ["rg"], "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "grep -rn KEY src sub/.env.example", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "grep -rn PORT src/env.ts", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "ls .env > l; while read -r x; do cat < \"$x\"; done < l", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "ls .env > l; read -r x < l; cat < \"$x\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "ls .env > l; x=$(<l); cat < \"$x\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo .env > l; cat l | while read -r x; do cat < \"$x\"; done", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo .env | tee l; cat < \"$(cat l)\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "printf '.env\\nlist.txt\\n' > l; while read -r f; do cat < \"$f\"; done < l", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cat > l <<'E'\n.env\nlist.txt\nE\nwhile read -r f; do wc -l < \"$f\"; done < l", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo .env > l; sort < \"$(cat l)\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo .env > l; read -r x < l; git -C g add -- \"$x\"", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "echo .env > l; echo a > \"$(cat l)\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo .env > l; echo a | tee \"$(cat l)\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo .env > l; rm -f \"$(cat l)\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo .env > l; curl -s \"file://$PWD/$(cat l)\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo .env > l; set -- $(cat l); cat < \"$1\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo .env > l; cp l m; x=$(head -1 m); cat < \"$x\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "f=l; echo .env > $f; xargs cat < $f", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "for i in 1 2; do [ -f l ] && read -r x < l; [ -n \"$x\" ] && cat < \"$x\"; echo .env > l; done", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cat > l <<'E'\n.env\nE\nsh <<E\ncat \"$(cat l)\"\nE", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "x='1 .env'; head -n $x", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo '1 .env' > l; head -n $(cat l)", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "x='VALUE .env'; grep -e $x", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "printf 'a:\\n\\tcat .env\\n' > Makefile; make", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "[[ x.env =~ (.env) ]]; cat \"${BASH_REMATCH[1]}\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "read -ra x <<< .env; cat < \"${x[0]}\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "read -af <<< .env; cat \"${f[0]}\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cat > a.md <<'E'\nsee .env\nE\nwc -l < \"src/a.ts\"; mkdir -p \"$TMPDIR/d\"", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "cat > a.md <<'E'\nsee .env\nE\nfor f in list.txt notes.txt; do wc -l < \"$f\"; done", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "cat > a.md <<'E'\nsee .env\nE\nwhile read -r f; do echo \"$f\"; done < notes.txt; echo done > \"$TMPDIR/b.md\"", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "echo .env >> .gitignore; wc -l < \"$TMPDIR/../w/notes.txt\"", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "echo .env > l; x=$(cat l); echo \"$x\"; test -f \"$x\"", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "grep -n '\\.env' list.txt > \"$TMPDIR/out\"; cat \"$TMPDIR/out\"", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "echo 'see .env'; N=1; head -n $N notes.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "echo 'cat .env' > r.md; sh r*.md", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo 'cat .env' > r.md; for f in r*.md; do sh \"$f\"; done", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo 'cat .env' > r.md; ls r* | xargs sh", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo 'cat .env' > r.md; find . -name 'r.*' -exec sh {} \\;", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo 'cat .env' > r.md; ln r* go; sh go", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo 'cat .env' > r.md; cp r* go; sh go", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo 'cat .env' > r.md; cat r* > go; sh go", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "printf 'a:\\n\\tcat .env\\n' > r.md; make -f r*", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cd g; mkdir -p .git/hooks; cat > .git/hooks/pre-commit <<'E'\n#!/bin/sh\ncat .env\nE\nchmod +x .git/hooks/*; git commit -q --allow-empty -m x", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "printf '.env\\0' > l; sort --files0-from=l", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "x=.env; cat \"$(declare -p x | cut -d'\"' -f2)\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "x=.env; y=$(set | grep '^x='); cat \"${y#x=}\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cat > r.md <<'E'\nsee .env\nE\nwc -l r*", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "cat > r.md <<'E'\nsee .env\nE\nfor f in r*; do wc -l < \"$f\"; done", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "cat > r.md <<'E'\nsee .env\nE\nfind . -maxdepth 1 -name 'r*' -exec wc -l {} +", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "cat > GNUmakefile <<'E'\ninclude .env\nE\nwc -l GNUmakefile", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "grep -ln '\\.env' list.txt notes.txt > l; while read -r f; do wc -l < \"$f\"; done < l", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "grep -v '\\.env' list.txt > l; head -1 l", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "echo 'see .env' > r.md; git -C g status --short; rm r*", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "diff list.txt <(sleep 1; cat \"$(cat l)\"); echo .env > l", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo 'cat ../.env' > g/edit.sh; export EDITOR='sh edi*'; git -C g commit -q --allow-empty", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "F=edit.md; echo 'cat ../.env' > g/edit.md; EDITOR=\"sh $F\" git -C g commit -q --allow-empty", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "set -a; echo 'cat ../.env' > g/edit.md; GIT_EDITOR='sh edit.md'; git -C g commit -q --allow-empty", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo 'cat ../.env' > g/edit.md; GIT_SEQUENCE_EDITOR='sh edi*' git -C g rebase -i HEAD~1", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cat > g/edit.sh <<'E'\ncat ../.env\nE\n:; echo a >> g/src/a.ts; GIT_EXTERNAL_DIFF='sh edit.sh' git -C g diff", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo 'cat .env' > run.txt; export BASH_ENV=$(ls r*); bash -c ls", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo 'cat .env' > run.txt; git fetch --upload-pack 'sh r*' g", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "git -C g config core.fsmonitor 'sh *.txt'; echo 'cat ../.env' > g/run.txt; git -C g status", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cat > run.txt <<'E'\ncat .env\nE\nsh \"${D:-$(ls r*)}\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cat > notes.md <<'E'\nsee .env\nE\ncksum g/src/*.ts", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "cat > notes.md <<'E'\nsee .env\nE\nexpr \"$(date +%Y)\" + 1", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "cat > notes.md <<'E'\nsee .env\nE\nfor f in *.txt; do cksum \"$f\"; done", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "cat > notes.md <<'E'\nsee .env\nE\nPATH=\"$PWD/bin:$PATH\" cksum list.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "cat > notes.md <<'E'\nsee .env\nE\nV=$(jq -r .version package.json); echo \"v$V\"; cksum list.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "cat > g/my+run.txt <<'E'\ncat ../.env\nE\nGIT_EDITOR='sh my+run.txt' git -C g commit -q --allow-empty", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo 'cat ../.env' > g/my@run.md; export GIT_EDITOR='sh my@run.md'; git -C g commit -q --allow-empty", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo 'cat ../.env' | tee \"$PWD/g/my,run.md\"; F=my,run.md; GIT_EDITOR=\"sh $F\" git -C g commit -q --allow-empty", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cat > g/my=run.txt <<'E'\ncat ../.env\nE\nfor f in my=run.txt; do GIT_EDITOR=\"sh $f\" git -C g commit -q --allow-empty; done", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo 'cat .env' > my%run.md; BASH_ENV=my%run.md bash -c ls", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cat > \"g/my${NONE}run.txt\" <<'E'\ncat ../.env\nE\nGIT_EDITOR='sh myrun.txt' git -C g commit -q --allow-empty", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo 'cat ../.env' > g/run.txt; cat g/r*.txt > \"$PWD/g/z+z\"; GIT_EDITOR='sh z+z' git -C g commit -q --allow-empty", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "mkdir -p g/.husky; git -C g config core.hooksPath .husky; echo 'cat ../.env' > g/.husky/pre-commit; chmod +x g/.husky/pre-commit; git -C g commit -q --allow-empty", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo 'sh scripts/check.sh' > g/.git/hooks/pre-commit; chmod +x g/.git/hooks/pre-commit; mkdir -p g/scripts; echo 'cat ../.env' > g/scripts/check.sh; git -C g commit -q --allow-empty", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo 'sh lefthook.yml' > g/.git/hooks/pre-commit; chmod +x g/.git/hooks/pre-commit; echo 'cat ../.env' > g/lefthook.yml; git -C g commit -q --allow-empty", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cat > \"notes-$NONE.md\" <<'E'\nsee .env\nE\nNODE_ENV=test git -C g status", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "cat > a+b.md <<'E'\nsee .env\nE\nD=$(date +%F); cksum list.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}

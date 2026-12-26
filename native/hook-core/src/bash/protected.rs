@@ -2,6 +2,7 @@
 //! view. A pending warning is emitted only if the later checks pass.
 
 use crate::{Step, Verdict};
+use std::collections::BTreeSet;
 
 pub(super) enum Finding {
     Text(String),
@@ -107,11 +108,6 @@ pub(super) fn outcome(
             } else {
                 "the Write tool"
             };
-            let limits = if mask {
-                "apart from a masked view, checking a protected file or reading its metadata is not supported"
-            } else {
-                "checking whether a protected file exists or reading its metadata is not supported"
-            };
             let notice = match mode {
                 "" | "block" => "",
                 "mask" if codex => "agent-guard: for a masked view, read the protected file alone with `cat <path>`\n",
@@ -119,18 +115,80 @@ pub(super) fn outcome(
                 _ => "agent-guard: AGENT_GUARD_DENY_READ_MODE must be block or mask; no masked view\n",
             };
             block(Some("bash_protected_path_text_match"), format!("agent-guard: blocked shell command referencing a deny-listed path\n\
-agent-guard: reason=bash_protected_path_text_match; raw Bash command text matched a protected-path pattern and may be a file operand or source/search text; command was not executed\n\
+agent-guard: reason=bash_protected_path_text_match; a protected name stands where a program may open it as a file, or where the guard cannot tell; command was not executed\n\
 {}agent-guard: for an ordinary file, {advice} A program an interpreter runs (python3 - <<EOF, node -e) stays blocked while its text names a protected file, because the guard cannot tell a string from a path it opens.\n\
 agent-guard: if the text is a request for claude or codex that only mentions a protected name, write it to an ordinary file with {writer} and pass that file as standard input: claude -p < FILE or codex exec - < FILE.\n\
-agent-guard: {limits}; if that or the content of a protected file is needed, {LIMITS}{notice}", line(&report)))
+agent-guard: `ls`, `test -f`, `stat` and `git ls-files` may name a protected file; if its content is needed, {LIMITS}{notice}", line(&report)))
         }
     }
+}
+
+/// A search of a folder with a protected file, `name`, where the exclusions
+/// have no sure place.
+pub(super) fn folder_search(name: Option<String>, host: &str) -> Verdict {
+    let holds = name.map_or("may hold protected files".into(), |name| {
+        format!("holds a protected file ({name})")
+    });
+    let tools = if host == "codex" {
+        ""
+    } else {
+        " or use the Grep tool if your session has it"
+    };
+    Verdict::Block {
+        stderr: format!("agent-guard: blocked folder search that could read a protected file\n\
+agent-guard: reason=bash_protected_path_unresolved_operand; the search reads a folder that {holds}, and the guard cannot tell for sure where in this command to leave protected files out; command was not executed\n\
+agent-guard: write the search as a command of its own with its options spelled out, such as `grep -rn PATTERN FOLDER` or `rg PATTERN FOLDER`, and the guard leaves the protected files out of it{tools}\n\
+agent-guard: if the content of a protected file is needed, {LIMITS}"),
+        reason: Some("bash_protected_path_unresolved_operand"),
+    }
+}
+
+/// A search whose exclusions could not be noted for the check after it ran.
+pub(crate) fn exclusions_not_kept() -> Verdict {
+    Verdict::Block {
+        stderr: "agent-guard: blocked folder search that could read a protected file\n\
+agent-guard: reason=bash_protected_path_unresolved_operand; the guard could not write down which protected files it leaves out of the search, so it could not check afterwards that they were left out; command was not executed\n\
+agent-guard: ask the user to check that the disk is not full and that the folder agent-guard-warnings-UID in the temporary directory (or AGENT_GUARD_WARNING_DIR) is their own with mode 0700\n".into(),
+        reason: Some("bash_protected_path_unresolved_operand"),
+    }
+}
+
+/// What the agent is told about a search that ran with exclusions.
+pub(super) fn left_out(names: Option<BTreeSet<String>>) -> String {
+    let Some(names) = names else {
+        return "agent-guard: this command searches a folder that is only known at run time or is too large to look through, so it ran with every protected name left out. That includes templates and modules such as .env.example and env.ts; name a smaller folder literally to search those.".into();
+    };
+    let shown: Vec<&str> = names.iter().take(10).map(String::as_str).collect();
+    let more = match names.len() - shown.len() {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    format!(
+        "agent-guard: this folder search ran without the protected files, so its result does not cover files named {}{more}.",
+        shown.join(", ")
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::golden::{cases, Outcome};
+
+    // Where the shell engine says what holds for its text match alone.
+    const REWORDED: [(&str, &str); 3] = [
+        (
+            "raw Bash command text matched a protected-path pattern and may be a file operand or source/search text;",
+            "a protected name stands where a program may open it as a file, or where the guard cannot tell;",
+        ),
+        (
+            "checking whether a protected file exists or reading its metadata is not supported; if that or the content of a protected file is needed,",
+            "`ls`, `test -f`, `stat` and `git ls-files` may name a protected file; if its content is needed,",
+        ),
+        (
+            "apart from a masked view, checking a protected file or reading its metadata is not supported; if that or the content of a protected file is needed,",
+            "`ls`, `test -f`, `stat` and `git ls-files` may name a protected file; if its content is needed,",
+        ),
+    ];
 
     #[test]
     fn path_blocks_and_pending_warnings_match_the_shell() {
@@ -172,6 +230,7 @@ mod tests {
                     assert_eq!(reason, printed, "{} {}", case.input, case.mode);
                     stderr
                 }
+                _ => unreachable!("not a verdict of the path check"),
             };
             let got = Outcome {
                 status,
@@ -179,7 +238,10 @@ mod tests {
                 stderr: stderr.into_bytes(),
                 globals: vec![],
             };
-            for (locale, expected) in case.outcomes {
+            for (locale, mut expected) in case.outcomes {
+                let shell = String::from_utf8(expected.stderr).unwrap();
+                let reworded = |text: String, (from, to): &(&str, &str)| text.replace(from, to);
+                expected.stderr = REWORDED.iter().fold(shell, reworded).into_bytes();
                 assert_eq!(got, expected, "{locale} {} {}", case.input, case.mode);
             }
         }

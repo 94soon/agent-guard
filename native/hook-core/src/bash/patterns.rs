@@ -15,6 +15,7 @@ use super::heredoc::{consumers_inert, Heredocs};
 use super::lines::worth_grepping;
 use super::message::{reads_as_written, strip_message_values};
 use super::text::*;
+use super::tree::judge::{changes_personal_config, World};
 use super::words::{
     bash_join_quoted_words, bash_pattern_copies, bash_quoting_may_hide_name, shell_command_words,
 };
@@ -368,7 +369,10 @@ impl Step3<'_> {
 
     // check_bash_command after the live probe, up to the variable write check.
     pub(crate) fn check(&self, cmd: &[u8], workdir: &[u8]) -> Step<Option<Refusal>> {
-        if writes_personal_config(cmd) {
+        let here = Path::new(OsStr::from_bytes(workdir));
+        if writes_personal_config(cmd)
+            && changes_personal_config(cmd, &World::new(self.shell, here))
+        {
             let mut refusal = refused(&["agent-guard: blocked command: reason=bash_personal_config_write; it writes to the agent-guard personal configuration (~/.config/agent-guard), whose files can loosen protection, so only the user changes them".to_string()]);
             refusal.reason = Some("bash_personal_config_write");
             return Ok(Some(refusal));

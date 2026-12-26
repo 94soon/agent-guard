@@ -9,30 +9,37 @@
 #           separated by blanks: its value. OPTION/2: the second of its two values
 # role      flag     options without a value; -[abc] lists letters that combine
 #           read     a file it reads          write    a file it writes
-#           folder   a directory              chdir    the directory it runs in
-#           pattern  a search pattern         filter   file names to take or, after !, to leave out
+#           list     a file that lists the names of the files to read
+#           folder   a directory             chdir    the directory it runs in
+#           look     a name it looks up or lists, without opening the file
+#           pattern a search pattern         filter   file names to take or, after !, to leave out
 #           message  text it sends or stores  printed  text it prints
 #           url      an address               value    an option value that names no file
 #           command  another command starts here
 #           program:LANGUAGE  program text (program:sh is run as a command)
 # unless    options that take the role away, or -
 #
-# pattern, message and program text in a language that opens no file are the
-# roles the protected-path check already takes for data.
+# A protected name is text, and passes, as look, pattern, message, printed and
+# as program text in a language that opens no file. judge.rs decides.
 
 cat,tac,nl,rev,wc,md5,md5sum,sha1sum,sha256sum,shasum,cksum	-	*	read	-
 cat	-	-[AbeEnstTuvl]	flag	-
 wc	-	-[clmwL]	flag	-
+wc,sort,du	-	--files0-from	list	-
 shasum	-	-a --algorithm	value	-
 head,tail	-	-n -c --lines --bytes	value	-
 head,tail	-	-[qvfFr0123456789] --quiet --follow	flag	-
 head,tail	-	*	read	-
-less,more,bat,strings,file,stat,xxd,od,hexdump,base64,cmp,diff,comm	-	*	read	-
+less,more,bat,strings,file,xxd,od,hexdump,base64,cmp,diff,comm	-	*	read	-
 less,more	-	-[NRSFXeinr]	flag	-
 diff	-	-[urNqwbBiayl] --brief --recursive --unified --color	flag	-
 diff	-	-U --label -L	value	-
 comm	-	-[123]	flag	-
 stat	-	-f -c --format -t	value	-
+stat	-	-[Lxlnq]	flag	-
+stat	-	*	look	-
+test,[	-	-[abcdefghknoprstuwxzGLNOS] -nt -ot -ef -eq -ne -lt -le -gt -ge !	flag	-
+test,[	-	*	look	-
 file	-	-[bikLz] --mime --brief --mime-type	flag	-
 cut	-	-d -f -c -b --delimiter --fields	value	-
 cut	-	-[sn]	flag	-
@@ -45,21 +52,27 @@ uniq	-	-[cdiuDz]	flag	-
 uniq	-	1	read	-
 uniq	-	2	write	-
 
-grep,egrep,fgrep	-	-[EFGPHhilLnoqsvwxcrRaIUzZbTy0123456789] --recursive --ignore-case --line-number --count --files-with-matches --files-without-match --only-matching --extended-regexp --fixed-strings --perl-regexp --word-regexp --invert-match --no-filename --with-filename --quiet --silent --no-messages --text --color --colour	flag	-
-grep,egrep,fgrep	-	-A -B -C -m -d -D --max-count --after-context --before-context --binary-files --color --colour --label	value	-
+grep,egrep,fgrep	-	-[EFGPHhilLnoqsvwxcrRSOpaIUzZbTy0123456789] --recursive --ignore-case --line-number --count --files-with-matches --files-without-match --only-matching --extended-regexp --fixed-strings --perl-regexp --word-regexp --invert-match --no-filename --with-filename --quiet --silent --no-messages --text --color --colour --dereference-recursive --null --byte-offset --line-regexp --line-buffered	flag	-
+grep,egrep,fgrep	-	-A -B -C -m -d -D --max-count --context --after-context --before-context --binary-files --color --colour --label --directories --devices	value	-
 grep,egrep,fgrep	-	-e --regexp	pattern	-
 grep,egrep,fgrep	-	-f --file	read	-
 grep,egrep,fgrep	-	--include	filter	-
 grep,egrep,fgrep	-	--exclude --exclude-dir	pattern	-
 grep,egrep,fgrep	-	1	pattern	-e --regexp -f --file
 grep,egrep,fgrep	-	*	read	-
-rg	-	-[iISsnNlcovwxFUuHLPazqbp0] --hidden --no-ignore --no-ignore-vcs --ignore-case --smart-case --case-sensitive --line-number --no-line-number --count --files-with-matches --files-without-match --only-matching --fixed-strings --word-regexp --invert-match --no-filename --with-filename --no-heading --heading --multiline --pcre2 --follow --text --no-messages --quiet --json --no-config --files	flag	-
+rg	-	-[iISsnNlcovwxFUuHLPazqbp0.] --hidden --unrestricted --no-ignore --no-ignore-vcs --no-ignore-parent --no-ignore-global --no-ignore-dot --column --vimgrep --trim --stats --null --count-matches --crlf --line-regexp --passthru --line-buffered --one-file-system --glob-case-insensitive --multiline-dotall --binary --pretty --ignore-case --smart-case --case-sensitive --line-number --no-line-number --count --files-with-matches --files-without-match --only-matching --fixed-strings --word-regexp --invert-match --no-filename --with-filename --no-heading --heading --multiline --pcre2 --follow --text --no-messages --quiet --json --no-config --files	flag	-
 rg	-	-A -B -C -m -j -M -t -T -E -r --type --type-not --max-count --max-depth --context --after-context --before-context --color --colors --encoding --replace --sort --sortr --max-columns --threads	value	-
 rg	-	-e --regexp	pattern	-
 rg	-	-f --file	read	-
 rg	-	-g --glob --iglob	filter	-
 rg	-	1	pattern	-e --regexp -f --file --files
 rg	-	*	read	-
+ag	-	-[aciflnQsuUvwzHLo0] --hidden --unrestricted --all-text --all-types --skip-vcs-ignores --literal --fixed-strings --word-regexp --ignore-case --smart-case --case-sensitive --files-with-matches --files-without-matches --only-matching --count --column --numbers --nonumbers --heading --noheading --filename --nofilename --color --nocolor --group --nogroup --follow --invert-match --vimgrep --search-zip --silent	flag	-
+ag	-	-A -B -C -m --after --before --context --max-count --depth	value	-
+ag	-	--ignore --ignore-dir	pattern	-
+ag	-	-G --file-search-regex	filter	-
+ag	-	1	pattern	-
+ag	-	*	read	-
 find	-	-xdev -empty -print -print0 -a -and -not ! -prune -L -H -E	flag	-
 find	-	-maxdepth -mindepth -type -mtime -mmin -size -newer -perm -user -group	value	-
 find	-	-name -iname -path -ipath	filter	-
@@ -67,11 +80,11 @@ find	-	*	folder	-
 
 sed,gsed	-	-[nErsuzi] --quiet --silent --regexp-extended --separate --unbuffered --null-data --posix --in-place	flag	-
 sed,gsed	-	-e --expression	program:sed	-
-sed,gsed	-	-f --file	read	-
+sed,gsed	-	-f --file	unknown	-
 sed,gsed	-	1	program:sed	-e --expression -f --file
 sed,gsed	-	*	read	-
 awk,gawk,mawk	-	-F -v	value	-
-awk,gawk,mawk	-	-f	read	-
+awk,gawk,mawk	-	-f	unknown	-
 awk,gawk,mawk	-	1	program:awk	-f
 awk,gawk,mawk	-	*	read	-
 jq,gojq	-	-[nRscrjaSCMe] --null-input --raw-input --slurp --compact-output --raw-output --raw-output0 --join-output --ascii-output --sort-keys --color-output --monochrome-output --tab --unbuffered --exit-status --stream --seq --yaml-input	flag	-
@@ -135,14 +148,16 @@ xargs	-	1	command	-
 
 echo	-	-[neE]	flag	-
 echo	-	*	printed	-
+printf	-	-v	unknown	-
 printf	-	*	printed	-
 cd,pushd	-	1	folder	-
 ls,du,tree	-	-[aAlhRrtS1dFGsincukpT]	flag	-
-ls,du,tree	-	*	folder	-
+ls	-	*	look	-
+du,tree	-	*	folder	-
 mkdir	-	-[pv]	flag	-
 mkdir	-	-m	value	-
 mkdir	-	*	folder	-
-cp,mv,ln,install	-	-[aRrfinpvPLsHT]	flag	-
+cp,mv,ln,install	-	-[aRrfinpvPLsHT] --no-clobber	flag	-
 cp,mv,install	-	last	write	-
 cp,mv,install	-	*	read	-
 ln	-	*	write	-
@@ -157,13 +172,16 @@ chmod,chown	-	*	write	-
 curl	-	-[sSLfkgiIv] --compressed --fail --silent --show-error --location --head	flag	-
 curl	-	-X -m --max-time --connect-timeout --retry --request	value	-
 curl	-	-o --output	write	-
-curl	-	-K --config -T --upload-file	read	-
+curl	-	-K --config	unknown	-
+curl	-	-T --upload-file	read	-
 curl	-	--url	url	-
 curl	-	*	url	-
 wget	-	-[qcN]	flag	-
 wget	-	-O --output-document	write	-
 wget	-	*	url	-
 openssl	req,genrsa,genpkey,ecparam	-out -keyout	write	-
+openssl	req,genrsa,genpkey,ecparam	-new -x509 -nodes -noenc -batch -text -noout -genkey -sha256 -sha384 -sha512	flag	-
+openssl	req,genrsa,genpkey,ecparam	-newkey -days -subj -addext -algorithm -pkeyopt -name	value	-
 
 git	-	-C	chdir	-
 git	-	-c	unknown	-
@@ -174,13 +192,15 @@ git	commit	-[aqsvn] --all --quiet --verbose --signoff --no-signoff --no-edit --a
 git	commit	-e --edit	flag	-
 git	commit	stdin	message	-
 git	commit	*	filter	-
-git	grep	-[nhHiIawvlLocEGPFzqpW] --cached --untracked --no-index --ignore-case --word-regexp --line-number --name-only --files-with-matches --only-matching --count --extended-regexp --fixed-strings --perl-regexp	flag	-
+git	grep	-[nhHiIawvlLocEGPFzqprW0123456789] --recursive --exclude-standard --full-name --show-function --function-context --null --quiet --color --no-color --column --heading --break --and --or --not --cached --untracked --no-index --ignore-case --word-regexp --line-number --name-only --files-with-matches --only-matching --count --extended-regexp --fixed-strings --perl-regexp	flag	-
 git	grep	-A -B -C -m --max-depth --max-count --context	value	-
 git	grep	-e	pattern	-
 git	grep	-f	read	-
 git	grep	1	pattern	-e -f
 git	grep	*	filter	-
-git	add,diff,log,show,status,ls-files,restore,checkout,rm,mv	*	filter	-
+git	ls-files	-X --exclude-from	read	-
+git	ls-files	*	look	-
+git	add,diff,log,show,status,restore,checkout,rm,mv	*	filter	-
 git	add	-[AuNfvn] --all --update	flag	-
 git	diff,log,show,status,ls-files	-[psbwzuomcdt] --stat --numstat --shortstat --name-only --name-status --cached --staged --no-color --oneline --porcelain --short --others --exclude-standard --graph --all --error-unmatch	flag	-
 git	diff,log,show	-U -n	value	-

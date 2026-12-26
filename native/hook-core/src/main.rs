@@ -282,7 +282,6 @@ fn watch(cpu_seconds: u64) {
 }
 
 fn main() {
-    let started = std::time::Instant::now();
     // A handler, not a blocked signal or a resource limit: a child, and the
     // scanner's helper it may leave running, would inherit those.
     unsafe { signal(SIGTERM, terminated as extern "C" fn(c_int) as usize) };
@@ -290,10 +289,9 @@ fn main() {
     let args: Vec<OsString> = std::env::args_os().collect();
     let code = match hook_of(&args).and_then(|hook| run(hook, &args[1])) {
         Ok(verdict) => {
-            // The answer is out: a TERM now ends the trial below at once.
+            // The answer is out: a TERM now ends the process at once.
             unsafe { signal(SIGTERM, SIG_DFL) };
-            let shadow = bash::tree::shadow::record(started);
-            trace(&format!("{} core-{CORE_BUILD}{shadow}", verdict.word()));
+            answer_trace(verdict.word());
             verdict.exit()
         }
         Err(reason) => {
@@ -404,11 +402,38 @@ fn run(hook: Hook, plugin: &OsStr) -> Step<Verdict> {
     }
     let start = now()?;
 
+    let uid = unsafe { geteuid() };
+    let tmpdir = std::env::var("TMPDIR").unwrap_or_default();
+    let tmpdir = if tmpdir.is_empty() { "/tmp" } else { &tmpdir };
+    // The CLI reads its own copy of the input, but does not know of the
+    // exclusions a search was given. With some to check, what the CLI would
+    // take is read here too, and not reading it is a check that failed.
+    let recheck = hook.command == "hook-post-tool" && bash::recheck::pending(tmpdir, uid);
+    let limit = if recheck {
+        SCAN_INPUT_LIMIT
+    } else {
+        INPUT_LIMIT
+    };
     let mut input = Vec::new();
-    std::io::stdin()
-        .take(INPUT_LIMIT as u64 + 1)
-        .read_to_end(&mut input)
-        .map_err(|_| "stdin")?;
+    let read = std::io::stdin()
+        .take(limit as u64 + 1)
+        .read_to_end(&mut input);
+    if recheck && (read.is_err() || input.len() > limit) {
+        stop(1);
+    }
+    if read.is_err() {
+        return Err("stdin");
+    }
+    if recheck {
+        // Before any check that could leave the call to the CLI.
+        if let Some(verdict) = bash::recheck::withheld(tmpdir, &input, uid) {
+            if let Ok(env) = read_env(hook.host, false) {
+                let _ = commit(&env.state_dir, uid, start, hook, &verdict);
+            }
+            verdict.emit(hook);
+            return Ok(verdict);
+        }
+    }
     if input.is_empty() || input.len() > INPUT_LIMIT {
         return Err("input-size");
     }
@@ -444,7 +469,6 @@ fn run(hook: Hook, plugin: &OsStr) -> Step<Verdict> {
     if path_lookup(&env.path, "stat")? != Path::new("/usr/bin/stat") {
         return Err("stat-not-bsd");
     }
-    let uid = unsafe { geteuid() };
     state_dir_ok(&env.state_dir, uid)?;
     audit_prune_idle(&env.state_dir, start)?;
     let key = make_rundir(&env.tmpdir, uid)?;
@@ -523,18 +547,35 @@ fn run(hook: Hook, plugin: &OsStr) -> Step<Verdict> {
             .run(text, workdir, *workdir_here)?;
         }
     }
-    commit(&env.state_dir, uid, start, hook, &verdict)?;
+    let mut kept = None;
+    if let Verdict::Rewrite { added, .. } = &verdict {
+        let input = serde_json::from_slice(&input).unwrap_or_default();
+        if !bash::recheck::remember(&env.tmpdir, &input, added, uid) {
+            verdict = bash::protected::exclusions_not_kept();
+        }
+        kept = Some(input);
+    }
+    if let Err(reason) = commit(&env.state_dir, uid, start, hook, &verdict) {
+        if let Some(input) = kept {
+            bash::recheck::forget(&env.tmpdir, &input, uid);
+        }
+        return Err(reason);
+    }
     cleanup();
-    if let Verdict::AllowWithNotice { marker, .. } = &verdict {
-        if !bash::warning::notice_due(
-            marker,
-            &env.tmpdir,
-            hook.host,
-            &serde_json::from_slice(&input).unwrap_or_default(),
-            uid,
-            start,
-        ) {
-            return Ok(verdict);
+    if matches!(
+        verdict,
+        Verdict::AllowWithNotice { .. } | Verdict::Rewrite { .. }
+    ) {
+        let input = serde_json::from_slice(&input).unwrap_or_default();
+        let due = |marker: &str| {
+            bash::warning::notice_due(marker, &env.tmpdir, hook.host, &input, uid, start)
+        };
+        match &mut verdict {
+            Verdict::AllowWithNotice { marker, .. } if !due(marker) => return Ok(verdict),
+            Verdict::Rewrite { notice, .. } => {
+                notice.take_if(|(marker, _)| !due(marker));
+            }
+            _ => {}
         }
     }
     verdict.emit(hook);
@@ -575,7 +616,6 @@ fn read_env(host: &str, bash: bool) -> Step<Env> {
                 b"NATIVE_HOOKS"
                 | b"SHELL_INIT_VERSION"
                 | b"HOOK_TIMING"
-                | b"TREE_SHADOW"
                 | b"NATIVE_TRACE"
                 | b"RELEASE_CHECK" => true,
                 // The CLI takes a client path only from the personal settings
@@ -1098,43 +1138,6 @@ fn locale(name: &str) -> OsString {
         .filter_map(std::env::var_os)
         .find(|v| !v.is_empty())
         .unwrap_or_default()
-}
-
-// DENY_PATH_CACHE_ID, the key the cache files of a plugin are named by.
-fn deny_path_cache_id(root: &Path) -> Step<String> {
-    const R: &str = "bash-path-cache";
-    let mut id = CLI_VERSION.to_string();
-    for file in [
-        "config/deny-read-paths.txt",
-        "bin/agent-guard",
-        "bin/lib/bash-paths.sh",
-    ] {
-        // file_stat stamp -L: %d:%i:%z:%Fm.
-        let m = fs::metadata(root.join(file)).map_err(|_| R)?;
-        if m.mtime() < 0 {
-            return Err(R);
-        }
-        id.push_str(&format!(
-            ":{}:{}:{}:{}.{:09}",
-            m.dev(),
-            m.ino(),
-            m.size(),
-            m.mtime(),
-            m.mtime_nsec()
-        ));
-    }
-    id.push_str(":L");
-    id.push_str(locale("LC_CTYPE").to_str().ok_or(R)?);
-    if !id
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b".:_+ -".contains(&b))
-    {
-        return Err(R);
-    }
-    // A list edited since the early check must not get a cache of the
-    // embedded rules under its new stamp. Check again after reading the stamp.
-    deny_patterns(root)?;
-    Ok(id)
 }
 
 // GITLEAKS_CLEAN_CACHE_EMPTY_SUM, the SHA-256 of /dev/null.

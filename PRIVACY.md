@@ -45,6 +45,14 @@ and why, so they can be removed by hand. Agent Guard does not write inspected to
 log or database. The host application may independently retain tool inputs and
 outputs under its own privacy policy.
 
+When the native hook core leaves protected files out of a folder search, it
+keeps the exclusion words it added, which hold the names of those files, in
+`search-<tool call id>` (mode 0600) in the warning directory
+`agent-guard-warnings-<uid>` inside the operating system temporary directory.
+The check after the tool ran removes the file. One that was left behind, because
+the call was denied or failed or its output was over 10 MiB and withheld without
+a look at the file, is removed by a later search once it is a day old.
+
 ## Local support log
 
 Agent Guard writes metadata-only JSONL records under
@@ -189,18 +197,13 @@ With `AGENT_GUARD_NATIVE_HOOKS=ab` as well (an A/B measurement of the native
 core below; without timing it is the same as `on`), each record adds two
 fields: the arm (`n` when the core ran, `s` when the call was picked to skip
 it, `-` when no arm was picked) and the core's answer (its word, `allow`,
-`notice`, `block`, `stopped` and an exit status when it ran out of time, or
+`notice`, `rewrite`, `block`, `withhold`, `stopped` and an exit status when it ended without an answer, or
 `defer` and a reason such as `defer scan-finding`, then `core-` and the short commit the core was built from, all after `helper`
 when the gitleaks helper ran), at most 128 bytes holding only lowercase
 letters, digits, spaces and `-`, or `-` when there is none. A core that the
 launcher ended at its time limit is always recorded as `stopped 143`, without
 the `core-` word when it did not write one, and a core that reached its limit
-of processor time as `stopped 152`. With
-`AGENT_GUARD_TREE_SHADOW=on` (off by default) the answer to a Bash call also
-ends with three words from a fixed list, such as
-`path-text near-pattern wide-clear`: what the protected-path check found, and
-what two trial versions of it would have. They name kinds of finding, never the
-command, a word or path in it, or a digest of it. To read the answer
+of processor time as `stopped 152`. To read the answer
 the launcher creates one more file in `TMPDIR` (`agent-guard-trace.<random>`,
 by `mktemp`, mode 0600), passes its name to the core alone as
 `AGENT_GUARD_NATIVE_TRACE` unless that is already set, and deletes it once the
