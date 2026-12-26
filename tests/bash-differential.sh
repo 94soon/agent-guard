@@ -1,7 +1,7 @@
 #!/bin/sh
 # bash-differential.sh DEVTOOLS SCANNER JQ OUT STRIDE GENERATED ORACLE_COUNT:
 # with a built native hook core in plugins/agent-guard/libexec, a Bash
-# PreToolUse call through the launcher with AGENT_GUARD_NATIVE_HOOKS=ab ends as
+# PreToolUse call through the launcher with AGENT_GUARD_NATIVE_HOOKS=on ends as
 # the CLI alone ends it: exit status, standard output (the deny JSON too) and
 # error byte for byte, the audit events and the state files the call leaves.
 # The calls are the Bash commands of tests/fixtures and tests/run.sh (every

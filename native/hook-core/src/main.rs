@@ -1,7 +1,6 @@
-//! Native hook fast path. Only AGENT_GUARD_NATIVE_HOOKS=ab offers Bash
-//! PreToolUse calls to the seven checks in bash/. Other calls are answered
-//! only on a silent allow. On exit 3 the launcher replays the input through
-//! the CLI. The core never runs the shell itself.
+//! Native hook fast path. Bash PreToolUse calls get the seven checks in bash/.
+//! Other calls are answered only on a silent allow. On exit 3 the launcher
+//! replays the input through the CLI. The core never runs the shell itself.
 //!
 //! For the Read tool, a possible deny-read match defers to the CLI, including
 //! paths it might allow by exception. Bash checks its own exceptions.
@@ -449,9 +448,6 @@ fn run(hook: Hook, plugin: &OsStr) -> Step<Verdict> {
         _ => parse_prompt(&input)?,
     };
     let bash = matches!(call, Call::Bash { .. });
-    if bash && std::env::var_os("AGENT_GUARD_NATIVE_HOOKS").as_deref() != Some(OsStr::new("ab")) {
-        return Err("bash-disabled");
-    }
     let env = read_env(hook.host, bash)?;
     let root = plugin_root(plugin)?;
     personal_settings_absent(&env.home)?;

@@ -1,6 +1,6 @@
 #!/bin/sh
-# Build the experimental native hook core (AGENT_GUARD_NATIVE_HOOKS=on) on the
-# target architecture, with the .sha256 the launcher checks beside it.
+# Build the native hook core on the target architecture, with the .sha256 the
+# launcher checks beside it.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 # The core embeds bin/agent-guard and bin/lib and answers only beside those

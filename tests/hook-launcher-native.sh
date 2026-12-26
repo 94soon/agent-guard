@@ -51,15 +51,24 @@ for shell in $shells; do
 
   # Unset and empty are on: the core's allow is the answer.
   default_ok=yes
-  for value in unset '' on; do
-    native allow "$value" claude hook-pre-tool
-    [ "$?" -eq 0 ] && [ ! -s "$OUT" ] && [ ! -s "$ERR" ] \
-      && [ "$(cat "$CL")" = "$NC/3.0.9 claude hook-pre-tool|$payload" ] && no_leftover || default_ok="no (${value:-empty})"
+  payload_keep=$payload
+  for payload in "$payload_keep" '{"tool_name":"Bash","tool_input":{"command":"ls"}}'; do
+    for value in unset '' on; do
+      native allow "$value" claude hook-pre-tool
+      [ "$?" -eq 0 ] && [ ! -s "$OUT" ] && [ ! -s "$ERR" ] \
+        && [ "$(cat "$CL")" = "$NC/3.0.9 claude hook-pre-tool|$payload" ] && no_leftover || default_ok="no (${value:-empty}: $payload)"
+    done
+    # Codex has no core for a tool call.
+    native allow unset codex hook-pre-tool
+    [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] || default_ok="no (codex: $payload)"
+    native allow off claude hook-pre-tool
+    [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] || default_ok="no (off: $payload)"
   done
+  payload=$payload_keep
   if [ "$default_ok" = yes ]; then
-    ok "$shell: native hooks unset or empty offer the call to the core, as on does"
+    ok "$shell: native hooks unset, empty and on offer Claude's Read and Bash to the core; off and Codex do not"
   else
-    bad "$shell: native hooks unset or empty offer the call to the core, as on does: $default_ok"
+    bad "$shell: native hooks unset, empty and on offer Claude's Read and Bash to the core; off and Codex do not: $default_ok"
   fi
 
   # Off, the launcher runs none of the commands the native path uses; the
@@ -122,11 +131,11 @@ for shell in $shells; do
     bad "$shell: a missing core, another platform or a pin mismatch leaves the call to the binary: $absent_ok"
   fi
 
-  # The core answers a PreToolUse call only for Read, Write and Edit
-  # (parse_call in native/hook-core/src/main.rs); every other tool, Bash
-  # included, gets the binary on the saved input without the core, also on
-  # the real host's compact JSON with the name's quotes escaped inside a
-  # string. Whatever could name one of the three still starts it: an exact
+  # The core answers a PreToolUse call only for Read, Write, Edit and Bash
+  # (parse_call in native/hook-core/src/main.rs); every other tool gets the
+  # binary on the saved input without the core, also on the real host's
+  # compact JSON with the name's quotes escaped inside a string. Whatever
+  # could name one of the four still starts it: an exact
   # "Read" anywhere, a \u00 escape, or a grep that fails. The core here
   # allows, so a call it was offered has no output.
   skip_bad=
@@ -143,8 +152,9 @@ for shell in $shells; do
     esac && [ ! -s "$ERR" ] && no_leftover || skip_bad="$skip_bad ($sc_label)"
     payload=$sc_keep
   }
-  skip_case bash binary '{"session_id":"s","tool_name":"Bash","tool_input":{"command":"grep \"Read\" a","description":"Read a"}}'
-  for tool in Grep Glob Agent Task WebFetch MultiEdit NotebookEdit mcp__notes__read read Readme; do
+  skip_case 'names in text' binary '{"session_id":"s","tool_name":"Grep","tool_input":{"pattern":"\"Read\" \"tool_name\":\"Bash\"","path":"Read a"}}'
+  skip_case 'spaced Bash' core '{"tool_name" : "Bash","tool_input":{}}'
+  for tool in BashOutput Grep Glob Agent Task WebFetch MultiEdit NotebookEdit mcp__notes__read read Readme; do
     skip_case "$tool" binary "{\"tool_name\":\"$tool\",\"tool_input\":{\"path\":\"Write.md\",\"pattern\":\"Edit Read\"}}"
   done
   skip_case 'no name' binary '{"tool_input":{}}'
@@ -158,16 +168,16 @@ for shell in $shells; do
   ue=$(printf '%s%s' '\' u)
   skip_case 'escaped name' core "{\"tool_name\":\"R${ue}0065ad\",\"tool_input\":{}}"
   skip_case 'escaped upper' core "{\"tool_name\":\"${ue}0052ead\",\"tool_input\":{}}"
-  skip_case 'later name' core '{"tool_name":"Bash","tool_input":{},"tool_name":"Write"}'
-  skip_case 'exact value' core '{"tool_name":"Bash","tool_input":{"description":"Edit"}}'
-  skip_case 'control escape' core '{"tool_name":"Bash","tool_input":{"command":"printf \u001b"}}'
+  skip_case 'later name' core '{"tool_name":"Grep","tool_input":{},"tool_name":"Write"}'
+  skip_case 'exact value' core '{"tool_name":"Grep","tool_input":{"pattern":"Edit"}}'
+  skip_case 'control escape' core '{"tool_name":"Grep","tool_input":{"pattern":"a \u001b"}}'
   NG="$CASE/native-grep-$shell"
   mkdir -p "$NG"
   printf '#!/bin/sh\nexit 2\n' >"$NG/grep"
   chmod 755 "$NG/grep"
-  skip_case 'grep fails' core '{"tool_name":"Bash","tool_input":{"command":"ls"}}' PATH="$NG:$PATH"
+  skip_case 'grep fails' core '{"tool_name":"Grep","tool_input":{"pattern":"ls"}}' PATH="$NG:$PATH"
   printf '#!/bin/sh\nexit 127\n' >"$NG/grep"
-  skip_case 'grep missing' core '{"tool_name":"Bash","tool_input":{"command":"ls"}}' PATH="$NG:$PATH"
+  skip_case 'grep missing' core '{"tool_name":"Grep","tool_input":{"pattern":"ls"}}' PATH="$NG:$PATH"
   # After the tool ran the core is offered every tool's output.
   payload_keep=$payload
   payload='{"tool_name":"Bash","tool_input":{"command":"ls"},"tool_response":{"stdout":"a"}}'
@@ -177,11 +187,10 @@ for shell in $shells; do
   # A skipped call is timed as the binary's, with its tool. Under ab a
   # Glob call still picks no arm, on either millisecond.
   SK="$CASE/native-skip-$shell"
-  payload='{"tool_name":"Bash","tool_input":{"command":"ls"}}'
+  payload='{"tool_name":"Glob","tool_input":{"pattern":"Bash"}}'
   native allow on claude hook-pre-tool AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$SK"
   [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] && no_leftover \
-    && timing_last "$(timing_newest "$SK")" claude hook-pre-tool shell 0 Bash || skip_bad="$skip_bad (timed)"
-  payload='{"tool_name":"Glob","tool_input":{"pattern":"Bash"}}'
+    && timing_last "$(timing_newest "$SK")" claude hook-pre-tool shell 0 Glob || skip_bad="$skip_bad (timed)"
   for ms in 000 001; do
     native allow ab claude hook-pre-tool AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$SK-ab" \
       PATH="$CK:$PATH" FAKE_NOW=1796558400 FAKE_MS="$ms"

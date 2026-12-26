@@ -1234,15 +1234,13 @@ for shell in $shells; do
   bash_case 'n block' 004 block native 2 n -
   bash_case 's allow' 001 allow shell 0 s -
   bash_case 's defer' 003 defer shell 0 s -
-  # on and off never offer Bash, and with no usable core the call picks no
-  # arm.
-  for value in on:Bash off:-; do
-    native defer "${value%:*}" claude hook-pre-tool AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$SB-${value%:*}" \
-      PATH="$CK:$PATH" FAKE_NOW=1796558400 FAKE_MS=001
-    [ "$?" -eq 0 ] && [ "$(cat "$OUT")" = "got=$payload" ] && [ ! -e "$CL" ] && no_leftover \
-      && timing_last "$(timing_newest "$SB-${value%:*}")" claude hook-pre-tool shell 0 "${value#*:}" \
-      || bash_bad="$bash_bad ($value)"
-  done
+  # The default offers it on an odd millisecond too, and with no usable core
+  # the call picks no arm.
+  native allow unset claude hook-pre-tool AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$SB-default" \
+    PATH="$CK:$PATH" FAKE_NOW=1796558400 FAKE_MS=001
+  [ "$?" -eq 0 ] && [ ! -s "$OUT" ] && [ -s "$CL" ] && no_leftover \
+    && timing_last "$(timing_newest "$SB-default")" claude hook-pre-tool native 0 Bash \
+    || bash_bad="$bash_bad (default)"
   for ms in 000 001; do
     native defer ab claude hook-pre-tool AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$SB" PATH="$CK:$PATH" \
       FAKE_NOW=1796558400 FAKE_MS="$ms" FAKE_UNAME='Linux x86_64'
@@ -1269,6 +1267,22 @@ for shell in $shells; do
     [ -n "$bs_n" ] && [ -n "$bs_s" ] && [ "$bs_n" -ge 1000 ] && [ "$bs_s" -lt 1000 ] \
       || bash_bad="$bash_bad (real clock: n=${bs_n:-none} s=${bs_s:-none} ms in $bs_i calls)"
   fi
+  # The output of a search the core gave exclusions goes to the core on an odd
+  # millisecond too, for the check only it makes; another call's does not.
+  SW="$CASE/native-warnings-$shell"
+  mkdir -p "$SW/own" "$SW/tmp/agent-guard-warnings-1"
+  for where in "AGENT_GUARD_WARNING_DIR=$SW/own" "TMPDIR=$SW/tmp"; do
+    : >"$SW/own/search-toolu_1"
+    : >"$SW/tmp/agent-guard-warnings-1/search-toolu_1"
+    for id in toolu_1:n:native toolu_2:s:shell; do
+      payload='{"tool_name":"Bash","tool_use_id":"'${id%%:*}'","tool_input":{"command":"ls"},"tool_response":{"stdout":"a"}}'
+      native allow ab claude hook-post-tool AGENT_GUARD_HOOK_TIMING=on XDG_STATE_HOME="$SB" \
+        PATH="$CK:$PATH" FAKE_NOW=1796558400 FAKE_MS=001 "$where"
+      bc_rest=${id#*:}
+      tail -n 1 "$(timing_newest "$SB")" | cut -f 5,9 | grep -qx "${bc_rest#*:}	${bc_rest%%:*}" \
+        || bash_bad="$bash_bad (search output ${where%%=*} $id)"
+    done
+  done
   payload=$payload_keep
   if [ -z "$bash_bad" ]; then
     ok "$shell: ab offers PreToolUse Bash to the core on arm n alone, whose answer stands"

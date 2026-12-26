@@ -129,7 +129,7 @@ jobs:
           fi
           notes="$RUNNER_TEMP/candidate-notes.md"
           {
-            printf 'Release candidate for measuring the experimental native hook core (AGENT_GUARD_NATIVE_HOOKS=on, macOS arm64) from a marketplace install. '
+            printf 'Release candidate for measuring the native hook core (on by default, macOS arm64) from a marketplace install. '
             printf 'It is not a release: Homebrew, agent-guard update and the default marketplace catalog do not offer it.\n\n'
             printf -- '- Built from main at %s; the tag is a commit beside main.\n' "$base"
             printf -- '- The CLI reports %s and the plugin version is %s-rc.%s.\n' "$RELEASE_VERSION" "$RELEASE_VERSION" "$CANDIDATE"

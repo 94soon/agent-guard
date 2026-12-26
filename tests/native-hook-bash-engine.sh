@@ -1,6 +1,6 @@
 #!/bin/sh
-# Compare the ab core and the default launcher with the CLI on a live
-# probe and on each deny-pattern refusal. macOS arm64 only.
+# Compare the core with the CLI on a live probe and on each deny-pattern
+# refusal. macOS arm64 only.
 set -u
 src=${1:?plugin root with libexec/agent-guard-hook required}
 [ -x "$src/libexec/agent-guard-hook" ] || { echo "no native core in $src/libexec" >&2; exit 2; }
@@ -50,7 +50,7 @@ for ai_agent in claude-code_2-1-300_harness claude-code_2-1-213_harness ''; do
   run engine off "$state" "$ai_agent"
   keep cli
   before=$(event_names "$state")
-  run engine ab "$state" "$ai_agent"
+  run engine on "$state" "$ai_agent"
   keep engine
   after=$(event_names "$state")
   new=$(printf '%s\n%s\n' "$before" "$after" | sort | uniq -u)
@@ -77,22 +77,15 @@ for ai_agent in claude-code_2-1-300_harness claude-code_2-1-213_harness ''; do
     cmp -s "$work/event.cli" "$work/event.engine" || { echo "the audit events differ:" >&2; cat "$work/event.cli" "$work/event.engine" >&2; case_fail=1; }
     grep -q '"outcome":"blocked","exit_code":2' "$work/event.engine" || { echo "no blocked event: $(cat "$work/event.engine")" >&2; case_fail=1; }
   fi
-  # With the default setting Bash stays with the CLI.
-  run engine on "$state" "$ai_agent"
-  keep release
-  [ ! -s "$work/trace.release" ] || { echo "on trace: $(cat "$work/trace.release")" >&2; case_fail=1; }
-  for part in status out err; do
-    cmp -s "$work/$part.cli" "$work/$part.release" || { echo "$part differs between the CLI and the default launcher" >&2; case_fail=1; }
-  done
   if [ "$case_fail" -eq 0 ]; then
-    echo "ok - live probe block, AI_AGENT=${ai_agent:-unset}: the engine ends as the CLI does, on stays with the CLI"
+    echo "ok - live probe block, AI_AGENT=${ai_agent:-unset}: the engine ends as the CLI does"
     # What both ended with, for the log.
     echo "# status $(cat "$work/status.engine"), trace: $(cat "$work/trace.engine")"
     echo "# stdout: $(cat "$work/out.engine")"
     echo "# stderr: $(cat "$work/err.engine")"
     echo "# event: $(cat "$work/event.engine")"
   else
-    echo "not ok - live probe block, AI_AGENT=${ai_agent:-unset}: the engine ends as the CLI does, on stays with the CLI" >&2
+    echo "not ok - live probe block, AI_AGENT=${ai_agent:-unset}: the engine ends as the CLI does" >&2
     fail=1
   fi
 done
@@ -111,7 +104,7 @@ while IFS='|' read -r want cli command; do
   run engine off state.tree ''
   off=$(cat "$work/status")
   before=$(event_names state.tree)
-  run engine ab state.tree ''
+  run engine on state.tree ''
   new=$(printf '%s\n%s\n' "$before" "$(event_names state.tree)" | sort | uniq -u)
   if [ "$off" = "$cli" ] && grep -Eq "^$want core-[0-9a-z]+\$" "$work/trace" \
     && case $want:$(cat "$work/status"):$(jq -r 'select(.phase == "finished") | .reason' "$new") in
@@ -139,7 +132,7 @@ ROWS
 while IFS='|' read -r count command; do
   payload=$(jq -nc --arg c "$command" --argjson n "$count" --arg d "$work/repo" \
     '{session_id:"engine",hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:([range($n) | $c] | join("\n"))},cwd:$d}')
-  run engine ab state.tree ''
+  run engine on state.tree ''
   if [ "$(cat "$work/status")" = 0 ] && grep -q '^allow core-' "$work/trace"; then
     echo "ok - $count times $command: the engine answers"
   else
@@ -166,7 +159,7 @@ while IFS='|' read -r name settings command; do
   run engine off "$state" claude-code_2-1-300_harness "$settings"
   keep cli
   before=$(event_names "$state")
-  run engine ab "$state" claude-code_2-1-300_harness "$settings"
+  run engine on "$state" claude-code_2-1-300_harness "$settings"
   keep engine
   new=$(printf '%s\n%s\n' "$before" "$(event_names "$state")" | sort | uniq -u)
   case_fail=0
