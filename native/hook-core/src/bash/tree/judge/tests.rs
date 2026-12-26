@@ -959,6 +959,36 @@ fn a_name_is_read_in_every_directory_the_command_was_in() {
 }
 
 #[test]
+fn a_file_is_looked_for_in_a_folder_named_after_missing_ones() {
+    let _one = crate::RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
+    let folder = std::fs::canonicalize(crate::tests::fresh_dir("judge-dirs")).unwrap();
+    for dir in ["held", "plain"] {
+        std::fs::create_dir(folder.join(dir)).unwrap();
+    }
+    std::fs::write(folder.join("held/tls.key"), "").unwrap();
+    std::os::unix::fs::symlink("tls.key", folder.join("held/.env.example")).unwrap();
+    for name in ["tls.txt", ".env.example"] {
+        std::fs::write(folder.join("plain").join(name), "").unwrap();
+    }
+    let world = World {
+        home: b"/h",
+        cwd: &folder,
+        path: b"/usr/bin:/bin",
+        path_is_absolute: true,
+        is_set: &|_| false,
+    };
+    for command in ["grep 'tls\\.key' t*", "cat .env.example"] {
+        for (dir, blocked) in [("held", true), ("plain", false)] {
+            let to = ["no1", "no2", dir].map(|dir| format!("cd {}/{dir}\n", folder.display()));
+            let text = to.concat() + command;
+            let hit = judge(text.as_bytes(), &world, &mut Names::default());
+            assert_eq!(hit.is_some(), blocked, "{text}");
+        }
+    }
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
 fn only_a_write_to_the_personal_configuration_blocks() {
     let world = World {
         home: b"/h",
