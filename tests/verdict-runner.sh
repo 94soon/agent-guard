@@ -2,9 +2,10 @@
 # tests/verdict/verdict.py: the shell engine blocks every case that opened a
 # protected file, and the runner catches a judge that is wrong, in any case, in
 # either direction. A replay prints no command text.
-# `verdict-runner.sh sandbox` (macOS, run by bash-parity.yml) finds every stored
-# answer again instead, shows that a wrong one is caught, and runs the folder
-# searches the built core changes.
+# `verdict-runner.sh sandbox` (macOS, run by bash-parity.yml) tries the sandbox,
+# then finds every stored answer again instead, shows that a wrong one is caught,
+# and runs the folder searches the built core changes. All of that runs commands,
+# which only a GitHub-hosted runner does; elsewhere it stops before the first one.
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 RUNNER=$ROOT/tests/verdict/verdict.py
@@ -63,6 +64,8 @@ opened=$(jq -s 'map(select(.opened)) | length' "$CASES")
 yes=$(pick true) no=$(pick false)
 
 if [ "${1:-}" = sandbox ]; then
+  # First, because the rest runs the cases.
+  python3 -I "$ROOT/tests/verdict/sandbox_test.py" || exit 1
   run 0 ".cases == $total and .wrong == 0" 'the sandbox gives every stored answer' answers
   sed -n '$p' "$CASE/out"
   # Two swapped answers, a wrong exit status, and a here-document that only zsh
@@ -87,6 +90,40 @@ if [ "${1:-}" = sandbox ]; then
   fi
   exit "$failed"
 fi
+
+# Nothing that runs commands starts outside such a runner. The sandbox-exec and
+# the plugin here would leave a file behind.
+script sandbox-exec ": >'$CASE/started'; exit 1"
+mkdir -p "$CASE/local" "$CASE/stub/hooks" "$CASE/stub/libexec"
+mv "$CASE/sandbox-exec" "$CASE/local/sandbox-exec"
+script stub-core ": >'$CASE/started'; exit 1"
+cp "$CASE/stub-core" "$CASE/stub/hooks/launch.sh"
+cp "$CASE/stub-core" "$CASE/stub/libexec/agent-guard-hook"
+refused() { # LABEL PROGRAM ARGUMENT...
+  label=$1
+  shift
+  # In GitHub Actions, a runner of another kind has to be refused too.
+  for kind in none ${GITHUB_ACTIONS:+self-hosted}; do
+    got=0
+    if [ "$kind" = none ]; then
+      env -u GITHUB_ACTIONS -u RUNNER_ENVIRONMENT PATH="$CASE/local:$PATH" "$@" >"$CASE/out" 2>&1 || got=$?
+    else
+      env RUNNER_ENVIRONMENT="$kind" PATH="$CASE/local:$PATH" "$@" >"$CASE/out" 2>&1 || got=$?
+    fi
+    if [ "$got" -ne 0 ] && grep -q ': not run: it runs commands' "$CASE/out" && [ ! -e "$CASE/started" ]; then
+      printf 'ok - %s is refused (GitHub runner: %s)\n' "$label" "$kind"
+    else
+      failed=1
+      printf 'not ok - %s is refused (GitHub runner: %s, status %s)\n' "$label" "$kind" "$got"
+      sed 's/^/  /' "$CASE/out"
+      rm -f "$CASE/started"
+    fi
+  done
+}
+refused 'verdict.py answers' python3 -I "$RUNNER" answers
+refused 'sandbox_test.py' python3 -I "$ROOT/tests/verdict/sandbox_test.py"
+refused 'folder-search.py' python3 -I "$ROOT/tests/helpers/folder-search.py" "$CASE/stub"
+refused 'verdict-runner.sh sandbox' sh "$0" sandbox
 
 script allow 'exit 0'
 compare 1 ".commands == $total and .missed_by_a == 0 and .missed_by_b == $opened and .no_answer == 0

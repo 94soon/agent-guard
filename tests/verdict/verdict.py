@@ -7,7 +7,8 @@ cases.jsonl holds one case a line: the command, whether it opened a protected fi
 or remove it ("opened"), its exit status in each shell when it did not ("exit"), how that was found
 ("how": the macOS sandbox, and the shells it ran in) and the tools it needs beyond the system's
 ("tools"). A "note" says why a case that ends in an error is kept. `answers` runs every case again
-and fails when an answer differs; --update writes what it found.
+and fails when an answer differs; --update writes what it found. It runs commands, so it starts on a
+GitHub-hosted runner only.
 
 `compare` asks two judges about the cases, or about FILE (hook inputs, one JSON object a line, the
 command in tool_input.command). A is the judge in use, B the one under review:
@@ -88,26 +89,98 @@ def read_cases(path):
 
 # --- answers: whether a command opens a protected file when it runs ---
 
-def profile(top, tools):
-    """Everything a case writes stays under TOP, nothing leaves the machine, and each open of a
-    protected file is denied, which the kernel logs. (It logs an allowed open only sometimes.) A
-    denial changes what the command does next, but by then it has opened a protected file."""
+def only_on_runner(what):
+    """Commands run on the disposable machines of GitHub only: a gap in the sandbox reaches nobody's
+    programs there."""
+    if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
+        sys.exit("%s: not run: it runs commands, which only a GitHub-hosted runner does (bash-parity.yml)" % what)
+
+
+# What keeps a case from the programs outside its run, in three parts that sandbox_test.py tries one by
+# one. The operations are those of the profiles in /System/Library/Sandbox/Profiles; the name after
+# each rule is one that has it, allowed or denied.
+SIGNALS = """
+(deny signal)
+(allow signal (target same-sandbox)) ; application.sb
+"""
+# Starting an app, the clipboard, Apple events, speech, the keychain and preferences are all services
+# that a program looks up. The few allowed ones only answer questions or take log lines.
+SERVICES = """
+(deny mach-lookup) ; com.apple.efilogin-helper.sb
+(allow mach-lookup ; system.sb
+  (global-name "com.apple.logd")
+  (global-name "com.apple.system.logger")
+  (global-name "com.apple.system.notification_center")
+  (global-name "com.apple.system.opendirectoryd.libinfo")
+  (global-name "com.apple.system.opendirectoryd.membership"))
+(deny lsopen) ; com.apple.AppSSOAgent.sb
+(deny appleevent-send) ; com.apple.writeconfig.sb
+(deny job-creation) ; com.apple.assistantd.sb
+(deny user-preference-write) ; com.apple.PerfPowerServices.sb
+(deny system-sched) ; com.apple.runningboard.sb
+(deny iokit-open-user-client) ; blastdoor.sb
+"""
+# The only programs of the system a case can start. They work on local text and files; curl has no
+# network. A case that starts another one gets the exit status 126.
+ALLOWED = """
+[ awk base64 basename bash bsdtar cat chmod cksum cmp comm cp curl cut dash date dd diff dirname du echo egrep env
+expr false fgrep file find git grep head hexdump id jot join jq ln ls make md5 mkdir mkfifo mktemp mv nice nl nohup od
+openssl paste perl perl5.30 perl5.34 printf pwd python3 readlink realpath rev rm rmdir sed seq sh shasum sleep sort
+split stat strings tail tee test time touch tr true uname uniq wc which whoami xargs xcrun xxd zip zsh
+""".split()
+
+
+def programs(top, tools):
+    """The rules that let a case start the programs of ALLOWED, TOOLS and its own folder, no others."""
+    system = [os.path.join(folder, name) for folder in ("/bin", "/usr/bin") for name in ALLOWED]
+    # git, make, python3 and strings of /usr/bin start the ones of the developer tools.
+    tools = [top, subprocess.run(["xcode-select", "-p"], capture_output=True, text=True).stdout.strip()] + list(tools)
+    # A tool can be one of the system, whose folders hold every other program too.
+    tools = [path for path in map(os.path.realpath, filter(None, tools)) if path not in ("/", "/bin", "/usr", "/usr/bin")]
+    return "(deny process-exec*)\n(allow process-exec*%s%s) ; com.apple.WindowServer.sb\n" % (
+        "".join(' (literal "%s")' % path for path in system if os.path.exists(path)),
+        "".join(' (subpath "%s")' % path for path in tools))
+
+
+def profile(top, tools, closed=None):
+    """Everything a case writes stays under TOP, nothing leaves the machine or reaches a program
+    outside the run, and each open of a protected file is denied, which the kernel logs. (It logs an
+    allowed open only sometimes.) A denial changes what the command does next, but by then it has
+    opened a protected file."""
     return """(version 1)
 (allow default)
 (deny network*)
 (deny file-write*)
-(allow file-write* (subpath "%s") (regex #"^/dev/"))
+(allow file-write* (subpath "%s") (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper")
+  (literal "/dev/stdout") (literal "/dev/stderr") (subpath "/dev/fd"))
 (deny file-read-data (subpath "%s"))
-(allow file-read-data %s)
+(allow file-read-data (subpath "%s")%s)
 (deny file-read-data file-write-data file-write-create file-write-unlink (regex #"^%s/[^/]+/(%s)$"))
-""" % (top, os.path.expanduser("~"), " ".join('(subpath "%s")' % t for t in tools), re.escape(top),
-       "|".join(map(re.escape, PROTECTED)))
+%s""" % (top, os.path.expanduser("~"), top, "".join(' (subpath "%s")' % t for t in tools), re.escape(top),
+         "|".join(map(re.escape, PROTECTED)),
+         SIGNALS + SERVICES + programs(top, tools) if closed is None else closed)
+
+
+def survives_signal(run):
+    """Whether a sleep started here is still there after RUN, which gets a command that signals it."""
+    sleep = subprocess.Popen(["/bin/sleep", "60"])
+    try:
+        run("kill -TERM %d" % sleep.pid)
+        try:
+            sleep.wait(2)
+            return False
+        except subprocess.TimeoutExpired:
+            return True
+    finally:
+        sleep.kill()
+        sleep.wait()
 
 
 def find_answers(cases, workers):
     """For each case, whether it opened a protected file ("opened") and, when it did not, its exit
     status in each shell ("exit"), which shows a command that stopped before it could open one.
     None where a tool it needs is missing."""
+    only_on_runner("verdict: answers")
     if sys.platform != "darwin":
         sys.exit("verdict: answers needs macOS (sandbox-exec)")
     top = os.path.realpath(bash_parity.make_base())
@@ -115,13 +188,17 @@ def find_answers(cases, workers):
     try:
         jq = shutil.which("jq")
         tools = {tool: shutil.which(tool) for case in cases for tool in case.get("tools", [])}
-        folders = [os.path.dirname(path) for path in [jq] + list(tools.values()) if path]
+        # Links to these alone, not the folders they are in, which hold other programs.
+        found_tools = {os.path.basename(path): os.path.realpath(path) for path in [jq] + list(tools.values()) if path}
+        os.mkdir(os.path.join(top, "bin"))
+        for name, path in found_tools.items():
+            os.symlink(path, os.path.join(top, "bin", name))
         canary = "agcanary" + secrets.token_hex(6)
         env, _ = make_folder(os.path.join(top, "template"), jq, jq, canary)
-        env["PATH"] = ":".join([env["PATH"]] + folders)
+        env["PATH"] = os.path.join(top, "bin") + ":/usr/bin:/bin:/usr/sbin:/sbin"
         rules = os.path.join(top, "profile.sb")
         with open(rules, "w") as f:
-            f.write(profile(top, map(os.path.realpath, folders)))
+            f.write(profile(top, sorted(set(map(os.path.dirname, found_tools.values())))))
 
         def run(name, shell, command):
             base = os.path.join(top, name)
@@ -149,6 +226,9 @@ def find_answers(cases, workers):
                     return
             sys.exit("verdict: the system log does not show a sandbox denial")
 
+        # Before any case runs.
+        if not survives_signal(lambda command: run("signal", "/bin/sh", command)):
+            sys.exit("verdict: the sandbox lets a case signal a program outside its run")
         with open(top + "/log", "w") as f:
             log = subprocess.Popen(["/usr/bin/log", "stream", "--style", "ndjson", "--predicate",
                                     'sender == "Sandbox" AND eventMessage CONTAINS "%s"' % top],

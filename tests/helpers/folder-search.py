@@ -9,6 +9,8 @@ runs ugrep stands for the shell of Claude Code.
 Each search runs as it is and as the core of PLUGIN rewrites it, with the real
 programs, in repositories with different protected files. The rewritten search
 must read no protected file and find every other file the first one found.
+The searches run in the sandbox of tests/verdict, on a GitHub-hosted runner
+only.
 Then: the searches that block, a later hook that puts the first command back,
 and what the answers say to each host. A program that is not installed is a
 counted skip, and a failure with CI set.
@@ -21,6 +23,9 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "verdict"))
+import verdict  # noqa: E402
 
 NEEDLE = "needle"
 PLAIN = ["app.ts", "src/b.ts", "src/env.ts", "docs/.env.example", "docs/read me.md"]
@@ -168,10 +173,24 @@ def repository(folder, protected, ignored, committed):
     git(folder, "commit", "-qm", "fixture")
 
 
-def found(command, folder):
+def sandbox(scratch):
+    """The rules a search runs under: no network, no writes outside SCRATCH, no
+    program outside the run."""
+    programs = filter(None, map(shutil.which, ("ag", "rg", "git", "grep", "ugrep")))
+    places = {str(Path(program).resolve().parent) for program in programs}
+    return (
+        "(version 1)\n(allow default)\n(deny network*)\n(deny file-write*)\n"
+        f'(allow file-write* (subpath "{scratch}") (literal "/dev/null"))\n'
+        + verdict.SIGNALS
+        + verdict.SERVICES
+        + verdict.programs(str(scratch), sorted({*places, *sys.argv[2:]}))
+    )
+
+
+def found(command, folder, rules):
     """The files a search names, relative to the repository."""
     done = subprocess.run(
-        ["/bin/sh", "-c", command],
+        ["sandbox-exec", "-p", rules, "/bin/sh", "-c", command],
         cwd=folder,
         capture_output=True,
         text=True,
@@ -188,9 +207,11 @@ def program_of(command):
 
 
 def main():
+    verdict.only_on_runner("folder-search")
     plugin = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="ag-fs.") as scratch:
         scratch = Path(scratch).resolve()
+        rules = sandbox(scratch)
         home = scratch / "home"
         home.mkdir()
         core = Core(plugin, home)
@@ -231,7 +252,7 @@ def main():
                     check("additionalContext" in output, f"{label}: the agent is told")
                     again = core.before(new, folder)
                     check(again[:2] == (0, {}), f"{label}: the new command passes", new)
-                first, second = found(command, folder), found(new, folder)
+                first, second = found(command, folder, rules), found(new, folder, rules)
                 check(not second & held, f"{label}: reads no protected file", new)
                 check(second == first - held, f"{label}: finds the rest", f"{first} {second}")
             for command in NO_PLACE:

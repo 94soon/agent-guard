@@ -4922,6 +4922,7 @@ run_expect 0 "a Bash check process that dies by a signal is run again, never rea
   sh "$ROOT/tests/gate-producer-signal.sh"
 # Here because this partition has no macOS leg: bash-parity.yml runs the part
 # that needs macOS.
+say '# not run: verdict-runner.sh sandbox, which runs commands (a GitHub-hosted macOS runner only, bash-parity.yml)'
 run_expect 0 "the shell blocks every case that opened a protected file, and the verdict runner catches a wrong judge" \
   sh "$ROOT/tests/verdict-runner.sh"
 fi # end of shard 9

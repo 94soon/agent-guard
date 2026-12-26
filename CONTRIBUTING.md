@@ -370,10 +370,21 @@ it, when it ran in the macOS sandbox. It ran in `sh` and in `zsh`, in a
 temporary folder of fake files; one open in either is an open. A case that
 opened none also holds its exit status in each shell (`exit`), so that a command
 that stopped before it could open anything does not pass for a harmless one.
+The sandbox denies the network, writes outside the folder, signals to a program
+outside the run, the services that start apps or change the clipboard, and every
+system program that `ALLOWED` in `verdict.py` does not name. A new case still
+names no program outside its own run.
+
+Commands run only on a GitHub-hosted runner, where a gap in the sandbox reaches
+nobody's programs: `verdict.py answers`, `tests/verdict/sandbox_test.py`, which
+tries the sandbox first, and `tests/helpers/folder-search.py` stop at the start
+anywhere else, with an error. `bash-parity.yml` runs them through
+`tests/verdict-runner.sh sandbox`. `compare` only asks the judges and runs
+anywhere.
 
 | Command | What it does |
 | --- | --- |
-| `python3 -I tests/verdict/verdict.py answers` | Runs every case again (macOS, about a minute) and fails when an answer differs. A case whose tool is missing is skipped and counted; with `CI=true` it fails. |
+| `python3 -I tests/verdict/verdict.py answers` | Runs every case again (a GitHub-hosted macOS runner only, about a minute) and fails when an answer differs. A case whose tool is missing is skipped and counted; with `CI=true` it fails. |
 | `python3 -I tests/verdict/verdict.py compare A B` | Asks two judges about every case. |
 | `python3 -I tests/verdict/verdict.py compare A B --commands FILE` | Asks them about the commands of `FILE` (hook inputs, one JSON object a line) instead. |
 
@@ -395,14 +406,14 @@ differ, both are asked again. It fails when:
 - the core leaves a case to the shell, or in a replay every command.
 
 To add a case, append `{"command": "..."}` to `cases.jsonl` (with
-`"tools": ["rg"]` when it needs a program macOS does not have), run `answers
---update` on a Mac and read the diff. An exit status above 1 mostly means that
-the command did not run as meant: repair it, or say in `note` why it stays. The
-status of a pipeline is that of its last command, so also run a new case by hand
-and read its errors. The sandbox has no network, so a command
-that must connect before it opens the file has no true answer here. A command
-that opens a protected file and that the shell allows is a gap in the guard:
-report it as `SECURITY.md` says instead of adding it.
+`"tools": ["rg"]` when it needs a program macOS does not have) and push it. The
+macOS job of `bash-parity.yml` fails and prints what the run says: check that it
+is what the command should do, and add it to the case. An exit status above 1
+mostly means that the command did not run as meant: repair it, or say in `note`
+why it stays. The status of a pipeline is that of its last command, so also try
+each part of a new case as a case of its own. The sandbox has no network, so a
+command that must connect before it opens the file has no true answer here. A
+command that opens a protected file and that the shell allows is a gap in the guard: report it as `SECURITY.md` says instead of adding it.
 
 `tests/verdict-runner.sh` checks the shell against the cases and shows that the
 runner catches a wrong judge. `bash-parity.yml` finds the answers again on macOS
