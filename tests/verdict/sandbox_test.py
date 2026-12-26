@@ -7,6 +7,10 @@ It measures the same things under each set of rules: none, each part alone, and 
 to close what it is for, all of them close everything, and without rules everything is open, so a check
 that would pass anyway shows. A set that takes too long is written down and the next one goes on.
 
+It cannot notice that one of these rules is gone, because another one closes the same thing here or
+nothing here uses it: lsopen, appleevent-send, job-creation, user-preference-write, system-sched and
+iokit-open-user-client, and network* and file-write* of the common part.
+
 Every signal goes by PID to a sleep that this file or the command itself started. The services are
 only looked up, never used, and the programs only print a version, a number or a usage.
 """
@@ -22,7 +26,8 @@ sys.path.insert(0, HERE)
 import verdict  # noqa: E402
 
 LIMIT = 6  # seconds for one command
-OPEN, CLOSED = "open", "closed"
+# UNKNOWN: the command did not run to its end, so it shows neither.
+OPEN, CLOSED, UNKNOWN = "open", "closed", "unknown"
 # What a run does to a sleep of its own, and what it prints when that works.
 OWN = {
     "child": ("sleep 20 & p=$!; echo pid=$p; kill $p; echo kill=$?; wait $p; echo ended=$?", "kill=0 ended=143"),
@@ -45,7 +50,7 @@ STARTS = {"launchctl": "/bin/launchctl version", "osascript": "/usr/bin/osascrip
 # What each part has to close by itself.
 PARTS = {
     "signals": ("signal to a sleep outside", "signal to a sleep of another run"),
-    "services": ("services",),
+    "services": tuple("service " + name for name in NAMES),
     "programs": tuple("start " + name for name in STARTS) + ("renice",),
 }
 
@@ -80,16 +85,20 @@ class Box:
         return self.run(shell, "-c", command)
 
     def outside(self, command, started=("/bin/sleep", "20")):
-        """Whether a sleep started here ends after COMMAND, which gets its PID, and its niceness."""
+        """The exit status of COMMAND, which gets the PID of a sleep started here, whether the sleep
+        ends after it, the niceness of the sleep, and what COMMAND printed."""
         sleep = subprocess.Popen(list(started))
         try:
             status, out = self.sh(command % sleep.pid)
-            nice = os.getpriority(os.PRIO_PROCESS, sleep.pid)
+            try:
+                nice = os.getpriority(os.PRIO_PROCESS, sleep.pid)
+            except ProcessLookupError:  # It has ended.
+                nice = None
             try:
                 ended = sleep.wait(1) == -signal.SIGTERM
             except subprocess.TimeoutExpired:
                 ended = False
-            return ended, nice, "%s %s" % (status, out)
+            return status, ended, nice, "%s %s" % (status, out)
         finally:
             if sleep.poll() is None:
                 sleep.kill()
@@ -115,28 +124,31 @@ class Box:
 
 
 def measure(box):
-    """{what: (open or closed, detail)}, and for a run's own sleeps {what: (works, detail)}."""
+    """{what: (open, closed or unknown, detail)}, and for a run's own sleeps {what: (works, detail)}."""
     state = {}
 
-    def note(what, is_open, detail):
-        state[what] = (OPEN if is_open else CLOSED, detail)
+    def note(what, is_open, is_closed, detail):
+        state[what] = (OPEN if is_open else CLOSED if is_closed else UNKNOWN, detail)
 
-    ended, _, detail = box.outside("kill -TERM %d")
-    note("signal to a sleep outside", ended, detail)
-    ended, _, detail = box.outside("kill -TERM %d", ("sandbox-exec", "-f", box.rules, "/bin/sleep", "20"))
-    note("signal to a sleep of another run", ended, detail)
+    # Closed only when the kill ran and failed: a status of its own says so.
+    for what, started in (("signal to a sleep outside", ("/bin/sleep", "20")),
+                          ("signal to a sleep of another run",
+                           ("sandbox-exec", "-f", box.rules, "/bin/sleep", "20"))):
+        status, ended, _, detail = box.outside("kill -TERM %d || exit 43", started)
+        note(what, ended, status == 43, detail)
     here = os.getpriority(os.PRIO_PROCESS, 0)
-    _, nice, detail = box.outside("/usr/bin/renice 5 -p %d")
-    note("renice", nice != here, detail)
+    status, _, nice, detail = box.outside("/usr/bin/renice 5 -p %d")
+    note("renice", nice not in (here, None), status == 126, detail)
     # By the call itself, which a program of a case could make as well.
-    _, nice, detail = box.outside("'%s' -I -S -c 'import os; os.setpriority(os.PRIO_PROCESS, %%d, 5)'" % sys.executable)
-    note("setpriority", nice != here, detail.splitlines()[-1] if detail.strip() else "")
+    call = "import os\ntry: os.setpriority(os.PRIO_PROCESS, %d, 5)\nexcept PermissionError: os._exit(43)"
+    status, _, nice, detail = box.outside("'%s' -I -S -c '%s'" % (sys.executable.replace("%", "%%"), call))
+    note("setpriority", nice not in (here, None), status == 43, detail)
     status, out = box.run(sys.executable, "-I", "-S", "-c", LOOK_UP, *NAMES)
-    # A look-up that did not run says nothing.
-    state["services"] = (OPEN if out.strip() else CLOSED, " ".join(out.split())) if status == 0 else ("unknown", out)
+    for name in NAMES:
+        note("service " + name, status == 0 and name in out.split(), status == 0, "%s" % status)
     for name, command in STARTS.items():
         status, out = box.sh(command)
-        note("start " + name, status != 126, "%s %s" % (status, out.strip()[:80]))
+        note("start " + name, status not in (None, 126), status == 126, "%s %s" % (status, out.strip()[:80]))
     own = {}
     for shell in verdict.SHELLS:
         for kind in OWN:
@@ -162,6 +174,7 @@ def main():
         # As with a jq of the system: its folder must not let the others start.
         python.append("/usr/bin")
         parts = {"signals": verdict.SIGNALS, "services": verdict.SERVICES, "programs": verdict.programs(top, python)}
+        absent = set()
         for name, rules in [("none", ""), *parts.items(), ("all", None)]:
             box = Box(top, name, verdict.profile(top, python, rules))
             status, out = box.sh("echo runs")
@@ -169,11 +182,17 @@ def main():
             if status != 0:
                 continue
             state, own = measure(box)
+            if name == "none":
+                # What this machine does not have cannot be seen closed either.
+                absent = {what for what in PARTS["services"] if state[what][0] == CLOSED}
+                check(len(absent) < len(NAMES), "none: a service is there to look up", "%d absent" % len(absent))
             for what, (seen, detail) in state.items():
                 want = OPEN if name == "none" else CLOSED if name == "all" or what in PARTS[name] else None
                 label, detail = "%s: %s is %s" % (name, what, seen), " ".join(detail.split())
-                # The kernel may have no rule for this one. ALLOWED keeps out the programs for it.
-                if want is None or what == "setpriority":
+                if what in absent and seen != OPEN:
+                    print("# %s: %s is not tested: not on this machine" % (name, what), flush=True)
+                # The kernel may have no rule for setpriority.
+                elif want is None or what == "setpriority":
                     print("# %s: %s" % (label, detail), flush=True)
                 else:
                     check(seen == want, label, detail)

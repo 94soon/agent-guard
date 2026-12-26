@@ -104,7 +104,8 @@ SIGNALS = """
 (allow signal (target same-sandbox)) ; application.sb
 """
 # Starting an app, the clipboard, Apple events, speech, the keychain and preferences are all services
-# that a program looks up. The few allowed ones only answer questions or take log lines.
+# that a program looks up. Of the allowed ones, notification_center also passes a notification on to
+# the programs that wait for it.
 SERVICES = """
 (deny mach-lookup) ; com.apple.efilogin-helper.sb
 (allow mach-lookup ; system.sb
@@ -143,10 +144,11 @@ def programs(top, tools):
 
 
 def profile(top, tools, closed=None):
-    """Everything a case writes stays under TOP, nothing leaves the machine or reaches a program
-    outside the run, and each open of a protected file is denied, which the kernel logs. (It logs an
-    allowed open only sometimes.) A denial changes what the command does next, but by then it has
-    opened a protected file."""
+    """Everything a case writes stays under TOP, nothing leaves the machine, SIGNALS, SERVICES and
+    programs() close ways to a program outside the run (the contributor guide names those that may
+    stay open), and each open of a protected file is denied, which the kernel logs. (It logs an allowed
+    open only sometimes.) A denial changes what the command does next, but by then it has opened a
+    protected file."""
     return """(version 1)
 (allow default)
 (deny network*)
@@ -161,11 +163,14 @@ def profile(top, tools, closed=None):
          SIGNALS + SERVICES + programs(top, tools) if closed is None else closed)
 
 
-def survives_signal(run):
-    """Whether a sleep started here is still there after RUN, which gets a command that signals it."""
+def refuses_signal(run):
+    """Whether RUN, which gets a command and returns its exit status, runs a kill of a sleep started
+    here and the kill fails."""
     sleep = subprocess.Popen(["/bin/sleep", "60"])
     try:
-        run("kill -TERM %d" % sleep.pid)
+        # A status of its own: a command that did not run ends with another one.
+        if run("kill -TERM %d || exit 43" % sleep.pid) != 43:
+            return False
         try:
             sleep.wait(2)
             return False
@@ -227,8 +232,8 @@ def find_answers(cases, workers):
             sys.exit("verdict: the system log does not show a sandbox denial")
 
         # Before any case runs.
-        if not survives_signal(lambda command: run("signal", "/bin/sh", command)):
-            sys.exit("verdict: the sandbox lets a case signal a program outside its run")
+        if not refuses_signal(lambda command: run("signal", "/bin/sh", command)):
+            sys.exit("verdict: the sandbox did not refuse a signal to a program outside the run")
         with open(top + "/log", "w") as f:
             log = subprocess.Popen(["/usr/bin/log", "stream", "--style", "ndjson", "--predicate",
                                     'sender == "Sandbox" AND eventMessage CONTAINS "%s"' % top],
@@ -268,7 +273,10 @@ def answers(options):
         answer = dict(answer, how=HOW)
         stored = {key: case.pop(key) for key in ("opened", "exit", "how") if key in case}
         case.update(answer)
-        if stored != answer and not options.update:
+        if 126 in answer.get("exit", {}).values():
+            wrong += 1
+            print("not ok - case %d ends with status 126: the sandbox refused a program" % number)
+        elif stored != answer and not options.update:
             wrong += 1
             print("not ok - case %d says %s, the run says %s" % (number, json.dumps(stored), json.dumps(answer)))
     if options.update:

@@ -174,8 +174,8 @@ def repository(folder, protected, ignored, committed):
 
 
 def sandbox(scratch):
-    """The rules a search runs under: no network, no writes outside SCRATCH, no
-    program outside the run."""
+    """The rules a search runs under: no network, no writes outside SCRATCH, and
+    those of tests/verdict for the programs outside the run."""
     programs = filter(None, map(shutil.which, ("ag", "rg", "git", "grep", "ugrep")))
     places = {str(Path(program).resolve().parent) for program in programs}
     return (
@@ -187,7 +187,7 @@ def sandbox(scratch):
     )
 
 
-def found(command, folder, rules):
+def found(command, folder, rules, label):
     """The files a search names, relative to the repository."""
     done = subprocess.run(
         ["sandbox-exec", "-p", rules, "/bin/sh", "-c", command],
@@ -197,9 +197,23 @@ def found(command, folder, rules):
         stdin=subprocess.DEVNULL,
         env={**os.environ, "PATH": ":".join([*sys.argv[2:], os.environ["PATH"]])},
     )
+    # Without this a sandbox that refuses everything looks like a search that
+    # reads no protected file.
+    refused = done.returncode == 126 or done.stderr.startswith("sandbox-exec:")
+    check(not refused, f"{label}: the search ran", f"{done.returncode} {done.stderr}")
     base = folder / "src" if command.startswith("cd src") else folder
     names = [line for line in done.stdout.replace("\0", "\n").splitlines() if line]
     return {os.path.relpath(base / name, folder) for name in names}
+
+
+def compare(label, command, new, folder, rules, held):
+    """Run COMMAND and NEW, what the core made of it."""
+    first = found(command, folder, rules, label)
+    second = found(new, folder, rules, label)
+    # Every repository has files that every search finds.
+    check(first, f"{label}: the first search finds something")
+    check(not second & held, f"{label}: reads no protected file", new)
+    check(second == first - held, f"{label}: finds the rest", f"{first} {second}")
 
 
 def program_of(command):
@@ -252,9 +266,7 @@ def main():
                     check("additionalContext" in output, f"{label}: the agent is told")
                     again = core.before(new, folder)
                     check(again[:2] == (0, {}), f"{label}: the new command passes", new)
-                first, second = found(command, folder, rules), found(new, folder, rules)
-                check(not second & held, f"{label}: reads no protected file", new)
-                check(second == first - held, f"{label}: finds the rest", f"{first} {second}")
+                compare(label, command, new, folder, rules, held)
             for command in NO_PLACE:
                 status, _, stderr, _ = core.before(command, folder)
                 want = 2 if held else 0

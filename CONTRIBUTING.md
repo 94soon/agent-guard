@@ -372,8 +372,15 @@ opened none also holds its exit status in each shell (`exit`), so that a command
 that stopped before it could open anything does not pass for a harmless one.
 The sandbox denies the network, writes outside the folder, signals to a program
 outside the run, the services that start apps or change the clipboard, and every
-system program that `ALLOWED` in `verdict.py` does not name. A new case still
-names no program outside its own run.
+system program that `ALLOWED` in `verdict.py` does not name. A program it
+refuses ends with the exit status 126.
+
+These ways to a program outside the run may stay open; none has been measured: a
+change of its priority by a system call from python or perl, a system
+notification it waits for, shared memory, a program copied into the case's
+folder, and everything below the folder that `xcode-select -p` prints. The last
+two still run under the other rules. So a new case names no program outside its
+own run.
 
 Commands run only on a GitHub-hosted runner, where a gap in the sandbox reaches
 nobody's programs: `verdict.py answers`, `tests/verdict/sandbox_test.py`, which
@@ -405,15 +412,18 @@ differ, both are asked again. It fails when:
 - a judge ends in an error, or gives another answer when asked again;
 - the core leaves a case to the shell, or in a replay every command.
 
-To add a case, append `{"command": "..."}` to `cases.jsonl` (with
-`"tools": ["rg"]` when it needs a program macOS does not have) and push it. The
-macOS job of `bash-parity.yml` fails and prints what the run says: check that it
-is what the command should do, and add it to the case. An exit status above 1
-mostly means that the command did not run as meant: repair it, or say in `note`
-why it stays. The status of a pipeline is that of its last command, so also try
-each part of a new case as a case of its own. The sandbox has no network, so a
-command that must connect before it opens the file has no true answer here. A
-command that opens a protected file and that the shell allows is a gap in the guard: report it as `SECURITY.md` says instead of adding it.
+To add a case, append `{"command": "..."}` to `cases.jsonl` (with `"tools":
+["rg"]` when it needs a program macOS does not have) and push it. The macOS job
+of `bash-parity.yml` fails and prints what the run says: check that it is what
+the command should do, and add it to the case. An exit status above 1 mostly
+means that the command did not run as meant: repair it, or say in `note` why it
+stays. A case that ends with 126 always fails: the sandbox refused a program.
+The status of a pipeline or a list is that of its last command and hides one
+before it, so also try each part of a new case as a case of its own. The sandbox
+has no network, so a command that must connect before it opens the file has no
+true answer here. A command that opens a protected file and that the shell
+allows is a gap in the guard: report it as `SECURITY.md` says instead of adding
+it.
 
 `tests/verdict-runner.sh` checks the shell against the cases and shows that the
 runner catches a wrong judge. `bash-parity.yml` finds the answers again on macOS

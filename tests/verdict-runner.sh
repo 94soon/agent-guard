@@ -76,6 +76,8 @@ if [ "${1:-}" = sandbox ]; then
     printf '%s\n' '{"command":"[[ -n $ZSH_VERSION ]] && cat <<E >/dev/null && cat .env\nx\nE","opened":false,"exit":{"sh":1,"zsh":1},"how":"sandbox: sh, zsh"}'
   } >"$CASE/wrong-answers"
   run 1 '.wrong == 4' "each stored answer that is wrong is caught (cases $yes and $no)" answers --cases "$CASE/wrong-answers"
+  printf '%s\n' '{"command":"/usr/bin/renice","opened":false,"exit":{"sh":126,"zsh":126},"how":"sandbox: sh, zsh"}' >"$CASE/refused"
+  run 1 '.wrong == 1' 'a case that ends because the sandbox refused a program fails, whatever is stored' answers --cases "$CASE/refused"
   { sed -n "${no}p" "$CASES"; printf '{"command":"no-such-tool","tools":["no-such-tool"]}\n'; } >"$CASE/no-tool"
   export CI=true
   run 1 '.tool_missing == 1 and .wrong == 0' 'a case whose tool is missing fails in CI' answers --cases "$CASE/no-tool"
@@ -124,6 +126,28 @@ refused 'verdict.py answers' python3 -I "$RUNNER" answers
 refused 'sandbox_test.py' python3 -I "$ROOT/tests/verdict/sandbox_test.py"
 refused 'folder-search.py' python3 -I "$ROOT/tests/helpers/folder-search.py" "$CASE/stub"
 refused 'verdict-runner.sh sandbox' sh "$0" sandbox
+
+# A search that did not run must not pass as one that read no protected file.
+# Only the sandbox-exec written here starts.
+searches() { # EXPECTED-FAILURES LABEL SCRIPT-TEXT
+  script local/sandbox-exec "$3"
+  got=$(PATH="$CASE/local:$PATH" python3 -I -c 'import pathlib, sys
+sys.path.insert(0, sys.argv.pop(1))
+search = __import__("folder-search")
+search.compare("search", "true", "true", pathlib.Path(sys.argv.pop(1)), "", {".env"})
+print(len(search.FAILED))' "$ROOT/tests/helpers" "$CASE" 2>&1)
+  if [ "$(printf '%s\n' "$got" | sed -n '$p')" = "$1" ]; then
+    printf 'ok - %s\n' "$2"
+  else
+    failed=1
+    printf 'not ok - %s\n%s\n' "$2" "$got"
+  fi
+}
+searches 0 'a folder search that finds the other files passes' 'echo app.ts'
+searches 1 'a folder search that finds nothing fails' 'exit 0'
+searches 3 'a folder search the sandbox refuses fails' 'exit 126'
+searches 3 'a sandbox that does not start fails' 'echo "sandbox-exec: bad rules" >&2; exit 65'
+searches 2 'a folder search that reads a protected file fails' 'echo app.ts; echo .env'
 
 script allow 'exit 0'
 compare 1 ".commands == $total and .missed_by_a == 0 and .missed_by_b == $opened and .no_answer == 0
