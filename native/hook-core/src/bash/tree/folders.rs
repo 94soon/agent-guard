@@ -64,6 +64,7 @@ pub(in crate::bash) fn plan(text: &[u8], world: &World<'_>, tracked: bool) -> An
         begun: Instant::now(),
         left: MOST_ENTRIES,
         seen: HashMap::new(),
+        known: HashMap::new(),
     };
     let mut edits: Vec<(usize, Vec<String>)> = Vec::new();
     let mut names = Some(BTreeSet::new());
@@ -72,17 +73,10 @@ pub(in crate::bash) fn plan(text: &[u8], world: &World<'_>, tracked: bool) -> An
         let mut held = BTreeSet::new();
         let mut whole = search.folders.is_none();
         for folder in search.folders.as_deref().unwrap_or(&here) {
-            // Every file below a protected folder is protected.
-            let inside = |root: PathBuf| match root.is_dir() {
-                true => allow::matches_deny(&lower(&root.join("_"))),
-                false => is_protected(&root, false),
-            };
-            if folder.canonicalize().is_ok_and(inside) {
-                return Answer::Blocked(None);
-            }
             match disk.names(folder, &search) {
-                Some(more) => held.extend(more),
-                None => whole = true,
+                Names::Every => return Answer::Blocked(None),
+                Names::These(more) => held.extend(more.iter().cloned()),
+                Names::Unsure => whole = true,
             }
         }
         let Some(place) = search.place else {
@@ -176,6 +170,7 @@ struct Place {
 }
 
 /// The files of its folders a search reads.
+#[derive(Clone, Eq, Hash, PartialEq)]
 enum Takes {
     All,
     /// Those git has in its index.
@@ -811,19 +806,43 @@ struct Disk<'a> {
     left: usize,
     /// What each walk found, by folder, `follows` and `flat`.
     seen: HashMap<(PathBuf, bool, bool), Walked>,
+    /// The answers so far, by folder, `follows`, `flat` and what is read.
+    known: HashMap<(PathBuf, bool, bool, Takes), Names>,
 }
 
 type Walked = Option<Rc<Vec<Held>>>;
 
+/// What keeps a search from the protected files in a folder.
+#[derive(Clone)]
+enum Names {
+    These(Rc<BTreeSet<(Vec<u8>, bool)>>),
+    /// Every file below a protected folder is protected.
+    Every,
+    /// Not all of it was looked through.
+    Unsure,
+}
+
 impl Disk<'_> {
-    // The names that keep `search` from the protected files in `folder`. None
-    // where not all of it was looked through.
-    fn names(&mut self, folder: &Path, search: &Search) -> Option<BTreeSet<(Vec<u8>, bool)>> {
-        let root = match folder.canonicalize() {
-            Ok(root) => root,
-            Err(e) if leads_nowhere(&e) => return Some(BTreeSet::new()),
-            Err(_) => return None,
+    fn names(&mut self, folder: &Path, search: &Search) -> Names {
+        let takes = search.takes.clone();
+        let key = (folder.to_path_buf(), search.follows, search.flat, takes);
+        if let Some(names) = self.known.get(&key) {
+            return names.clone();
+        }
+        let names = match folder.canonicalize() {
+            Ok(root) if is_inside(&root) => Names::Every,
+            Ok(root) => {
+                let names = self.names_below(root, search);
+                names.map_or(Names::Unsure, |names| Names::These(names.into()))
+            }
+            Err(e) if leads_nowhere(&e) => Names::These(Rc::default()),
+            Err(_) => Names::Unsure,
         };
+        self.known.insert(key, names.clone());
+        names
+    }
+
+    fn names_below(&mut self, root: PathBuf, search: &Search) -> Option<BTreeSet<(Vec<u8>, bool)>> {
         let key = (root, search.follows, search.flat);
         let held = match self.seen.get(&key) {
             Some(held) => held.clone(),
@@ -923,6 +942,14 @@ impl Disk<'_> {
             }
         }
         Some(out)
+    }
+}
+
+fn is_inside(root: &Path) -> bool {
+    if root.is_dir() {
+        allow::matches_deny(&lower(&root.join("_")))
+    } else {
+        is_protected(root, false)
     }
 }
 
