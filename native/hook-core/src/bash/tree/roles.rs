@@ -12,6 +12,8 @@ pub(crate) enum Role {
     Value,
     Read,
     Write,
+    /// A file that lists the names of the files to read.
+    List,
     Folder,
     Chdir,
     /// A name the command looks up or lists, without opening the file.
@@ -32,7 +34,7 @@ impl Role {
     /// without an answer does not compile.
     pub(super) fn opens(self) -> bool {
         match self {
-            Role::Read | Role::Write | Role::Folder | Role::Chdir => true,
+            Role::Read | Role::List | Role::Write | Role::Folder | Role::Chdir => true,
             // The files that `git add` or `grep --include` takes.
             Role::Filter => true,
             // `file://`
@@ -65,6 +67,7 @@ pub(super) fn named(name: &'static str) -> Option<Role> {
     Some(match name {
         "value" => Role::Value,
         "read" => Role::Read,
+        "list" => Role::List,
         "write" => Role::Write,
         "folder" => Role::Folder,
         "chdir" => Role::Chdir,
@@ -121,8 +124,46 @@ pub(super) fn is_listed(name: &[u8]) -> bool {
     rows().iter().any(|row| listed(row.commands, ',', name))
 }
 
-fn listed(list: &str, by: char, word: &[u8]) -> bool {
+pub(super) fn listed(list: &str, by: char, word: &[u8]) -> bool {
     list.split(by).any(|item| item.as_bytes() == word)
+}
+
+fn of_command(name: &[u8], under: &[u8]) -> Vec<&'static Row> {
+    rows()
+        .iter()
+        .filter(|r| listed(r.commands, ',', name))
+        .filter(|r| r.under == "-" || listed(r.under, ',', under))
+        .collect()
+}
+
+/// Whether the table says what this option of a command does.
+pub(super) fn takes(name: &[u8], under: &[u8], word: &[u8]) -> bool {
+    match option(&of_command(name, under), word) {
+        Opt::Flag => true,
+        Opt::Value(_, row) => row.role != Some(Role::Unknown),
+        Opt::Unlisted => false,
+    }
+}
+
+/// Whether a word gives a command this option, alone, with its value or among
+/// other letters.
+pub(super) fn has_option(name: &[u8], under: &[u8], word: &[u8], given: &[u8]) -> bool {
+    if word == given || given.ends_with(b"=") && word.starts_with(given) {
+        return true;
+    }
+    let ([b'-', letter], [b'-', letters @ ..]) = (given, word) else {
+        return false;
+    };
+    let rows = of_command(name, under);
+    let valued = |l: &u8| {
+        rows.iter()
+            .any(|r| r.role.is_some() && r.takes(&[b'-', *l]))
+    };
+    !letters.starts_with(b"-")
+        && letters
+            .iter()
+            .take_while(|l| !valued(l))
+            .any(|l| l == letter)
 }
 
 impl Row {
@@ -203,7 +244,7 @@ pub(super) enum Arg<'a> {
 }
 
 impl<'a> Arg<'a> {
-    fn known(self) -> Option<&'a [u8]> {
+    pub fn known(self) -> Option<&'a [u8]> {
         match self {
             Arg::Known(word) => Some(word),
             _ => None,

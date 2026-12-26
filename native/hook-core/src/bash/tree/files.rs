@@ -1,79 +1,182 @@
-//! Whether text that a command writes to a file can come back as the name of a
-//! file another part of it opens: `ls > list; read x < list; cat < "$x"`.
+//! What the rest of a command does with a file it wrote a protected name to as
+//! text. The name passes only when nothing after it can open or run that file
+//! for the name: `judge` asks for the `Rest` and blocks for whatever this
+//! reader cannot answer. A name that is only known while the command runs may
+//! be the name of that file.
 
 use std::collections::{HashMap, HashSet};
 
 use super::facts::{self, words_of};
+use super::kept::{self, File, Prints, Row};
 use super::roles::{self, Role};
 use super::*;
-use crate::bash::text::{find, is_one_of};
+use crate::bash::text::{basename, find, is_one_of};
 
-/// Where text may come from.
-#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
-pub(super) enum Source {
-    /// No file: the command itself, the environment, names of files.
-    #[default]
-    None,
+/// Where text may come from. More than one of these can hold.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Source(u8);
+
+impl Source {
+    /// The command itself, the environment, names of files.
+    const NONE: Source = Source(0);
     /// Files that the command names in its text.
-    Named,
+    pub const NAMED: Source = Source(1);
+    /// A program that is not known to print no text of a file.
+    pub const PROGRAM: Source = Source(2);
     /// Any file: a glob, a folder or the shell gives the name.
-    Any,
+    pub const ANY: Source = Source(4);
+
+    pub fn has(self, other: Source) -> bool {
+        self.0 & other.0 != 0
+    }
+
+    pub fn add(&mut self, other: Source) {
+        self.0 |= other.0;
+    }
+
+    fn and(self, other: Source) -> Source {
+        Source(self.0 | other.0)
+    }
+
+    fn of_files(self) -> Source {
+        Source(self.0 & (Source::NAMED.0 | Source::ANY.0))
+    }
 }
 
-use Source::{Any, Named};
+fn all(sources: impl Iterator<Item = Source>) -> Source {
+    sources.fold(Source::NONE, Source::and)
+}
 
-/// Of the names of the files the whole command opens, and of the names a glob,
-/// a substitution or a variable it sets gives to what it reads.
+/// What the commands from one place on do.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Rest {
+    /// Of the names of the files they open, and of the commands they run.
+    pub names: Source,
+    /// One that may run, move or hand on a file gets a name that is worked out
+    /// while the command runs.
+    pub any_file: bool,
+    /// Something runs files that are not named, as `make` and git's hooks do.
+    pub programs: bool,
+    /// Some git command runs.
+    pub git: bool,
+}
+
+impl Rest {
+    fn add(&mut self, other: Rest) {
+        self.names.add(other.names);
+        self.any_file |= other.any_file;
+        self.programs |= other.programs;
+        self.git |= other.git;
+    }
+}
+
+/// A file that text of another file goes to.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Copied {
+    pub from: Source,
+    /// None when only the running shell knows it.
+    pub path: Option<Vec<u8>>,
+    part: usize,
+}
+
+type Place = (usize, usize);
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Files {
-    pub names: Source,
-    /// A file is read under a name that is worked out while the command runs.
-    pub unnamed: bool,
+    // Where the commands that do not run together start, and what those of
+    // each part do.
+    starts: Vec<usize>,
+    parts: Vec<Rest>,
+    now: usize,
+    top: usize,
+    // A part may run after the next one, or change what it means.
+    unordered: bool,
+    copies: HashMap<Place, Copied>,
+    // The words of the commands that may run, move or hand on a file, and of
+    // those of them that may only move it.
+    handed: HashSet<Vec<u8>>,
+    moved: HashSet<Vec<u8>>,
     // What the variables the command sets may hold. `@` stands for `$1` and
     // the like.
     given: HashMap<Vec<u8>, Source>,
+    // Those that only `mktemp` gives a value.
+    temporary: HashSet<Vec<u8>>,
     // What it may have put into a variable of any name.
     any_variable: Source,
-    // What the command puts into files, which it can name again.
-    copied: Source,
+    // The text of other files in those the command writes, by the last part of
+    // the path in lower case, and in one of any name.
+    held: HashMap<Vec<u8>, Source>,
+    held_anywhere: Source,
     // The values of the words in lower case, each with its place.
-    values: HashSet<(Vec<u8>, usize, usize)>,
+    values: HashSet<(Vec<u8>, Place)>,
     bodies: HashMap<usize, Source>,
     // The standard input, and what `exec` may have made of it.
     input: Source,
-    moved: Source,
+    exec: Source,
 }
 
 // How often the commands are followed before the answer is taken for unknown.
 const ROUNDS: usize = 8;
 
-fn most(sources: impl Iterator<Item = Source>) -> Source {
-    sources.fold(Source::None, raise)
-}
-
-fn raise(a: Source, b: Source) -> Source {
-    if a < b {
-        b
-    } else {
-        a
-    }
-}
-
 impl Files {
     pub(super) fn of(nodes: &[Node], text: &[u8]) -> Self {
-        let mut files = Files::default();
+        let mut files = Files {
+            starts: starts(nodes, text),
+            top: nodes.as_ptr() as usize,
+            ..Files::default()
+        };
+        files.parts = vec![Rest::default(); files.starts.len() + 1];
         // A loop can use a variable before the command that sets it.
+        let mut settled = false;
         for _ in 0..ROUNDS {
             let before = files.clone();
-            files.nodes(nodes, text, Source::None);
-            if files == before {
-                return files;
+            files.nodes(nodes, text, Source::NONE);
+            settled = files == before;
+            if settled {
+                break;
             }
         }
-        Files {
-            names: Any,
-            unnamed: true,
-            ..files
+        if !settled {
+            files.unordered = true;
+            files.now = 0;
+            files.rest_now().add(Rest {
+                names: Source::ANY,
+                any_file: true,
+                programs: true,
+                git: true,
+            });
+        }
+        let mut after = Rest::default();
+        for part in files.parts.iter_mut().rev() {
+            part.add(after);
+            after = *part;
+        }
+        files
+    }
+
+    /// What the part of the command that holds `at`, and all after it, do.
+    pub(super) fn rest(&self, at: usize) -> Rest {
+        self.parts[self.first(at)]
+    }
+
+    /// Text of another file in one that runs, runs. `is_quiet` says whether
+    /// nothing runs the file of a copy, given what comes with and after it.
+    pub(super) fn follow_copies(&mut self, is_quiet: impl Fn(&Copied, Rest) -> bool) {
+        for copy in self.copies.values() {
+            let part = if self.unordered { 0 } else { copy.part };
+            if !is_quiet(copy, self.parts[part]) {
+                for part in &mut self.parts[..=part] {
+                    part.names.add(copy.from);
+                }
+            }
+        }
+    }
+
+    fn first(&self, at: usize) -> usize {
+        if self.unordered {
+            0
+        } else {
+            self.starts.partition_point(|start| *start <= at)
         }
     }
 
@@ -81,51 +184,128 @@ impl Files {
     /// together: `li"st"`, or `$n` with a known value. The disk may not tell
     /// `List` from `list`.
     pub(super) fn mentions(&self, name: &[u8]) -> usize {
-        let holds = |(value, ..): &&(Vec<u8>, usize, usize)| find(value, name).is_some();
+        let holds = |(value, _): &&(Vec<u8>, Place)| find(value, name).is_some();
         self.values.iter().filter(holds).count()
+    }
+
+    /// Whether a command that may run a file, move it or hand it on names it.
+    pub(super) fn hands_on(&self, name: &[u8]) -> bool {
+        self.handed.iter().any(|w| find(w, name).is_some())
+    }
+
+    pub(super) fn moves(&self, name: &[u8]) -> bool {
+        self.moved.iter().any(|w| find(w, name).is_some())
+    }
+
+    /// Whether the command itself works a name out: it is not only made of
+    /// variables that were there before, or that `mktemp` gave a value.
+    pub(super) fn is_worked_out(&self, word: &Word, text: &[u8]) -> bool {
+        let is_set = |name: &[u8]| self.given.contains_key(name) && !self.temporary.contains(name);
+        word.pieces.iter().any(|p| match &p.part {
+            Part::Param(Some(name), _) => is_set(name),
+            Part::Param(None, _) => {
+                let raw = text[p.span.clone()].strip_prefix(b"${").unwrap_or_default();
+                let len = name_len(raw);
+                len == 0 || is_set(&raw[..len])
+            }
+            part => !matches!(part, Part::Mark | Part::Text | Part::Tilde),
+        })
+    }
+
+    // Whether a word may be the name of any file.
+    fn may_be_any(&self, word: &Word, text: &[u8]) -> bool {
+        match &word.value {
+            Fact::Known(values) => values.iter().any(|v| !v.globs.is_empty()),
+            _ => self.is_worked_out(word, text),
+        }
+    }
+
+    fn rest_now(&mut self) -> &mut Rest {
+        &mut self.parts[self.now]
+    }
+
+    fn name(&mut self, from: Source) {
+        self.rest_now().names.add(from);
     }
 
     fn note(&mut self, word: &Word, text: &[u8]) {
         if let (Fact::Known(values), None) = (&word.value, &word.script) {
             let place = (text.as_ptr() as usize, word.span.start);
-            let lower = |v: &facts::Value| (v.bytes.to_ascii_lowercase(), place.0, place.1);
+            let lower = |v: &facts::Value| (v.bytes.to_ascii_lowercase(), place);
             self.values.extend(values.iter().map(lower));
         }
     }
 
-    // What goes into the files that these nodes write.
+    // `from` goes into the files that these nodes write.
     fn copies(&mut self, nodes: &[Node], text: &[u8], from: Source) {
-        let writes = |n: &Node| match &n.kind {
-            Kind::Redirect(r) => text[r.op.clone()].contains(&b'>') && &text[r.op.clone()] != b">&",
-            Kind::Word(word) => word.role == Role::Write,
-            _ => false,
-        };
-        if nodes.iter().any(writes) {
-            self.copied = raise(self.copied, from);
+        if from == Source::NONE {
+            return;
+        }
+        for node in nodes {
+            match &node.kind {
+                Kind::Redirect(r)
+                    if text[r.op.clone()].contains(&b'>') && &text[r.op.clone()] != b">&" =>
+                {
+                    self.copy(&r.target, text, from)
+                }
+                Kind::Word(word) if word.role == Role::Write => self.copy(word, text, from),
+                _ => {}
+            }
+        }
+    }
+
+    fn copy(&mut self, word: &Word, text: &[u8], from: Source) {
+        let path = facts::literal(word).map(|p| p[word.from.min(p.len())..].to_vec());
+        match &path {
+            Some(path) if path.starts_with(b"/dev/") => return,
+            Some(path) => {
+                let name = basename(path).to_ascii_lowercase();
+                self.held.entry(name).or_default().add(from);
+            }
+            None => self.held_anywhere.add(from),
+        }
+        let from = from.of_files();
+        if from != Source::NONE {
+            let copied = Copied {
+                from,
+                path,
+                part: self.now,
+            };
+            self.copies
+                .entry((text.as_ptr() as usize, word.span.start))
+                .and_modify(|c| c.from.add(from))
+                .or_insert(copied);
         }
     }
 
     // What these nodes print, with `input` as their standard input.
     fn nodes(&mut self, nodes: &[Node], text: &[u8], input: Source) -> Source {
-        let mut printed = Source::None;
-        let (mut last, mut piped, mut stdin) = (Source::None, false, input);
+        let mut printed = Source::NONE;
+        let (mut last, mut piped, mut stdin) = (Source::NONE, false, input);
         for node in nodes {
+            if nodes.as_ptr() as usize == self.top {
+                self.now = self.starts.partition_point(|s| *s <= node.span.start);
+            }
             match &node.kind {
                 Kind::Operator => match &text[node.span.clone()] {
                     b"|" | b"|&" => (piped, stdin) = (true, last),
                     b"\n" if piped => {}
-                    _ => (piped, stdin) = (false, input),
+                    op => {
+                        self.unordered |= op.starts_with(b"&") && op != b"&&";
+                        (piped, stdin) = (false, input);
+                    }
                 },
                 Kind::Keyword => {
                     (piped, stdin) = (false, input);
                     if &text[node.span.clone()] == b"coproc" {
-                        self.moved = Any;
+                        self.exec = Source::ANY;
+                        self.unordered = true;
                     }
                 }
                 Kind::Command(command) => {
                     piped = false;
                     last = self.command(command, text, stdin);
-                    printed = raise(printed, last);
+                    printed.add(last);
                 }
                 Kind::Compound(shape, inner) => {
                     piped = false;
@@ -133,7 +313,7 @@ impl Files {
                     self.compound(*shape, inner, text);
                     last = self.nodes(inner, text, stdin);
                     self.copies(inner, text, last);
-                    printed = raise(printed, last);
+                    printed.add(last);
                 }
                 Kind::Word(word) => {
                     self.note(word, text);
@@ -143,15 +323,22 @@ impl Files {
                     let from = self.word(&body.text, text);
                     // A script inside another counts its own from the start: two
                     // of one number share what is worse.
-                    let body_from = self.bodies.entry(body.id).or_default();
-                    *body_from = raise(*body_from, from);
+                    self.bodies.entry(body.id).or_default().add(from);
                     self.runs(&body.text, from);
-                    self.script(body.script.as_ref(), text, Source::None);
+                    // It runs where its command stands, before this place.
+                    self.unordered |= body.script.is_some();
+                    self.script(body.script.as_ref(), text, Source::NONE);
                 }
                 Kind::Unread(_) => {
-                    self.names = Any;
-                    self.any_variable = Any;
-                    printed = Any;
+                    self.unordered = true;
+                    self.rest_now().add(Rest {
+                        names: Source::ANY,
+                        any_file: true,
+                        programs: true,
+                        git: true,
+                    });
+                    self.any_variable = Source::ANY;
+                    printed = Source::ANY;
                 }
                 Kind::Redirect(_) | Kind::Blank | Kind::Comment => {}
             }
@@ -161,14 +348,17 @@ impl Files {
 
     fn compound(&mut self, shape: Shape, nodes: &[Node], text: &[u8]) {
         match shape {
-            Shape::Function => self.give(b"@", Any),
+            Shape::Function => {
+                self.unordered = true;
+                self.give(b"@", Source::ANY);
+            }
             Shape::Loop => {
                 let mut words = nodes.iter().filter_map(|n| match &n.kind {
                     Kind::Word(word) => Some(word),
                     _ => None,
                 });
                 if let Some(name) = words.next() {
-                    let mut from = most(words.map(|w| self.word(w, text)));
+                    let mut from = all(words.map(|w| self.word(w, text)));
                     let is_in =
                         |n: &Node| n.kind == Kind::Keyword && &text[n.span.clone()] == b"in";
                     if !nodes.iter().any(is_in) {
@@ -182,7 +372,7 @@ impl Files {
                     Kind::Word(word) => Some(word),
                     _ => None,
                 });
-                let from = most(words.map(|w| self.word(w, text)));
+                let from = all(words.map(|w| self.word(w, text)));
                 for name in super::judge::MATCHED {
                     self.give(name, from);
                 }
@@ -192,27 +382,27 @@ impl Files {
     }
 
     fn script(&mut self, script: Option<&Script>, around: &[u8], input: Source) -> Source {
-        script.map_or(Source::None, |script| {
+        script.map_or(Source::NONE, |script| {
             let text = script.text.as_deref().unwrap_or(around);
             self.nodes(&script.nodes, text, input)
         })
     }
 
     fn give(&mut self, name: &[u8], from: Source) {
-        let given = self.given.entry(name.to_vec()).or_default();
-        *given = raise(*given, from);
+        self.given.entry(name.to_vec()).or_default().add(from);
+        self.temporary.remove(name);
     }
 
     fn value_of(&self, name: &[u8]) -> Source {
         let given = self.given.get(name).copied().unwrap_or_default();
-        raise(given, self.any_variable)
+        given.and(self.any_variable)
     }
 
     // The one place that says a file is opened by a name that is not in the
     // text. `from` is where the name comes from.
     fn opens(&mut self, word: &Word, from: Source) {
         if may_open(word) {
-            self.names = raise(self.names, from);
+            self.name(from);
         }
     }
 
@@ -227,41 +417,31 @@ impl Files {
     fn reads(&mut self, word: &Word, text: &[u8]) -> Source {
         let from = self.word(word, text);
         match &word.value {
-            Fact::Known(values) if values.iter().all(|v| v.globs.is_empty()) => {
-                let device = |v: &facts::Value| v.bytes.get(word.from..) != Some(b"/dev/null");
-                let of = |v: &facts::Value| match v.bytes.get(word.from..) {
-                    Some(b"-") => self.input,
-                    Some(path) if path.starts_with(b"/dev/") => Any,
-                    _ => raise(Named, self.copied),
-                };
-                most(values.iter().filter(|v| device(v)).map(of))
-            }
+            Fact::Known(values) if values.iter().all(|v| v.globs.is_empty()) => all(values
+                .iter()
+                .map(|v| self.holds(v.bytes.get(word.from..).unwrap_or_default()))),
             // The file of `<(...)` holds what the commands print.
             _ if is_process(word, text) => from,
-            _ => {
-                self.unnamed |= self.is_worked_out(word, text);
-                Any
+            _ => Source::ANY,
+        }
+    }
+
+    fn holds(&self, path: &[u8]) -> Source {
+        match path {
+            b"/dev/null" => Source::NONE,
+            b"-" => self.input,
+            path if path.starts_with(b"/dev/") => Source::ANY,
+            path => {
+                let name = basename(path).to_ascii_lowercase();
+                let held = self.held.get(&name).copied().unwrap_or_default();
+                Source::NAMED.and(held).and(self.held_anywhere)
             }
         }
     }
 
-    // Whether the command itself works the name out: it is not only made of
-    // variables that were there before.
-    fn is_worked_out(&self, word: &Word, text: &[u8]) -> bool {
-        word.pieces.iter().any(|p| match &p.part {
-            Part::Param(Some(name), _) => self.given.contains_key(name),
-            Part::Param(None, _) => {
-                let raw = text[p.span.clone()].strip_prefix(b"${").unwrap_or_default();
-                let len = name_len(raw);
-                len == 0 || self.given.contains_key(&raw[..len])
-            }
-            part => !matches!(part, Part::Mark | Part::Text | Part::Tilde),
-        })
-    }
-
     // The standard input that these redirections leave.
     fn redirects(&mut self, nodes: &[Node], text: &[u8], input: Source) -> Source {
-        let mut stdin = raise(input, self.moved);
+        let mut stdin = input.and(self.exec);
         for node in nodes {
             let Kind::Redirect(redirect) = &node.kind else {
                 continue;
@@ -270,9 +450,9 @@ impl Files {
             let op = &text[redirect.op.clone()];
             self.note(word, text);
             let from = self.word(word, text);
-            self.script(word.script.as_ref(), text, Source::None);
+            self.script(word.script.as_ref(), text, Source::NONE);
             if roles::redirect_opens(op) && !is_process(word, text) {
-                self.names = raise(self.names, from);
+                self.name(from);
             }
             stdin = match op {
                 b"<<<" => {
@@ -284,7 +464,7 @@ impl Files {
                     body.copied().unwrap_or_default()
                 }
                 // A descriptor that another command opened.
-                b"<&" => Any,
+                b"<&" => Source::ANY,
                 b"<" | b"<>" => self.reads(word, text),
                 _ => stdin,
             };
@@ -294,14 +474,17 @@ impl Files {
 
     fn command(&mut self, command: &Command, text: &[u8], input: Source) -> Source {
         let outer = self.input;
-        self.input = raise(input, self.moved);
+        self.input = input.and(self.exec);
         let stdin = self.redirects(&command.nodes, text, input);
-        let printed = self.prints(command, text, stdin);
-        let mut content = raise(printed, stdin);
+        self.input.add(stdin);
+        let row = kept::of(command, text);
+        self.uses(command, row, text, stdin);
+        let printed = self.prints(command, row, text, stdin);
+        let mut content = printed.and(stdin);
         // `cp`, which prints nothing.
         if words_of(command).any(|w| w.role == Role::Write) {
             for word in words_of(command).filter(|w| w.role == Role::Read) {
-                content = raise(content, self.reads(word, text));
+                content.add(self.reads(word, text));
             }
         }
         self.copies(&command.nodes, text, content);
@@ -309,8 +492,90 @@ impl Files {
         printed
     }
 
+    // Whether the command may run, move or hand on a file, and which.
+    fn uses(&mut self, command: &Command, row: Option<&Row>, text: &[u8], stdin: Source) {
+        let name: &[u8] = match &command.name {
+            Fact::Known(name) => name,
+            _ => b"$",
+        };
+        self.unordered |= is_one_of(name, "trap alias source . eval exec")
+            || command.wrappers.iter().any(|w| w == b"exec");
+        let is_git = name == b"git";
+        self.rest_now().git |= is_git;
+        if name.is_empty() {
+            return;
+        }
+        let row = match row {
+            Some(row) => {
+                self.rest_now().programs |= row.hooks;
+                if row.file != File::Moves {
+                    return;
+                }
+                Some(row)
+            }
+            None => {
+                self.rest_now().programs = true;
+                // It may take names or commands from there.
+                self.name(stdin.of_files());
+                None
+            }
+        };
+        let words: Vec<&Word> = kept::after_name(command)
+            .filter(|w| w.script.is_none())
+            .collect();
+        // Where the copy goes is no file that is there.
+        let last = words.len().saturating_sub(1);
+        let is_target = |at: usize, w: &Word| {
+            row.is_some() && w.role == Role::Write && (name != b"ln" || at == last)
+        };
+        let by_xargs = command.wrappers.iter().any(|w| w == b"xargs");
+        let any = words
+            .iter()
+            .enumerate()
+            .any(|(at, w)| !is_target(at, w) && self.may_be_any(w, text));
+        // These find files, or read their names, and run a command on them.
+        let finds = row.is_none() && is_one_of(name, "find fd fdfind parallel entr");
+        // Code in a word that is not read here: `trap 'sh r*' EXIT`.
+        let is_code = |w: &&Word| match (w.role, facts::literal(w)) {
+            (Role::Program(_), _) => true,
+            (_, Some(code)) => {
+                let finds = [&b"*"[..], b"$(", b"`", b"xargs", b"-exec", b"read "];
+                code.contains(&b' ') && finds.iter().any(|f| find(code, f).is_some())
+            }
+            _ => false,
+        };
+        let finds = finds || row.is_none() && words.iter().any(is_code);
+        if any || by_xargs || finds {
+            self.rest_now().any_file = true;
+            // A link shows the text that comes later.
+            self.unordered |= name == b"ln";
+        }
+        let mut held = Source::NONE;
+        for word in words {
+            let Fact::Known(values) = &word.value else {
+                continue;
+            };
+            for value in values {
+                let value = value.bytes.to_ascii_lowercase();
+                held.add(self.held.get(basename(&value)).copied().unwrap_or_default());
+                match row {
+                    Some(_) => self.moved.insert(value),
+                    None => self.handed.insert(value),
+                };
+            }
+        }
+        // The copy of a copy.
+        self.held_anywhere.add(held);
+    }
+
     // Follows the words of a command, and says what it may print.
-    fn prints(&mut self, command: &Command, text: &[u8], stdin: Source) -> Source {
+    fn prints(
+        &mut self,
+        command: &Command,
+        row: Option<&Row>,
+        text: &[u8],
+        stdin: Source,
+    ) -> Source {
         let is_wrapped = |name: &[u8]| command.wrappers.iter().any(|w| w == name);
         let name: &[u8] = match &command.name {
             Fact::Known(name) => name,
@@ -324,168 +589,113 @@ impl Files {
                  wait kill seq which type realpath readlink true false : let getopts mapfile \
                  readarray printf",
             );
-        let mut words = Source::None;
-        let mut runs = Source::None;
+        let mut words = Source::NONE;
+        let mut runs = Source::NONE;
         for word in words_of(command) {
             self.note(word, text);
             let from = self.word(word, text);
-            words = raise(words, from);
+            words.add(from);
             if word.script.is_some() {
-                runs = raise(runs, self.script(word.script.as_ref(), text, stdin));
+                runs.add(self.script(word.script.as_ref(), text, stdin));
             } else if !quiet {
                 self.opens(word, from);
             }
+            if word.role == Role::List {
+                let names = self.reads(word, text);
+                self.name(names);
+            }
             if facts::assigns(word, text) {
                 let raw = &text[word.span.clone()];
-                self.give(&raw[..name_len(raw)], from);
+                self.assign(raw, from);
             }
         }
         self.give(b"_", words);
         if (is_wrapped(b"exec") || name == b"exec") && words_of(command).count() == 1 {
-            self.moved = raise(self.moved, stdin);
+            self.exec.add(stdin);
         }
         let has_script = words_of(command).any(|w| w.script.is_some());
         let is_shell = is_one_of(name, "sh bash dash zsh ksh ash");
         // Names, or commands, from the standard input.
         if is_wrapped(b"xargs") || is_shell && !has_script {
-            self.names = raise(self.names, stdin);
+            self.name(stdin);
         }
         match name {
             b"$" => {
-                self.names = Any;
-                self.any_variable = Any;
-                return Any;
+                self.name(Source::ANY);
+                self.any_variable = Source::ANY;
+                return Source::ANY;
             }
-            b"source" | b"." | b"alias" | b"trap" => self.any_variable = Any,
-            b"eval" if !has_script => self.any_variable = Any,
+            b"source" | b"." | b"alias" | b"trap" => self.any_variable = Source::ANY,
+            b"eval" if !has_script => self.any_variable = Source::ANY,
             _ => {}
         }
-        if !command.trusted || is_wrapped(b"xargs") {
-            return Any;
-        }
-        match name {
-            b"read" | b"mapfile" | b"readarray" | b"getopts" => {
-                let from = raise(stdin, raise(words, self.value_of(b"@")));
-                self.sets(command, from);
-                for name in [&b"REPLY"[..], b"MAPFILE", b"OPTARG"] {
-                    self.give(name, from);
-                }
-                return Source::None;
-            }
-            b"printf" if words_of(command).any(is_v) => self.sets(command, words),
-            b"set" => self.give(b"@", words),
-            b"declare" | b"typeset" | b"local" | b"readonly" | b"integer" | b"export" => {
-                // `declare -n x`, or a name only the shell knows.
-                let is_open = |w: &Word| match facts::literal(w) {
-                    Some([b'-', letters @ ..]) => letters.contains(&b'n'),
-                    Some(_) => false,
-                    None => !facts::assigns(w, text),
-                };
-                if words_of(command).any(is_open) {
-                    self.any_variable = raise(self.any_variable, Any);
-                }
-            }
-            _ => {}
+        // `$(< FILE)`
+        if name.is_empty() {
+            return words.and(stdin);
         }
         if has_script {
             return runs;
         }
-        self.output(name, command, text, stdin, words)
-    }
-
-    // What a known program may print. `words` is where its words come from.
-    fn output(
-        &mut self,
-        name: &[u8],
-        command: &Command,
-        text: &[u8],
-        stdin: Source,
-        words: Source,
-    ) -> Source {
-        let has = |role: Role| words_of(command).any(|w| w.role == role);
-        let option = |all: &str, letter: Option<u8>| {
-            words_of(command)
-                .filter(|w| w.role == Role::Option)
-                .filter_map(facts::literal)
-                .any(|w| {
-                    is_one_of(w, all)
-                        || letter.is_some_and(|l| !w.starts_with(b"--") && w.contains(&l))
-                })
-        };
-        let names_only = is_one_of(
-            name,
-            "ls stat basename dirname realpath readlink which type mktemp date pwd cd pushd test \
-             [ true false : uname whoami hostname id seq sleep echo printf touch mkdir rm cp mv \
-             ln chmod chown du tree export declare typeset local readonly integer unset set shift \
-             return exit wait kill let",
-        ) && !(name == b"date" && option("--file", Some(b'f')))
-            || name == b"find" && !has(Role::Unknown);
-        // `$(< FILE)`
-        if name.is_empty() {
-            return raise(words, stdin);
-        }
-        if names_only {
-            return words;
-        }
-        let is_search = is_one_of(name, "grep egrep fgrep rg ag");
-        if name == b"git" {
-            let mut args = words_of(command).skip_while(|w| facts::literal(w) != Some(b"git"));
-            args.next();
-            let mut sub = args.next();
-            while sub.and_then(facts::literal) == Some(b"-C") {
-                args.next();
-                sub = args.next();
+        if command.trusted && !is_wrapped(b"xargs") {
+            match name {
+                b"read" | b"mapfile" | b"readarray" | b"getopts" => {
+                    let from = stdin.and(words).and(self.value_of(b"@"));
+                    self.sets(command, from);
+                    for name in [&b"REPLY"[..], b"MAPFILE", b"OPTARG"] {
+                        self.give(name, from);
+                    }
+                }
+                b"printf" if words_of(command).any(is_v) => self.sets(command, words),
+                b"set" => self.give(b"@", words),
+                b"declare" | b"typeset" | b"local" | b"readonly" | b"integer" | b"export" => {
+                    // `declare -n x`, or a name only the shell knows.
+                    let is_open = |w: &Word| match facts::literal(w) {
+                        Some([b'-', letters @ ..]) => letters.contains(&b'n'),
+                        Some(_) => false,
+                        None => !facts::assigns(w, text),
+                    };
+                    if words_of(command).any(is_open) {
+                        self.any_variable = Source::ANY;
+                    }
+                }
+                _ => {}
             }
-            // With these the output holds messages.
-            let tells = |w: &Word| {
-                facts::literal(w).is_none_or(|w| {
-                    [&b"-v"[..], b"-n", b"--v", b"--f"]
-                        .iter()
-                        .any(|o| w.starts_with(o))
-                })
-            };
-            let is_known = |name: &[u8]| {
-                let names = "ls-files status add branch tag rev-parse remote worktree";
-                is_one_of(name, names) && !words_of(command).any(tells)
-            };
-            let lists = option(
-                "--name-only --name-status --stat --numstat --shortstat",
-                None,
-            );
-            return if sub.and_then(facts::literal).is_some_and(is_known) || lists {
-                words
-            } else {
-                Any
-            };
         }
-        let filters = facts::is_inert(name)
-            || is_search
-            || is_one_of(
-                name,
-                "sort uniq sed gsed awk gawk mawk tee nl tac rev jq gojq",
-            );
-        let opens = |w: &Word| match w.role {
-            Role::Program(language) => super::judge::opens_files(language, w),
-            role => role == Role::Unknown,
+        if kept::prints_variables(command) {
+            return all(self.given.values().copied()).and(self.any_variable);
+        }
+        let mut printed = match row.map(|r| r.prints) {
+            Some(Prints::Nothing) => return Source::NONE,
+            // `xargs echo` prints its names.
+            Some(Prints::Words) if is_wrapped(b"xargs") => return words.and(stdin),
+            Some(Prints::Words) => return words,
+            Some(Prints::Text) => words.and(stdin),
+            Some(Prints::Unknown) => words.and(stdin).and(Source::PROGRAM),
+            None => return words.and(stdin.of_files()).and(Source::PROGRAM),
         };
-        if !filters || words_of(command).any(opens) {
-            return Any;
-        }
-        let letter = Some(b'l').filter(|_| is_search);
-        if letter.is_some() && option("--files --files-with-matches", letter) {
-            return words;
-        }
-        let walks = matches!(name, b"rg" | b"ag") && !is_filter(command)
-            || is_search && option("--recursive --dereference-recursive", Some(b'r'))
-            || is_search && option("", Some(b'R'));
-        let mut printed = raise(words, stdin);
         for word in words_of(command).filter(|w| w.role == Role::Read) {
-            printed = raise(printed, self.reads(word, text));
+            printed.add(self.reads(word, text));
         }
-        if walks {
-            printed = Any;
+        if name == b"find" || is_wrapped(b"xargs") || name == b"git" || walks(command, name) {
+            printed.add(Source::ANY);
         }
         printed
+    }
+
+    // `x=...`
+    fn assign(&mut self, raw: &[u8], from: Source) {
+        let name = &raw[..name_len(raw)];
+        let value = raw.get(name.len() + 1..).unwrap_or_default();
+        let value = value.strip_prefix(b"\"").unwrap_or(value);
+        let made = value.starts_with(b"$(mktemp")
+            && value.iter().filter(|b| **b == b'(').count() == 1
+            && matches!(value.iter().position(|b| *b == b')'), Some(at)
+                if value.len() - at <= 2);
+        let is_new = !self.given.contains_key(name) || self.temporary.contains(name);
+        self.give(name, from);
+        if made && is_new {
+            self.temporary.insert(name.to_vec());
+        }
     }
 
     // The variables that `read` and the like name.
@@ -496,7 +706,7 @@ impl Files {
                 Some([b'-', letters @ ..])
                     if letters.iter().any(|b| b"avA".contains(b)) && letters.len() > 1 =>
                 {
-                    self.any_variable = raise(self.any_variable, from);
+                    self.any_variable.add(from);
                 }
                 Some([b'-', ..]) => {}
                 Some(name) => {
@@ -505,7 +715,7 @@ impl Files {
                         self.give(&name[..len], from);
                     }
                 }
-                None => self.any_variable = raise(self.any_variable, from),
+                None => self.any_variable.add(from),
             }
         }
     }
@@ -513,23 +723,23 @@ impl Files {
     // Where the text of a word comes from.
     fn word(&mut self, word: &Word, text: &[u8]) -> Source {
         match &word.value {
-            Fact::Known(_) => Source::None,
+            Fact::Known(_) => Source::NONE,
             Fact::Unread => {
                 self.pieces(&word.pieces, text);
-                Any
+                Source::ANY
             }
             Fact::Runtime => self.pieces(&word.pieces, text),
         }
     }
 
     fn pieces(&mut self, pieces: &[Piece], text: &[u8]) -> Source {
-        let mut from = Source::None;
+        let mut from = Source::NONE;
         for piece in pieces {
             let raw = &text[piece.span.clone()];
-            let more = match &piece.part {
+            from.add(match &piece.part {
                 Part::Code(script) if raw.starts_with(b">") => {
-                    self.script(Some(script), text, Any);
-                    Source::None
+                    self.script(Some(script), text, Source::ANY);
+                    Source::NONE
                 }
                 Part::Code(script) => {
                     let input = self.input;
@@ -540,25 +750,24 @@ impl Files {
                     if let Some(name) = super::judge::sets_variable(raw) {
                         self.give(name, inner);
                     }
-                    raise(inner, self.parameter(raw))
+                    inner.and(self.parameter(raw))
                 }
                 // It gives a number.
                 Part::Arithmetic(inner) => {
                     self.pieces(inner, text);
-                    Source::None
+                    Source::NONE
                 }
                 Part::Array(nodes) => {
                     let words = nodes.iter().filter_map(|n| match &n.kind {
                         Kind::Word(word) => Some(word),
                         _ => None,
                     });
-                    most(words.map(|word| self.word(word, text)))
+                    all(words.map(|word| self.word(word, text)))
                 }
                 Part::Tilde => self.value_of(b"HOME"),
-                Part::Unsure => Any,
-                Part::Mark | Part::Text | Part::Glob | Part::Brace => Source::None,
-            };
-            from = raise(from, more);
+                Part::Unsure => Source::ANY,
+                Part::Mark | Part::Text | Part::Glob | Part::Brace => Source::NONE,
+            });
         }
         from
     }
@@ -572,21 +781,56 @@ impl Files {
             _ if len > 0 => self.value_of(&name[..len]),
             Some(b'0'..=b'9' | b'@' | b'*') => self.value_of(b"@"),
             // A number.
-            Some(b'?' | b'$' | b'#' | b'-') => Source::None,
-            Some(b'!') if name.len() == 1 => Source::None,
+            Some(b'?' | b'$' | b'#' | b'-') => Source::NONE,
+            Some(b'!') if name.len() == 1 => Source::NONE,
             // `${!x}` and `${(P)x}`.
-            _ => most(self.given.values().copied().chain([self.any_variable])),
+            _ => all(self.given.values().copied()).and(self.any_variable),
         }
     }
+}
+
+// Where each part of the command after the first starts. The commands of a
+// pipe run together.
+fn starts(nodes: &[Node], text: &[u8]) -> Vec<usize> {
+    let mut starts = Vec::new();
+    let mut piped = false;
+    for node in nodes {
+        match &node.kind {
+            Kind::Operator => match &text[node.span.clone()] {
+                b"|" | b"|&" => piped = true,
+                b"\n" if piped => {}
+                _ => starts.push(node.span.end),
+            },
+            Kind::Blank | Kind::Comment => {}
+            _ => piped = false,
+        }
+    }
+    starts
 }
 
 fn is_v(word: &Word) -> bool {
     facts::literal(word).is_some_and(|w| w.starts_with(b"-v"))
 }
 
-// `... | rg x` reads its input.
-fn is_filter(command: &Command) -> bool {
-    words_of(command).any(|w| w.role == Role::Read && facts::literal(w) == Some(b"-"))
+// Whether a search goes through a folder, whose files have no name in the text.
+fn walks(command: &Command, name: &[u8]) -> bool {
+    let has = |option: &[u8]| {
+        words_of(command)
+            .filter(|w| w.role == Role::Option)
+            .filter_map(facts::literal)
+            .any(|w| roles::has_option(name, b"", w, option))
+    };
+    // `... | rg x` reads its input.
+    let reads_input =
+        || words_of(command).any(|w| w.role == Role::Read && facts::literal(w) == Some(b"-"));
+    match name {
+        b"rg" | b"ag" => !reads_input(),
+        b"grep" | b"egrep" | b"fgrep" => {
+            let recursive: [&[u8]; 4] = [b"-r", b"-R", b"--recursive", b"--dereference-recursive"];
+            recursive.into_iter().any(has)
+        }
+        _ => false,
+    }
 }
 
 // `<(...)` alone.

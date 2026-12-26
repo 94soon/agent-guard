@@ -1704,10 +1704,16 @@ The native core reads the command as a tree and gives each word its role:
 - Text is a search pattern, a `jq`, `sed` or `awk` program that opens no file, a
   commit or pull request message, an echoed string and a here-document body
   that is written to an ordinary file. Text that is passed on to a program that
-  may open it (`echo .env | xargs cat`) blocks. The core follows a name through
-  the variables, substitutions and exports of the same command, and through a
-  file that the command writes and reads again. It takes the content of files
-  that were there before, and what programs do on their own, as unknown.
+  may open it (`echo .env | xargs cat`) blocks.
+- A name that stays in a variable or in a file the command writes passes only
+  when the core is sure that the rest of the command neither opens nor runs
+  anything because of it. Otherwise the command blocks. Reading the file as
+  text, listing it, committing it or giving it to `gh` as a message is fine.
+  Running it blocks, and so does a program or an option the core does not know
+  when it gets the file, or gets a file name that is only known at run time. A
+  file that tools run on their own, such as a makefile or a Git hook, blocks when
+  a later part of the command can run it. The content of files that were there
+  before, and what programs do on their own, stay unknown to the core.
 - `ls`, `test -f`, `[ -e ]`, `stat` and `git ls-files` may name a protected
   file, because they do not open it.
 - A file that does not exist yet can be made with `cp -n FILE .env`, which keeps
@@ -1741,7 +1747,8 @@ folder holds one, the core changes the command before it runs:
   own permission prompt still applies. Another hook can put the first command
   back. When the core sees that after the tool ran, it withholds the output. It
   needs a note of the exclusions for that: a search for which it cannot write
-  the note is blocked.
+  the note is blocked. A call without a `tool_use_id` still gets the exclusions,
+  but the check after it ran is not possible.
 
 Limits:
 

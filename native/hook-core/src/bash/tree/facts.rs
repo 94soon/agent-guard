@@ -772,7 +772,7 @@ pub(super) fn literal(word: &Word) -> Option<&[u8]> {
 }
 
 // What the word gives its command as an argument.
-fn arg<'a>(word: &'a Word, text: &[u8]) -> Arg<'a> {
+pub(super) fn arg<'a>(word: &'a Word, text: &[u8]) -> Arg<'a> {
     match &word.value {
         Fact::Known(values) => match &values[..] {
             // `--include=*.ts` stays as it is where no file has such a name.

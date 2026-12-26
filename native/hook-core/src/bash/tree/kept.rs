@@ -1,0 +1,398 @@
+//! What a command does with a file that may hold a protected name, as kept.tsv
+//! says, and which files something runs without being told their names.
+
+use std::sync::OnceLock;
+
+use super::facts::{self, arg, words_of};
+use super::roles::{self, listed, Arg, Role};
+use super::{Command, Fact};
+use crate::bash::text::is_one_of;
+
+const TABLE: &str = include_str!("kept.tsv");
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum File {
+    Text,
+    Name,
+    Moves,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Prints {
+    Nothing,
+    Words,
+    Text,
+    Unknown,
+}
+
+#[derive(Debug, PartialEq)]
+pub(super) struct Row {
+    commands: &'static str,
+    under: &'static str,
+    options: &'static str,
+    when: &'static str,
+    pub file: File,
+    pub prints: Prints,
+    pub hooks: bool,
+}
+
+fn rows() -> &'static [Row] {
+    static ROWS: OnceLock<Vec<Row>> = OnceLock::new();
+    ROWS.get_or_init(|| {
+        TABLE
+            .lines()
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .filter_map(row)
+            .collect()
+    })
+}
+
+fn row(line: &'static str) -> Option<Row> {
+    let mut fields = line.split('\t');
+    let mut field = || fields.next();
+    Some(Row {
+        commands: field()?,
+        under: field()?,
+        options: field()?,
+        when: field()?,
+        file: match field()? {
+            "text" => File::Text,
+            "name" => File::Name,
+            "moves" => File::Moves,
+            _ => return None,
+        },
+        prints: match field()? {
+            "nothing" => Prints::Nothing,
+            "words" => Prints::Words,
+            "text" => Prints::Text,
+            "unknown" => Prints::Unknown,
+            _ => return None,
+        },
+        hooks: field()? == "yes",
+    })
+}
+
+/// A word after the command name: its role, and its text if that is known.
+type Given<'a> = (Role, Option<&'a [u8]>);
+
+fn given_of(command: &Command) -> Vec<Given<'_>> {
+    after_name(command)
+        .map(|w| (w.role, facts::literal(w)))
+        .collect()
+}
+
+/// The words after the name of the program behind the wrappers.
+pub(super) fn after_name(command: &Command) -> impl Iterator<Item = &super::Word> {
+    let is_name = |w: &&super::Word| match (&command.name, facts::literal(w)) {
+        (Fact::Known(name), Some(word)) => {
+            w.role == Role::Name && crate::bash::text::basename(word) == name.as_slice()
+        }
+        _ => false,
+    };
+    let at = words_of(command).position(|w| is_name(&w));
+    words_of(command).skip(at.map_or(0, |at| at + 1))
+}
+
+/// The line for a command, or None if it is not known what it does.
+pub(super) fn of(command: &Command, text: &[u8]) -> Option<&'static Row> {
+    let Fact::Known(name) = &command.name else {
+        return None;
+    };
+    if !command.trusted && !command.configured {
+        return None;
+    }
+    if name == b"find" {
+        return find(command, text);
+    }
+    line(name, &given_of(command))
+}
+
+fn line(name: &[u8], given: &[Given<'_>]) -> Option<&'static Row> {
+    let of_name: Vec<&Row> = rows()
+        .iter()
+        .filter(|r| listed(r.commands, ',', name))
+        .collect();
+    let mut first = 0;
+    if of_name.iter().any(|r| r.under != "-") {
+        while let Some((_, Some([b'-', option @ ..]))) = given.get(first) {
+            first += 1 + usize::from(option == b"C");
+        }
+    }
+    let word = |at: usize| given.get(first + at).and_then(|g| g.1).unwrap_or_default();
+    let two = [word(0), b" ", word(1)].concat();
+    let fits =
+        |r: &&&Row| r.under == "-" || listed(r.under, ',', word(0)) || listed(r.under, ',', &two);
+    let under: &[u8] = match of_name.iter().find(fits)? {
+        r if listed(r.under, ',', &two) => &two,
+        r if r.under == "-" => b"",
+        _ => word(0),
+    };
+    let options = || {
+        let options = given.iter().take_while(|g| g.1 != Some(b"--"));
+        options.filter(|g| g.0 == Role::Option)
+    };
+    let has = |option: &str| {
+        let is_it = |g: &Given<'_>| {
+            g.1.is_some_and(|w| roles::has_option(name, under, w, option.as_bytes()))
+        };
+        // One that roles.tsv gives a value or does not know stands as it is.
+        options().any(is_it) || given.iter().any(|g| g.1 == Some(option.as_bytes()))
+    };
+    let counts =
+        |r: &&&Row| r.when == "-" || r.when.split(' ').any(|both| both.split('+').all(&has));
+    let row = of_name.iter().filter(fits).find(counts)?;
+    let is_known = |g: &Given<'_>| {
+        g.1.is_some_and(|w| {
+            let start = w.iter().position(|b| *b == b'=').map_or(w, |at| &w[..at]);
+            listed(row.options, ' ', w)
+                || listed(row.options, ' ', start) && start.starts_with(b"--")
+                || roles::takes(name, under, w)
+        })
+    };
+    let is_plain = |g: &Given<'_>| g.0 != Role::Unknown || row.file != File::Text;
+    let opens = |g: &Given<'_>| match g.0 {
+        Role::Program(language) => g.1.is_none_or(|text| roles::can_open(language, text)),
+        // It may be any option.
+        Role::Option => g.1.is_none(),
+        _ => false,
+    };
+    (options().all(is_known) && given.iter().all(is_plain) && !given.iter().any(opens))
+        .then_some(*row)
+}
+
+// `find` without an action only lists, `-delete` removes, and after `-exec`
+// stands a command of its own.
+fn find(command: &Command, text: &[u8]) -> Option<&'static Row> {
+    let mut own: Vec<Arg<'_>> = Vec::new();
+    let mut runs: Option<&'static Row> = None;
+    let mut words = after_name(command);
+    while let Some(word) = words.next() {
+        match facts::literal(word) {
+            Some(b"-delete") => {}
+            Some(b"-exec" | b"-execdir" | b"-ok" | b"-okdir") => {
+                let name = facts::literal(words.next()?)?;
+                let mut args = Vec::new();
+                loop {
+                    let word = words.next()?;
+                    match facts::literal(word) {
+                        Some(b";" | b"+") => break,
+                        Some(b"{}") => args.push(Arg::One),
+                        // `x{}` is one word that `find` makes.
+                        Some(w) if crate::holds(w, b"{}") => return None,
+                        _ => args.push(arg(word, text)),
+                    }
+                }
+                let roles = roles::assign(name, &args);
+                if roles.len() != args.len() || roles.iter().any(|r| r.0 == Role::Command) {
+                    return None;
+                }
+                let given: Vec<Given<'_>> = roles
+                    .iter()
+                    .zip(&args)
+                    .map(|(role, arg)| (role.0, arg.known()))
+                    .collect();
+                let row = line(name, &given)?;
+                if row.file == File::Moves {
+                    return None;
+                }
+                // Of two, the one that prints more.
+                let prints_text = |r: &&Row| matches!(r.prints, Prints::Text | Prints::Unknown);
+                runs = runs.filter(prints_text).or(Some(row));
+            }
+            _ => own.push(arg(word, text)),
+        }
+    }
+    let given: Vec<Given<'_>> = roles::assign(b"find", &own)
+        .iter()
+        .zip(&own)
+        .map(|(role, arg)| (role.0, arg.known()))
+        .collect();
+    if given.iter().any(|g| g.0 == Role::Unknown) {
+        return None;
+    }
+    let row = line(b"find", &given)?;
+    Some(runs.unwrap_or(row))
+}
+
+/// Whether what a search prints is without the text of its pattern: it leaves
+/// out the lines that match, or prints only names and counts.
+pub(super) fn hides_pattern(command: &Command, text: &[u8]) -> bool {
+    let Some(row) = of(command, text) else {
+        return false;
+    };
+    let Fact::Known(name) = &command.name else {
+        return false;
+    };
+    let under: &[u8] = if name == b"git" { b"grep" } else { b"" };
+    row.prints == Prints::Words
+        || given_of(command)
+            .iter()
+            .take_while(|g| g.1 != Some(b"--"))
+            .filter(|g| g.0 == Role::Option)
+            .filter_map(|g| g.1)
+            .any(|w| {
+                [&b"-v"[..], b"--invert-match"]
+                    .iter()
+                    .any(|o| roles::has_option(name, under, w, o))
+            })
+}
+
+/// Whether a command prints the variables of the shell with their values.
+pub(super) fn prints_variables(command: &Command) -> bool {
+    let Fact::Known(name) = &command.name else {
+        return false;
+    };
+    if !is_one_of(
+        name,
+        "export declare typeset local readonly integer float set",
+    ) {
+        return false;
+    }
+    let words: Vec<&super::Word> = after_name(command).collect();
+    let is_p = |w: &super::Word| match facts::literal(w) {
+        Some([b'-' | b'+', letters @ ..]) => letters.contains(&b'p') || letters.is_empty(),
+        // `typeset x` prints x in zsh.
+        Some(word) => !word.contains(&b'='),
+        // It may be `-p`, or no word at all.
+        None => {
+            w.role != Role::Name
+                && !matches!(w.pieces.first(), Some(p) if p.part == super::Part::Text)
+        }
+    };
+    if name == b"set" {
+        return words.is_empty();
+    }
+    let is_option = |w: &&super::Word| matches!(facts::literal(w), Some([b'-' | b'+', ..]));
+    words.iter().all(is_option) || words.iter().any(|w| is_p(w))
+}
+
+const RUN_BY_THEMSELVES: &str = "makefile gnumakefile bsdmakefile package.json justfile .justfile \
+    .zshenv .zshrc .zprofile .zlogin .zlogout .bashrc .bash_profile .bash_login .bash_logout \
+    .bash_aliases .profile conftest.py sitecustomize.py usercustomize.py .gitconfig";
+
+const HOOKS: &str = "applypatch-msg pre-applypatch post-applypatch pre-commit pre-merge-commit \
+    prepare-commit-msg commit-msg post-commit pre-rebase post-checkout post-merge pre-push \
+    pre-receive post-receive post-update reference-transaction push-to-checkout pre-auto-gc \
+    post-rewrite post-index-change fsmonitor-watchman";
+
+/// Whether something runs a file of this path that is not told its name.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Runs {
+    No,
+    /// A program: `make`, `npm`, a shell that starts, git with its hooks.
+    Programs,
+    /// These, and almost every git command.
+    Git,
+}
+
+pub(super) fn run_by_itself(path: &[u8]) -> Runs {
+    let path = path.to_ascii_lowercase();
+    let steps: Vec<&[u8]> = path.split(|b| *b == b'/').collect();
+    let (name, dirs) = steps.split_last().expect("a split gives one part");
+    let git = dirs.iter().position(|d| *d == b".git");
+    let in_git = git.is_some_and(|at| dirs[at + 1..].contains(&&b"hooks"[..]))
+        || dirs.last() == Some(&&b".git"[..]) && name.starts_with(b"config");
+    if in_git || is_one_of(name, HOOKS) || name == b".gitconfig" {
+        Runs::Git
+    } else if dirs.contains(&&b".husky"[..])
+        || is_one_of(name, RUN_BY_THEMSELVES)
+        || name.ends_with(b".mk")
+    {
+        Runs::Programs
+    } else {
+        Runs::No
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_line_of_the_table_is_a_row() {
+        let lines = TABLE
+            .lines()
+            .filter(|l| !l.is_empty() && !l.starts_with('#'));
+        for line in lines {
+            assert!(row(line).is_some(), "{line}");
+            assert_eq!(line.split('\t').count(), 7, "{line}");
+        }
+    }
+
+    #[test]
+    fn the_first_line_that_fits_counts() {
+        let get = |text: &str| {
+            let words: Vec<&[u8]> = text.split(' ').map(str::as_bytes).collect();
+            let args: Vec<Arg<'_>> = words[1..].iter().map(|w| Arg::Known(w)).collect();
+            let roles = roles::assign(words[0], &args);
+            let given: Vec<Given<'_>> = roles
+                .iter()
+                .zip(&words[1..])
+                .map(|(role, word)| (role.0, Some(*word)))
+                .collect();
+            line(words[0], &given).map(|r| (r.file, r.prints, r.hooks))
+        };
+        for (text, row) in [
+            ("grep -rln x src", Some((File::Text, Prints::Words, false))),
+            // The l is the pattern.
+            ("grep -el src", Some((File::Text, Prints::Text, false))),
+            ("grep -A l x src", Some((File::Text, Prints::Text, false))),
+            ("grep --pre x src", None),
+            (
+                "sort --files0-from=l",
+                Some((File::Text, Prints::Text, false)),
+            ),
+            ("sort --compress-program=x l", None),
+            ("sed -f x l", None),
+            ("sed -n 1p l", Some((File::Text, Prints::Text, false))),
+            ("sed w l", None),
+            (
+                "git -C a commit -m x",
+                Some((File::Text, Prints::Unknown, true)),
+            ),
+            ("git -c a=b commit -m x", None),
+            (
+                "git push -u origin x",
+                Some((File::Name, Prints::Unknown, true)),
+            ),
+            ("git push --receive-pack=x a", None),
+            (
+                "git diff --name-only x",
+                Some((File::Text, Prints::Words, false)),
+            ),
+            (
+                "git log --name-only",
+                Some((File::Text, Prints::Unknown, false)),
+            ),
+            ("git mv a b", None),
+            (
+                "gh pr view 1 --json a",
+                Some((File::Name, Prints::Unknown, false)),
+            ),
+            ("date -f l", None),
+            ("npm test", None),
+        ] {
+            assert_eq!(get(text), row, "{text}");
+        }
+    }
+
+    #[test]
+    fn hooks_makefiles_and_startup_files_run_by_themselves() {
+        for (path, runs) in [
+            (".git/hooks/x", Runs::Git),
+            ("a/.git/modules/b/hooks/pre-push", Runs::Git),
+            ("pre-commit", Runs::Git),
+            (".git/config", Runs::Git),
+            (".git/info/exclude", Runs::No),
+            (".git/MSG", Runs::No),
+            (".husky/x", Runs::Programs),
+            ("a/Makefile", Runs::Programs),
+            ("a.mk", Runs::Programs),
+            ("package.json", Runs::Programs),
+            ("/h/.zshenv", Runs::Programs),
+            ("notes.md", Runs::No),
+        ] {
+            assert_eq!(run_by_itself(path.as_bytes()), runs, "{path}");
+        }
+    }
+}

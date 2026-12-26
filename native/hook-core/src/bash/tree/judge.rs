@@ -12,7 +12,8 @@ use std::path::Path;
 use std::rc::Rc;
 
 use super::facts::{self, words_of, Around, Value};
-use super::files::{may_open, Files, Source};
+use super::files::{may_open, Copied, Files, Rest, Source};
+use super::kept::{self, Runs};
 use super::roles::{self, Role};
 use super::*;
 use crate::bash::deny_path::{command_regex, entries, Mode};
@@ -99,6 +100,9 @@ pub(in crate::bash) fn judge(text: &[u8], world: &World<'_>, names: &mut Names) 
         uses,
         whole: (&tree.nodes, text),
         files: OnceCell::new(),
+        lower: OnceCell::new(),
+        at: 0,
+        printed: Out::Loose,
     };
     let out = if judge.uses.output_moves {
         Out::Loose
@@ -574,6 +578,11 @@ struct Judge<'a> {
     globs: Vec<Vec<u8>>,
     whole: (&'a [Node], &'a [u8]),
     files: OnceCell<Files>,
+    lower: OnceCell<(Vec<u8>, Vec<u8>)>,
+    // Where the part of the whole command starts that is read now.
+    at: usize,
+    // Where the command that is read now prints to, but for its own files.
+    printed: Out,
 }
 
 impl Judge<'_> {
@@ -688,10 +697,15 @@ impl Judge<'_> {
     // `words` is where the words of a compound command go, `out` what its
     // commands print.
     fn nodes(&mut self, nodes: &[Node], text: &[u8], out: &Out, words: &Out) {
+        let printed = self.printed.clone();
         for (i, node) in nodes.iter().enumerate() {
             let raw = &text[node.span.clone()];
+            if std::ptr::eq(nodes, self.whole.0) {
+                self.at = node.span.start;
+            }
             match &node.kind {
                 Kind::Command(command) => {
+                    self.printed = self.pipes(out, &nodes[i + 1..], text);
                     let out = self.flows(out, &command.nodes, &nodes[i + 1..], text);
                     self.command(command, text, &out);
                 }
@@ -718,6 +732,7 @@ impl Judge<'_> {
                 _ => {}
             }
         }
+        self.printed = printed;
     }
 
     // What this reader could not follow is read as one text, quoted or not.
@@ -741,9 +756,15 @@ impl Judge<'_> {
 
     // Where a command with these nodes prints to, with what follows it.
     fn flows(&self, out: &Out, own: &[Node], after: &[Node], text: &[u8]) -> Out {
-        if !self.writes_apart(own, text) {
-            return Out::Loose;
+        if self.writes_apart(own, text) {
+            self.pipes(out, after, text)
+        } else {
+            Out::Loose
         }
+    }
+
+    // The same without the files it writes itself.
+    fn pipes(&self, out: &Out, after: &[Node], text: &[u8]) -> Out {
         let mut piped = false;
         for node in after {
             match &node.kind {
@@ -784,8 +805,8 @@ impl Judge<'_> {
         };
         let only_text = |w: &Word| match w.role {
             Role::Program(language) => !opens_files(language, w),
-            Role::Unknown => false,
-            Role::Option => !facts::literal(w).is_none_or(|v| v.starts_with(b"--files0")),
+            Role::Unknown | Role::List => false,
+            Role::Option => facts::literal(w).is_some(),
             _ => true,
         };
         if reads
@@ -816,56 +837,90 @@ impl Judge<'_> {
 
     // What the whole command does with the text it reads from files.
     fn files(&self) -> &Files {
-        self.files
-            .get_or_init(|| Files::of(self.whole.0, self.whole.1))
+        self.files.get_or_init(|| {
+            let mut files = Files::of(self.whole.0, self.whole.1);
+            files.follow_copies(|copy, rest| self.is_quiet(copy, rest));
+            files
+        })
     }
 
-    // Whether no other part of the command could run, or take names from, a
-    // file these nodes write.
-    fn writes_apart(&self, nodes: &[Node], text: &[u8]) -> bool {
-        let mut written = nodes.iter().filter_map(|n| match &n.kind {
-            Kind::Word(w) if w.role == Role::Write => Some(w),
-            Kind::Redirect(r) => {
-                let op = &text[r.op.clone()];
-                (op.contains(&b'>') && op != b">&").then_some(&r.target)
-            }
-            _ => None,
-        });
-        written.all(|word| {
-            let Some(path) = facts::literal(word) else {
-                return !self.uses.runs
-                    && self.files().names == Source::None
-                    && !word.pieces.iter().any(|p| matches!(p.part, Part::Code(_)));
-            };
-            if path == b"/dev/null" {
-                return true;
-            }
-            let name = basename(path);
-            // The text names the file here and nowhere else.
-            let lower = name.to_ascii_lowercase();
-            let is_once = |all: &[u8]| {
-                let all = all.to_ascii_lowercase();
-                !name.is_empty()
-                    && find(&text[word.span.clone()], name).is_some()
-                    && find(&all, &lower)
-                        .is_some_and(|at| find(&all[at + lower.len()..], &lower).is_none())
-                    && self.files().mentions(&lower) < 2
-            };
-            let once = is_once(&self.outside);
-            let comes_back = match self.files().names {
-                Source::None => false,
-                // A here-document can hold commands too.
-                Source::Named => !is_once(self.whole.1),
-                Source::Any => true,
-            };
-            let may_run = self.uses.runs
-                && (self.interpreter
-                    || !once
-                    || self.uses.unnamed
-                    || self.files().unnamed
-                    || !is_kept_text(nodes, text, name));
-            !comes_back && !may_run
+    // The whole command, and the same without its here-documents, in lower case.
+    fn lower(&self) -> &(Vec<u8>, Vec<u8>) {
+        self.lower.get_or_init(|| {
+            (
+                self.whole.1.to_ascii_lowercase(),
+                self.outside.to_ascii_lowercase(),
+            )
         })
+    }
+
+    // Whether it is sure that nothing in the rest of the command runs, or takes
+    // names from, a file these nodes write.
+    fn writes_apart(&self, nodes: &[Node], text: &[u8]) -> bool {
+        let mut written = nodes
+            .iter()
+            .filter_map(|n| match &n.kind {
+                Kind::Word(w) if w.role == Role::Write => Some(w),
+                Kind::Redirect(r) => {
+                    let op = &text[r.op.clone()];
+                    (op.contains(&b'>') && op != b">&").then_some(&r.target)
+                }
+                _ => None,
+            })
+            .filter(|w| facts::literal(w) != Some(b"/dev/null"))
+            .peekable();
+        if written.peek().is_none() {
+            return true;
+        }
+        let rest = self.files().rest(self.at);
+        let fed = is_fed(nodes, text);
+        !rest.any_file && written.all(|word| self.keeps(word, text, rest, fed))
+    }
+
+    // Whether what goes into the file of this word stays text. `fed` when it is
+    // a here-document or the output of a search.
+    fn keeps(&self, word: &Word, text: &[u8], rest: Rest, fed: bool) -> bool {
+        let Some(path) = facts::literal(word) else {
+            let raw = unquoted(&text[word.span.clone()]);
+            let runs =
+                kept::run_by_itself(&raw) != Runs::No || self.files().is_worked_out(word, text);
+            return !self.uses.runs
+                && rest.names == Source::default()
+                && !(runs && (rest.programs || rest.git))
+                && !word.pieces.iter().any(|p| matches!(p.part, Part::Code(_)));
+        };
+        let name = basename(path);
+        // The text names the file here and nowhere else.
+        let lower = name.to_ascii_lowercase();
+        let is_once = |all: &[u8]| {
+            !lower.is_empty()
+                && find(&text[word.span.clone()], name).is_some()
+                && count(all, &lower) == 1
+                && self.files().mentions(&lower) < 2
+        };
+        // A here-document can hold commands too.
+        let named = !is_once(&self.lower().0);
+        let comes_back = rest.names.has(Source::PROGRAM)
+            || rest.names.has(Source::ANY)
+            || rest.names.has(Source::NAMED) && named;
+        let handed_on =
+            named && (self.files().hands_on(&lower) || self.files().moves(&lower) && rest.programs);
+        let may_run = self.uses.runs
+            && (self.interpreter
+                || !is_once(&self.lower().1)
+                || !fed && (self.uses.unnamed || !is_text_name(name)));
+        !comes_back && !handed_on && !may_run && !runs_alone(path, rest)
+    }
+
+    // Whether nothing runs the file that text of another one goes to.
+    fn is_quiet(&self, copy: &Copied, rest: Rest) -> bool {
+        let Some(path) = &copy.path else {
+            return !self.uses.runs && !rest.programs;
+        };
+        let name = basename(path);
+        let lower = name.to_ascii_lowercase();
+        let may_run = self.uses.runs && (count(&self.lower().0, &lower) > 1 || !is_text_name(name));
+        !may_run && !runs_alone(path, rest)
     }
 
     fn command(&mut self, command: &Command, text: &[u8], out: &Out) {
@@ -880,6 +935,8 @@ impl Judge<'_> {
         // `printf -v x` prints into x.
         let printed = printed_variable(command);
         let out = printed.as_ref().unwrap_or(out);
+        // The value of any variable goes there.
+        self.any_opened |= !matches!(out, Out::Text) && kept::prints_variables(command);
         // An operand xargs adds can be `-e`, or a file of the list.
         let xargs = command.wrappers.iter().any(|w| w == b"xargs");
         let last = words_of(command).last();
@@ -954,7 +1011,10 @@ impl Judge<'_> {
         // A word that may become several is not one pattern or program.
         let several = matches!(&word.value, Fact::Known(_)) && facts::literal(word).is_none();
         // `git log` gives a message back.
-        let kept = word.role == Role::Message && self.files().names == Source::Any;
+        let kept = word.role == Role::Message && {
+            let names = self.files().rest(self.at).names;
+            names.has(Source::PROGRAM) || names.has(Source::ANY)
+        };
         let alone = command.name == Fact::Known(Vec::new());
         match word.role {
             Role::Pattern if several => {
@@ -969,6 +1029,15 @@ impl Judge<'_> {
             }
             _ if kept || !word.role.opens() && may_open(word) => self.text(word, text, &Out::Loose),
             Role::Message if self.uses.fed_shell => self.text(word, text, &Out::Loose),
+            // `grep -l NAME > list`: the list does not hold the name.
+            Role::Pattern
+                if !matches!(out, Out::Text)
+                    && matches!(self.printed, Out::Text)
+                    && command.wrappers.is_empty()
+                    && kept::hides_pattern(command, text) =>
+            {
+                self.text(word, text, &Out::Text)
+            }
             Role::Message | Role::Look | Role::Printed | Role::Pattern => {
                 self.text(word, text, out)
             }
@@ -1004,7 +1073,9 @@ impl Judge<'_> {
             {
                 self.text(word, text, &Out::Loose)
             }
-            Role::Folder | Role::Chdir => self.path(word, Some(command), text, None, &Out::Loose),
+            Role::Folder | Role::Chdir | Role::List => {
+                self.path(word, Some(command), text, None, &Out::Loose)
+            }
             Role::Name if alone && facts::assigns(word, text) => {
                 let raw = &text[word.span.clone()];
                 let name = raw[..name_len(raw)].to_vec();
@@ -1326,6 +1397,14 @@ impl Judge<'_> {
         // them run its value.
         let any = len == 0 && raw.starts_with(b"${") && name.iter().any(u8::is_ascii_alphabetic);
         self.any_opened |= raw.starts_with(b"${(") || raw.ends_with(b"@P}");
+        // These hold the command itself.
+        let whole = "BASH_COMMAND BASH_EXECUTION_STRING ZSH_EXECUTION_STRING";
+        if !matches!(out, Out::Text)
+            && is_one_of(&name[..len], whole)
+            && self.names.held(self.whole.1)
+        {
+            self.found(&Out::Loose, self.whole.1.to_vec(), None);
+        }
         match out {
             Out::Text => {}
             Out::Loose if any => self.any_opened = true,
@@ -1440,18 +1519,39 @@ fn loop_words(nodes: &[Node], text: &[u8]) -> Out {
     Out::Vars(name.into_iter().collect())
 }
 
-// Whether a program that runs without naming the file would take it for text:
-// `make` reads a Makefile. The shell engine lets a here-document or the output
-// of a search go to a file of any name.
-fn is_kept_text(nodes: &[Node], text: &[u8], name: &[u8]) -> bool {
-    let fed = nodes.iter().any(|n| match &n.kind {
+// Whether a here-document or a search gives the text. The shell engine lets
+// that go to a file of any name.
+fn is_fed(nodes: &[Node], text: &[u8]) -> bool {
+    nodes.iter().any(|n| match &n.kind {
         Kind::Redirect(r) => matches!(&text[r.op.clone()], b"<<" | b"<<-"),
         Kind::Word(word) => word.role == Role::Pattern,
         _ => false,
-    });
-    let ends = |end: &&str| name.ends_with(end.as_bytes());
-    let mut kept = "ignore .md .txt .log .rst .csv .out .patch .diff".split(' ');
-    fed || name != b"CMakeLists.txt" && kept.any(|end| ends(&end))
+    })
+}
+
+// Whether a program that is not told of a file of this name takes it for text.
+fn is_text_name(name: &[u8]) -> bool {
+    let mut ends = "ignore .md .txt .log .rst .csv .out .patch .diff".split(' ');
+    name != b"CMakeLists.txt" && ends.any(|end| name.ends_with(end.as_bytes()))
+}
+
+// Whether something runs the file of this path without being told its name.
+fn runs_alone(path: &[u8], rest: Rest) -> bool {
+    match kept::run_by_itself(path) {
+        Runs::No => false,
+        Runs::Programs => rest.programs,
+        Runs::Git => rest.programs || rest.git,
+    }
+}
+
+fn count(text: &[u8], name: &[u8]) -> usize {
+    let mut rest = text;
+    let mut count = 0;
+    while let Some(at) = find(rest, name).filter(|_| !name.is_empty()) {
+        count += 1;
+        rest = &rest[at + name.len()..];
+    }
+    count
 }
 
 // `cp -n`, which leaves a file that is there as it is.

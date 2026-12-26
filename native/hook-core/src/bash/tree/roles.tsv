@@ -9,7 +9,8 @@
 #           separated by blanks: its value. OPTION/2: the second of its two values
 # role      flag     options without a value; -[abc] lists letters that combine
 #           read     a file it reads          write    a file it writes
-#           folder   a directory              chdir    the directory it runs in
+#           list     a file that lists the names of the files to read
+#           folder   a directory             chdir    the directory it runs in
 #           look     a name it looks up or lists, without opening the file
 #           pattern a search pattern         filter   file names to take or, after !, to leave out
 #           message  text it sends or stores  printed  text it prints
@@ -24,6 +25,7 @@
 cat,tac,nl,rev,wc,md5,md5sum,sha1sum,sha256sum,shasum,cksum	-	*	read	-
 cat	-	-[AbeEnstTuvl]	flag	-
 wc	-	-[clmwL]	flag	-
+wc,sort,du	-	--files0-from	list	-
 shasum	-	-a --algorithm	value	-
 head,tail	-	-n -c --lines --bytes	value	-
 head,tail	-	-[qvfFr0123456789] --quiet --follow	flag	-

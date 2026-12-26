@@ -1,0 +1,72 @@
+# What a command does with a file that may hold a protected name, and what it
+# prints. The command itself wrote that name there as text. files.rs takes a
+# command that is not here for one that may run the file or give its text to
+# anything, and an option that neither this line nor roles.tsv knows makes a
+# command one that is not here.
+#
+# command   names, separated by commas
+# under     the subcommand (alternatives by commas), or -
+# options   options it may have besides those of roles.tsv, or -
+# when      the line counts only with one of these options (a+b: with both), or -
+# file      text     reads it, and the text goes only to what it prints or writes
+#           name     looks it up, lists, removes or marks it, or takes no file
+#           moves    gives its text another name, or sends it away
+# prints    nothing  nothing of a file or of its words
+#           words    names, counts and its own words, but no text of a file
+#           text     the text of what it reads, and its words
+#           unknown  text from somewhere else, as a commit message
+# hooks     yes      git may run its hooks
+#
+# The first line that fits counts.
+
+cat,tac,nl,rev,head,tail,cut,tr,uniq,comm,diff,cmp,strings,xxd,od,hexdump,base64	-	-	-	text	text	-
+sort	-	-	-	text	text	-
+wc,md5,md5sum,sha1sum,sha256sum,shasum,cksum,file	-	-	-	text	words	-
+grep,egrep,fgrep	-	-	-l -L -c -q --files-with-matches --files-without-match --count --quiet --silent	text	words	-
+grep,egrep,fgrep	-	-	-	text	text	-
+rg	-	-	-l -c -q --files --files-with-matches --files-without-match --count --count-matches --quiet	text	words	-
+rg	-	-	-	text	text	-
+ag	-	-	-l -L -c --files-with-matches --files-without-matches --count	text	words	-
+ag	-	-	-	text	text	-
+sed,gsed,awk,gawk,mawk,jq,gojq,tee	-	-	-	text	text	-
+
+echo,printf	-	-	-	name	words	-
+ls,find,du,tree,stat,test,[	-	-	-	name	words	-
+basename	-	-a -s	-	name	words	-
+dirname,realpath,readlink	-	-f -e -m -q	-	name	words	-
+pwd	-	-P -L	-	name	words	-
+which,type	-	-a -t -p	-	name	words	-
+mktemp	-	-d -t -q -u -p	-	name	words	-
+date	-	-u -d -j -v -I -Iseconds -R --iso-8601 --utc --date	-	name	words	-
+seq,sleep,uname,whoami,hostname,id	-	-s -w -m -a -u -n -g -r	-	name	words	-
+mkdir,rmdir,rm,touch,chmod,chown,truncate	-	-	-	name	words	-
+cd,pushd,popd	-	-P -L	-	name	words	-
+true,false,:,wait,kill,exit,return,break,continue,shift,unset,let,umask,ulimit	-	-v -f -9 -0 -TERM -KILL -INT -n	-	name	nothing	-
+read,mapfile,readarray,getopts	-	-r -a -d -n -N -p -t -u -s -i -e -ra -rd -rn -rp -rs -rsn -rsp -rt -ru	-	name	nothing	-
+export,declare,typeset,local,readonly,integer	-	-x -r -i -a -A -g -l -u -n -rx -gx -ga -gA -ra -ri	-	name	nothing	-
+set	-	-e -u -x -f -v -o -a -E -eu -ex -ux -eux -euo -exo -euxo -Eeuo --	-	name	nothing	-
+
+cp,mv,ln,install	-	-	-	moves	words	-
+curl,wget	-	-G -H -d -u -w -A -b -c --data --data-raw --data-binary --data-urlencode --json --header --user --write-out --retry-delay --retry-all-errors --fail-with-body --no-progress-meter	-	moves	unknown	-
+
+git	add	-p --patch --intent-to-add --force --verbose --dry-run	-	name	words	-
+git	status	-b --branch --ignored --untracked-files -uno -uall --porcelain=v1 --porcelain=v2	-	name	words	-
+git	ls-files	-k --modified --deleted --stage --full-name --directory	-	name	words	-
+git	rev-parse	--show-toplevel --abbrev-ref --short --verify --quiet -q --git-dir --git-common-dir --absolute-git-dir --git-path --is-inside-work-tree --is-inside-git-dir --is-bare-repository --show-prefix --show-cdup --symbolic-full-name --path-format	-	name	words	-
+git	branch	--show-current -a -r -d -D -m -M -f -u --list --contains --merged --no-merged --all --remotes --delete --move --force --set-upstream-to --unset-upstream -q --quiet	-	name	words	-
+git	tag	-d -l -f --list --delete --contains --merged --no-merged --points-at --sort	-	name	words	-
+git	remote	-v --verbose --push --all	-	name	words	-
+git	merge-base,rev-list,hash-object,symbolic-ref,for-each-ref	--is-ancestor --count --short --max-count --all --left-right	-	name	words	-
+git	diff	-	--name-only --name-status --stat --numstat --shortstat	text	words	-
+git	log,show	--format= --pretty=format:	--name-only+--format= --name-only+--pretty=format:	text	words	-
+git	diff,log,show	-p -L -S -G -1 -2 -3 -4 -5 -6 -7 -8 -9 -10 -20 --format --pretty --decorate --no-merges --merges --first-parent --reverse --since --until --author --grep --max-count --follow --word-diff --color --unified --exit-code --quiet --diff-filter --no-patch --abbrev-commit --date --no-ext-diff --no-pager --merge-base	-	text	unknown	-
+git	grep	-	-l -L -c -q --name-only --files-with-matches --files-without-match --count --quiet	text	words	-
+git	grep	-	-	text	text	-
+git	fetch,restore,reset,stash,clean,clone	-p -f -q -u -d -x -n -b --prune --all --tags --force --quiet --staged --worktree --source --hard --soft --mixed --keep --depth --branch --single-branch --no-tags --include-untracked --message	-	name	unknown	-
+git	commit	-	-	text	unknown	yes
+git	push	-u -f -q -d -n --set-upstream --force --force-with-lease --force-if-includes --quiet --delete --dry-run --tags --follow-tags --no-verify --all --atomic --porcelain --progress	-	name	unknown	yes
+git	checkout,switch,merge,rebase,pull,cherry-pick,revert,worktree	-b -B -c -C -f -q -t -m -x -n --track --no-track --detach --force --quiet --ff-only --no-ff --squash --no-commit --no-edit --abort --continue --skip --onto --autostash --autosquash --rebase --no-rebase --ours --theirs --orphan --create --guess --reason	-	name	unknown	yes
+
+gh	pr create,issue create,pr comment,issue comment,pr edit,issue edit,pr review	--remove-assignee --remove-reviewer --add-assignee --add-reviewer --project --template	-	text	words	-
+gh	run view,run list,run watch,pr view,pr list,pr checks,pr status,pr diff,issue view,issue list,issue status,release view,release list,repo view,repo list,cache list,workflow list,workflow view,search code,search commits,search issues,search prs,search repos,auth status	--web --watch --exit-status --interval --job -j --name-only --head -H --base -B --author -A --label -l --assignee -a --commit -c --created --event -e --user -u --fail-fast	-	name	unknown	-
+gh	api	-f -F -H --field --raw-field --header --hostname --cache --preview	-	moves	unknown	-

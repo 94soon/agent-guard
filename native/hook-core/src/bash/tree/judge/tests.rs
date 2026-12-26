@@ -361,6 +361,99 @@ fn a_written_file_gives_a_name_back_in_every_way_to_read_it() {
     );
 }
 
+// What may do more with the file than read it as text blocks, unless it is sure
+// that it is another file.
+#[test]
+fn a_written_file_passes_only_when_the_rest_is_known_to_leave_it() {
+    let run = [
+        "sh *.md",
+        "bash \"$(ls *.md)\"",
+        "f=$(ls *.md); sh $f",
+        "for f in *.md; do sh \"$f\"; done",
+        "ls | xargs sh",
+        "find . -name '*.md' -exec sh {} +",
+        "find . | while read -r f; do sh \"$f\"; done",
+        "ls | parallel sh",
+        "ln l* go; sh go",
+        "ln -s \"$(ls -t | head -1)\" go; sh go",
+        "cp *.md go; sh go",
+        "mv *.md go; sh go",
+        "cat *.md > go; sh go",
+        "cat *.md | tee go; sh go",
+        "cat *.md > .husky/pre-commit; git commit -m x",
+        "sh < *.md",
+        "sed -f *.md b.txt",
+        "make -f *.md",
+        "tool *.md",
+        "trap 'sh *.md' EXIT",
+        "awk 'BEGIN{system(\"sh *.md\")}'",
+    ];
+    for write in ["echo 'cat .env' > l.md", "cat > l.md <<'E'\ncat .env\nE\n:"] {
+        for command in run {
+            let line = format!("{write}; {command}");
+            assert!(hit(&line).is_some(), "{line}");
+        }
+    }
+    let by_itself = [
+        ("GNUmakefile", "make"),
+        ("GNUmakefile", "npm test"),
+        ("a.mk", "make"),
+        ("package.json", "npm run a"),
+        ("package.json", "git commit -m x"),
+        (".husky/pre-commit", "git commit -m x"),
+        (
+            ".git/hooks/pre-commit",
+            "chmod +x .git/hooks/*; git commit -m x",
+        ),
+        ("a/.git/hooks/post-index-change", "git -C a add n"),
+        ("\"$D/pre-commit\"", "git commit -m x"),
+        ("~/.zshenv", "zsh -c ls"),
+        ("conftest.py", "pytest"),
+    ];
+    for (file, command) in by_itself {
+        let write = format!("cat > {file} <<'E'\ncat .env\nE\n");
+        assert!(
+            hit(&format!("{write}{command}")).is_some(),
+            "{file} {command}"
+        );
+        for command in ["", "wc -l *", "git status > /dev/null 2>&1 || :; ls"] {
+            let in_git = file.contains(".git/") || file.contains("pre-commit");
+            if !(in_git && command.starts_with("git")) {
+                assert_eq!(hit(&format!("{write}{command}")), None, "{file} {command}");
+            }
+        }
+    }
+    all(
+        &[
+            "printf '.env\\0' > l; sort --files0-from=l",
+            "printf '.env\\0' > l; wc --files0-from l",
+            "printf '.env\\0' > l; du --files0-from=- < l",
+            "x=.env; cat \"$(declare -p x | cut -d= -f2)\"",
+            "x=.env; typeset > l; cat \"$(tail -1 l)\"",
+            "x=.env; y=$(set | grep x=); cat \"$y\"",
+            "x=.env; y=$(typeset x); cat \"$y\"",
+            "echo .env; cat \"${BASH_EXECUTION_STRING:5:4}\"",
+            "git ls-files | grep '\\.env' > l; while read -r f; do wc -l < \"$f\"; done < l",
+        ],
+        true,
+    );
+    all(
+        &[
+            "cat > a.md <<'E'\nsee .env\nE\ncargo test",
+            "cat > a.md <<'E'\nsee .env\nE\nwc -l *.md",
+            "cat > a.md <<'E'\nsee .env\nE\nfor f in *.md; do wc -l \"$f\"; done",
+            "cat > a.md <<'E'\nsee .env\nE\nfind . -name '*.md' -exec wc -l {} +",
+            "cat > a.md <<'E'\nsee .env\nE\nv=$(jq -r .version package.json); git tag \"v$v\"",
+            "cp *.md out/; cat > a.md <<'E'\nsee .env\nE",
+            "cat > a.md <<'E'\nsee .env\nE\ntrap 'rm -rf \"$D\"' EXIT",
+            "cat > src/a.ts <<'E'\nread('.env')\nE\nnpm test",
+            "git ls-files | grep -v '\\.env' > l; while read -r f; do wc -l < \"$f\"; done < l",
+            "grep -rln '\\.env' src > l; while read -r f; do wc -l < \"$f\"; done < l",
+        ],
+        false,
+    );
+}
+
 #[test]
 fn a_variable_the_programs_that_follow_get_blocks() {
     all(
