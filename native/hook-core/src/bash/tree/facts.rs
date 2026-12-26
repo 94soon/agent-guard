@@ -92,7 +92,7 @@ fn runs_at_once(text: &[u8]) -> bool {
         })
 }
 
-type Readers = HashMap<usize, (Option<Role>, Rc<Cwd>)>;
+type Readers = HashMap<usize, (Option<Role>, Rc<Cwd>, bool)>;
 
 #[derive(Clone)]
 struct State<'a> {
@@ -178,7 +178,8 @@ impl State<'_> {
     }
 
     fn nodes(&mut self, nodes: &mut [Node], text: &[u8]) {
-        // Here-documents: what their command does with them, and where it runs.
+        // Here-documents: what their command does with them, where it runs, and
+        // whether its `cd ..` may follow links.
         let mut readers = HashMap::new();
         // The state before a chain of `&&`, whose later commands may not run,
         // and before the whole list, which `&` runs apart.
@@ -236,8 +237,11 @@ impl State<'_> {
                     }
                 }
                 Kind::Body(body) => {
-                    let (reader, cwd) = readers.remove(&body.id).unwrap_or_default();
+                    let (reader, cwd, linked) = readers.remove(&body.id).unwrap_or_default();
+                    let physical = self.physical;
+                    self.physical |= linked;
                     self.body(body, reader, cwd, text);
+                    self.physical = physical;
                 }
                 Kind::Unread(_) => {
                     self.cwd = Cwd::unknown();
@@ -488,14 +492,19 @@ impl State<'_> {
             self.cwd.join(Cwd::unknown());
             command.cwd = self.here();
         }
+        // The `PWD` a shell gets behind `env -C` is not its directory, so that
+        // it starts where the links lead.
+        let physical = self.physical;
+        self.physical |= words.iter().any(|w| w.role == Role::Chdir);
         readers.extend(
             heredocs
                 .iter()
-                .map(|id| (*id, (reader, command.cwd.clone()))),
+                .map(|id| (*id, (reader, command.cwd.clone(), self.physical))),
         );
         let cwd = Cwd::clone(&command.cwd);
         self.scripts(&mut words[at..], &command.name, &cwd);
         self.scripts(&mut strings, &Fact::Unread, &cwd);
+        self.physical = physical;
         self.effects(command, text);
     }
 
@@ -624,14 +633,16 @@ impl State<'_> {
             b"set" if words[1..].iter().any(|w| turns_physical(w)) => self.physical = true,
             b"cd" | b"pushd" | b"popd" => {
                 // Behind any other name, or by its path, it moves a process of
-                // its own. `time` is a program only in some shells.
+                // its own. In some shells `time` is a program, and `command`
+                // runs only programs.
                 const HERE: [&[u8]; 5] = [b"builtin", b"command", b"nocorrect", b"noglob", b"time"];
-                let timed = command.wrappers.iter().any(|w| w == b"time");
+                let stays = |w: &Vec<u8>| matches!(w.as_slice(), b"command" | b"time");
+                let may_stay = command.wrappers.iter().any(stays);
                 if !names.all(|w| w.is_some_and(|w| w == name || HERE.contains(&w))) {
                     return;
                 }
                 let mut to = self.moved(name, args);
-                if timed {
+                if may_stay {
                     to.join(self.cwd.clone());
                 }
                 self.left.join(std::mem::replace(&mut self.cwd, to));

@@ -962,9 +962,10 @@ fn a_name_is_read_in_every_directory_the_command_was_in() {
 fn a_file_is_looked_for_in_every_folder_a_series_of_cd_may_end_in() {
     let _one = crate::RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
     let folder = std::fs::canonicalize(crate::tests::fresh_dir("judge-dirs")).unwrap();
-    for dir in ["held", "plain"] {
-        std::fs::create_dir(folder.join(dir)).unwrap();
+    for dir in ["held/sub", "plain"] {
+        std::fs::create_dir_all(folder.join(dir)).unwrap();
     }
+    std::os::unix::fs::symlink("../held/sub", folder.join("plain/link")).unwrap();
     std::fs::write(folder.join("held/tls.key"), "").unwrap();
     std::os::unix::fs::symlink("tls.key", folder.join("held/.env.example")).unwrap();
     for name in ["tls.txt", ".env.example"] {
@@ -1011,6 +1012,8 @@ fn a_file_is_looked_for_in_every_folder_a_series_of_cd_may_end_in() {
         "env -C held sh <<'E'\n@\nE",
         "env -C held sh <<'E' && cd plain\n@\nE",
         "env -C held bash <<< \"@\"",
+        "env -C plain/link sh -c \"cd .. && @\"",
+        "env -C plain/link sh <<'E'\ncd .. && @\nE",
         "f() { ls; }; nice env -C held @",
         "IFS=x command cd held; @",
         // A `cd` of another process leaves the shell where it is.
@@ -1021,6 +1024,8 @@ fn a_file_is_looked_for_in_every_folder_a_series_of_cd_may_end_in() {
         "cd held; xargs cd ../plain && @",
         "cd held; /usr/bin/cd ../plain && @",
         "cd held; /usr/bin/command cd ../plain && @",
+        "cd held; command cd ../plain && @",
+        "cd held; noglob command -p cd ../plain && @",
         "cd held; coproc cd ../plain && @",
         "cd held; time -p cd ../plain && @",
         "cd held; ! time cd no1 && @",
@@ -1054,7 +1059,7 @@ fn a_file_is_looked_for_in_every_folder_a_series_of_cd_may_end_in() {
         "cd plain && ! if true; then cd no1/../no2; fi\n@",
         "mkdir -p new; cd new; cd ../plain; @",
         "cd held; env -C /w/plain sh -c \"@\"",
-        "cd held; command cd ../plain && @",
+        "command cd /w/plain && @",
         "cd held; time cd ../plain && @",
         "nice cd held && @",
         "D=held; D=plain && cd $D && @",
