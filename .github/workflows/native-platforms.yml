@@ -177,8 +177,8 @@ jobs:
           name: native-${{ matrix.target }}
           path: ${{ runner.temp }}/artifacts/
           if-no-files-found: error
-  # The experimental hook core of this SHA, for a later release step to pick
-  # up. A core that differs from the CLI fails the run.
+  # The hook core of this SHA, for a later release step to pick up. A core that
+  # differs from the CLI fails the run.
   # The hook core is built once, compared with the CLI in three parts at once
   # (the whole comparison took 27 minutes for 522 cases on 2026-12-21, over
   # the 15 a heavy job may take), and the parts' reports are merged into the
