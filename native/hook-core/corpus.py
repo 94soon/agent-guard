@@ -631,11 +631,16 @@ for name, index, native in (("warm-prompt-clean", -1, "allow"), ("warm-prompt-lo
 for name in ("warm-pre-write-clean", "warm-pre-edit-clean", "warm-pre-write-protected-path",
              "warm-unicode-pre-write-clean"):
     named[name]["steps"][-1]["native"] = "allow"
-# Under ab the first scan of a config belongs to the CLI. Both the next
-# command and its repeat must be answered, including refusals.
+# A command and its repeat must both be answered, including refusals.
 def bash_pre(command, native):
     return {"args": ["hook-pre-tool"], "input": ev({"command": command}, "Bash"), "native": native}
-glob_step = bash_pre("ls *.md", "defer scan-marker")
+# The CLI keeps caches the core has no use for (the protected-path regexes and
+# the config marker), so a first command the core leaves to it, for its
+# directory, makes them on both sides.
+def bash_first(command):
+    return {"args": ["hook-pre-tool"], "native": "defer bash-workdir",
+            "input": ev({"command": command, "workdir": "{{REPO}}/src/.."}, "Bash")}
+glob_step = bash_first("ls *.md")
 for name, command in [
     ("bash-ls", "ls -la"),
     ("bash-wc", "wc -l README.md src/lib.js"),
@@ -652,9 +657,9 @@ for name, command in [
     cases.append({"name": name, "steps": [warm, glob_step, bash_pre(command, "allow"),
                                           bash_pre(command, "allow")]})
 # Even a command that needs only the literal regex file can be answered.
-cases.append({"name": "bash-one-regex-file", "steps": [warm, bash_pre("ls -la", "defer scan-marker"),
+cases.append({"name": "bash-one-regex-file", "steps": [warm, bash_first("ls -la"),
               bash_pre("ls -la", "allow")]})
-cases.append({"name": "pre-bash", "steps": [warm, {"args": ["hook-pre-tool"], "native": "defer scan-marker",
+cases.append({"name": "pre-bash", "steps": [warm, glob_step, {"args": ["hook-pre-tool"], "native": "allow",
               "input": ev({"command": "ls -la", "description": "List files"}, "Bash")}]})
 cases.append({"name": "bash-other-text", "steps": [warm, glob_step, bash_pre("ls -la", "allow"),
               bash_pre("ls -l", "allow")]})

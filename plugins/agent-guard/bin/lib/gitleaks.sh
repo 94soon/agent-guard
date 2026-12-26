@@ -377,7 +377,7 @@ gitleaks_clean_cache_key() {
   # part way would leave the key of a shorter text.
   ag_glc_text="agent-guard gitleaks clean $GITLEAKS_CLEAN_CACHE_FORMAT
 "
-  for ag_glc_field in "$VERSION" "$GITLEAKS_STDIN_SCAN_FLAGS" \
+  for ag_glc_field in "$VERSION:$GITLEAKS_CLEAN_CACHE_CHECKER_FORMAT" "$GITLEAKS_STDIN_SCAN_FLAGS" \
       "$GITLEAKS_PROBE_CACHE_KEY" "$GITLEAKS_PROBE_VERSION" \
       "${GITLEAKS_CONFIG+set}:${GITLEAKS_CONFIG:-}" \
       "${GITLEAKS_CONFIG_TOML+set}:${GITLEAKS_CONFIG_TOML:-}"; do
@@ -548,9 +548,10 @@ gitleaks_clean_cache_hit() {
 # printed nothing. Never fails the scan; a store problem only skips the store.
 # A miss already paid for gitleaks, so the store keeps to one stat and one mv:
 # the config is hashed again only when its ctime is not older than this
-# process, the config check runs once per config content (a marker named by
-# its hash and holding this version and checker format remembers a pass), and the entry is
-# written by the shell under noclobber and umask 077 (an mv only to replace).
+# process, the config check runs once per config content (an empty marker named
+# by its hash, this version and the checker format remembers a pass, so two
+# versions side by side keep one each), and the entry is written by the shell
+# under noclobber and umask 077 (an mv only to replace).
 gitleaks_clean_cache_store() {
   [ -n "$GITLEAKS_CLEAN_CACHE_FILE" ] || return 0
   # A check whose process died by a signal stores nothing.
@@ -583,13 +584,9 @@ gitleaks_clean_cache_store() {
     gitleaks_clean_cache_sums "$ag_glc_sums" 2 || return 0
     [ "$ag_glc_sum1" = "$GITLEAKS_CLEAN_CACHE_CONFIG_SUM" ] || return 0
   fi
-  ag_glc_marker="$ag_glc_dir/config-$GITLEAKS_CLEAN_CACHE_CONFIG_SUM"
-  ag_glc_marked=
-  if [ -f "$ag_glc_marker" ] && [ ! -L "$ag_glc_marker" ]; then
-    { IFS= read -r ag_glc_marked <"$ag_glc_marker"; } 2>/dev/null || ag_glc_marked=
-  fi
+  ag_glc_marker="$ag_glc_dir/config-$GITLEAKS_CLEAN_CACHE_CONFIG_SUM-$VERSION-$GITLEAKS_CLEAN_CACHE_CHECKER_FORMAT"
   ag_glc_remark=
-  if [ "$ag_glc_marked" != "$VERSION:$GITLEAKS_CLEAN_CACHE_CHECKER_FORMAT" ]; then
+  if [ ! -f "$ag_glc_marker" ] || [ -L "$ag_glc_marker" ]; then
     gitleaks_clean_cache_config_cacheable || return 0
     ag_glc_remark=1
   fi
@@ -612,13 +609,8 @@ gitleaks_clean_cache_store() {
         "$GITLEAKS_CLEAN_CACHE_CONFIG_SUM" "$AG_AUDIT_START" >"$ag_glc_target"; } 2>/dev/null; then
     ag_glc_wrote=1
   fi
-  # A stale marker (another release or checker) is rewritten after the pass.
-  if [ -n "$ag_glc_remark" ] && [ ! -L "$ag_glc_marker" ]; then
-    if [ ! -e "$ag_glc_marker" ]; then
-      { printf '%s:%s\n' "$VERSION" "$GITLEAKS_CLEAN_CACHE_CHECKER_FORMAT" >"$ag_glc_marker"; } 2>/dev/null || :
-    elif [ -f "$ag_glc_marker" ]; then
-      { printf '%s:%s\n' "$VERSION" "$GITLEAKS_CLEAN_CACHE_CHECKER_FORMAT" >|"$ag_glc_marker"; } 2>/dev/null || :
-    fi
+  if [ -n "$ag_glc_remark" ] && [ ! -e "$ag_glc_marker" ] && [ ! -L "$ag_glc_marker" ]; then
+    { : >"$ag_glc_marker"; } 2>/dev/null || :
   fi
   private_writes_end
   [ -n "$ag_glc_wrote" ] || return 0
@@ -636,7 +628,9 @@ gitleaks_clean_cache_store() {
         # Only names this cache writes; never a path from elsewhere.
         case "$ag_glc_entry" in
           tmp.*) case "${ag_glc_entry#tmp.}" in ''|*[!0123456789]*) continue ;; esac ;;
+          # Up to 3.22.7 a marker was named by the hash alone.
           config-*) ag_glc_hex=${ag_glc_entry#config-}
+             ag_glc_hex=${ag_glc_hex%%-*}
              [ "${#ag_glc_hex}" -eq 64 ] || continue
              case "$ag_glc_hex" in *[!0123456789abcdef]*) continue ;; esac ;;
           *) [ "${#ag_glc_entry}" -eq 64 ] || continue

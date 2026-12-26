@@ -463,34 +463,43 @@ check 'a repeated clean prompt is scanned again: prompts never use the cache' \
   test "$(($(scans) - before)):$(entries)" = 1:0
 check 'a secret prompt is still blocked' test "$(prompt_status "please use $marker")" = 2
 
-# The config check runs once per config content: a marker named by its hash
-# and holding this version remembers a pass. Nothing else in it is trusted.
+# The config check runs once per config content: a marker named by its hash,
+# this version and the checker format remembers a pass. No other one counts.
 reset
 bash_status 'ls -la' >/dev/null
-markers=$(ls "$STORE" | grep -c '^config-[0-9a-f]\{64\}$')
-m=$(ls "$STORE" | grep '^config-' | head -n 1)
+m=$(ls "$STORE" | grep '^config-')
 version=$(sed -n "s/^VERSION=//p" "$AG_TEST_CLI" | head -n 1)
 checker=$(sed -n "s/^GITLEAKS_CLEAN_CACHE_CHECKER_FORMAT=//p" "$AG_TEST_CLI" | head -n 1)
-check 'a passing config leaves one marker holding the version and checker format' \
-  test -n "$checker" -a "$markers:$(cat "$STORE/$m")" = "1:$version:$checker"
+sum=${m#config-} sum=${sum%%-*}
+check 'a passing config leaves one marker named by its hash, the version and the checker format' \
+  test -n "$checker" -a "${#sum}:$m" = "64:config-$sum-$version-$checker"
 check 'the marker file mode is 600' test "$(mode_of "$STORE/$m")" = 600
-printf 'old\n' >"$STORE/$m"
-check 'a marker of another version re-checks and still caches' \
-  test "$(scans_for 'ls -lb'):$(scans_for 'ls -lb')" = 1:0
-check 'a stale marker is rewritten after the check passes' \
-  test "$(cat "$STORE/$m")" = "$version:$checker"
+# Another version beside this one shares the directory: it writes neither this
+# marker nor this entry, and takes neither over.
+mkdir "$CASE/other"
+cp -R "${AG_TEST_CLI%/bin/*}/bin" "${AG_TEST_CLI%/bin/*}/config" "$CASE/other"
+# Each file under bin names its release, and one of another is refused.
+other_scans() {
+  (cd "${AG_TEST_CLI%/*}" && for f in agent-guard lib/*; do sed "$1" "$f" >"$CASE/other/bin/$f"; done)
+  (AG_TEST_CLI="$CASE/other/bin/agent-guard"; echo "$(scans_for 'ls -la'):$(scans_for 'ls -la')")
+}
+ls -i "$STORE/$m" >"$CASE/marker.before"
+check 'another version scans what this one found clean, once' \
+  test "$(other_scans 's/^\(AG_LIB_\)*VERSION=.*/\1VERSION=0.0.1/')" = 1:0
+check 'another checker format scans it too, once' \
+  test "$(other_scans 's/^\(GITLEAKS_CLEAN_CACHE_CHECKER_FORMAT\)=.*/\1=other/')" = 1:0
+check 'each left a marker of its own' \
+  test "$(ls "$STORE" | grep '^config-')" = "$(printf '%s\n' "config-$sum-0.0.1-$checker" "$m" "config-$sum-$version-other" | LC_ALL=C sort)"
+check 'the marker of this version is as it was' test "$(ls -i "$STORE/$m")" = "$(cat "$CASE/marker.before")"
+check 'this version still hits its own entry' test "$(scans_for 'ls -la')" = 0
 printf '[extend]\npath = "%s"\n' "$CASE/other.toml" >"$CASE/marked.toml"
 sum=$(sha256sum "$CASE/marked.toml" | cut -d' ' -f1)
-printf 'old\n' >"$STORE/config-$sum"
-check 'a marker of another version does not pass an extending config' \
-  test "$(AGENT_GUARD_GITLEAKS_CONFIG="$CASE/marked.toml" scans_for 'ls -la'):$(AGENT_GUARD_GITLEAKS_CONFIG="$CASE/marked.toml" scans_for 'ls -la'):$(cat "$STORE/config-$sum")" = 1:1:old
-# A marker from an older checker within the same release is checked again.
-for stale in "$version" "$version:0" "$version:$((checker + 1))"; do
-  printf '%s\n' "$stale" >"$STORE/config-$sum"
-  check "a marker of checker [$stale] does not pass an extending config" \
-    test "$(AGENT_GUARD_GITLEAKS_CONFIG="$CASE/marked.toml" scans_for 'ls -lc'):$(AGENT_GUARD_GITLEAKS_CONFIG="$CASE/marked.toml" scans_for 'ls -lc'):$(cat "$STORE/config-$sum")" = "1:1:$stale"
+for stale in "$sum" "$sum-0.0.1-$checker" "$sum-$version" "$sum-$version-0"; do
+  printf '%s:%s\n' "$version" "$checker" >"$STORE/config-$stale"
+  check "a marker named ${stale#"$sum"} after the hash does not pass an extending config" \
+    test "$(AGENT_GUARD_GITLEAKS_CONFIG="$CASE/marked.toml" scans_for 'ls -lc'):$(AGENT_GUARD_GITLEAKS_CONFIG="$CASE/marked.toml" scans_for 'ls -lc')" = 1:1
+  rm -f "$STORE/config-$stale"
 done
-rm -f "$STORE/config-$sum"
 
 # Other PreToolUse scans are not cached either: an Edit fragment and an MCP
 # input are scanned on every event and store nothing.
@@ -544,7 +553,12 @@ while [ "$i" -lt 300 ]; do
   i=$((i + 1))
 done
 touch "$STORE/not-ours"
+for old in "config-$f" "config-$f-0.0.1-1"; do
+  touch -t 202001010000 "$STORE/$old"
+done
 bash_status 'ls -l' >/dev/null
+check 'pruning removes the old markers of other versions' \
+  test "$(ls "$STORE" | grep -c "^config-$f\(-0.0.1-1\)*\$")" = 0
 check 'a full cache is pruned to its bound' test "$(entries)" -le 256
 check 'pruning keeps the newest entry' test "$(scans_for 'ls -l')" = 0
 check 'pruning leaves files it did not write' test -e "$STORE/not-ours"
