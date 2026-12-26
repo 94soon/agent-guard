@@ -1492,10 +1492,9 @@ fn personal_settings_pass(env: &Env, command: &str) -> Step<()> {
     if text.len() as u64 != before.0 || !sets_only_mask_measure(&text) {
         return Err(R);
     }
-    path_lookup(&env.path, "realpath")?;
     let here = std::env::current_dir().map_err(|_| R)?;
     let top = work_tree_at(env, &here).map_err(|_| R)?;
-    mask_allow_source(Path::new(&path), top.as_deref(), None).map_err(|_| R)?;
+    mask_allow_source(env, Path::new(&path), top.as_deref(), None).map_err(|_| R)?;
     if state()? != before {
         return Err(R);
     }
@@ -1642,6 +1641,8 @@ fn acl_lets_in(_: &Path) -> Step<bool> {
 }
 
 enum SourceError {
+    /// The CLI may take the path another way: the call is left to it.
+    Unknown,
     Unchecked,
     Inside,
     Acl,
@@ -1654,7 +1655,7 @@ enum SourceError {
 // The owner and mode `ls -ldn` and `stat -P` read, once no access control
 // list lets others in.
 fn pack_node(path: &Path) -> Result<fs::Metadata, SourceError> {
-    if acl_lets_in(path).map_err(|_| SourceError::Unchecked)? {
+    if acl_lets_in(path).map_err(|_| SourceError::Unknown)? {
         return Err(SourceError::Acl);
     }
     fs::symlink_metadata(path).map_err(|_| SourceError::Unchecked)
@@ -1775,17 +1776,36 @@ fn work_tree_at(env: &Env, work: &Path) -> Step<Option<PathBuf>> {
 // mask_allow_source: personal packs use tree-only, while mask allow rules
 // must also live outside the physical working directory.
 fn mask_allow_source(
+    env: &Env,
     file: &Path,
     top: Option<&Path>,
     work: Option<&Path>,
 ) -> Result<PathBuf, SourceError> {
     use SourceError::*;
+    let tool = path_lookup(&env.path, "realpath").map_err(|_| Unknown)?;
     let real = fs::canonicalize(file).map_err(|_| Unchecked)?;
+    // `$(...)` drops newlines at the end of a path, and `pwd -P` may name a
+    // directory of the data volume without /System/Volumes/Data.
+    let unlike = |path: &Path| {
+        path.starts_with("/System/Volumes") || path.as_os_str().as_bytes().contains(&b'\n')
+    };
+    if [Some(&*real), top, work].into_iter().flatten().any(unlike) {
+        return Err(Unknown);
+    }
+    // Another realpath than the system's keeps the case a name is given in.
+    if tool != Path::new("/bin/realpath") && real != file {
+        let mut command = std::process::Command::new(tool);
+        command.arg("--").arg(file);
+        let out = git_command_output(command, 4096).map_err(|_| Unknown)?.1;
+        if trim_newlines(&out) != real.as_os_str().as_bytes() {
+            return Err(Unknown);
+        }
+    }
     if !fs::symlink_metadata(&real).is_ok_and(|meta| meta.is_file()) {
         return Err(Unchecked);
     }
     let dir = real.parent().ok_or(Unchecked)?;
-    if git_above(dir).map_err(|_| Unchecked)?
+    if git_above(dir).map_err(|_| Unknown)?
         || work
             .into_iter()
             .chain(top)
@@ -1902,12 +1922,11 @@ fn policy_pack_files(env: &Env, input: &[u8]) -> Step<Vec<(&'static str, String)
             let source = if layer == "organization" {
                 org_pack_source(&file)?
             } else {
-                // resolve_path's realpath, which every personal pack goes through.
-                path_lookup(&env.path, "realpath")?;
                 if tree.is_none() {
                     tree = Some(pack_work_tree(env, input)?);
                 }
                 mask_allow_source(
+                    env,
                     Path::new(&file),
                     tree.as_ref().and_then(Option::as_deref),
                     None,
@@ -4457,6 +4476,8 @@ pub(crate) mod tests {
         assert_eq!(before_tool(), deferred, "in a repository");
         fs::remove_dir(home.join(".git")).unwrap();
         assert_eq!(before_tool(), Ok(()));
+        let volume = format!("/System/Volumes/Data{path}");
+        assert_eq!(pass(&volume, "hook-pre-tool"), deferred);
 
         let long = format!("AGENT_GUARD_MASK_MEASURE=on\n#{}", "x".repeat(65_536));
         fs::write(&file, long).unwrap();
@@ -4464,6 +4485,18 @@ pub(crate) mod tests {
         fs::remove_file(&file).unwrap();
         std::os::unix::fs::symlink("missing", &file).unwrap();
         assert_eq!(before_tool(), deferred, "a link that leads nowhere");
+
+        // Paths the CLI may take another way.
+        let link = |target: String| {
+            fs::write(&target, "AGENT_GUARD_MASK_MEASURE=on\n").unwrap();
+            mode(Path::new(&target), 0o600);
+            fs::remove_file(&file).unwrap();
+            std::os::unix::fs::symlink(target, &file).unwrap();
+            before_tool()
+        };
+        assert_eq!(link(format!("{path}/plain")), Ok(()));
+        assert_eq!(link(format!("{path}/plain\n")), deferred);
+        assert_eq!(link(format!("{volume}/plain")), deferred);
         fs::remove_dir_all(&home).unwrap();
     }
 
