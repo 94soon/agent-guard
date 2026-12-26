@@ -1,11 +1,12 @@
-"""The sandbox of verdict.py keeps a case from every program outside its run (macOS, a GitHub-hosted
-runner only).
+"""Tries the rules of verdict.py that close ways from a case to the programs outside its run (macOS, a
+GitHub-hosted runner only). The contributor guide lists the ways that may stay open.
 
     python3 -I tests/verdict/sandbox_test.py
 
 It measures the same things under each set of rules: none, each part alone, and all of them. A part has
-to close what it is for, all of them close everything, and without rules everything is open, so a check
-that would pass anyway shows. A set that takes too long is written down and the next one goes on.
+to close what it is for, all of them close everything measured here but setpriority, which is only
+printed, and without rules all of it is open, so a check that would pass anyway shows. A set that takes
+too long is written down and the next one goes on.
 
 It cannot notice that one of these rules is gone, because another one closes the same thing here or
 nothing here uses it: lsopen, appleevent-send, job-creation, user-preference-write, system-sched and
