@@ -12,7 +12,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use super::facts::{self, words_of, Around, Value};
-use super::files::{may_open, Copied, Files, Rest, Source};
+use super::files::{may_open, names_git, Copied, Files, Rest, Source};
 use super::kept::{self, Runs};
 use super::roles::{self, Role};
 use super::*;
@@ -839,7 +839,7 @@ impl Judge<'_> {
     fn files(&self) -> &Files {
         self.files.get_or_init(|| {
             let mut files = Files::of(self.whole.0, self.whole.1);
-            files.follow_copies(|copy, rest| self.is_quiet(copy, rest));
+            files.follow_copies(|copy, rest, after| self.is_quiet(copy, rest, after));
             files
         })
     }
@@ -874,19 +874,37 @@ impl Judge<'_> {
         }
         let rest = self.files().rest(self.at);
         let fed = is_fed(nodes, text);
-        !rest.any_file && written.all(|word| self.keeps(word, text, rest, fed))
+        let by_git = names_git(nodes);
+        !rest.any_file && written.all(|word| self.keeps(word, text, rest, fed, by_git))
     }
 
     // Whether what goes into the file of this word stays text. `fed` when it is
     // a here-document or the output of a search.
-    fn keeps(&self, word: &Word, text: &[u8], rest: Rest, fed: bool) -> bool {
+    fn keeps(&self, word: &Word, text: &[u8], rest: Rest, fed: bool, by_git: bool) -> bool {
+        let files = self.files();
+        // A program gets the name, as one the shell works out or in a variable.
+        let is_given = |name: Option<&[u8]>| {
+            files.may_name(self.at, name)
+                || (rest.programs || rest.git || rest.fetches)
+                    && files.is_in_environment(name, self.world.is_set)
+        };
+        // A hook that was there before may run it, as it may any script. What git
+        // itself prints is no script of its own hooks.
+        let hooks = if by_git {
+            files.after(self.at).programs
+        } else {
+            rest.programs
+        };
+        let is_script = |name: &[u8]| !fed && hooks && !is_text_name(name);
         let Some(path) = facts::literal(word) else {
             let raw = unquoted(&text[word.span.clone()]);
-            let runs =
-                kept::run_by_itself(&raw) != Runs::No || self.files().is_worked_out(word, text);
+            let name = files::last_part(word, text);
             return !self.uses.runs
                 && rest.names == Source::default()
-                && !(runs && (rest.programs || rest.git))
+                && !(files.is_worked_out(word, text) && (rest.programs || rest.git))
+                && !runs_alone(&raw, rest)
+                && (!is_script(&raw) || files.is_temporary(word))
+                && !is_given(name.as_deref())
                 && !word.pieces.iter().any(|p| matches!(p.part, Part::Code(_)));
         };
         let name = basename(path);
@@ -909,17 +927,24 @@ impl Judge<'_> {
             && (self.interpreter
                 || !is_once(&self.lower().1)
                 || !fed && (self.uses.unnamed || !is_text_name(name)));
-        !comes_back && !handed_on && !may_run && !runs_alone(path, rest)
+        !comes_back
+            && !handed_on
+            && !may_run
+            && !is_script(name)
+            && !is_given(Some(&lower))
+            && !runs_alone(path, rest)
     }
 
     // Whether nothing runs the file that text of another one goes to.
-    fn is_quiet(&self, copy: &Copied, rest: Rest) -> bool {
+    fn is_quiet(&self, copy: &Copied, rest: Rest, after: Rest) -> bool {
+        let hooks = if copy.by_git { after } else { rest }.programs;
         let Some(path) = &copy.path else {
-            return !self.uses.runs && !rest.programs;
+            return !self.uses.runs && !hooks;
         };
         let name = basename(path);
         let lower = name.to_ascii_lowercase();
-        let may_run = self.uses.runs && (count(&self.lower().0, &lower) > 1 || !is_text_name(name));
+        let may_run = self.uses.runs && count(&self.lower().0, &lower) > 1
+            || (self.uses.runs || hooks) && !is_text_name(name);
         !may_run && !runs_alone(path, rest)
     }
 
@@ -1541,6 +1566,7 @@ fn runs_alone(path: &[u8], rest: Rest) -> bool {
         Runs::No => false,
         Runs::Programs => rest.programs,
         Runs::Git => rest.programs || rest.git,
+        Runs::Fetches => rest.programs || rest.fetches,
     }
 }
 

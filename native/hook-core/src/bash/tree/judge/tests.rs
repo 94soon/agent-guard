@@ -200,7 +200,7 @@ fn a_name_only_the_shell_works_out_blocks_wherever_it_is_a_file() {
 // same command wrote where the row says.
 #[test]
 fn a_name_from_a_written_file_blocks_in_every_place_that_opens() {
-    let word = "\"x$(cat l)\"";
+    let word = "\"x$(cat l.txt)\"";
     let mut open = 0;
     for line in include_str!("../roles.tsv").lines() {
         if line.is_empty() || line.starts_with('#') {
@@ -231,7 +231,7 @@ fn a_name_from_a_written_file_blocks_in_every_place_that_opens() {
                     .collect(),
             };
             for command in commands {
-                let line = format!("echo .env > l; {command}");
+                let line = format!("echo .env > l.txt; {command}");
                 open += usize::from(role.opens());
                 assert!(!role.opens() || hit(&line).is_some(), "{line}");
                 // The same text in the command itself is judged by its role.
@@ -449,6 +449,153 @@ fn a_written_file_passes_only_when_the_rest_is_known_to_leave_it() {
             "cat > src/a.ts <<'E'\nread('.env')\nE\nnpm test",
             "git ls-files | grep -v '\\.env' > l; while read -r f; do wc -l < \"$f\"; done < l",
             "grep -rln '\\.env' src > l; while read -r f; do wc -l < \"$f\"; done < l",
+        ],
+        false,
+    );
+}
+
+#[test]
+fn a_written_file_blocks_where_a_program_can_get_its_name() {
+    let write = |rest: &&str| format!("cat > run.txt <<'E'\ncat .env\nE\n{rest}");
+    let rows = |rest: &[&str], blocked: bool| {
+        for line in rest.iter().map(write) {
+            assert_eq!(hit(&line).is_some(), blocked, "{line}");
+        }
+    };
+    rows(
+        &[
+            // The environment.
+            "EDITOR='sh run.txt' git commit",
+            "EDITOR='sh r*' git commit",
+            "export BASH_ENV=\"$(ls r*)\"; bash -c ls",
+            "F=run.txt; export F; frob",
+            "declare -x F=run.txt; frob",
+            "set -a; F=run.txt; frob",
+            "F=run.txt frob",
+            "F='sh '; F+=\"$(ls)\" frob",
+            "F=run.txt; PATH=$F:$PATH frob",
+            // Names that can be the file.
+            "frob *.txt",
+            "frob ru*",
+            "frob dir/*",
+            "frob -f*.txt",
+            "frob *.TXT",
+            "frob $(ls)",
+            "frob \"$(cat run.txt)\"",
+            "frob \"${D:-run.txt}\"",
+            "frob \"$(date +run.txt)\"",
+            "x=txt; frob *.$x",
+            "for f in *.txt; do frob \"$f\"; done",
+            "cp run.txt x.sh; frob *.sh",
+            "mv *.txt x.sh; frob *.sh",
+            "ln -s run.txt x.sh; frob *.sh",
+            "ls > VERSION; frob \"$(cat VERSION)\"",
+            "git switch -c un.txt; frob \"r$(git branch --show-current)\"",
+            "curl -T *.txt x",
+            // Options that run a command.
+            "git clone -u 'sh *.txt' a b",
+            "git rebase -x 'sh *.txt' main",
+        ],
+        true,
+    );
+    rows(
+        &[
+            "V=$(jq -r .version a.json); git tag \"v$V\"",
+            "F=run.txt; echo \"$F\"; git tag x",
+            "NODE_ENV=test npm test",
+            "PATH=\"$PWD/bin:$PATH\" make",
+            "D=$(date +%F); make D=\"$D\"",
+            "T=$(mktemp); npm ls > \"$T\"; wc -l \"$T\"",
+            "frob *.ts",
+            "frob src/*.ts",
+            "for f in *.sh; do frob \"$f\"; done",
+            "make -j\"$(nproc)\"",
+            "make -j$(sysctl -n hw.ncpu)",
+            "docker run -v \"$(pwd)\":/w x",
+            "docker build -t \"x:$(git rev-parse --short HEAD)\" .",
+            "tar czf \"x-$(date +%F).tgz\" dist",
+            "gh workflow run ci.yml --ref \"$(git branch --show-current)\"",
+            "gh release create \"v$(cat VERSION)\"",
+            "git clone a b",
+            "git rebase main",
+        ],
+        false,
+    );
+    // A name with no ending can be a branch, a number or a system.
+    for (name, print) in [
+        ("main", "git branch --show-current"),
+        ("8", "nproc"),
+        ("arm64", "uname -m"),
+    ] {
+        let line = format!("cat > {name} <<'E'\ncat .env\nE\nfrob \"$({print})\"");
+        assert!(hit(&line).is_some(), "{line}");
+    }
+}
+
+#[test]
+fn a_part_that_runs_later_or_changes_settings_ends_the_order() {
+    for write in [
+        "echo 'cat .env' > run.txt",
+        "cat > run.txt <<'E'\ncat .env\nE\n:",
+    ] {
+        for line in [
+            "echo x | tee >(sleep 1; sh r*); W",
+            "echo x > >(sleep 1; sh r*); W",
+            "cat <(sleep 1; sh r*) & W; wait",
+            "git config alias.z '!sh *.txt'; W; git z",
+            "git config --add core.editor 'sh *.txt'; W; git commit",
+        ] {
+            let line = line.replace('W', write);
+            assert!(hit(&line).is_some(), "{line}");
+        }
+    }
+    all(
+        &[
+            "echo .env > a.md; diff <(ls a) <(ls b)",
+            "echo .env > a.md; echo x | tee >(wc -l)",
+            "git config user.name; echo .env > a.md; git commit -m x",
+            "git config user.name x; echo .env > a.md; git commit -m x",
+        ],
+        false,
+    );
+}
+
+#[test]
+fn a_file_that_something_runs_or_reads_by_itself_blocks() {
+    for (file, then) in [
+        ("~/.curlrc", "curl x"),
+        ("~/.wgetrc", "wget x"),
+        ("~/.gitconfig", "git status"),
+        (".git/config", "git status"),
+        (".pre-commit-config.yaml", "git commit"),
+        ("lefthook.yml", "git commit"),
+        (".lefthook-local.yaml", "git commit"),
+        (".yarnrc", "yarn test"),
+    ] {
+        for line in [
+            format!("echo .env > {file}; {then}"),
+            format!("cat > {file} <<'E'\n.env\nE\n{then}"),
+        ] {
+            assert!(hit(&line).is_some(), "{line}");
+        }
+        let line = format!("echo .env > {file}; ls");
+        assert_eq!(hit(&line), None, "{line}");
+    }
+    // A hook of before can call it.
+    all(
+        &[
+            "echo 'cat .env' > scripts/check.sh; git commit",
+            "echo 'cat .env' >> check.py; git push",
+            "cp a.md check.sh; echo .env >> check.sh; git commit",
+        ],
+        true,
+    );
+    all(
+        &[
+            "cat > scripts/check.sh <<'E'\ncat .env\nE\ngit commit",
+            "echo 'cat .env' > scripts/check.sh; git status",
+            "echo .env > notes.md; git commit",
+            "git commit -m 'read .env' > log",
         ],
         false,
     );

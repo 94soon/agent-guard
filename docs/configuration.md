@@ -1709,11 +1709,26 @@ The native core reads the command as a tree and gives each word its role:
   when the core is sure that the rest of the command neither opens nor runs
   anything because of it. Otherwise the command blocks. Reading the file as
   text, listing it, committing it or giving it to `gh` as a message is fine.
-  Running it blocks, and so does a program or an option the core does not know
-  when it gets the file, or gets a file name that is only known at run time. A
-  file that tools run on their own, such as a makefile or a Git hook, blocks when
-  a later part of the command can run it. The content of files that were there
-  before, and what programs do on their own, stay unknown to the core.
+  After such a write these block:
+  - Running the file, or giving it to a program or an option the core does not
+    know.
+  - Giving a name that is only known at run time and can be that file (`*`,
+    `$(ls)`) to a program the core does not know, or to one that can copy, move
+    or send the file, such as `cp`, `mv`, `curl` or `gh api`. A pattern that
+    cannot match the file (`*.ts` after `notes.md`) and the output of `pwd`,
+    `nproc`, `date +%F` or `git rev-parse HEAD` pass.
+  - Such a name, or the name of the file, in an environment variable that `git`
+    or a program the core does not know gets. A variable that only the shell uses
+    passes.
+  - A later part that can run a file which tools read on their own, such as a
+    makefile, a Git hook, `.gitconfig` or `.curlrc`.
+  - `echo`, `printf` or a copy into a file that is not text by its name
+    (`scripts/check.sh`) before a program or a `git` command that runs hooks. A
+    here-document passes.
+
+  With `>( )`, `<( )` or a `git config` that changes a setting, the order of the
+  parts does not count. The content of files that were there before, and what
+  programs do on their own, stay unknown to the core.
 - `ls`, `test -f`, `[ -e ]`, `stat` and `git ls-files` may name a protected
   file, because they do not open it.
 - A file that does not exist yet can be made with `cp -n FILE .env`, which keeps
@@ -1732,9 +1747,9 @@ folder holds one, the core changes the command before it runs:
 
 - `grep -r`, `rg`, `ag` and `git grep` get the names of the protected files as
   exclusions, after the options the command already has, so that
-  `--include='*'`, `-g '*'` or the file `RIPGREP_CONFIG_PATH` names does not
-  bring them back. The agent is told which names were left out. A file given by
-  its own name is judged like the file of any other command.
+  `--include='*'` or `-g '*'` does not bring them back. The agent is told which
+  names were left out. A file given by its own name is judged like the file of
+  any other command.
 - When the folder is only known at run time (`grep -r x "$DIR"`), could not be
   looked through to its end or holds more than 60 such names, every protected
   name is left out. That includes templates and modules such as `.env.example`

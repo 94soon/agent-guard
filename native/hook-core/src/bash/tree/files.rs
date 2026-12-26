@@ -7,6 +7,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::facts::{self, words_of};
+use super::guess::{self, is_plain, Guess, Guesses};
 use super::kept::{self, File, Prints, Row};
 use super::roles::{self, Role};
 use super::*;
@@ -53,20 +54,32 @@ pub(super) struct Rest {
     /// Of the names of the files they open, and of the commands they run.
     pub names: Source,
     /// One that may run, move or hand on a file gets a name that is worked out
-    /// while the command runs.
+    /// while the command runs, and can be any.
     pub any_file: bool,
     /// Something runs files that are not named, as `make` and git's hooks do.
     pub programs: bool,
     /// Some git command runs.
     pub git: bool,
+    /// `curl` or `wget` runs.
+    pub fetches: bool,
 }
 
 impl Rest {
+    /// What a command that is not followed may do.
+    const ANYTHING: Rest = Rest {
+        names: Source::ANY,
+        any_file: true,
+        programs: true,
+        git: true,
+        fetches: true,
+    };
+
     fn add(&mut self, other: Rest) {
         self.names.add(other.names);
         self.any_file |= other.any_file;
         self.programs |= other.programs;
         self.git |= other.git;
+        self.fetches |= other.fetches;
     }
 }
 
@@ -76,6 +89,8 @@ pub(super) struct Copied {
     pub from: Source,
     /// None when only the running shell knows it.
     pub path: Option<Vec<u8>>,
+    /// What git itself prints.
+    pub by_git: bool,
     part: usize,
 }
 
@@ -96,6 +111,21 @@ pub(super) struct Files {
     // those of them that may only move it.
     handed: HashSet<Vec<u8>>,
     moved: HashSet<Vec<u8>>,
+    // What else those words can name, each with its part.
+    guesses: HashSet<(Guess, usize)>,
+    // What the variables can hold, and which of them programs get: those that
+    // are exported, all of them after `set -a`, and `X=... program`.
+    values_of: HashMap<Vec<u8>, Guesses>,
+    exported: HashSet<Vec<u8>>,
+    all_exported: bool,
+    environment: HashSet<Guess>,
+    any_environment: bool,
+    // The last parts of the paths it writes, in lower case, and whether there
+    // is one whose name is not in the text.
+    written: HashSet<Vec<u8>>,
+    written_anywhere: bool,
+    // `git switch -c x` and the like name what other git commands print.
+    names_refs: bool,
     // What the variables the command sets may hold. `@` stands for `$1` and
     // the like.
     given: HashMap<Vec<u8>, Source>,
@@ -139,12 +169,7 @@ impl Files {
         if !settled {
             files.unordered = true;
             files.now = 0;
-            files.rest_now().add(Rest {
-                names: Source::ANY,
-                any_file: true,
-                programs: true,
-                git: true,
-            });
+            files.rest_now().add(Rest::ANYTHING);
         }
         let mut after = Rest::default();
         for part in files.parts.iter_mut().rev() {
@@ -159,12 +184,23 @@ impl Files {
         self.parts[self.first(at)]
     }
 
+    /// What the parts after that one do.
+    pub(super) fn after(&self, at: usize) -> Rest {
+        self.after_part(self.first(at))
+    }
+
+    fn after_part(&self, part: usize) -> Rest {
+        let next = part + usize::from(!self.unordered);
+        self.parts.get(next).copied().unwrap_or_default()
+    }
+
     /// Text of another file in one that runs, runs. `is_quiet` says whether
-    /// nothing runs the file of a copy, given what comes with and after it.
-    pub(super) fn follow_copies(&mut self, is_quiet: impl Fn(&Copied, Rest) -> bool) {
+    /// nothing runs the file of a copy, given what comes with and after it, and
+    /// what only comes after it.
+    pub(super) fn follow_copies(&mut self, is_quiet: impl Fn(&Copied, Rest, Rest) -> bool) {
         for copy in self.copies.values() {
             let part = if self.unordered { 0 } else { copy.part };
-            if !is_quiet(copy, self.parts[part]) {
+            if !is_quiet(copy, self.parts[part], self.after_part(part)) {
                 for part in &mut self.parts[..=part] {
                     part.names.add(copy.from);
                 }
@@ -200,16 +236,206 @@ impl Files {
     /// Whether the command itself works a name out: it is not only made of
     /// variables that were there before, or that `mktemp` gave a value.
     pub(super) fn is_worked_out(&self, word: &Word, text: &[u8]) -> bool {
-        let is_set = |name: &[u8]| self.given.contains_key(name) && !self.temporary.contains(name);
         word.pieces.iter().any(|p| match &p.part {
-            Part::Param(Some(name), _) => is_set(name),
+            Part::Param(Some(name), _) => self.is_set(name),
             Part::Param(None, _) => {
-                let raw = text[p.span.clone()].strip_prefix(b"${").unwrap_or_default();
-                let len = name_len(raw);
-                len == 0 || is_set(&raw[..len])
+                let (name, rest) = expansion(&text[p.span.clone()]);
+                name.is_empty() || self.is_set(name) || is_default(rest)
             }
             part => !matches!(part, Part::Mark | Part::Text | Part::Tilde),
         })
+    }
+
+    // Whether the command gives a variable a value that is not from `mktemp`.
+    fn is_set(&self, name: &[u8]) -> bool {
+        self.given.contains_key(name) && !self.temporary.contains(name)
+    }
+
+    /// Whether a word is only a variable that `mktemp` gave a value.
+    pub(super) fn is_temporary(&self, word: &Word) -> bool {
+        word.pieces.iter().all(|p| match &p.part {
+            Part::Param(Some(name), _) => self.temporary.contains(name),
+            part => *part == Part::Mark,
+        })
+    }
+
+    /// Whether a name that the commands at `at` and after it work out can be
+    /// the file of this name, in lower case, or None for one not in the text.
+    pub(super) fn may_name(&self, at: usize, name: Option<&[u8]>) -> bool {
+        let first = self.first(at);
+        let mut later = self.guesses.iter().filter(|(_, part)| *part >= first);
+        later.any(|(guess, _)| self.fits(guess, name))
+    }
+
+    /// Whether programs get this name in a variable. `is_set` says which
+    /// variables the shell already gives them.
+    pub(super) fn is_in_environment(
+        &self,
+        name: Option<&[u8]>,
+        is_set: &dyn Fn(&[u8]) -> bool,
+    ) -> bool {
+        let is_given = |variable: &[u8]| {
+            // `$_` and `$@`.
+            name_len(variable) > 0
+                && variable != b"_"
+                && (self.all_exported || self.exported.contains(variable) || is_set(variable))
+        };
+        let holds = |(variable, values): (&Vec<u8>, &Guesses)| {
+            is_given(variable)
+                && match values {
+                    _ if self.temporary.contains(variable) => !name.is_some_and(is_plain),
+                    Some(values) => values.iter().any(|guess| self.fits(guess, name)),
+                    None => true,
+                }
+        };
+        self.any_environment
+            || self.environment.iter().any(|guess| self.fits(guess, name))
+            || self.values_of.iter().any(holds)
+    }
+
+    // Also when it can be a file that got text of another one: a copy.
+    fn fits(&self, guess: &Guess, name: Option<&[u8]>) -> bool {
+        guess.fits(name)
+            || self.held_anywhere != Source::NONE && guess.fits(None)
+            || self.held.keys().any(|held| guess.fits(Some(held)))
+    }
+
+    // What a word can name. A loop's `$f` is what the loop goes through.
+    fn guess(&self, word: &Word, text: &[u8]) -> Guesses {
+        let mut all: Guesses = Some(HashSet::new());
+        if let Fact::Known(values) = &word.value {
+            for value in values {
+                guess::join(&mut all, guess::guesses(&value.bytes, false));
+            }
+            return all;
+        }
+        if word.value == Fact::Unread {
+            return None;
+        }
+        let (mut like, mut outside) = (Vec::new(), true);
+        for (at, piece) in word.pieces.iter().enumerate() {
+            let raw = &text[piece.span.clone()];
+            // `$x` between two `:` or `/`, or at an end, is what x can be. Read
+            // so, `PATH=bin:$PATH` does not make its own value unknown.
+            let stands_alone = || {
+                let mut next = word.pieces[at + 1..]
+                    .iter()
+                    .filter(|p| p.part != Part::Mark);
+                let after = next.next().is_none_or(|p| {
+                    p.part == Part::Text && !text[p.span.clone()].first().is_some_and(is_in_name)
+                });
+                after && !like.last().is_some_and(is_in_name)
+            };
+            match &piece.part {
+                Part::Mark => continue,
+                Part::Param(Some(name), _) if self.is_set(name) && stands_alone() => {
+                    guess::join(&mut all, self.values_of.get(name)?.clone());
+                    continue;
+                }
+                Part::Text => {
+                    like.extend(raw);
+                    outside &= !raw.iter().any(|b| b"*?".contains(b));
+                    continue;
+                }
+                Part::Glob => {
+                    like.extend(raw);
+                    outside = false;
+                    continue;
+                }
+                Part::Tilde | Part::Arithmetic(_) => {}
+                Part::Param(Some(name), _) if self.is_set(name) => {
+                    let values = self.values_of.get(name)?.as_ref()?;
+                    if !values.iter().all(Guess::is_outside) {
+                        return None;
+                    }
+                }
+                Part::Param(Some(_), _) => {}
+                Part::Param(None, inner) => {
+                    let (name, rest) = expansion(raw);
+                    let has_code = inner.iter().any(|p| matches!(p.part, Part::Code(_)));
+                    if name.is_empty() || self.is_set(name) || has_code {
+                        return None;
+                    }
+                    if is_default(rest) {
+                        let rest = rest.strip_suffix(b"}").unwrap_or(rest);
+                        guess::join(&mut all, guess::guesses(rest, false));
+                    }
+                }
+                Part::Code(script) if self.is_outside(script, raw, text) => {}
+                _ => return None,
+            }
+            like.push(b'*');
+        }
+        guess::join(&mut all, guess::guesses(&like, outside));
+        all
+    }
+
+    // Whether `$(...)` prints only what the command has no part in: a line of
+    // kept.tsv says so, or `cat` reads a file the command does not write.
+    fn is_outside(&self, script: &Script, raw: &[u8], around: &[u8]) -> bool {
+        let text = script.text.as_deref().unwrap_or(around);
+        let is_end = |n: &Node| n.kind == Kind::Operator && &text[n.span.clone()] == b")";
+        let mut nodes = script
+            .nodes
+            .iter()
+            .filter(|n| n.kind != Kind::Blank && !is_end(n));
+        let (Some(node), None) = (nodes.next(), nodes.next()) else {
+            return false;
+        };
+        let Kind::Command(command) = &node.kind else {
+            return false;
+        };
+        let is_quiet = |n: &Node| match &n.kind {
+            Kind::Redirect(r) => {
+                &text[r.fd.clone()] == b"2"
+                    && &text[r.op.clone()] == b">"
+                    && facts::literal(&r.target) == Some(b"/dev/null")
+            }
+            kind => matches!(kind, Kind::Word(_) | Kind::Blank),
+        };
+        let words: Vec<&Word> = kept::after_name(command).collect();
+        if raw.starts_with(b"<")
+            || raw.starts_with(b">")
+            || !command.wrappers.is_empty()
+            || !command.nodes.iter().all(is_quiet)
+            || words_of(command).count() != words.len() + 1
+        {
+            return false;
+        }
+        let Some(row) = kept::of(command, text) else {
+            return false;
+        };
+        if command.name == Fact::Known(b"cat".to_vec()) {
+            let is_apart = |path: &[u8]| {
+                let name = basename(path).to_ascii_lowercase();
+                is_plain(&name) && !path.starts_with(b"/dev/") && !self.written.contains(&name)
+            };
+            return !self.written_anywhere
+                && matches!(words[..], [word] if word.role == Role::Read
+                    && facts::literal(word).is_some_and(is_apart));
+        }
+        row.prints == Prints::Outside
+            && !(self.names_refs && command.name == Fact::Known(b"git".to_vec()))
+    }
+
+    // Notes the files that these nodes write.
+    fn writes(&mut self, nodes: &[Node], text: &[u8]) {
+        for node in nodes {
+            let word = match &node.kind {
+                Kind::Redirect(r) if text[r.op.clone()].contains(&b'>') => &r.target,
+                Kind::Word(word) if word.role == Role::Write => word,
+                _ => continue,
+            };
+            let name = match facts::literal(word) {
+                Some(path) if path.starts_with(b"/dev/") => continue,
+                Some(path) => Some(basename(path).to_ascii_lowercase()),
+                None => last_part(word, text),
+            };
+            match name {
+                Some(name) => _ = self.written.insert(name),
+                None => self.written_anywhere = true,
+            }
+        }
     }
 
     // Whether a word may be the name of any file.
@@ -241,20 +467,21 @@ impl Files {
         if from == Source::NONE {
             return;
         }
+        let by_git = names_git(nodes);
         for node in nodes {
             match &node.kind {
                 Kind::Redirect(r)
                     if text[r.op.clone()].contains(&b'>') && &text[r.op.clone()] != b">&" =>
                 {
-                    self.copy(&r.target, text, from)
+                    self.copy(&r.target, text, from, by_git)
                 }
-                Kind::Word(word) if word.role == Role::Write => self.copy(word, text, from),
+                Kind::Word(word) if word.role == Role::Write => self.copy(word, text, from, by_git),
                 _ => {}
             }
         }
     }
 
-    fn copy(&mut self, word: &Word, text: &[u8], from: Source) {
+    fn copy(&mut self, word: &Word, text: &[u8], from: Source, by_git: bool) {
         let path = facts::literal(word).map(|p| p[word.from.min(p.len())..].to_vec());
         match &path {
             Some(path) if path.starts_with(b"/dev/") => return,
@@ -269,6 +496,7 @@ impl Files {
             let copied = Copied {
                 from,
                 path,
+                by_git,
                 part: self.now,
             };
             self.copies
@@ -311,6 +539,7 @@ impl Files {
                     piped = false;
                     let stdin = self.redirects(inner, text, stdin);
                     self.compound(*shape, inner, text);
+                    self.writes(inner, text);
                     last = self.nodes(inner, text, stdin);
                     self.copies(inner, text, last);
                     printed.add(last);
@@ -331,12 +560,7 @@ impl Files {
                 }
                 Kind::Unread(_) => {
                     self.unordered = true;
-                    self.rest_now().add(Rest {
-                        names: Source::ANY,
-                        any_file: true,
-                        programs: true,
-                        git: true,
-                    });
+                    self.rest_now().add(Rest::ANYTHING);
                     self.any_variable = Source::ANY;
                     printed = Source::ANY;
                 }
@@ -358,13 +582,18 @@ impl Files {
                     _ => None,
                 });
                 if let Some(name) = words.next() {
-                    let mut from = all(words.map(|w| self.word(w, text)));
+                    let mut from = Source::NONE;
+                    let mut values: Guesses = Some(HashSet::new());
+                    for word in words {
+                        from.add(self.word(word, text));
+                        guess::join(&mut values, self.guess(word, text));
+                    }
                     let is_in =
                         |n: &Node| n.kind == Kind::Keyword && &text[n.span.clone()] == b"in";
                     if !nodes.iter().any(is_in) {
-                        from = self.value_of(b"@");
+                        (from, values) = (self.value_of(b"@"), None);
                     }
-                    self.give(&text[name.span.clone()], from);
+                    self.give_one_of(&text[name.span.clone()], from, values);
                 }
             }
             Shape::Test | Shape::Case => {
@@ -389,8 +618,14 @@ impl Files {
     }
 
     fn give(&mut self, name: &[u8], from: Source) {
+        self.give_one_of(name, from, None);
+    }
+
+    fn give_one_of(&mut self, name: &[u8], from: Source, values: Guesses) {
         self.given.entry(name.to_vec()).or_default().add(from);
         self.temporary.remove(name);
+        let all = self.values_of.entry(name.to_vec());
+        guess::join(all.or_insert_with(|| Some(HashSet::new())), values);
     }
 
     fn value_of(&self, name: &[u8]) -> Source {
@@ -478,6 +713,8 @@ impl Files {
         let stdin = self.redirects(&command.nodes, text, input);
         self.input.add(stdin);
         let row = kept::of(command, text);
+        self.writes(&command.nodes, text);
+        self.exports(command, row, text);
         self.uses(command, row, text, stdin);
         let printed = self.prints(command, row, text, stdin);
         let mut content = printed.and(stdin);
@@ -492,6 +729,51 @@ impl Files {
         printed
     }
 
+    // Which variables the command gives to programs.
+    fn exports(&mut self, command: &Command, row: Option<&Row>, text: &[u8]) {
+        let name: &[u8] = match &command.name {
+            Fact::Known(name) if name.is_empty() => return,
+            Fact::Known(name) => name,
+            _ => b"$",
+        };
+        let after: Vec<&Word> = kept::after_name(command).collect();
+        // `X=... program` and `env X=... program`.
+        if row.is_none() || is_one_of(name, "git curl wget") {
+            let before = words_of(command).count() - after.len();
+            for word in words_of(command).take(before) {
+                if facts::assigns(word, text) {
+                    match self.guess(word, text) {
+                        Some(guesses) => self.environment.extend(guesses),
+                        None => self.any_environment = true,
+                    }
+                }
+            }
+        }
+        let has = |letter: u8| {
+            after.iter().any(|w| match facts::literal(w) {
+                Some([b'-', letters @ ..]) => letters.contains(&letter),
+                Some(_) => false,
+                None => !facts::assigns(w, text),
+            })
+        };
+        self.all_exported |= name == b"set" && has(b'a')
+            || after
+                .iter()
+                .any(|w| facts::literal(w) == Some(b"allexport"));
+        if name == b"export"
+            || is_one_of(name, "declare typeset local readonly integer float") && has(b'x')
+        {
+            for word in after {
+                let raw = &text[word.span.clone()];
+                let raw = facts::literal(word).unwrap_or(raw);
+                match name_len(raw) {
+                    0 => self.all_exported |= !raw.starts_with(b"-"),
+                    len => _ = self.exported.insert(raw[..len].to_vec()),
+                }
+            }
+        }
+    }
+
     // Whether the command may run, move or hand on a file, and which.
     fn uses(&mut self, command: &Command, row: Option<&Row>, text: &[u8], stdin: Source) {
         let name: &[u8] = match &command.name {
@@ -502,8 +784,17 @@ impl Files {
             || command.wrappers.iter().any(|w| w == b"exec");
         let is_git = name == b"git";
         self.rest_now().git |= is_git;
+        self.rest_now().fetches |= is_one_of(name, "curl wget");
         if name.is_empty() {
             return;
+        }
+        if is_git {
+            // An alias or a program that a later command runs.
+            self.unordered |= kept::changes_settings(command);
+            let names = "switch checkout branch tag symbolic-ref update-ref worktree";
+            let is_it = |w: &Word| facts::literal(w).is_some_and(|w| is_one_of(w, names));
+            self.names_refs |=
+                row.is_none_or(|r| r.prints != Prints::Outside) && words_of(command).any(is_it);
         }
         let row = match row {
             Some(row) => {
@@ -529,10 +820,21 @@ impl Files {
             row.is_some() && w.role == Role::Write && (name != b"ln" || at == last)
         };
         let by_xargs = command.wrappers.iter().any(|w| w == b"xargs");
-        let any = words
-            .iter()
-            .enumerate()
-            .any(|(at, w)| !is_target(at, w) && self.may_be_any(w, text));
+        let mut any = false;
+        for (at, word) in words.iter().enumerate() {
+            if is_target(at, word) || !self.may_be_any(word, text) {
+                continue;
+            }
+            // A link shows the text that comes later.
+            self.unordered |= name == b"ln";
+            match self.guess(word, text) {
+                Some(guesses) => {
+                    let part = self.now;
+                    self.guesses.extend(guesses.into_iter().map(|g| (g, part)));
+                }
+                None => any = true,
+            }
+        }
         // These find files, or read their names, and run a command on them.
         let finds = row.is_none() && is_one_of(name, "find fd fdfind parallel entr");
         // Code in a word that is not read here: `trap 'sh r*' EXIT`.
@@ -544,10 +846,11 @@ impl Files {
             }
             _ => false,
         };
-        let finds = finds || row.is_none() && words.iter().any(is_code);
-        if any || by_xargs || finds {
+        let has_code = row.is_none() && words.iter().any(is_code);
+        // It may run later: `tmux new -d 'sh r*'`, or an alias.
+        self.unordered |= has_code;
+        if any || by_xargs || finds || has_code {
             self.rest_now().any_file = true;
-            // A link shows the text that comes later.
             self.unordered |= name == b"ln";
         }
         let mut held = Source::NONE;
@@ -605,8 +908,7 @@ impl Files {
                 self.name(names);
             }
             if facts::assigns(word, text) {
-                let raw = &text[word.span.clone()];
-                self.assign(raw, from);
+                self.assign(word, text, from);
             }
         }
         self.give(b"_", words);
@@ -667,8 +969,10 @@ impl Files {
         let mut printed = match row.map(|r| r.prints) {
             Some(Prints::Nothing) => return Source::NONE,
             // `xargs echo` prints its names.
-            Some(Prints::Words) if is_wrapped(b"xargs") => return words.and(stdin),
-            Some(Prints::Words) => return words,
+            Some(Prints::Words | Prints::Outside) if is_wrapped(b"xargs") => {
+                return words.and(stdin)
+            }
+            Some(Prints::Words | Prints::Outside) => return words,
             Some(Prints::Text) => words.and(stdin),
             Some(Prints::Unknown) => words.and(stdin).and(Source::PROGRAM),
             None => return words.and(stdin.of_files()).and(Source::PROGRAM),
@@ -683,8 +987,15 @@ impl Files {
     }
 
     // `x=...`
-    fn assign(&mut self, raw: &[u8], from: Source) {
+    fn assign(&mut self, word: &Word, text: &[u8], from: Source) {
+        let raw = &text[word.span.clone()];
         let name = &raw[..name_len(raw)];
+        // `x+=` and `x[1]=` make a value of more than this word.
+        let values = if raw[name.len()..].starts_with(b"=") {
+            self.guess(word, text)
+        } else {
+            None
+        };
         let value = raw.get(name.len() + 1..).unwrap_or_default();
         let value = value.strip_prefix(b"\"").unwrap_or(value);
         let made = value.starts_with(b"$(mktemp")
@@ -692,7 +1003,7 @@ impl Files {
             && matches!(value.iter().position(|b| *b == b')'), Some(at)
                 if value.len() - at <= 2);
         let is_new = !self.given.contains_key(name) || self.temporary.contains(name);
-        self.give(name, from);
+        self.give_one_of(name, from, values);
         if made && is_new {
             self.temporary.insert(name.to_vec());
         }
@@ -736,6 +1047,9 @@ impl Files {
         let mut from = Source::NONE;
         for piece in pieces {
             let raw = &text[piece.span.clone()];
+            // `<(...)` and `>(...)` run beside the commands after them.
+            self.unordered |= matches!(piece.part, Part::Code(_))
+                && (raw.starts_with(b"<") || raw.starts_with(b">"));
             from.add(match &piece.part {
                 Part::Code(script) if raw.starts_with(b">") => {
                     self.script(Some(script), text, Source::ANY);
@@ -789,6 +1103,20 @@ impl Files {
     }
 }
 
+// Whether a name goes on at this byte of a word.
+fn is_in_name(byte: &u8) -> bool {
+    is_plain(&[*byte]) || b"*?".contains(byte)
+}
+
+/// Whether these nodes are a command of git, with nothing in front of it.
+pub(super) fn names_git(nodes: &[Node]) -> bool {
+    let first = nodes.iter().find_map(|n| match &n.kind {
+        Kind::Word(word) => Some(word),
+        _ => None,
+    });
+    first.is_some_and(|w| facts::literal(w) == Some(b"git"))
+}
+
 // Where each part of the command after the first starts. The commands of a
 // pipe run together.
 fn starts(nodes: &[Node], text: &[u8]) -> Vec<usize> {
@@ -806,6 +1134,31 @@ fn starts(nodes: &[Node], text: &[u8]) -> Vec<usize> {
         }
     }
     starts
+}
+
+// The name in `${x...}`, empty for `$1` and the like, and what follows it.
+fn expansion(raw: &[u8]) -> (&[u8], &[u8]) {
+    let raw = raw.strip_prefix(b"${").unwrap_or_default();
+    raw.split_at(name_len(raw))
+}
+
+// `-word}` of `${x:-word}`, or with `=` or `+`: another value than that of x.
+fn is_default(rest: &[u8]) -> bool {
+    let rest = rest.strip_prefix(b":").unwrap_or(rest);
+    matches!(rest.first(), Some(b'-' | b'=' | b'+'))
+}
+
+/// The last part of a path that only the running shell knows, in lower case,
+/// where the text has that part: `"$DIR/notes.md"`.
+pub(super) fn last_part(word: &Word, text: &[u8]) -> Option<Vec<u8>> {
+    let pieces = word.pieces.iter().filter(|p| p.part != Part::Mark);
+    let end = pieces.rev().take_while(|p| p.part == Part::Text);
+    let mut end: Vec<&[u8]> = end.map(|p| &text[p.span.clone()]).collect();
+    end.reverse();
+    let end = end.concat();
+    let at = end.iter().rposition(|b| *b == b'/')?;
+    let name = end[at + 1..].to_ascii_lowercase();
+    is_plain(&name).then_some(name)
 }
 
 fn is_v(word: &Word) -> bool {

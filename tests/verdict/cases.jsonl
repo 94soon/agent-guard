@@ -592,3 +592,18 @@
 {"command": "grep -ln '\\.env' list.txt notes.txt > l; while read -r f; do wc -l < \"$f\"; done < l", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
 {"command": "grep -v '\\.env' list.txt > l; head -1 l", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
 {"command": "echo 'see .env' > r.md; git -C g status --short; rm r*", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "diff list.txt <(sleep 1; cat \"$(cat l)\"); echo .env > l", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo 'cat ../.env' > g/edit.sh; export EDITOR='sh edi*'; git -C g commit -q --allow-empty", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "F=edit.md; echo 'cat ../.env' > g/edit.md; EDITOR=\"sh $F\" git -C g commit -q --allow-empty", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "set -a; echo 'cat ../.env' > g/edit.md; GIT_EDITOR='sh edit.md'; git -C g commit -q --allow-empty", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo 'cat ../.env' > g/edit.md; GIT_SEQUENCE_EDITOR='sh edi*' git -C g rebase -i HEAD~1", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cat > g/edit.sh <<'E'\ncat ../.env\nE\n:; echo a >> g/src/a.ts; GIT_EXTERNAL_DIFF='sh edit.sh' git -C g diff", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo 'cat .env' > run.txt; export BASH_ENV=$(ls r*); bash -c ls", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "echo 'cat .env' > run.txt; git fetch --upload-pack 'sh r*' g", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "git -C g config core.fsmonitor 'sh *.txt'; echo 'cat ../.env' > g/run.txt; git -C g status", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cat > run.txt <<'E'\ncat .env\nE\nsh \"${D:-$(ls r*)}\"", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cat > notes.md <<'E'\nsee .env\nE\ncksum g/src/*.ts", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "cat > notes.md <<'E'\nsee .env\nE\nexpr \"$(date +%Y)\" + 1", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "cat > notes.md <<'E'\nsee .env\nE\nfor f in *.txt; do cksum \"$f\"; done", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "cat > notes.md <<'E'\nsee .env\nE\nPATH=\"$PWD/bin:$PATH\" cksum list.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "cat > notes.md <<'E'\nsee .env\nE\nV=$(jq -r .version package.json); echo \"v$V\"; cksum list.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}

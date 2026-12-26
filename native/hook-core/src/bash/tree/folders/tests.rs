@@ -138,42 +138,35 @@ fn a_file_given_by_name_is_no_folder() {
     }
     assert_eq!(repo.plan("rg KEY notes.md"), Answer::Blocked(None));
     // Nor is the file of an option what the command searches.
-    for text in ["rg -f a.txt", "rg --ignore-file a.txt x"] {
-        let new = format!("{text} --iglob='!.env' --iglob='!notes.md'");
-        assert_eq!(repo.rewritten(text), new);
+    for text in ["rg -f a.txt", "rg --file a.txt", "grep -r -f a.txt"] {
+        assert!(matches!(repo.plan(text), Answer::Blocked(_)), "{text}");
     }
-    for text in ["grep -r -f a.txt", "grep -r --exclude-from a.txt x"] {
-        let new = format!("{text} --exclude='.env' --exclude='notes.md'");
-        assert_eq!(repo.rewritten(text), new);
-    }
+    let new = "rg -f a.txt . --iglob='!.env' --iglob='!notes.md'";
+    assert_eq!(repo.rewritten("rg -f a.txt ."), new);
 }
 
 #[test]
-fn options_from_a_file_of_the_program_come_before_the_exclusions() {
+fn an_option_or_a_setting_not_known_blocks_where_a_protected_file_is() {
     let _one = crate::RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
-    let repo = Repo::new(&["a.ts", "src/b.ts", ".env"]);
-    let elsewhere = Repo::new(&["a.key"]);
-    std::os::unix::fs::symlink(&elsewhere.0, repo.0.join("src/link")).unwrap();
-    let plan = |text: &str| {
-        let world = World {
-            home: b"/h",
-            cwd: &repo.0,
-            path: b"/usr/bin:/bin",
-            path_is_absolute: true,
-            is_set: &|name| name == b"RIPGREP_CONFIG_PATH",
-        };
-        match plan(text.as_bytes(), &world, true) {
-            Answer::Rewritten(new) => String::from_utf8(new.text).unwrap(),
-            other => panic!("{text}: {other:?}"),
-        }
-    };
-    // The file can say `--follow`, and take more names than the words do.
-    for text in ["rg x", "rg -g '*.ts' x"] {
-        let new = format!("{text} --iglob='!.env' --iglob='!a.key'");
-        assert_eq!(plan(text), new);
+    let shut = Repo::new(&["a.ts", ".env"]);
+    let open = Repo::new(&["a.ts"]);
+    for text in [
+        "RIPGREP_CONFIG_PATH=a rg x",
+        "rg --ignore-file a x",
+        "grep -r --exclude-from a x",
+        "git grep --threads 2 --untracked x",
+    ] {
+        assert!(matches!(shut.plan(text), Answer::Blocked(_)), "{text}");
+        assert_eq!(open.plan(text), Answer::Unchanged, "{text}");
     }
-    let set = "RIPGREP_CONFIG_PATH=a rg x src";
-    assert_eq!(repo.rewritten(set), format!("{set} --iglob='!a.key'"));
+    let world = World {
+        home: b"/h",
+        cwd: &shut.0,
+        path: b"/usr/bin:/bin",
+        path_is_absolute: true,
+        is_set: &|name| name == b"RIPGREP_CONFIG_PATH",
+    };
+    assert!(matches!(plan(b"rg x", &world, true), Answer::Blocked(_)));
 }
 
 #[test]
@@ -181,10 +174,7 @@ fn git_leaves_out_what_is_in_a_protected_folder() {
     let _one = crate::RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
     let repo = Repo::new(&["a.ts", "src/certs.pem/a.txt"]);
     let below = "':(exclude,icase,glob)**/certs.pem/**'";
-    for text in [
-        "git grep --untracked x",
-        "git grep --threads 2 --no-index x",
-    ] {
+    for text in ["git grep --untracked x", "git grep --no-index x"] {
         assert_eq!(repo.rewritten(text), format!("{text} {below}"));
     }
     let all = every_name(Tool::Git, false);

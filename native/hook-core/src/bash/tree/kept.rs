@@ -20,6 +20,7 @@ pub(super) enum File {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Prints {
     Nothing,
+    Outside,
     Words,
     Text,
     Unknown,
@@ -63,6 +64,7 @@ fn row(line: &'static str) -> Option<Row> {
         },
         prints: match field()? {
             "nothing" => Prints::Nothing,
+            "outside" => Prints::Outside,
             "words" => Prints::Words,
             "text" => Prints::Text,
             "unknown" => Prints::Unknown,
@@ -98,7 +100,7 @@ pub(super) fn of(command: &Command, text: &[u8]) -> Option<&'static Row> {
     let Fact::Known(name) = &command.name else {
         return None;
     };
-    if !command.trusted && !command.configured {
+    if !command.trusted {
         return None;
     }
     if name == b"find" {
@@ -138,17 +140,30 @@ fn line(name: &[u8], given: &[Given<'_>]) -> Option<&'static Row> {
         // One that roles.tsv gives a value or does not know stands as it is.
         options().any(is_it) || given.iter().any(|g| g.1 == Some(option.as_bytes()))
     };
-    let counts =
-        |r: &&&Row| r.when == "-" || r.when.split(' ').any(|both| both.split('+').all(&has));
-    let row = of_name.iter().filter(fits).find(counts)?;
-    let is_known = |g: &Given<'_>| {
-        g.1.is_some_and(|w| {
-            let start = w.iter().position(|b| *b == b'=').map_or(w, |at| &w[..at]);
-            listed(row.options, ' ', w)
-                || listed(row.options, ' ', start) && start.starts_with(b"--")
-                || roles::takes(name, under, w)
-        })
+    let knows = |row: &Row, w: &[u8]| {
+        let start = w.iter().position(|b| *b == b'=').map_or(w, |at| &w[..at]);
+        listed(row.options, ' ', w)
+            || listed(row.options, ' ', start) && start.starts_with(b"--")
+            || roles::takes(name, under, w)
     };
+    let first_word = first + usize::from(!under.is_empty());
+    let from_outside = |row: &Row| {
+        let is_it = |w: &[u8]| {
+            if w.starts_with(b"-") {
+                knows(row, w)
+            } else {
+                stands_outside(w)
+            }
+        };
+        let mut words = given.iter().skip(first_word);
+        words.all(|g| g.1.is_some_and(is_it))
+    };
+    let counts = |r: &&&Row| {
+        (r.when == "-" || r.when.split(' ').any(|both| both.split('+').all(&has)))
+            && (r.prints != Prints::Outside || from_outside(r))
+    };
+    let row = of_name.iter().filter(fits).find(counts)?;
+    let is_known = |g: &Given<'_>| g.1.is_some_and(|w| knows(row, w));
     let is_plain = |g: &Given<'_>| g.0 != Role::Unknown || row.file != File::Text;
     let opens = |g: &Given<'_>| match g.0 {
         Role::Program(language) => g.1.is_none_or(|text| roles::can_open(language, text)),
@@ -158,6 +173,53 @@ fn line(name: &[u8], given: &[Given<'_>]) -> Option<&'static Row> {
     };
     (options().all(is_known) && given.iter().all(is_plain) && !given.iter().any(opens))
         .then_some(*row)
+}
+
+// Whether an operand is a commit, a setting of the machine or a date in
+// numbers, so that a program that prints it back prints no name of a file.
+fn stands_outside(word: &[u8]) -> bool {
+    if let Some(format) = word.strip_prefix(b"+") {
+        let mut bytes = format.iter();
+        while let Some(byte) = bytes.next() {
+            let is_number = match byte {
+                b'%' => bytes
+                    .next()
+                    .is_some_and(|b| b"sFTYmdHMSjyCeGgVuwk".contains(b)),
+                byte => b"-_.:/TZ ".contains(byte),
+            };
+            if !is_number {
+                return false;
+            }
+        }
+        return true;
+    }
+    let commit = word.strip_prefix(b"origin/").unwrap_or(word);
+    let is_step = |b: &u8| b.is_ascii_digit() || b"~^".contains(b);
+    is_one_of(commit, "main master develop")
+        || commit
+            .strip_prefix(b"HEAD")
+            .is_some_and(|steps| steps.iter().all(is_step))
+        || word.starts_with(b"hw.")
+}
+
+/// Whether a git command changes what later ones do, with a file of settings.
+/// `git config NAME` and `git config --get NAME` only read.
+pub(super) fn changes_settings(command: &Command) -> bool {
+    let words: Vec<Option<&[u8]>> = after_name(command).map(facts::literal).collect();
+    let Some(at) = words.iter().position(|w| *w == Some(b"config")) else {
+        return false;
+    };
+    let is_option = |w: &&Option<&[u8]>| w.is_some_and(|w| w.starts_with(b"-"));
+    let (options, operands): (Vec<_>, Vec<_>) = words[at + 1..].iter().partition(is_option);
+    let reads = "--get --get-all --get-regexp --get-urlmatch --list -l";
+    let is_read = |w: &Option<&[u8]>| w.is_some_and(|w| is_one_of(w, reads));
+    let only_scope = |w: &Option<&[u8]>| {
+        w.is_some_and(|w| is_one_of(w, "--global --local --system --worktree --null -z"))
+    };
+    let only_reads = options.iter().any(is_read)
+        || matches!(operands.first(), Some(Some(b"get" | b"list")))
+        || operands.len() < 2 && options.iter().all(only_scope);
+    !only_reads
 }
 
 // `find` without an action only lists, `-delete` removes, and after `-exec`
@@ -266,9 +328,19 @@ pub(super) fn prints_variables(command: &Command) -> bool {
     words.iter().all(is_option) || words.iter().any(|w| is_p(w))
 }
 
+// Files that hold commands, or name files to read, for a program that finds
+// them by their own name. Source and settings of a project are not here.
 const RUN_BY_THEMSELVES: &str = "makefile gnumakefile bsdmakefile package.json justfile .justfile \
+    rakefile rakefile.rb taskfile.yml taskfile.yaml taskfile.dist.yml taskfile.dist.yaml .envrc \
     .zshenv .zshrc .zprofile .zlogin .zlogout .bashrc .bash_profile .bash_login .bash_logout \
-    .bash_aliases .profile conftest.py sitecustomize.py usercustomize.py .gitconfig";
+    .bash_aliases .profile .inputrc conftest.py sitecustomize.py usercustomize.py \
+    .npmrc .yarnrc .yarnrc.yml .irbrc .pryrc .gdbinit .lldbinit .psqlrc .sqliterc \
+    .vimrc .exrc .tmux.conf .screenrc \
+    .pre-commit-config.yaml .pre-commit-config.yml .huskyrc .huskyrc.json .overcommit.yml \
+    .lintstagedrc .lintstagedrc.json .lintstagedrc.yml .lintstagedrc.yaml";
+
+// They read these before their own arguments.
+const FETCH: &str = ".curlrc _curlrc .wgetrc .netrc _netrc";
 
 const HOOKS: &str = "applypatch-msg pre-applypatch post-applypatch pre-commit pre-merge-commit \
     prepare-commit-msg commit-msg post-commit pre-rebase post-checkout post-merge pre-push \
@@ -283,6 +355,8 @@ pub(super) enum Runs {
     Programs,
     /// These, and almost every git command.
     Git,
+    /// These, and `curl` and `wget`.
+    Fetches,
 }
 
 pub(super) fn run_by_itself(path: &[u8]) -> Runs {
@@ -291,11 +365,19 @@ pub(super) fn run_by_itself(path: &[u8]) -> Runs {
     let (name, dirs) = steps.split_last().expect("a split gives one part");
     let git = dirs.iter().position(|d| *d == b".git");
     let in_git = git.is_some_and(|at| dirs[at + 1..].contains(&&b"hooks"[..]))
-        || dirs.last() == Some(&&b".git"[..]) && name.starts_with(b"config");
-    if in_git || is_one_of(name, HOOKS) || name == b".gitconfig" {
+        || dirs.last() == Some(&&b".git"[..]) && name.starts_with(b"config")
+        || path.ends_with(b"git/config")
+        || path.ends_with(b".ssh/config");
+    // `lefthook.yml`, `.lefthook-local.toml` and the like.
+    let lefthook = name.strip_prefix(b".").unwrap_or(name);
+    if in_git || is_one_of(name, HOOKS) || is_one_of(name, ".gitconfig .gitmodules") {
         Runs::Git
+    } else if is_one_of(name, FETCH) {
+        Runs::Fetches
     } else if dirs.contains(&&b".husky"[..])
         || is_one_of(name, RUN_BY_THEMSELVES)
+        || lefthook.starts_with(b"lefthook.")
+        || lefthook.starts_with(b"lefthook-local.")
         || name.ends_with(b".mk")
     {
         Runs::Programs
@@ -365,6 +447,24 @@ mod tests {
                 Some((File::Text, Prints::Unknown, false)),
             ),
             ("git mv a b", None),
+            ("git rebase -x a b", None),
+            ("git clone -u a b", None),
+            (
+                "git cherry-pick -x a",
+                Some((File::Name, Prints::Unknown, true)),
+            ),
+            (
+                "git -C g rev-parse --short=7 HEAD~2",
+                Some((File::Name, Prints::Outside, false)),
+            ),
+            ("git rev-parse a", Some((File::Name, Prints::Words, false))),
+            ("date +%F-%H%M", Some((File::Name, Prints::Outside, false))),
+            ("date +%F.md", Some((File::Name, Prints::Words, false))),
+            (
+                "sysctl -n hw.ncpu",
+                Some((File::Name, Prints::Outside, false)),
+            ),
+            ("sysctl -n a", None),
             (
                 "gh pr view 1 --json a",
                 Some((File::Name, Prints::Unknown, false)),
@@ -390,6 +490,10 @@ mod tests {
             ("a.mk", Runs::Programs),
             ("package.json", Runs::Programs),
             ("/h/.zshenv", Runs::Programs),
+            (".pre-commit-config.yaml", Runs::Programs),
+            ("a/.lefthook-local.toml", Runs::Programs),
+            ("/h/.config/git/config", Runs::Git),
+            ("/h/.curlrc", Runs::Fetches),
             ("notes.md", Runs::No),
         ] {
             assert_eq!(run_by_itself(path.as_bytes()), runs, "{path}");

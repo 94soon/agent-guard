@@ -522,10 +522,13 @@ impl Searches<'_> {
         args: &[Arg<'_>],
     ) -> Search {
         let (_, at, words) = named(command).expect("the caller read its name");
-        // What a file of rg's options adds stands before these words, and an
-        // exclusion behind them wins over it.
-        let sure = (command.trusted || command.configured)
-            && !args.iter().any(|arg| arg.role == Role::Unknown);
+        // The file of `rg -f FILE` is no folder, and what the search goes through
+        // then is not in the text.
+        let only_patterns = tool != Tool::Git
+            && args.iter().any(|arg| arg.role == Role::Read && arg.valued)
+            && !args.iter().any(Arg::is_searched);
+        let sure =
+            command.trusted && !only_patterns && !args.iter().any(|arg| arg.role == Role::Unknown);
         let end = args.iter().position(Arg::is_end);
         let end = end.filter(|_| tool != Tool::Git);
         let runtime = |args: &[Arg<'_>]| args.iter().any(|arg| arg.value.is_none());
@@ -551,7 +554,7 @@ impl Searches<'_> {
             .collect();
         let plain = |p: &&[u8]| !p.iter().any(|b| b"{\\/".contains(b));
         let takes = match tool {
-            _ if !sure || command.configured || runtime(args) => Takes::All,
+            _ if !sure || runtime(args) => Takes::All,
             Tool::Git
                 if !has_option(
                     args,
@@ -608,7 +611,7 @@ impl Searches<'_> {
         };
         let follows = match tool {
             Tool::Grep => has_option(args, b"RS", b"ABCmdDef", &["--dereference-recursive"]),
-            Tool::Rg => has_option(args, b"L", b"ABCmjMdtTErefg", &["--follow"]),
+            Tool::Rg => has_option(args, b"L", b"ABCmjMtTErefg", &["--follow"]),
             Tool::Ag => has_option(args, b"f", b"ABCmG", &["--follow"]),
             Tool::Git => false,
         };
@@ -617,7 +620,7 @@ impl Searches<'_> {
             place: (own && sure).then_some(place),
             folders,
             flat: false,
-            follows: follows || !sure || command.configured,
+            follows: follows || !sure,
             takes,
             top,
         }
@@ -757,7 +760,8 @@ fn leave_out(tool: Tool, name: &str, dir: bool, top: bool) -> String {
         Tool::Ag => format!("--ignore='{name}'"),
         Tool::Git => {
             let top = if top { "top," } else { "" };
-            // The name alone is a file: git looks at each path by itself.
+            // The name alone is a file: git looks at each path by itself. All
+            // that is below a protected folder is protected.
             let below = if dir { "/**" } else { "" };
             format!("':(exclude,{top}icase,glob)**/{name}{below}'")
         }

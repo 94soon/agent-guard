@@ -11,6 +11,7 @@ use super::text::name_len;
 mod facts;
 mod files;
 pub(crate) mod folders;
+mod guess;
 pub(crate) mod judge;
 mod kept;
 #[cfg(test)]
@@ -90,8 +91,6 @@ pub(crate) struct Command {
     pub wrappers: Vec<Vec<u8>>,
     /// Nothing before this command can have changed what the name runs.
     pub trusted: bool,
-    /// It would be trusted, but takes more options from a file of rg's.
-    pub configured: bool,
     pub cwd: Fact<Vec<u8>>,
 }
 
@@ -655,7 +654,6 @@ impl<'a> Reader<'a> {
             name: Fact::Unread,
             wrappers: Vec::new(),
             trusted: false,
-            configured: false,
             cwd: Fact::Unread,
         };
         nodes.push(node(start..self.at, Kind::Command(command)));

@@ -305,11 +305,8 @@ impl State<'_> {
                 b"grep" | b"egrep" | b"fgrep" => b"GREP_OPTIONS",
                 _ => b"",
             };
-            if !options.is_empty() && ((self.around.is_set)(options) || crate::holds(text, options))
-            {
-                command.configured = command.trusted && name == b"rg";
-                command.trusted = false;
-            }
+            command.trusted &= options.is_empty()
+                || !(self.around.is_set)(options) && !crate::holds(text, options);
             if name == b"env" {
                 while words.get(at + 1).is_some_and(|w| assigns(w, text)) {
                     at += 1;
