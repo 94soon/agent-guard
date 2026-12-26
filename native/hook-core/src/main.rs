@@ -3337,7 +3337,6 @@ fn audit_prune(dir: &str, start: u64) {
         return;
     }
     events.sort_unstable_by(|a, b| b.cmp(a));
-    events.dedup();
     let mut kept = 0;
     for (name, time) in events {
         if time >= cutoff + AUDIT_EARLY_SECONDS && kept < AUDIT_KEEP_AFTER_PRUNE {
