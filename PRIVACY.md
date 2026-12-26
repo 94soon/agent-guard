@@ -143,12 +143,14 @@ and never stand in for a scan:
   unavailable.
 - `gitleaks-clean/` holds at most 256 entries for repeated Bash command scans
   that finished clean within the last ten minutes. An entry is named by a
-  SHA-256 of the scanned command text together with the Agent Guard version,
-  the scan flags, the gitleaks path, file identity and version, and the values
-  of `GITLEAKS_CONFIG` and `GITLEAKS_CONFIG_TOML`. It holds a format number, the
-  SHA-256 of the gitleaks configuration file, and the time of the scan. Each
-  `config-<SHA-256>` marker holds only the Agent Guard version and a format
-  number. The scanned text is never stored.
+  SHA-256 of the scanned command text together with the Agent Guard version, the
+  format number of the configuration check, the scan flags, the gitleaks path,
+  file identity and version, and the values of `GITLEAKS_CONFIG` and
+  `GITLEAKS_CONFIG_TOML`. It holds a format number, the SHA-256 of the gitleaks
+  configuration file, and the time of the scan. A marker file for each checked
+  configuration is empty: its name, `config-<SHA-256>-<version>-<format>`, holds
+  the SHA-256 of that file, the Agent Guard version, and the format number of
+  the check. The scanned text is never stored.
 - `deny-path-regex-<mode>-<key>` files hold the regular expressions built from
   the protected-path deny list. The name holds the Agent Guard version, the
   file identity of the deny list and of the `agent-guard` script, and the
