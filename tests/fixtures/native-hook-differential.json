@@ -931,13 +931,15 @@
     "args": [
      "hook-pre-tool"
     ],
+    "native": "defer bash-workdir",
     "input": {
      "hook_event_name": "PreToolUse",
      "session_id": "parity",
      "cwd": "{{REPO}}",
      "tool_name": "Bash",
      "tool_input": {
-      "command": "ls -la src"
+      "command": "ls -la src",
+      "workdir": "{{REPO}}/src/.."
      }
     }
    },

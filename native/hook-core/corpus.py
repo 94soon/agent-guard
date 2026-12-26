@@ -641,6 +641,9 @@ def bash_first(command):
     return {"args": ["hook-pre-tool"], "native": "defer bash-workdir",
             "input": ev({"command": command, "workdir": "{{REPO}}/src/.."}, "Bash")}
 glob_step = bash_first("ls *.md")
+steps = named["warm-sequence-block-then-prompt-then-stop"]["steps"]
+assert steps[3] == steps[4], steps
+steps[3] = bash_first(steps[3]["input"]["tool_input"]["command"])
 for name, command in [
     ("bash-ls", "ls -la"),
     ("bash-wc", "wc -l README.md src/lib.js"),
