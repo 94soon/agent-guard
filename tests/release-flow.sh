@@ -391,8 +391,8 @@ awk '/^      - name: Dispatch candidate verification/ { on = 1; next } on && /^ 
   MODE=publish SOURCE_SHA="$current" RELEASE_SHA="$current" RELEASE_BRANCH=main bash "$case_dir/dispatch-step.sh"
 ) || fail 'the publish fallback dispatch step runs'
 grep -Fxq 'workflow run performance.yml --ref main' "$case_dir/dispatch.log" || fail 'fallback measures the merge commit'
-# mutation-check.yml is dispatched despite its push trigger: a later merge can
-# cancel its queued push run.
+# mutation-check.yml is dispatched despite its push trigger: its queued push run
+# can wait behind an earlier one until the release's checks wait ends.
 dispatched_as_required() {
   cut -f1 "$ROOT/.github/release-checks.tsv" | sort -u | while IFS= read -r workflow; do
     if [ "$workflow" != mutation-check.yml ] \
