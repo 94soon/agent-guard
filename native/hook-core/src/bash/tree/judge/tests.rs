@@ -949,6 +949,16 @@ fn only_a_file_that_is_not_replaced_may_get_a_protected_name() {
 }
 
 #[test]
+fn a_name_is_read_in_every_directory_the_command_was_in() {
+    let many: Vec<String> = (0..2000).map(|n| format!("cd d{n}")).collect();
+    let many = many.join("\n");
+    assert_eq!(hit(&format!("{many}\ncat x.json")), None);
+    // Only the whole path is protected.
+    let held = hit(&format!("cd service-account7\n{many}\ncat x.json")).unwrap();
+    assert_eq!(held.text, b"/usr/service-account7/x.json");
+}
+
+#[test]
 fn only_a_write_to_the_personal_configuration_blocks() {
     let world = World {
         home: b"/h",

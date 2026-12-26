@@ -376,10 +376,11 @@ system program that `ALLOWED` in `verdict.py` does not name. A program it
 refuses ends with the exit status 126.
 
 These ways to a program outside the run may stay open; none has been measured: a
-system notification it waits for, shared memory, a program copied into the
-case's folder, and everything below the folder that `xcode-select -p` prints.
-The last two still run under the other rules. So a new case names no program
-outside its own run.
+system notification it waits for, shared memory, semaphores and message queues,
+a program copied into the case's folder, and everything below the folder that
+`xcode-select -p` prints. The last two still run under the other rules. So a new
+case names no program outside its own run. `tests/verdict/sandbox_test.py` does
+not test the network rule.
 
 Commands run only on a GitHub-hosted runner, where a gap in the sandbox reaches
 nobody's programs: `verdict.py answers`, `tests/verdict/sandbox_test.py`, which
@@ -472,9 +473,11 @@ gh run list --workflow mutation-check.yml --branch main --event push --status su
 git log --first-parent --oneline <passed-sha>..<failed-sha>
 ```
 
-A cancelled run has no verdict; read the next run that finished. Do not rerun an
-old main push run: it joins the same group and can cancel the newest waiting
-run. Dispatch the workflow instead, as below. The failed job's log names the surviving mutants. Check out a commit from that
+A cancelled run has no verdict; read the next run that passed or failed. Do not
+rerun an old main push run: it joins the same group and can cancel the newest
+waiting run. Dispatch the workflow instead, as below.
+
+The failed job's log names the surviving mutants. Check out a commit from that
 list and run `sh tests/mutation-check.sh ID...` with those ids. To run every
 group at one commit instead, push a temporary branch there, dispatch the
 workflow on it and delete the branch afterwards.
@@ -581,7 +584,7 @@ on a push to `main`, when dispatched, and on a pull request that changes what it
 | Plugin Layout | Codex, Claude, marketplaces, release archive, and submission metadata |
 | HOL Plugin Scanner | Independent plugin scanner |
 | PR ticket | The PR body names a Linear ticket, `94S-<number>`. `Fixes 94S-123` closes the ticket on merge; `Refs 94S-123` or `Part of 94S-123` links it without closing, for the earlier PRs of a multi-PR ticket. Dependabot PRs and the `release/v*` PRs of `github-actions[bot]` pass. An outside contributor has no ticket, so the check fails until a maintainer creates one and edits the PR body, which re-runs it. The release workflow dispatches `pr-ticket.yml` on its release branch because its PR starts no `pull_request` run |
-| Rule mutations fail a test (group) | Each hand-written rule mutant fails a listed test; every group runs on a push to `main` and daily, and release verification dispatches every group at the release SHA, including at a merge commit, whose push run can wait behind an earlier main run longer than the release's 150-minute wait. A pull request runs `Rule mutations fail a test (selected)` for its selected mutants instead, behind `Rule mutation gate` |
+| Rule mutations fail a test (group) | Each hand-written rule mutant fails a listed test; every group runs on a push to `main` and daily, and release verification dispatches every group at the release SHA, including at a merge commit, whose push run can wait behind an earlier main run and miss the release's 150-minute wait. A pull request runs `Rule mutations fail a test (selected)` for its selected mutants instead, behind `Rule mutation gate` |
 
 Only the Linux scanner job (partition 4) and the Linux Codex navigation job
 install the pinned, checksum-verified real scanner, the second for the rule
@@ -689,8 +692,8 @@ branch SHA.
 ## Release candidates
 
 `release-candidate.yml` cuts `vX.Y.Z-rc.N` from current `main`, so that the
-experimental native hook core can be measured from a real marketplace install
-before a release ships it. Dispatch it with the version the candidate is for
+native hook core can be measured from a real marketplace install before a
+release ships it. Dispatch it with the version the candidate is for
 (one after the latest release) and the candidate number. On a macOS arm64
 runner it runs `scripts/prepare-release-candidate.sh`, builds the core into
 `plugins/agent-guard/libexec` with `scripts/build-hook-core.sh` and runs

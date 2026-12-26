@@ -1,5 +1,5 @@
 name: release candidate
-# A candidate exists to measure the experimental native hook core
+# A candidate exists to measure the native hook core
 # (AGENT_GUARD_NATIVE_HOOKS=on) from a real marketplace install before any
 # release ships it. It must not reach a user who did not ask for it:
 # - the tag vX.Y.Z-rc.N is on a commit beside main, so main, its marketplace

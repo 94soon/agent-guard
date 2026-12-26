@@ -10,6 +10,7 @@ use std::sync::LazyLock;
 
 use super::cwd::base;
 use super::deny_path::entries;
+use super::lines::Matcher;
 use crate::DENY_READ_PATHS;
 
 // A shell `case` pattern of literals and `*`.
@@ -49,6 +50,19 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
     };
     entries(DENY_READ_PATHS).map(rule).collect()
 });
+
+// deny_pattern_allows_env_exception.
+const RELAXED: [&[u8]; 9] = [
+    b".env*",
+    b"*.env",
+    b"*.env.*",
+    b"*.envrc",
+    b"*.envrc.*",
+    b"env.*",
+    b"envrc.*",
+    b".flaskenv.*",
+    b".dev.vars.*",
+];
 
 /// Whether an entry names this path itself. No exception holds for a directory.
 pub(super) fn is_listed(path: &[u8]) -> bool {
@@ -140,21 +154,30 @@ pub(crate) fn matches_deny(path: &[u8]) -> bool {
         return true;
     }
     let exception = has_env_exception(path);
-    // deny_pattern_allows_env_exception.
-    let relaxed: [&[u8]; 9] = [
-        b".env*",
-        b"*.env",
-        b"*.env.*",
-        b"*.envrc",
-        b"*.envrc.*",
-        b"env.*",
-        b"envrc.*",
-        b".flaskenv.*",
-        b".dev.vars.*",
-    ];
     RULES
         .iter()
-        .any(|rule| glob(&rule.itself, &rooted) && !(exception && relaxed.contains(&rule.entry)))
+        .any(|rule| glob(&rule.itself, &rooted) && !(exception && RELAXED.contains(&rule.entry)))
+}
+
+/// What matches_deny finds in a path with a `/` put before it: in one whose
+/// name has an exception, or in one without.
+pub(super) fn matcher(exception: bool) -> Matcher {
+    let pattern = |rule: &Rule| {
+        let mut pattern = b"/".to_vec();
+        for b in rule.entry {
+            match b {
+                b'*' => pattern.extend(b".*"),
+                b'.' => pattern.extend(b"\\."),
+                b => pattern.push(*b),
+            }
+        }
+        let itself = !(exception && RELAXED.contains(&rule.entry));
+        pattern.extend(if itself { &b"(/|$)"[..] } else { b"/" });
+        pattern
+    };
+    let patterns: Vec<Vec<u8>> = RULES.iter().map(pattern).collect();
+    let patterns: Vec<&[u8]> = patterns.iter().map(Vec::as_slice).collect();
+    Matcher::new(&patterns).expect("the deny list reads as patterns")
 }
 
 // normalize_path.
@@ -215,8 +238,18 @@ mod tests {
         assert!(!RULES
             .iter()
             .any(|rule| rule.entry.iter().any(|b| br"?[\".contains(b))));
+        let mut matchers = [matcher(false), matcher(true)];
         for case in cases("candidate_matches_deny") {
-            let status = i32::from(!matches_deny(case.input.as_bytes()));
+            let path = case.input.as_bytes();
+            let status = i32::from(!matches_deny(path));
+            // The same wherever the path is split.
+            let rooted = [b"/", path].concat();
+            let matcher = &mut matchers[usize::from(has_env_exception(path))];
+            for at in 0..=rooted.len() {
+                let place = matcher.after(&rooted[..at]);
+                let held = matcher.matches_after(&place, &rooted[at..]);
+                assert_eq!(status, i32::from(!held), "{:?} at {at}", case.input);
+            }
             for (locale, expected) in &case.outcomes {
                 assert_eq!(status, expected.status, "{:?} {locale}", case.input);
             }
