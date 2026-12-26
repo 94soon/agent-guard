@@ -45,11 +45,14 @@ def codex_commands():
 
 
 def warmup():
-    # A clean Read leaves the state a warm session has; a glob command builds
-    # the deny-path regex caches the core waits for.
+    # A clean Read leaves the state a warm session has. A glob command that the
+    # core leaves to the CLI, for its directory, then makes on both sides the
+    # caches only the CLI keeps.
     read = {"hook_event_name": "PreToolUse", "session_id": "parity", "cwd": "{{REPO}}", "tool_name": "Read",
             "tool_input": {"file_path": "{{REPO}}/README.md"}}
-    return [{"args": ["hook-pre-tool"], "input": read}, step("ls *.md")]
+    first = step("ls *.md")
+    first["input"]["tool_input"]["workdir"] = "{{REPO}}/src/.."
+    return [{"args": ["hook-pre-tool"], "input": read}, first]
 
 
 def cases(prefix, commands, host):
