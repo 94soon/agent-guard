@@ -959,7 +959,7 @@ fn a_name_is_read_in_every_directory_the_command_was_in() {
 }
 
 #[test]
-fn a_file_is_looked_for_in_a_folder_named_after_missing_ones() {
+fn a_file_is_looked_for_in_every_folder_a_series_of_cd_may_end_in() {
     let _one = crate::RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
     let folder = std::fs::canonicalize(crate::tests::fresh_dir("judge-dirs")).unwrap();
     for dir in ["held", "plain"] {
@@ -977,10 +977,48 @@ fn a_file_is_looked_for_in_a_folder_named_after_missing_ones() {
         path_is_absolute: true,
         is_set: &|_| false,
     };
+    // `@` stands for the command.
+    let may_be_there = [
+        "cd /w/no1\ncd /w/no2\ncd /w/held\n@",
+        "cd no1\ncd no2\ncd held\n@",
+        "cd no1; cd held; @",
+        "cd no1 || cd held; @",
+        "! cd no1 && cd held; @",
+        "cd held; cd no1 && ls; @",
+        "cd held && cd no1; @",
+        "cd plain; cd ../held; @",
+        "cd no1 & cd held; @",
+        "(cd no1; cd held; @)",
+        "{ cd no1; cd held; }; @",
+        "if true; then cd no1; cd held; fi; @",
+        "for i in 1 2; do @; cd no1; cd held; done",
+        "f() { cd held; }; f; @",
+        "ls | cd held; @",
+        "sh -c 'cd no1\ncd held\n@'",
+        "pushd held; cd ../plain; popd; @",
+        "cd held; cd ../plain; cd -; @",
+        "CDPATH=held; cd sub; @",
+        "HOME=$PWD/held; cd; @",
+        "cd h*; @",
+        "cd $D; @",
+        "cp -R held new; cd new; @",
+        "{ sleep 1; cd new && @; } & mv held new",
+    ];
+    let is_elsewhere = [
+        "cd /w/no1\ncd /w/no2\ncd /w/plain\n@",
+        "cd no1 && @",
+        "cd held && cd ../plain && @",
+        "(cd held; ls); cd plain; @",
+        "cd held & cd plain; @",
+        "cd plain; @; cd ..; cd plain; @",
+        "cd plain && ! if true; then cd no1/../no2; fi\n@",
+        "mkdir -p new; cd new; cd ../plain; @",
+    ];
     for command in ["grep 'tls\\.key' t*", "cat .env.example"] {
-        for (dir, blocked) in [("held", true), ("plain", false)] {
-            let to = ["no1", "no2", dir].map(|dir| format!("cd {}/{dir}\n", folder.display()));
-            let text = to.concat() + command;
+        let blocked = may_be_there.iter().map(|text| (text, true));
+        for (text, blocked) in blocked.chain(is_elsewhere.iter().map(|text| (text, false))) {
+            let text = text.replace('@', command);
+            let text = text.replace("/w", &folder.display().to_string());
             let hit = judge(text.as_bytes(), &world, &mut Names::default());
             assert_eq!(hit.is_some(), blocked, "{text}");
         }
