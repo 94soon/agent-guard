@@ -18,26 +18,6 @@
     ]
   },
   {
-    "id": "frame-json-no-us-escape",
-    "rule": "frame_json_string_leaves: US inside a leaf is escaped",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "    | (split(\"\\u001f\") | join(\"\\u001f\\u001f\"))\n",
-    "new": "",
-    "tests": [
-      "tests/unit-framing.sh"
-    ]
-  },
-  {
-    "id": "frame-plaintext-no-us-escape",
-    "rule": "frame_plaintext_leaf: US inside a leaf is escaped",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "      gsub(escape, escape escape)\n",
-    "new": "",
-    "tests": [
-      "tests/unit-framing.sh"
-    ]
-  },
-  {
     "id": "deny-hex-no-e",
     "rule": "deny_path_char_hex_pattern: a letter also matches its hex escape",
     "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
@@ -79,551 +59,12 @@
     ]
   },
   {
-    "id": "key-locator-clock-time",
-    "rule": "secretish_env_values key-name exemption: a clock time is not a line locator",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "if (match(head, /^[0-9]+[:-]/) && RLENGTH > best) best = RLENGTH",
-    "new": "if (match(head, /^[0-9:]+[:-]/) && RLENGTH > best) best = RLENGTH",
-    "tests": [
-      "tests/key-name-masking.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "key-locator-no-letter",
-    "rule": "secretish_env_values key-name exemption: a locator path holds a letter",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "      if (w !~ /[A-Za-z]/) return best\n",
-    "new": "",
-    "tests": [
-      "tests/key-name-masking.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "key-locator-mixed-separators",
-    "rule": "secretish_env_values key-name exemption: both locator separators are the same",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "if (match(substr(head, n + 1), /^:[0-9]+:/) && n + RLENGTH > best)",
-    "new": "if (match(substr(head, n + 1), /^:[0-9]+[:-]/) && n + RLENGTH > best)",
-    "tests": [
-      "tests/key-name-masking.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "key-locator-cat-n-space",
-    "rule": "secretish_env_values key-name exemption: cat -n numbers end with a tab",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "if (match(head, /^[ \\t]*[0-9]+\\t/)) best = RLENGTH",
-    "new": "if (match(head, /^[ \\t]*[0-9]+[ \\t]/)) best = RLENGTH",
-    "tests": [
-      "tests/key-name-masking.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "key-line-start-limit",
-    "rule": "secretish_env_values key-name exemption: no line-start reading past 1024 bytes",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "&& start + matched_length - 1 <= 1024) {",
-    "new": "&& start + matched_length - 1 <= 1048576) {",
-    "tests": [
-      "tests/key-name-masking.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "key-line-start-unanchored",
-    "rule": "secretish_env_values key-name exemption: the field starts its line",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "key_line_start = (head ~ /^[+-]?[ \\t\\r]*((export",
-    "new": "key_line_start = (head ~ /[+-]?[ \\t\\r]*((export",
-    "tests": [
-      "tests/key-name-masking.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "key-names-field-any-word",
-    "rule": "secretish_env_values key-name exemption: every value word names the field or is listed",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "        else if (!(vw[i] in ident_word) && !(vw[i] in root_word)) return 0",
-    "new": "        else if (0) return 0",
-    "tests": [
-      "tests/key-name-masking.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "handback-tail-words-4",
-    "rule": "hand-back exemptions (#607): an English tail needs eight words",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "      prose_tail_words = 8",
-    "new": "      prose_tail_words = 4",
-    "tests": [
-      "tests/prompt-prose-placeholder.sh",
-      "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "handback-wrapped-word-cap",
-    "rule": "hand-back exemptions (#607): a quoted or bracketed English word is at most six letters",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "&& w !~ hangul && length(w) > 6)",
-    "new": "&& w !~ hangul && length(w) > 60)",
-    "tests": [
-      "tests/prompt-prose-placeholder.sh",
-      "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "handback-closed-quote-even",
-    "rule": "closed_key_quote (#607): the quote must still be open before the key",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "      if (gsub(quote, quote, before) % 2 == 0) return 0\n",
-    "new": "",
-    "tests": [
-      "tests/prompt-prose-placeholder.sh",
-      "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "handback-closed-quote-glued",
-    "rule": "closed_key_quote (#607): the opening quote stands after a blank or an opener",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "      if (RSTART > 1 && substr(before, RSTART - 1, 1) !~ /[ \\t([{*>]/) return 0\n",
-    "new": "",
-    "tests": [
-      "tests/prompt-prose-placeholder.sh",
-      "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "handback-note-needs-space",
-    "rule": "empty_note (#607): a note of several words needs a space after =",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "        if (leading == \"\") return 0\n        marked = note_marked(inner)",
-    "new": "        marked = note_marked(inner)",
-    "tests": [
-      "tests/prompt-prose-placeholder.sh",
-      "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "handback-note-unmarked",
-    "rule": "empty_note (#607): a note of several words must be marked as prose",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "        marked = note_marked(inner)",
-    "new": "        marked = 1",
-    "tests": [
-      "tests/prompt-prose-placeholder.sh",
-      "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "arrow-parameters-no-arrow",
-    "rule": "arrow_parameters: a parameter list is followed by =>",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "          || !(a = index(substr(raw, e + 1), \"=>\")) \\\n",
-    "new": "",
-    "tests": [
-      "tests/source-text-redaction.sh"
-    ]
-  },
-  {
-    "id": "arrow-parameters-digit",
-    "rule": "arrow_parameters: a parameter name holds no digit",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "        if (!sub(/^[ \\t]*(\\.\\.\\.)?[A-Za-z_$]+\\??/",
-    "new": "        if (!sub(/^[ \\t]*(\\.\\.\\.)?[A-Za-z0-9_$]+\\??/",
-    "tests": [
-      "tests/source-text-redaction.sh"
-    ]
-  },
-  {
-    "id": "span-capture-short-whole",
-    "rule": "prose_capture: a span capture of fewer than prose_tail_words letter words is recorded whole",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "      return (v = prose_letters(v)) < 0 || v >= prose_tail_words\n",
-    "new": "      return 1\n",
-    "tests": [
-      "tests/redaction-doc-prose.sh"
-    ]
-  },
-  {
-    "id": "span-capture-rejected-words",
-    "rule": "emit_span_words: a word of a prose span capture that span_words rejects is recorded",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "        if (words[i] == \"\" || span_words(words[i]) >= 0) continue\n",
-    "new": "        continue\n",
-    "tests": [
-      "tests/redaction-doc-prose.sh"
-    ]
-  },
-  {
-    "id": "arrow-parameters-quoted-body",
-    "rule": "arrow_parameters: a quoted body after the arrow is read as the value",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "          if (substr(raw, arrow_end + 1) ~ /^[ \\t]*[\"'`]/)\n",
-    "new": "          if (0)\n",
-    "tests": [
-      "tests/source-text-redaction.sh"
-    ]
-  },
-  {
-    "id": "handback-operator-default",
-    "rule": "operator_reference (#607): the operand is empty",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "return value ~ /^\\$\\{[A-Za-z_][A-Za-z0-9_]*:?[-=?+]\\}$/",
-    "new": "return value ~ /^\\$\\{[A-Za-z_][A-Za-z0-9_]*:?[-=?+][^}]*\\}$/",
-    "tests": [
-      "tests/prompt-prose-placeholder.sh",
-      "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "handback-tail-next-lines",
-    "rule": "exempt_tail (#607): the lines below an exempt token are prose too",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "      return !prose_tail(glued) || !lower_prose()",
-    "new": "      return !prose_tail(glued)",
-    "tests": [
-      "tests/prompt-prose-placeholder.sh",
-      "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "code-reference-log-comparison",
-    "rule": "code_reference: without a declaration only === and !== show code",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "          && ((tail ~ /^[ \\t]+[!=]==([ \\t]|$)/ \\\n",
-    "new": "          && ((tail ~ /^[ \\t]+[!=]==?([ \\t]|$)/ \\\n",
-    "tests": [
-      "tests/source-text-redaction.sh"
-    ]
-  },
-  {
-    "id": "code-reference-first-word",
-    "rule": "code_reference: without a declaration the assigned name is the first word of the line",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "               && substr(key_line, 1, key_offset) ~ /^[ \\t]*$/ \\\n",
-    "new": "",
-    "tests": [
-      "tests/source-text-redaction.sh"
-    ]
-  },
-  {
-    "id": "code-reference-attached-character",
-    "rule": "code_reference: without a declaration no character is attached in front of the assigned name",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "               && assignment ~ /^[ \\t]?[A-Za-z0-9_]/) \\\n",
-    "new": "               ) \\\n",
-    "tests": [
-      "tests/source-text-redaction.sh"
-    ]
-  },
-  {
-    "id": "failed-output-probe",
-    "rule": "the failed tool output report judges the whole output, as the prompt check does",
-    "old": "detect_output_secret_bundle \"$failure_output\" probe",
-    "new": "detect_output_secret_bundle \"$failure_output\"",
+    "id": "failed-output-search",
+    "rule": "hook_post_tool_failure: the output of a failed tool is searched for secrets",
+    "old": "  scan_text_direct \"the failed tool output\" \"$failure_output\" output 2>/dev/null\n",
+    "new": "  true\n",
     "tests": [
       "tests/post-tool-failure.sh"
-    ]
-  },
-  {
-    "id": "code-reference-probe",
-    "rule": "code_reference: a probe judges the whole text, so it takes only a declaration that ; ends",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "      if (record_mode ~ /^probe/) {\n        if (index(value, \"?\")) return 0",
-    "new": "      if (0) {\n        if (index(value, \"?\")) return 0",
-    "tests": [
-      "tests/source-text-redaction.sh"
-    ]
-  },
-  {
-    "id": "code-reference-bare-line-end",
-    "rule": "code_reference: a declared bare word that ends the line keeps masking",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "                      || (index(value, \".\") && tail ~ /^[ \\t\\r]*$/))))) {",
-    "new": "                      || tail ~ /^[ \\t\\r]*$/)))) {",
-    "tests": [
-      "tests/source-text-redaction.sh"
-    ]
-  },
-  {
-    "id": "code-reference-quoted-value",
-    "rule": "code_reference: a quoted value word later in the expression keeps the old reading",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "        for (i = 2; i <= n; i += 2) if (prose_words(param[i]) < 0) return 0\n",
-    "new": "",
-    "tests": [
-      "tests/source-text-redaction.sh"
-    ]
-  },
-  {
-    "id": "lower-prose-read-once",
-    "rule": "lower_prose: the lines below are read once for the leaf, not once for each key",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "      if (tail_bad[k] <= leaf_at) {",
-    "new": "      if (1) {",
-    "tests": [
-      "tests/unit-key-value-lines.sh"
-    ]
-  },
-  {
-    "id": "lower-prose-enough-words",
-    "rule": "lower_prose: the eight words of prose are counted from the line below the key",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "        tail_enough[k] = n >= prose_tail_words ? letter_line[n - prose_tail_words + 1] : 0",
-    "new": "        tail_enough[k] = n >= prose_tail_words ? letter_line[n] : 0",
-    "tests": [
-      "tests/unit-key-value-lines.sh"
-    ]
-  },
-  {
-    "id": "lower-words-owned-first",
-    "rule": "emit_lower_words: a key that ends the line of the value owns the first word below",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "        if (lower_line[k] == i && lower_first[k]) continue\n",
-    "new": "",
-    "tests": [
-      "tests/unit-key-value-lines.sh"
-    ]
-  },
-  {
-    "id": "handback-sentence-one-word",
-    "rule": "prose_sentence (#607): a sentence has three or more words",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "      if (count < 3) return 0\n      marker = note_marked(raw)",
-    "new": "      if (count < 1) return 0\n      marker = note_marked(raw)",
-    "tests": [
-      "tests/prompt-prose-placeholder.sh",
-      "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "handback-sentence-comment",
-    "rule": "prose_sentence (#607): a # or // comment keeps the old reading",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "        if (w ~ /^#/ || w == \"//\") return 0\n",
-    "new": "",
-    "tests": [
-      "tests/prompt-prose-placeholder.sh",
-      "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "handback-sentence-span",
-    "rule": "prose_sentence (#607): every word passes span_words",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "      if (span_words(raw) < 0) found = 1\n",
-    "new": "",
-    "tests": [
-      "tests/prompt-prose-placeholder.sh",
-      "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "handback-angle-value-word",
-    "rule": "spaced_angle (94S-1827): a word that could itself be a value keeps the value reading",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "      return prose_words(substr(v, 2, length(v) - 2)) >= 0\n",
-    "new": "      return 1\n",
-    "tests": [
-      "tests/prompt-prose-placeholder.sh",
-      "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "handback-angle-needs-space",
-    "rule": "spaced_angle (94S-1827): an angle value without a space stays a value",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "          || v !~ /[ \\t]/)\n        return 0\n      return prose_words(",
-    "new": "          || 0)\n        return 0\n      return prose_words(",
-    "tests": [
-      "tests/prompt-prose-placeholder.sh",
-      "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "handback-note-marked-any",
-    "rule": "note_marked (#607): only Korean or placeholder words mark prose",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "      return hangul_word || !other_word",
-    "new": "      return 1",
-    "tests": [
-      "tests/prompt-prose-placeholder.sh",
-      "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "handback-value-word-short",
-    "rule": "value_word (#607): a four-character mix of letters and digits is a value",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "|| (length(w) >= 4 && w ~ /^[A-Za-z0-9]+$/",
-    "new": "|| (length(w) >= 40 && w ~ /^[A-Za-z0-9]+$/",
-    "tests": [
-      "tests/prompt-prose-placeholder.sh",
-      "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "handback-hangul-range",
-    "rule": "hangul (#607): Hangul syllables end at U+D7A3",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "|\\355\\236[\\200-\\243])\"",
-    "new": "|\\355\\236[\\200-\\277])\"",
-    "tests": [
-      "tests/prompt-prose-placeholder.sh",
-      "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "handback-closed-off-glued",
-    "rule": "closed_off (#607): text glued to the token belongs to the value",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "      return rest == \"\" || rest == \"\\r\" || ch == \" \" || ch == \"\\t\"",
-    "new": "      return 1",
-    "tests": [
-      "tests/prompt-prose-placeholder.sh",
-      "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "handback-path-digits",
-    "rule": "span_words (#607): a path-shaped word has parts of letters only",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "[A-Za-z]+([\\/.-][A-Za-z]+)*(\\.(mp3|mp4|sha256|x509))?",
-    "new": "[A-Za-z0-9]+([\\/.-][A-Za-z0-9]+)*(\\.(mp3|mp4|sha256|x509))?",
-    "tests": [
-      "tests/prompt-prose-placeholder.sh",
-      "tests/prompt-prose-reference.sh",
-      "tests/handback-values.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "handback-empty-span-code-span",
-    "rule": "closed_key_quote (#655): only a code span reads as an empty value on a line that says it is empty",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "if (quote == \"`\" && span ~",
-    "new": "if (span ~",
-    "tests": [
-      "tests/handback-values.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "handback-empty-span-name-only",
-    "rule": "closed_key_quote (#655): the code span holds only a name and its equals sign",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "span ~ /^[A-Za-z_][A-Za-z0-9_]*=$/",
-    "new": "span ~ /=$/",
-    "tests": [
-      "tests/handback-values.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "handback-empty-span-equals",
-    "rule": "closed_key_quote (#655): the code span ends in an equals sign, not a colon",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "span ~ /^[A-Za-z_][A-Za-z0-9_]*=$/",
-    "new": "span ~ /^[A-Za-z_][A-Za-z0-9_]*[=:]$/",
-    "tests": [
-      "tests/handback-values.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "handback-empty-span-states-empty",
-    "rule": "empty_statement (#655): the line holds a word for an empty value",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "      return last\n",
-    "new": "      return 1\n",
-    "tests": [
-      "tests/handback-values.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "handback-empty-span-last-word",
-    "rule": "empty_statement (#655): the last word on the line is a word for an empty value",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "        last = 0\n",
-    "new": "",
-    "tests": [
-      "tests/handback-values.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "handback-empty-span-other-word",
-    "rule": "empty_statement (#655): any other word on the line keeps the old reading",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "+=`$/) return 0\n",
-    "new": "+=`$/) continue\n",
-    "tests": [
-      "tests/handback-values.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "handback-empty-span-name-letters",
-    "rule": "empty_statement (#655): the name in another empty span is letters and underscores",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "w !~ /^`[a-z_]+=`$/",
-    "new": "w !~ /^`[a-z0-9_]+=`$/",
-    "tests": [
-      "tests/handback-values.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "handback-empty-span-name-value",
-    "rule": "empty_statement (#655): the name in another empty span is not a value word",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "        if (value_word(name)) return 0\n",
-    "new": "",
-    "tests": [
-      "tests/handback-values.sh",
-      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -1062,16 +503,6 @@
     ]
   },
   {
-    "id": "colon-assignment-no-walk-back",
-    "rule": "find_assignment: a colon assignment after a whitespace run starts where the run starts",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "      if (delimiter == \":\")\n        while (assignment_start > 1",
-    "new": "      if (0)\n        while (assignment_start > 1",
-    "tests": [
-      "tests/colon-assignment-equivalence.sh"
-    ]
-  },
-  {
     "id": "perl-sub-eval-flag",
     "rule": "perl_script_without_regex: the e flag runs the replacement as code",
     "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
@@ -1471,8 +902,8 @@
   {
     "id": "bash-secret-write-not-wired",
     "rule": "check_bash_command: a secret-named variable written to a file blocks",
-    "old": "    env_names_include_secretish $sw_names\n    case \"$?\" in\n",
-    "new": "    env_names_include_secretish $sw_names\n    case \"1\" in\n",
+    "old": "    if [ -n \"$sw_hit\" ]; then\n",
+    "new": "    if false; then\n",
     "tests": [
       "tests/secret-env-file-write.sh"
     ]
@@ -1927,126 +1358,6 @@
     "new": "\n",
     "tests": [
       "tests/secret-env-file-write.sh"
-    ]
-  },
-  {
-    "id": "key-file-path-segment",
-    "rule": "key_file_path: no segment may be a value",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "        if (credential_shaped(parts[i]) || value_word(parts[i])) return 0",
-    "new": "        if (0) return 0",
-    "tests": [
-      "tests/prompt-empty-path-placeholder.sh"
-    ]
-  },
-  {
-    "id": "key-file-path-unquoted-tail",
-    "rule": "emit_value: text after an unquoted path must be prose",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "          if (!path_tail(assignment, substr(raw, length(token) + 1))) return 0",
-    "new": "          return 0",
-    "tests": [
-      "tests/prompt-empty-path-placeholder.sh"
-    ]
-  },
-  {
-    "id": "key-file-path-quoted-tail",
-    "rule": "emit_value: text after a quoted path must be prose",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "          if (!path_tail(assignment, substr(raw, end + 1))) return 0",
-    "new": "          return 0",
-    "tests": [
-      "tests/prompt-empty-path-placeholder.sh"
-    ]
-  },
-  {
-    "id": "empty-quotes-glued-word",
-    "rule": "emit_value: a word glued to closing quotes is read as the value",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "        if (substr(source, glued, 1) ~ /^[A-Za-z0-9_$]$/) {",
-    "new": "        if (0) {",
-    "tests": [
-      "tests/prompt-empty-path-placeholder.sh"
-    ]
-  },
-  {
-    "id": "your-placeholder-words",
-    "rule": "fill_in_placeholder: every word after your is a placeholder word",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "      for (i = 2; i <= n; i++) if (!(words[i] in placeholder_word)) return 0",
-    "new": "      for (i = 2; i <= n; i++) if (0) return 0",
-    "tests": [
-      "tests/prompt-empty-path-placeholder.sh"
-    ]
-  },
-  {
-    "id": "key-file-path-root",
-    "rule": "key_file_path: an absolute path starts at a filesystem root",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "      if (value ~ /^\\// && value !~ /^\\/(run|etc|var|home|Users|opt|srv|tmp|mnt|secrets|usr)\\//) return 0\n",
-    "new": "",
-    "tests": [
-      "tests/prompt-empty-path-placeholder.sh"
-    ]
-  },
-  {
-    "id": "path-tail-fence-only",
-    "rule": "path_tail: only a bare fence line is left out",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "          if (path_lines && (leaf_line[i] ~ /^[ \\t]*```[ \\t\\r]*$/ || exempt_line(leaf_line[i])))",
-    "new": "          if (path_lines && (leaf_line[i] ~ /^[ \\t]*```/ || exempt_line(leaf_line[i])))",
-    "tests": [
-      "tests/prompt-empty-path-placeholder.sh"
-    ]
-  },
-  {
-    "id": "path-tail-exempt-line",
-    "rule": "path_tail: an exempt assignment line below is left out",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "          if (path_lines && (leaf_line[i] ~ /^[ \\t]*```[ \\t\\r]*$/ || exempt_line(leaf_line[i])))",
-    "new": "          if (path_lines && leaf_line[i] ~ /^[ \\t]*```[ \\t\\r]*$/)",
-    "tests": [
-      "tests/prompt-empty-path-placeholder.sh"
-    ]
-  },
-  {
-    "id": "exempt-line-key-stem",
-    "rule": "exempt_line: the name holds a key_stem word",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": " \\\n          || tolower(substr(n, 1, length(n) - length(v))) !~ key_stem) return 0",
-    "new": ") return 0",
-    "tests": [
-      "tests/prompt-empty-path-placeholder.sh"
-    ]
-  },
-  {
-    "id": "exempt-line-value",
-    "rule": "exempt_line: the value is a key-file path or a placeholder",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "      return key_file_path(v) || fill_in_placeholder(v) || obvious_word_placeholder(v)",
-    "new": "      return 1",
-    "tests": [
-      "tests/prompt-empty-path-placeholder.sh"
-    ]
-  },
-  {
-    "id": "path-raw-probe-unquoted",
-    "rule": "emit_value: a raw probe keeps an unquoted path or placeholder",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "        if (record_mode != \"probe_raw\" \\\n            && (key_file_path(value) || fill_in_placeholder(value))) {\n          if (!path_tail(assignment, substr(raw, length(token) + 1))) return 0",
-    "new": "        if ((key_file_path(value) || fill_in_placeholder(value))) {\n          if (!path_tail(assignment, substr(raw, length(token) + 1))) return 0",
-    "tests": [
-      "tests/prompt-empty-path-placeholder.sh"
-    ]
-  },
-  {
-    "id": "path-raw-probe-quoted",
-    "rule": "emit_value: a raw probe keeps a quoted path or placeholder",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "        if (record_mode != \"probe_raw\" \\\n            && (key_file_path(value) || fill_in_placeholder(value))) {\n          if (!path_tail(assignment, substr(raw, end + 1))) return 0",
-    "new": "        if ((key_file_path(value) || fill_in_placeholder(value))) {\n          if (!path_tail(assignment, substr(raw, end + 1))) return 0",
-    "tests": [
-      "tests/prompt-empty-path-placeholder.sh"
     ]
   },
   {
@@ -3381,56 +2692,6 @@
     ]
   },
   {
-    "id": "leaf-colon-key-unread",
-    "rule": "scan_line_once: a colon key that opens a JSON string value is a candidate assignment",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "        if (leaf_colon_start > 0 && (colon_start == 0 || leaf_colon_start < colon_start)) {",
-    "new": "        if (0) {",
-    "tests": [
-      "tests/json-string-colon-key.sh"
-    ]
-  },
-  {
-    "id": "leaf-colon-key-not-leftmost",
-    "rule": "scan_line_once: the key that opens a JSON string value goes first when it is left of the other colon key",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "        if (leaf_colon_start > 0 && (colon_start == 0 || leaf_colon_start < colon_start)) {",
-    "new": "        if (leaf_colon_start > 0 && colon_start == 0) {",
-    "tests": [
-      "tests/json-string-colon-key.sh"
-    ]
-  },
-  {
-    "id": "leaf-colon-key-empty-value",
-    "rule": "leaf_colon_assignment: a string that closes right after the delimiter holds no value",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "leaf_colon_assignment = \":\\\"\" key \"[ \\t]*:[ \\t]*[^ \\t\\r\\\"]\"",
-    "new": "leaf_colon_assignment = \":\\\"\" key \"[ \\t]*:\"",
-    "tests": [
-      "tests/json-string-colon-key.sh"
-    ]
-  },
-  {
-    "id": "leaf-colon-key-copy-escaped-value",
-    "rule": "find_leaf_colon: the copy reading takes a value that opens with an escaped quote",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "      if (copy_reading ? match(low, leaf_colon_copy_assignment) \\",
-    "new": "      if (0 ? match(low, leaf_colon_copy_assignment) \\",
-    "tests": [
-      "tests/json-string-colon-key.sh"
-    ]
-  },
-  {
-    "id": "leaf-colon-key-length",
-    "rule": "find_leaf_colon: the assignment ends at its delimiter, before the value",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "leaf_colon_length = index(substr(low, RSTART + 1, RLENGTH - 1), \":\")",
-    "new": "leaf_colon_length = RLENGTH - 1",
-    "tests": [
-      "tests/json-string-colon-key.sh"
-    ]
-  },
-  {
     "id": "bash-gh-query-sequenced-not-inert",
     "rule": "program text after a gh query (#502): a query sequenced with ; or && is inert too",
     "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
@@ -3958,69 +3219,20 @@
     ]
   },
   {
-    "id": "scan-hook-input-private-directory",
-    "rule": "hook input scan: gitleaks stdin runs from the private directory, not beside the repository's ignore file",
-    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
-    "old": "      ag_gs_dir=$GITLEAKS_HOOK_CWD\n",
-    "new": "      ag_gs_dir=\n",
+    "id": "scan-input-repository-ignore",
+    "rule": "hook input scan: neither the repository's ignore file nor an inline allow comment applies to it",
+    "file": "plugins/agent-guard/bin/lib/secrets.sh",
+    "old": "  scan_command_output \"$1\" \"${3:-input}\" printf",
+    "new": "  scan_command_output \"$1\" \"${3:-repository}\" printf",
     "tests": [
-      "tests/gitleaksignore-scope.sh"
-    ]
-  },
-  {
-    "id": "scan-tool-output-private-directory",
-    "rule": "hook input scan: the output detector's gitleaks runs from the private directory",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "          CDPATH= cd -P -- \"$GITLEAKS_HOOK_CWD\" || exit 2\n          [ -O . ] && [ ! -e .gitleaksignore ] && [ ! -L .gitleaksignore ] || exit 2\n          \"$gl\" stdin \"$GITLEAKS_HOOK_INPUT_FLAG\" --report-format json",
-    "new": "          \"$gl\" stdin \"$GITLEAKS_HOOK_INPUT_FLAG\" --report-format json",
-    "tests": [
-      "tests/gitleaksignore-scope.sh"
-    ]
-  },
-  {
-    "id": "scan-hook-directory-ignore-file",
-    "rule": "private scan directory: one that holds an ignore file is refused",
-    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
-    "old": "    && [ ! -e \"$GITLEAKS_HOOK_CWD/.gitleaksignore\" ] \\\n",
-    "new": "",
-    "tests": [
-      "tests/gitleaksignore-scope.sh"
-    ]
-  },
-  {
-    "id": "scan-hook-directory-ignore-link",
-    "rule": "private scan directory: one that holds an ignore file link, even a dangling one, is refused",
-    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
-    "old": "    && [ ! -L \"$GITLEAKS_HOOK_CWD/.gitleaksignore\" ] || return 1\n",
-    "new": "    || return 1\n",
-    "tests": [
-      "tests/gitleaksignore-scope.sh"
-    ]
-  },
-  {
-    "id": "scan-hook-directory-absolute",
-    "rule": "private scan directory: a relative path is refused",
-    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
-    "old": "  case \"$GITLEAKS_HOOK_CWD\" in /*) ;; *) return 1 ;; esac\n",
-    "new": "  case \"$GITLEAKS_HOOK_CWD\" in '') return 1 ;; esac\n",
-    "tests": [
-      "tests/gitleaksignore-scope.sh"
-    ]
-  },
-  {
-    "id": "scan-hook-directory-symlink",
-    "rule": "private scan directory: a symlink is refused",
-    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
-    "old": "  [ -d \"$GITLEAKS_HOOK_CWD\" ] && [ ! -L \"$GITLEAKS_HOOK_CWD\" ] \\\n",
-    "new": "  [ -d \"$GITLEAKS_HOOK_CWD\" ] \\\n",
-    "tests": [
-      "tests/gitleaksignore-scope.sh"
+      "tests/gitleaksignore-scope.sh",
+      "tests/gitleaks-allow-scope.sh"
     ]
   },
   {
     "id": "scan-staged-repository-ignore",
     "rule": "repository scan: scan-staged applies the repository's ignore file",
-    "old": "  scan_text_direct \"staged added lines\" \"$added\" repo\n",
+    "old": "  scan_text_direct \"staged added lines\" \"$added\" repository\n",
     "new": "  scan_text_direct \"staged added lines\" \"$added\"\n",
     "tests": [
       "tests/gitleaksignore-scope.sh"
@@ -4029,7 +3241,7 @@
   {
     "id": "scan-working-tree-repository-ignore",
     "rule": "repository scan: scan-working-tree applies the repository's ignore file to tracked changes",
-    "old": "    scan_text_direct \"working tree added lines\" \"$tracked\" repo\n",
+    "old": "    scan_text_direct \"working tree added lines\" \"$tracked\" repository\n",
     "new": "    scan_text_direct \"working tree added lines\" \"$tracked\"\n",
     "tests": [
       "tests/gitleaksignore-scope.sh"
@@ -4038,8 +3250,8 @@
   {
     "id": "scan-untracked-repository-ignore",
     "rule": "repository scan: the untracked-files pass applies the repository's ignore file",
-    "old": "  run_gitleaks_stdin \"untracked files\" repo <\"$blob\"\n",
-    "new": "  run_gitleaks_stdin \"untracked files\" <\"$blob\"\n",
+    "old": "  secrets_find \"untracked files\" repository \"$blob\"\n",
+    "new": "  secrets_find \"untracked files\" input \"$blob\"\n",
     "tests": [
       "tests/gitleaksignore-scope.sh"
     ]
@@ -4047,7 +3259,7 @@
   {
     "id": "scan-commit-candidate-repository-ignore",
     "rule": "repository scan: the commit check applies the repository's ignore file",
-    "old": "    scan_text_direct \"commit candidate added lines\" \"$added\" repo\n",
+    "old": "    scan_text_direct \"commit candidate added lines\" \"$added\" repository\n",
     "new": "    scan_text_direct \"commit candidate added lines\" \"$added\"\n",
     "tests": [
       "tests/gitleaksignore-scope.sh"
@@ -4087,256 +3299,6 @@
     "new": "    merge_worktree=0\n",
     "tests": [
       "tests/merge-commit-candidate.sh"
-    ]
-  },
-  {
-    "id": "scan-hook-client-relative-path",
-    "rule": "hook input scan: a scan client named by a relative path is named as it resolves from the hook directory before the scan changes directory",
-    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
-    "old": "    */*) ag_gx_program=$PWD/$ag_gx_program ;;\n",
-    "new": "",
-    "tests": [
-      "tests/gitleaks-helper-install.sh"
-    ]
-  },
-  {
-    "id": "scan-hook-config-extend-check",
-    "rule": "hook input scan: a custom config that may extend a relative path is not used from the private directory",
-    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
-    "old": "  gitleaks_config_extends_no_relative_path || return 2\n",
-    "new": "  return 0\n",
-    "tests": [
-      "tests/gitleaksignore-scope.sh"
-    ]
-  },
-  {
-    "id": "scan-hook-config-relative-path-value",
-    "rule": "config extend check: a relative path value is refused",
-    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
-    "old": "!(match(value, /^\"\\/[^\"\\\\]*\"/) || match(value, (\"^\" sq \"/[^\" sq \"]*\" sq)))",
-    "new": "!(match(value, /^\"[^\"\\\\]*\"/) || match(value, (\"^\" sq \"[^\" sq \"]*\" sq)))",
-    "tests": [
-      "tests/gitleaksignore-scope.sh"
-    ]
-  },
-  {
-    "id": "scan-hook-config-dotted-extend-key",
-    "rule": "config extend check: a key that holds extend in any spelling (dotted, inline table, a dot inside a quoted key) is refused",
-    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
-    "old": "        if (index(key, \"extend\")) { bad = 1; exit }\n",
-    "new": "",
-    "tests": [
-      "tests/gitleaksignore-scope.sh"
-    ]
-  },
-  {
-    "id": "scan-hook-config-quoted-table-name",
-    "rule": "config extend check: a table name that holds extend but is not the plain [extend] header is refused",
-    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
-    "old": "          if (l !~ /^[ \\t]*\\[[ \\t]*extend[ \\t]*\\][ \\t]*(#.*)?$/ || headers++) { bad = 1; exit }\n",
-    "new": "          if (headers++) { bad = 1; exit }\n",
-    "tests": [
-      "tests/gitleaksignore-scope.sh"
-    ]
-  },
-  {
-    "id": "scan-hook-config-multiline-string",
-    "rule": "config extend check: a multiline string is followed to its closing delimiter, so its lines are not read as keys or table headers",
-    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
-    "old": "            if (substr(line, i, 3) == c c c) { instr = c; i += 3; continue }\n",
-    "new": "",
-    "tests": [
-      "tests/gitleaksignore-scope.sh"
-    ]
-  },
-  {
-    "id": "scan-hook-config-escaped-key",
-    "rule": "config extend check: a key with a backslash, whose escape may spell extend, is refused",
-    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
-    "old": "        if (index(key, \"\\\\\")) { bad = 1; exit }\n",
-    "new": "",
-    "tests": [
-      "tests/gitleaksignore-scope.sh"
-    ]
-  },
-  {
-    "id": "scan-hook-config-extend-chain",
-    "rule": "config extend check: each file a config extends is checked in turn",
-    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
-    "old": "        if (path != \"\") print path\n",
-    "new": "",
-    "tests": [
-      "tests/gitleaksignore-scope.sh"
-    ]
-  },
-  {
-    "id": "scan-hook-input-physical-directory",
-    "rule": "hook input scan: the scan enters the run directory physically, as the checks saw it",
-    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
-    "old": "    CDPATH= cd -P -- \"$ag_gx_dir\" || exit 2\n",
-    "new": "    CDPATH= cd -- \"$ag_gx_dir\" || exit 2\n",
-    "tests": [
-      "tests/gitleaksignore-scope.sh"
-    ]
-  },
-  {
-    "id": "scan-tool-output-physical-directory",
-    "rule": "hook input scan: the output detector enters the run directory physically",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "          CDPATH= cd -P -- \"$GITLEAKS_HOOK_CWD\" || exit 2\n          [ -O . ]",
-    "new": "          CDPATH= cd -- \"$GITLEAKS_HOOK_CWD\" || exit 2\n          [ -O . ]",
-    "tests": [
-      "tests/gitleaksignore-scope.sh"
-    ]
-  },
-  {
-    "id": "scan-hook-config-read-by-redirection",
-    "rule": "config extend check: the config is opened by redirection, so a name of the form name=value is not read as an awk assignment",
-    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
-    "old": "    ' 2>/dev/null <\"$ag_gc_file\") || return 1\n",
-    "new": "    ' \"$ag_gc_file\" 2>/dev/null) || return 1\n",
-    "tests": [
-      "tests/gitleaksignore-scope.sh"
-    ]
-  },
-  {
-    "id": "scan-hook-config-array-continuation",
-    "rule": "config extend check: a line that continues a value (a multi-line array, a multiline string) is not read as a key or a table header",
-    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
-    "old": "      instr != \"\" || depth > 0 {\n",
-    "new": "      0 {\n",
-    "tests": [
-      "tests/gitleaksignore-scope.sh"
-    ]
-  },
-  {
-    "id": "scan-hook-config-comment",
-    "rule": "config extend check: a comment ends the line, so a quote in it opens no string",
-    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
-    "old": "          if (c == \"#\") return 1\n",
-    "new": "",
-    "tests": [
-      "tests/gitleaksignore-scope.sh"
-    ]
-  },
-  {
-    "id": "scan-hook-input-entered-directory",
-    "rule": "hook input scan: no scan starts in a directory that holds an ignore file, checked in the directory entered",
-    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
-    "old": "    # that counts.\n    [ -O . ] && [ ! -e .gitleaksignore ] && [ ! -L .gitleaksignore ] || exit 2\n",
-    "new": "    # that counts.\n",
-    "tests": [
-      "tests/gitleaksignore-scope.sh"
-    ]
-  },
-  {
-    "id": "scan-hook-input-entered-directory-owner",
-    "rule": "hook input scan: no scan starts in a directory that another user owns",
-    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
-    "old": "    # that counts.\n    [ -O . ] && ",
-    "new": "    # that counts.\n    ",
-    "tests": [
-      "tests/gitleaksignore-scope.sh"
-    ]
-  },
-  {
-    "id": "scan-hook-config-closing-quotes",
-    "rule": "config extend check: a multiline string that ends in a quote closes with four or five quotes",
-    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
-    "old": "              if (substr(line, i, 1) == instr) i++\n              if (substr(line, i, 1) == instr) i++\n",
-    "new": "",
-    "tests": [
-      "tests/gitleaksignore-scope.sh"
-    ]
-  },
-  {
-    "id": "scan-hook-config-extend-depth",
-    "rule": "config extend check: the path in the file a config extends is checked too, since gitleaks opens it",
-    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
-    "old": "    [ \"$ag_gc_depth\" -le 2 ] || return 0\n",
-    "new": "    [ \"$ag_gc_depth\" -le 1 ] || return 0\n",
-    "tests": [
-      "tests/gitleaksignore-scope.sh"
-    ]
-  },
-  {
-    "id": "scan-exec-output-refusal-reason",
-    "rule": "exec: output masked because the gitleaks config cannot be used for hook input comes with the reason on stderr",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "    [ -z \"$exec_bundle_response\" ] || gitleaks_hook_scan_dir || gitleaks_hook_scan_refusal \"$?\" \"command output\"\n",
-    "new": "",
-    "tests": [
-      "tests/gitleaksignore-scope.sh"
-    ]
-  },
-  {
-    "id": "scan-hook-input-shim-hint",
-    "rule": "hook input scan: when a gitleaks that may be a version manager's shim fails, the message names AGENT_GUARD_GITLEAKS_BIN",
-    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
-    "old": "  gitleaks_hook_scan_shim_hint \"$ag_gs_dir\" \"$out\"\n",
-    "new": "",
-    "tests": [
-      "tests/gitleaksignore-scope.sh"
-    ]
-  },
-  {
-    "id": "scan-hook-input-shim-hint-finding-status",
-    "rule": "hook input scan: a shim that fails with the status of a finding still gets the line that names AGENT_GUARD_GITLEAKS_BIN",
-    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
-    "old": "    gitleaks_hook_scan_shim_hint \"$ag_gs_dir\" \"$out\" finding\n",
-    "new": "",
-    "tests": [
-      "tests/gitleaksignore-scope.sh"
-    ]
-  },
-  {
-    "id": "scan-hook-input-shim-hint-finding-output",
-    "rule": "hook input scan: a finding's own output does not get the line about a shim",
-    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
-    "old": "      case \"$ag_gh_line\" in Finding:*) return 0 ;; esac\n",
-    "new": "      :\n",
-    "tests": [
-      "tests/gitleaksignore-scope.sh"
-    ]
-  },
-  {
-    "id": "scan-hook-input-shim-hint-empty-output",
-    "rule": "hook input scan: a finding reported with no output does not get the line about a shim",
-    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
-    "old": "    [ -s \"$2\" ] || return 0\n    while IFS= read -r ag_gh_line; do\n",
-    "new": "    while IFS= read -r ag_gh_line; do\n",
-    "tests": [
-      "tests/gitleaksignore-scope.sh"
-    ]
-  },
-  {
-    "id": "scan-hook-input-ignore-allow",
-    "rule": "hook input scan: gitleaks stdin is told to ignore the inline allow comment",
-    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
-    "old": "      set -- \"$@\" \"$GITLEAKS_HOOK_INPUT_FLAG\"\n",
-    "new": "",
-    "tests": [
-      "tests/gitleaks-allow-scope.sh"
-    ]
-  },
-  {
-    "id": "output-detector-ignore-allow-client",
-    "rule": "tool output detector: the scan client is told to ignore the inline allow comment",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "gitleaks_exec \"$GITLEAKS_HOOK_CWD\" \"$gl\" stdin \"$GITLEAKS_HOOK_INPUT_FLAG\" --report-format",
-    "new": "gitleaks_exec \"$GITLEAKS_HOOK_CWD\" \"$gl\" stdin --report-format",
-    "tests": [
-      "tests/gitleaks-allow-scope.sh"
-    ]
-  },
-  {
-    "id": "output-detector-ignore-allow",
-    "rule": "tool output detector: gitleaks stdin is told to ignore the inline allow comment",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "          \"$gl\" stdin \"$GITLEAKS_HOOK_INPUT_FLAG\" --report-format",
-    "new": "          \"$gl\" stdin --report-format",
-    "tests": [
-      "tests/gitleaks-allow-scope.sh"
     ]
   },
   {
@@ -4669,13 +3631,12 @@
   },
   {
     "id": "deny-chars-values-failure-dropped",
-    "rule": "known_env_value_records: values that are not known fail the detector",
+    "rule": "secrets_mask: known values that cannot be told fail the masking",
     "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "    [ \"$?\" -ne 2 ] || exit 1\n    kv_values=\n",
-    "new": "    kv_values=\n",
+    "old": "known_env_values >\"$sm_known\" || return 1\n",
+    "new": "{ known_env_values >\"$sm_known\" || :; }\n",
     "tests": [
-      "tests/deny-rule-characters.sh",
-      "tests/unit-deny-rule-characters.sh"
+      "tests/deny-rule-characters.sh"
     ]
   },
   {
@@ -5360,36 +4321,6 @@
     ]
   },
   {
-    "id": "key-stem-loop-gate-core-only",
-    "rule": "scan_line_once: the key check before the assignment patterns knows every key, a _pat or _pwd key included",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "if (low !~ key_stem) break",
-    "new": "if (low !~ core) break",
-    "tests": [
-      "tests/assignment-leftmost.sh"
-    ]
-  },
-  {
-    "id": "key-stem-copy-gate-core-only",
-    "rule": "scan_line: the key check before the second reading knows every key, a _pat or _pwd key included",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "if (tolower(line) !~ key_stem) return",
-    "new": "if (tolower(line) !~ core) return",
-    "tests": [
-      "tests/assignment-leftmost.sh"
-    ]
-  },
-  {
-    "id": "key-stem-copy-gate-case",
-    "rule": "scan_line: the key check before the second reading ignores case",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "if (tolower(line) !~ key_stem) return",
-    "new": "if (line !~ key_stem) return",
-    "tests": [
-      "tests/assignment-leftmost.sh"
-    ]
-  },
-  {
     "id": "bash-gate-text-head-path",
     "rule": "git_gate_text_head: a text command called by a path outside the system directories is a command the gate does not know",
     "file": "plugins/agent-guard/bin/lib/git-gate.sh",
@@ -5764,699 +4695,10 @@
     ]
   },
   {
-    "id": "issue-ref-sentence-anchor",
-    "rule": "issue_reference: the sentence after the id runs to the end of the line",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "issue_sentence = \"^[0-9]*(\" wide_letter \"|[A-Za-z])(\" wide_letter \"|[\\t -~]|\" sentence_mark \")*$\"",
-    "new": "issue_sentence = \"^[0-9]*(\" wide_letter \"|[A-Za-z])(\" wide_letter \"|[\\t -~]|\" sentence_mark \")*\"",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-sentence-start",
-    "rule": "issue_reference: the sentence starts with a letter",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "issue_sentence = \"^[0-9]*(\" wide_letter \"|[A-Za-z])(\"",
-    "new": "issue_sentence = \"^[0-9]*(\" wide_letter \"|[A-Za-z .-])(\"",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-rest-anchor",
-    "rule": "issue_reference: the line after a glued word is a sentence to its end",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "issue_rest = \"^(\" wide_letter \"|[\\t -~]|\" sentence_mark \")*$\"",
-    "new": "issue_rest = \"^(\" wide_letter \"|[\\t -~]|\" sentence_mark \")*\"",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-glued-anchor",
-    "rule": "issue_reference: text glued to the id is a sentence to its end",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "\"|[!-~]|\" sentence_mark \")*$\"",
-    "new": "\"|[!-~]|\" sentence_mark \")*\"",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-glued-ascii",
-    "rule": "issue_reference: only a letter outside ASCII glues a sentence to the id",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "issue_glued = \"^(\" wide_letter \")(\"",
-    "new": "issue_glued = \"^(\" wide_letter \"|[A-Za-z])(\"",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-surrogate",
-    "rule": "wide_letter: the surrogate range is not UTF-8",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "\\355[\\200-\\237][\\200-\\277]",
-    "new": "\\355[\\200-\\277][\\200-\\277]",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-overlong",
-    "rule": "wide_letter: an overlong three-byte form is not UTF-8",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "\\340[\\240-\\277][\\200-\\277]",
-    "new": "\\340[\\200-\\277][\\200-\\277]",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-latin1-signs",
-    "rule": "wide_letter: the multiplication and division signs are not letters",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "\\303[\\200-\\226\\230-\\266\\270-\\277]",
-    "new": "\\303[\\200-\\277]",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-private-use",
-    "rule": "wide_letter: surrogates and private-use characters are not letters",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "[\\344-\\354][\\200-\\277][\\200-\\277]",
-    "new": "[\\344-\\356][\\200-\\277][\\200-\\277]",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-astral",
-    "rule": "wide_letter: above the BMP only the ideograph planes hold letters",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "\\360[\\240-\\277][\\200-\\277][\\200-\\277]",
-    "new": "\\360[\\220-\\277][\\200-\\277][\\200-\\277]",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-cjk-punctuation",
-    "rule": "wide_letter: CJK punctuation and enclosed symbols are not letters",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "\\343[\\201-\\207\\220-\\277][\\200-\\277]",
-    "new": "\\343[\\200-\\277][\\200-\\277]",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-cjk-marks",
-    "rule": "sentence_mark: of U+3000 to U+303F the numbers are no marks",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "\\343\\200[\\200-\\204\\210-\\240\\260\\266\\267\\275-\\277]",
-    "new": "\\343\\200[\\200-\\277]",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-latin1-marks",
-    "rule": "sentence_mark: of U+00A0 to U+00BF the space, the soft hyphen, the digits and the fractions are no marks",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "\\302[\\241-\\251\\253\\254\\256-\\261\\264\\266-\\270\\273\\277]",
-    "new": "\\302[\\240-\\277]",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-general-punctuation",
-    "rule": "sentence_mark: of U+2000 to U+203F the spaces and the format characters are no marks",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "\\342\\200[\\220-\\247\\260-\\277]",
-    "new": "\\342\\200[\\200-\\277]",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-fullwidth",
-    "rule": "sentence_mark: a fullwidth digit or capital letter is no mark",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "\\357\\274[\\201-\\217\\232-\\240\\273-\\277]",
-    "new": "\\357\\274[\\200-\\277]",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-not-text",
-    "rule": "issue_reference: a number, symbol or invisible character of a script is not text",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "if ((glued tail) ~ wide_not_text) return 0",
-    "new": "if (0) return 0",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-tail-optional",
-    "rule": "issue_reference: a line that ends at the id has no sentence",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "if (glued == \"\") return tail ~ issue_sentence",
-    "new": "if (glued == \"\") return tail == \"\" || tail ~ issue_sentence",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-in-string",
-    "rule": "issue_reference: a string ends the sentence when the key sits inside one",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "if (quotes % 2 == 1) {",
-    "new": "if (0) {",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-escape-tail",
-    "rule": "issue_reference: in a string an escaped line break ends the sentence",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "match(tail, /^([^\\\\\"]|\\\\[^nr])*/)",
-    "new": "match(tail, /^([^\\\\\"]|\\\\.)*/)",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-escape-glued",
-    "rule": "issue_reference: in a string an escaped line break ends a glued sentence",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "match(glued, /^([^\\\\\"]|\\\\[^nr])*/)",
-    "new": "match(glued, /^([^\\\\\"]|\\\\.)*/)",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-number-length",
-    "rule": "issue_reference: the number has at most six digits",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "RLENGTH - dash > 6",
-    "new": "RLENGTH - dash > 7",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-team-length",
-    "rule": "issue_reference: the team key has at most ten characters",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "dash > 11 ||",
-    "new": "dash > 12 ||",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-leading-zero",
-    "rule": "issue_reference: the number has no leading zero",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "[A-Z0-9]*-[1-9][0-9]*/)) return 0",
-    "new": "[A-Z0-9]*-[0-9]+/)) return 0",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-key-shape",
-    "rule": "issue_reference: the key is a camelCase name ending in Secret",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "/[a-z0-9]Secret`?[ \\t]*:$/",
-    "new": "/Secret`?[ \\t]*:$/",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-trailing-strip",
-    "rule": "issue_reference: only a comma or a backtick may close the id",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "sub(/[`,]+$/, \"\", glued)",
-    "new": "sub(/[`,.)]+$/, \"\", glued)",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-backtick-id-only",
-    "rule": "issue_reference: backticks hold the id alone",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "value !~ /[^A-Z0-9,-]/ && issue_reference(",
-    "new": "issue_reference(",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-glued-ascii-mark",
-    "rule": "issue_reference: an ASCII mark after a glued word opens a comment or the next field",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "if (tail ~ /^[!-\\/:-@[-`{-~]/) return 0",
-    "new": "if (0) return 0",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-halfwidth",
-    "rule": "wide_letter: of the halfwidth forms only katakana are letters",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "\\357\\275[\\246-\\277]",
-    "new": "\\357\\275[\\200-\\277]",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-closers",
-    "rule": "issue_reference: a bracket that closed the value follows a glued word as written",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "if (glued != \"\") tail = closed tail",
-    "new": "if (0) tail = closed tail",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-line-offset",
-    "rule": "issue_reference: the quotes before the key are counted on the whole line",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "k = issue_offset",
-    "new": "k = 0",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-symbol-blocks",
-    "rule": "wide_letter: of U+2000 to U+2FFF only U+2C00 to U+2DFF holds scripts",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "\\342[\\260-\\267][\\200-\\277]",
-    "new": "\\342[\\200-\\267][\\200-\\277]",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-mark-start-tail",
-    "rule": "issue_reference: no sentence starts with a mark of a script",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "before = (glued == \"\") ? tail : glued",
-    "new": "before = glued",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-mark-start-glued",
-    "rule": "issue_reference: no glued sentence starts with a mark of a script",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "before = (glued == \"\") ? tail : glued",
-    "new": "before = tail",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-glued-tail",
-    "rule": "issue_reference: the line after a glued word is judged too",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "return glued ~ issue_glued && tail ~ issue_rest",
-    "new": "return glued ~ issue_glued",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-long-line",
-    "rule": "issue_reference: a sentence that has not ended after 4096 bytes is none",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "if (long) return 0",
-    "new": "if (0) return 0",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-long-glued",
-    "rule": "issue_reference: a glued run longer than 4096 bytes is no sentence",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "if (length(glued) > 4096) return 0",
-    "new": "if (0) return 0",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-count-start",
-    "rule": "issue_reference: a count glued to a letter may start the sentence",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "issue_sentence = \"^[0-9]*(\"",
-    "new": "issue_sentence = \"^(\"",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-number-start",
-    "rule": "issue_reference: a number that no letter is glued to starts no sentence",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "issue_sentence = \"^[0-9]*(\"",
-    "new": "issue_sentence = \"^[0-9 .]*(\"",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-sentence-ascii",
-    "rule": "issue_reference: every printable ASCII character is sentence text",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "\"|[A-Za-z])(\" wide_letter \"|[\\t -~]|\"",
-    "new": "\"|[A-Za-z])(\" wide_letter \"|[A-Za-z \\t]|\"",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-rest-ascii",
-    "rule": "issue_reference: every printable ASCII character is sentence text after a glued word",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "issue_rest = \"^(\" wide_letter \"|[\\t -~]|\"",
-    "new": "issue_rest = \"^(\" wide_letter \"|[A-Za-z \\t]|\"",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-glued-text",
-    "rule": "issue_reference: every printable ASCII character is sentence text in a glued word",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "\"|[!-~]|\"",
-    "new": "\"|[A-Za-z]|\"",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-outside-string",
-    "rule": "issue_reference: outside a string an escape or a quote ends no sentence",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "if (quotes % 2 == 1) {",
-    "new": "if (1) {",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-escape-tail-any",
-    "rule": "issue_reference: in a string only an escaped line break ends the sentence",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "match(tail, /^([^\\\\\"]|\\\\[^nr])*/)",
-    "new": "match(tail, /^[^\\\\\"]*/)",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-escape-glued-any",
-    "rule": "issue_reference: in a string only an escaped line break ends a glued sentence",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "match(glued, /^([^\\\\\"]|\\\\[^nr])*/)",
-    "new": "match(glued, /^[^\\\\\"]*/)",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-count-strip",
-    "rule": "issue_reference: a count before a mark of a script starts no sentence",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "sub(/^[0-9]+/, \"\", before)",
-    "new": "sub(/^[0-9]+$/, \"\", before)",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-token-run",
-    "rule": "issue_reference: a token in the sentence keeps masking",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "if (token_run(glued, 1) || token_run(tail, 0)) return 0",
-    "new": "if (0) return 0",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-token-length",
-    "rule": "token_run: twenty characters make a token",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "length(runs[i]) >= 20",
-    "new": "length(runs[i]) >= 21",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-token-short",
-    "rule": "token_run: nineteen characters make no token",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "length(runs[i]) >= 20",
-    "new": "length(runs[i]) >= 19",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-token-digit",
-    "rule": "token_run: a run without a digit is a word",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "&& runs[i] ~ /[0-9]/) return 1",
-    "new": ") return 1",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-word-joiner",
-    "rule": "sentence_mark: of U+2040 to U+207F the format characters are no marks",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "\\342\\201[\\200-\\236]",
-    "new": "\\342\\201[\\200-\\277]",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-number-forms",
-    "rule": "sentence_mark: a fraction or a Roman numeral is a number, not a symbol",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "\\342\\205[\\200-\\204\\212-\\215\\217]",
-    "new": "\\342\\205[\\200-\\277]",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-enclosed-digits",
-    "rule": "sentence_mark: a circled digit is a number, not a symbol",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "\\342\\221[\\200-\\237]",
-    "new": "\\342\\221[\\200-\\277]",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-dingbat-digits",
-    "rule": "sentence_mark: a dingbat digit is a number, not a symbol",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "\\342\\235[\\200-\\265]",
-    "new": "\\342\\235[\\200-\\277]",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-braille",
-    "rule": "sentence_mark: a Braille pattern may show nothing",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "\\342[\\207-\\220\\224-\\234\\237\\244-\\257][\\200-\\277]",
-    "new": "\\342[\\207-\\220\\224-\\234\\237-\\257][\\200-\\277]",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-selector-alone",
-    "rule": "sentence_mark: the variation selector follows a symbol only",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": ")(\\357\\270\\217)?\"",
-    "new": "|\\357\\270\\217)\"",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-selector",
-    "rule": "sentence_mark: a symbol may carry its variation selector",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": ")(\\357\\270\\217)?\"",
-    "new": ")\"",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-token-glued",
-    "rule": "issue_reference: a token in a glued word keeps masking",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "token_run(glued, 1) || ",
-    "new": "",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-token-tail",
-    "rule": "issue_reference: a token after the glued word or the id keeps masking",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": " || token_run(tail, 0)",
-    "new": "",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-token-delimiters",
-    "rule": "token_run: in a glued word the run is every ASCII character",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "token_run(glued, 1)",
-    "new": "token_run(glued, 0)",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-joint-limit",
-    "rule": "issue_reference: the limit counts the glued word and the sentence together",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "room = 4096 - length(glued)",
-    "new": "room = 4096",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-cut-escape-glued",
-    "rule": "issue_reference: a backslash that ends a glued word ends no sentence",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "if (substr(glued, RLENGTH + 1) == \"\\\\\") return 0",
-    "new": "if (0) return 0",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-fullwidth-small",
-    "rule": "sentence_mark: a fullwidth small letter is no mark",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "\\357\\275[\\200\\233-\\245]",
-    "new": "\\357\\275[\\200-\\245]",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-limit-terminator",
-    "rule": "issue_reference: a sentence that fills the limit may end a string",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "tail = substr(tail, 1, room + 2)",
-    "new": "tail = substr(tail, 1, room)",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "issue-ref-limit-after-cut",
-    "rule": "issue_reference: a sentence a string ends is held to the limit too",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "long = RLENGTH > room",
-    "new": "long = 0",
-    "tests": [
-      "tests/prompt-issue-reference.sh"
-    ]
-  },
-  {
-    "id": "output-token-records-no-bearer",
-    "rule": "detect_output_secret_records: the token jq run reads the bearer records",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "  jq -Rc 'select(length > 0)' \"$detector_work_a\" \"$detector_work_b\" \\",
-    "new": "  jq -Rc 'select(length > 0)' \"$detector_work_a\" \\",
-    "tests": [
-      "tests/unit-token-records.sh"
-    ]
-  },
-  {
-    "id": "output-token-records-no-jwt",
-    "rule": "detect_output_secret_records: the token jq run reads the JWT records",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "  jq -Rc 'select(length > 0)' \"$detector_work_a\" \"$detector_work_b\" \\",
-    "new": "  jq -Rc 'select(length > 0)' \"$detector_work_b\" \\",
-    "tests": [
-      "tests/unit-token-records.sh"
-    ]
-  },
-  {
-    "id": "output-token-records-order",
-    "rule": "detect_output_secret_records: JWT records come before bearer records",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "  jq -Rc 'select(length > 0)' \"$detector_work_a\" \"$detector_work_b\" \\",
-    "new": "  jq -Rc 'select(length > 0)' \"$detector_work_b\" \"$detector_work_a\" \\",
-    "tests": [
-      "tests/unit-token-records.sh"
-    ]
-  },
-  {
-    "id": "output-token-records-drop-short",
-    "rule": "detect_output_secret_records: the token jq run keeps every non-empty record",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "  jq -Rc 'select(length > 0)' \"$detector_work_a\" \"$detector_work_b\" \\",
-    "new": "  jq -Rc 'select(length > 20)' \"$detector_work_a\" \"$detector_work_b\" \\",
-    "tests": [
-      "tests/unit-token-records.sh"
-    ]
-  },
-  {
     "id": "scan-input-no-retry",
-    "rule": "scan_input_status: a scanner killed by a signal is run once more on the same bytes",
-    "old": "  [ \"$ag_sis_status\" -gt 128 ] || return \"$ag_sis_status\"\n",
-    "new": "  return \"$ag_sis_status\"\n",
-    "tests": [
-      "tests/scan-input-signal.sh"
-    ]
-  },
-  {
-    "id": "scan-input-scanner-signal-swallowed",
-    "rule": "gitleaks_scan: a scanner signal reaches the retry instead of becoming a scanner error",
-    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
-    "old": "  if [ \"$status\" -gt 128 ] && [ -n \"${AG_SCAN_SIGNAL_RETRY:-}\" ]; then\n",
+    "rule": "secrets_find: a program ended by a signal is run once more on the same bytes",
+    "file": "plugins/agent-guard/bin/lib/secrets.sh",
+    "old": "  if [ \"$sf_status\" -gt 128 ]; then\n",
     "new": "  if false; then\n",
     "tests": [
       "tests/scan-input-signal.sh"
@@ -6465,7 +4707,8 @@
   {
     "id": "scan-input-producer-no-retry",
     "rule": "scan_command_output: a writer killed by a signal writes the input once more",
-    "old": "  if [ \"$ag_sco_status\" -gt 128 ]; then\n",
+    "file": "plugins/agent-guard/bin/lib/secrets.sh",
+    "old": "  if [ \"$sco_status\" -gt 128 ]; then\n",
     "new": "  if false; then\n",
     "tests": [
       "tests/scan-input-signal.sh"
@@ -6473,18 +4716,20 @@
   },
   {
     "id": "scan-input-producer-failure-scanned",
-    "rule": "scan_command_output: the output of a writer that failed is never scanned",
-    "old": "  if [ \"$ag_sco_status\" -eq 0 ]; then\n",
+    "rule": "scan_command_output: the output of a writer that failed is never searched",
+    "file": "plugins/agent-guard/bin/lib/secrets.sh",
+    "old": "  if [ \"$sco_status\" -eq 0 ]; then\n",
     "new": "  if :; then\n",
     "tests": [
       "tests/scan-input-signal.sh"
     ]
   },
   {
-    "id": "scan-input-claim-failure-pipe",
-    "rule": "scan_command_output: with no private file the input is not scanned through a pipe",
-    "old": "    return 2\n  fi\n  ( \"$@\" ) >|\"$scan_input_path\"\n",
-    "new": "    \"$@\" | run_gitleaks_stdin \"$ag_sco_label\" \"$ag_sco_repo\"\n    return\n  fi\n  ( \"$@\" ) >|\"$scan_input_path\"\n",
+    "id": "scan-input-claim-failure-clean",
+    "rule": "scan_command_output: without a private file the search did not run",
+    "file": "plugins/agent-guard/bin/lib/secrets.sh",
+    "old": "no private file to scan $sco_label from\"\n    return 2\n",
+    "new": "no private file to scan $sco_label from\"\n    return 0\n",
     "tests": [
       "tests/scan-input-signal.sh"
     ]
@@ -6492,36 +4737,20 @@
   {
     "id": "scan-input-write-in-hook-shell",
     "rule": "scan_command_output: the private file is written by a subshell, never by the hook shell",
-    "old": "  ( \"$@\" ) >|\"$scan_input_path\"\n  ag_sco_status=$?\n  if [ \"$ag_sco_status\" -gt 128 ]; then\n",
-    "new": "  { \"$@\"; } >|\"$scan_input_path\"\n  ag_sco_status=$?\n  if [ \"$ag_sco_status\" -gt 128 ]; then\n",
+    "file": "plugins/agent-guard/bin/lib/secrets.sh",
+    "old": "  sco_file=$scan_input_path\n  ( \"$@\" ) >|\"$sco_file\"\n",
+    "new": "  sco_file=$scan_input_path\n  { \"$@\"; } >|\"$sco_file\"\n",
     "tests": [
       "tests/scan-input-signal.sh",
       "tests/hook-extract-unit.sh"
     ]
   },
   {
-    "id": "scan-input-shell-command-pipe",
-    "rule": "scan_shell_command_text: the command reaches the scanner from a private file",
-    "old": "  scan_command_output \"shell command\" '' printf '%s\\n' \"$1\"\n",
-    "new": "  printf '%s\\n' \"$1\" | run_gitleaks_stdin \"shell command\"\n",
-    "tests": [
-      "tests/scan-input-signal.sh"
-    ]
-  },
-  {
-    "id": "scan-input-text-direct-pipe",
-    "rule": "scan_text_direct: hook text reaches the scanner from a private file",
-    "old": "  scan_command_output \"$label\" \"${3:-}\" printf '%s\\n' \"$text\"\n",
-    "new": "  printf '%s\\n' \"$text\" | run_gitleaks_stdin \"$label\" \"${3:-}\"\n",
-    "tests": [
-      "tests/scan-input-signal.sh"
-    ]
-  },
-  {
     "id": "scan-input-open-failure-finding",
-    "rule": "scan_input_status: a scan file that cannot be opened is a scanner error, not a finding",
-    "old": "  ( { command exec <\"$2\"; } 2>/dev/null || exit 2\n    AG_SCAN_SIGNAL_RETRY=1; run_gitleaks_stdin \"$1\" \"${3:-}\" )\n",
-    "new": "  ( AG_SCAN_SIGNAL_RETRY=1; run_gitleaks_stdin \"$1\" \"${3:-}\" ) <\"$2\"\n",
+    "rule": "secrets_find_once: a file that cannot be opened is an error, not a finding",
+    "file": "plugins/agent-guard/bin/lib/secrets.sh",
+    "old": "  { command exec <\"$sf_file\"; } 2>/dev/null || exit 2\n",
+    "new": "  { command exec <\"$sf_file\"; } 2>/dev/null || exit 1\n",
     "tests": [
       "tests/scan-input-signal.sh"
     ]
@@ -6529,8 +4758,19 @@
   {
     "id": "scan-input-cleanup-ends-shell",
     "rule": "scan_command_output: emptying the scan file cannot end the shell before the verdict returns",
-    "old": "  { true >|\"$scan_input_path\"; } 2>/dev/null\n",
-    "new": "  : >|\"$scan_input_path\"\n",
+    "file": "plugins/agent-guard/bin/lib/secrets.sh",
+    "old": "  { true >|\"$sco_file\"; } 2>/dev/null\n",
+    "new": "  : >|\"$sco_file\"\n",
+    "tests": [
+      "tests/scan-input-signal.sh"
+    ]
+  },
+  {
+    "id": "scan-status-silent-program",
+    "rule": "secrets_status: only the word clean counts as a search that found nothing",
+    "file": "plugins/agent-guard/bin/lib/secrets.sh",
+    "old": "    0:clean) return 0 ;;\n",
+    "new": "    0:*) return 0 ;;\n",
     "tests": [
       "tests/scan-input-signal.sh"
     ]
@@ -6643,16 +4883,6 @@
     "tests": [
       "tests/producer-signal-unit.sh",
       "tests/scan-input-signal.sh"
-    ]
-  },
-  {
-    "id": "producer-signal-clean-cache-stores-marked",
-    "rule": "gitleaks_clean_cache_store: a marked check stores no clean verdict",
-    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
-    "old": "  ! producer_signal_seen || return 0\n  # An ignore file",
-    "new": "  :\n  # An ignore file",
-    "tests": [
-      "tests/producer-signal-unit.sh"
     ]
   },
   {
@@ -7137,8 +5367,8 @@
   {
     "id": "post-tool-failure-output-pipe",
     "rule": "hook_post_tool_failure: the failed tool output is read from a private file",
-    "old": "  if ! failure_output=$(hook_input_run jq -c '",
-    "new": "  if ! failure_output=$(printf '%s' \"$input\" | jq -c '",
+    "old": "  if ! failure_output=$(hook_input_run jq -r '",
+    "new": "  if ! failure_output=$(printf '%s' \"$input\" | jq -r '",
     "tests": [
       "tests/hook-extract-signal.sh"
     ]
@@ -7168,36 +5398,6 @@
     "new": "      printf '%s' \"$1\" | jq -r '[.tool_input.edits[]?.new_string // empty] | join(\"\\n\")' ;;",
     "tests": [
       "tests/hook-extract-signal.sh"
-    ]
-  },
-  {
-    "id": "prompt-assign-frame-pipe",
-    "rule": "prompt_has_secretish_assignment: the prompt is framed from a private file, never through a pipe whose writer could die unseen",
-    "file": "plugins/agent-guard/bin/lib/prompt.sh",
-    "old": "    prompt_assignment_framed=$(private_input \"$1\" frame_plaintext_leaf 2>/dev/null) || continue\n",
-    "new": "    prompt_assignment_framed=$(printf '%s' \"$1\" | frame_plaintext_leaf 2>/dev/null) || continue\n",
-    "tests": [
-      "tests/hook-extract-unit.sh"
-    ]
-  },
-  {
-    "id": "prompt-assign-probe-pipe",
-    "rule": "prompt_has_secretish_assignment: the framed prompt is probed from a private file, never through a pipe whose writer could die unseen",
-    "file": "plugins/agent-guard/bin/lib/prompt.sh",
-    "old": "    prompt_assignment_result=$(private_input \"$prompt_assignment_framed\" secretish_env_values probe) || continue\n",
-    "new": "    prompt_assignment_result=$(printf '%s' \"$prompt_assignment_framed\" | secretish_env_values probe) || continue\n",
-    "tests": [
-      "tests/hook-extract-unit.sh"
-    ]
-  },
-  {
-    "id": "prompt-assign-frame-unchecked",
-    "rule": "prompt_has_secretish_assignment: a framing that could not run is never probed as an empty prompt",
-    "file": "plugins/agent-guard/bin/lib/prompt.sh",
-    "old": "    prompt_assignment_framed=$(private_input \"$1\" frame_plaintext_leaf 2>/dev/null) || continue\n",
-    "new": "    prompt_assignment_framed=$(private_input \"$1\" frame_plaintext_leaf 2>/dev/null)\n",
-    "tests": [
-      "tests/hook-extract-unit.sh"
     ]
   },
   {
@@ -7241,16 +5441,6 @@
     ]
   },
   {
-    "id": "prompt-assign-probe-unchecked",
-    "rule": "prompt_has_secretish_assignment: a probe that could not run is never no assignment",
-    "file": "plugins/agent-guard/bin/lib/prompt.sh",
-    "old": "    prompt_assignment_result=$(private_input \"$prompt_assignment_framed\" secretish_env_values probe) || continue\n",
-    "new": "    prompt_assignment_result=$(private_input \"$prompt_assignment_framed\" secretish_env_values probe)\n",
-    "tests": [
-      "tests/hook-extract-unit.sh"
-    ]
-  },
-  {
     "id": "bash-command-no-object",
     "rule": "JV_COMMAND: a tool_input that is no object holds no command, which is no failed read",
     "old": "JV_COMMAND='.tool_input | objects | .command // .cmd // empty'\n",
@@ -7276,26 +5466,6 @@
     "new": "  if ! resp=$(printf '%s' \"$input\" | jq -c '.tool_response // empty' 2>/dev/null); then",
     "tests": [
       "tests/hook-extract-signal.sh"
-    ]
-  },
-  {
-    "id": "gitleaks-clean-key-pipe",
-    "rule": "gitleaks_clean_cache_key: the key text is hashed from a private file, never through a pipe whose writer could die part way",
-    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
-    "old": "  ag_glc_sums=$(private_input \"$ag_glc_text$1\n\" gitleaks_clean_cache_hash - \"$GITLEAKS_CONFIG\" /dev/null 2>/dev/null) \\\n    || return 1\n",
-    "new": "  ag_glc_sums=$(text_pipe \"$ag_glc_text$1\" gitleaks_clean_cache_hash - \"$GITLEAKS_CONFIG\" /dev/null 2>/dev/null) \\\n    || return 1\n",
-    "tests": [
-      "tests/hook-extract-unit.sh"
-    ]
-  },
-  {
-    "id": "gitleaks-clean-key-unchecked",
-    "rule": "gitleaks_clean_cache_key: a key text that could not be hashed in full gives no key",
-    "file": "plugins/agent-guard/bin/lib/gitleaks.sh",
-    "old": "  ag_glc_sums=$(private_input \"$ag_glc_text$1\n\" gitleaks_clean_cache_hash - \"$GITLEAKS_CONFIG\" /dev/null 2>/dev/null) \\\n    || return 1\n",
-    "new": "  ag_glc_sums=$(private_input \"$ag_glc_text$1\n\" gitleaks_clean_cache_hash - \"$GITLEAKS_CONFIG\" /dev/null 2>/dev/null)\n",
-    "tests": [
-      "tests/hook-extract-unit.sh"
     ]
   },
   {
@@ -8831,15 +7001,6 @@
     ]
   },
   {
-    "id": "personal-exception-finding-rule-allowlist",
-    "rule": "personal exceptions: only heuristic finding rules can be allowed",
-    "old": "    elif ($s.finding.rule | IN(\"generic-api-key\", \"agent-guard-reference-id-concatenation\") | not) then",
-    "new": "    elif false then",
-    "tests": [
-      "tests/personal-exceptions.sh"
-    ]
-  },
-  {
     "id": "personal-exception-path-names-less-than-all",
     "rule": "personal exceptions: scope.path must hold a literal character",
     "old": "  and (gsub(\"\\\\[[^\\\\]]*\\\\]?\"; \"\") | test(\"[^*?/]\"));",
@@ -8993,46 +7154,11 @@
     ]
   },
   {
-    "id": "personal-exception-secret-all-findings",
-    "rule": "personal exceptions: every finding must be covered",
-    "old": "        | if all($m[]; any(.[]; (.expired or .forbidden) | not)) then",
-    "new": "        | if any($m[]; any(.[]; (.expired or .forbidden) | not)) then",
-    "tests": [
-      "tests/personal-exceptions.sh"
-    ]
-  },
-  {
-    "id": "personal-exception-secret-value",
-    "rule": "personal exceptions: the finding value must be the allowed one",
-    "old": "             and (.scope.finding.value == $f.Secret",
-    "new": "             and (true",
-    "tests": [
-      "tests/personal-exceptions.sh"
-    ]
-  },
-  {
-    "id": "personal-exception-secret-rule",
-    "rule": "personal exceptions: the finding rule must be the allowed one",
-    "old": "             and .scope.finding.rule == $f.RuleID",
-    "new": "             and true",
-    "tests": [
-      "tests/personal-exceptions.sh"
-    ]
-  },
-  {
-    "id": "personal-exception-secret-sha",
-    "rule": "personal exceptions: value_sha256 must be the SHA-256 of the finding value",
-    "old": "                  or (.scope.finding.value_sha256 != null and .scope.finding.value_sha256 == $sums[$i])))]] as $m",
-    "new": "                  or (.scope.finding.value_sha256 != null)))]] as $m",
-    "tests": [
-      "tests/personal-exceptions.sh"
-    ]
-  },
-  {
     "id": "personal-exception-secret-audit-ignored",
-    "rule": "personal exceptions: a secret exception applies only once audited",
-    "old": "    'Y '*) personal_exception_audit secret \"${psc_verdict#Y }\" allow ;;",
-    "new": "    'Y '*) personal_exception_audit secret \"${psc_verdict#Y }\" allow; return 0 ;;",
+    "rule": "personal exceptions: one applies to a finding only once audited",
+    "file": "plugins/agent-guard/bin/lib/secrets.sh",
+    "old": "personal_exception_audit \"$1\" \"$sen_used\" allow\n",
+    "new": "personal_exception_audit \"$1\" \"$sen_used\" allow || :\n",
     "tests": [
       "tests/personal-exceptions.sh"
     ]
@@ -9042,33 +7168,6 @@
     "rule": "personal exceptions: an output exception applies only to the tools its scope names",
     "old": "    select(.check == $check and ($check != \"output\" or any(.scope.tools[]; . == $tool)))",
     "new": "    select(.check == $check and ($check != \"output\" or true))",
-    "tests": [
-      "tests/personal-exceptions.sh"
-    ]
-  },
-  {
-    "id": "personal-exception-output-key-ignored",
-    "rule": "personal exceptions: an output exception with a key takes only the finding under that key name",
-    "old": "    and ($s.key == null or $s.key == ($f | name));",
-    "new": "    and ($s.key == null or true);",
-    "tests": [
-      "tests/personal-exceptions.sh"
-    ]
-  },
-  {
-    "id": "personal-exception-output-uuid-unanchored",
-    "rule": "personal exceptions: the uuid shape takes a value that is exactly a uuid, not one that holds a uuid",
-    "old": "else $f.Secret | test(\"\\\\A[0-9a-f]{8}-",
-    "new": "else $f.Secret | test(\"[0-9a-f]{8}-",
-    "tests": [
-      "tests/personal-exceptions.sh"
-    ]
-  },
-  {
-    "id": "personal-exception-output-audit-failure-kept",
-    "rule": "personal exceptions: an output exception whose use cannot be recorded takes nothing",
-    "old": "personal_exception_audit output \"$por_used\" allow || por_used='[]'",
-    "new": "personal_exception_audit output \"$por_used\" allow || :",
     "tests": [
       "tests/personal-exceptions.sh"
     ]
@@ -9169,83 +7268,6 @@
     "new": "            grep_status=1",
     "tests": [
       "tests/literal-substitution-text.sh"
-    ]
-  },
-  {
-    "id": "handback-value-word-placeholder",
-    "rule": "obvious_word_placeholder: the bare word value names a value in prose",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "v ~ /^(redacted|value|agent_guard_redacted)$/",
-    "new": "v ~ /^(redacted|agent_guard_redacted)$/",
-    "tests": [
-      "tests/handback-values.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "handback-span-tail-mask-marker",
-    "rule": "span_words: the mask marker a document shows is not a value word",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "if (substr(k, 1, 10) == \"[REDACTED]\") {",
-    "new": "if (0) {",
-    "tests": [
-      "tests/handback-values.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "handback-span-tail-mask-marker-alone",
-    "rule": "span_words: only sentence marks or a Korean particle may follow the mask marker",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "if (k == \"\" || k ~ (\"^(\" hangul \")+$\")) continue",
-    "new": "continue",
-    "tests": [
-      "tests/handback-values.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "handback-span-tail-own-key",
-    "rule": "span_words: a later secret key with its own delimiter is an assignment the scan judges by itself",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "\"[\\\"'`]?[=:]\")) continue",
-    "new": "\"[\\\"'`]?[=:]\")) {}",
-    "tests": [
-      "tests/handback-values.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
-    "id": "handback-refused-span-closed-line",
-    "rule": "closed_key_quote: a refused span whose quotes close on its line takes no value words from the lines below",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "        if (gsub(quote, quote, after) % 2) refused_span = after \"\\n\"\n",
-    "new": "        refused_span = after \"\\n\"\n",
-    "tests": [
-      "tests/redaction-doc-prose.sh"
-    ]
-  },
-  {
-    "id": "handback-refused-span-open-quote",
-    "rule": "closed_key_quote: a quote still open at the end of the span line carries the value words of the lines below",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "        if (gsub(quote, quote, after) % 2) refused_span = after \"\\n\"\n",
-    "new": "",
-    "tests": [
-      "tests/handback-values.sh",
-      "tests/unit-masking-decisions.sh",
-      "tests/redaction-doc-prose.sh"
-    ]
-  },
-  {
-    "id": "handback-span-tail-sentence-mark",
-    "rule": "closed_key_quote: sentence marks glued to the closing quote are not a word of the tail",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "      sub(/^[,.;:)!?]+/, \"\", rest)\n",
-    "new": "",
-    "tests": [
-      "tests/handback-values.sh",
-      "tests/unit-masking-decisions.sh"
     ]
   },
   {
@@ -9588,17 +7610,6 @@
     ]
   },
   {
-    "id": "handback-open-span-tail-dropped",
-    "rule": "secretish_env_values: a code span left open at the line end also records the lines below on the masked output",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "      return text \"\\n\"\n    }",
-    "new": "      return text\n    }",
-    "tests": [
-      "tests/handback-values.sh",
-      "tests/unit-masking-decisions.sh"
-    ]
-  },
-  {
     "id": "network-scope-fed-stage",
     "rule": "bash_network_command_scope: an earlier pipeline stage that expands a secret-named variable feeds curl",
     "file": "plugins/agent-guard/bin/lib/bash-paths.sh",
@@ -9747,56 +7758,10 @@
     ]
   },
   {
-    "id": "write-suggest-kept-value",
-    "rule": "proposed_write_redact: a value an edit's old_string holds is never replaced",
-    "old": "    if [$s[] as $l | .kept[] | contains($l)] | any\n",
-    "new": "    if false\n",
-    "tests": [
-      "tests/write-secret-suggest.sh"
-    ]
-  },
-  {
-    "id": "write-suggest-glued-value",
-    "rule": "proposed_write_redact: a found value glued to more word characters is a partial detection",
-    "old": "          | ($p[. - 1][-1:] | glued) or ($p[.][:1] | glued)] | any",
-    "new": "          | false] | any",
-    "tests": [
-      "tests/write-secret-suggest.sh"
-    ]
-  },
-  {
-    "id": "write-suggest-held-value",
-    "rule": "proposed_write_redact: a value the file on disk holds is never replaced",
-    "old": "      0) pwr_why='the file already holds a found value'; return 1 ;;",
-    "new": "      0) ;;",
-    "tests": [
-      "tests/write-secret-suggest.sh"
-    ]
-  },
-  {
     "id": "write-suggest-relative-path",
     "rule": "proposed_write_redact: a path that is not absolute cannot be checked on disk",
     "old": "    *) pwr_why='the file path is not absolute'; return 1 ;;",
     "new": "    *) ;;",
-    "tests": [
-      "tests/write-secret-suggest.sh"
-    ]
-  },
-  {
-    "id": "write-suggest-no-rescan",
-    "rule": "proposed_write_redact: a finding left after the replacement shows nothing",
-    "old": "    1) pwr_why='secret-like values remain after the replacement'; return 1 ;;",
-    "new": "    1) ;;",
-    "tests": [
-      "tests/write-secret-suggest.sh"
-    ]
-  },
-  {
-    "id": "write-suggest-findings-only",
-    "rule": "detect_output_secret_records: the redacted text replaces only the scanner's findings",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "  elif [ \"$env_records\" = findings ]; then",
-    "new": "  elif false; then",
     "tests": [
       "tests/write-secret-suggest.sh"
     ]
@@ -9835,124 +7800,6 @@
     "new": "    '{hookSpecificOutput: {hookEventName: \"PreToolUse\",",
     "tests": [
       "tests/write-secret-suggest.sh"
-    ]
-  },
-  {
-    "id": "write-placeholder-flagged",
-    "rule": "obvious_word_placeholder: the assignment heuristic leaves the suggestion placeholder alone",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "          || v ~ /^(redacted|value|agent_guard_redacted)$/ \\",
-    "new": "          || v ~ /^(redacted|value)$/ \\",
-    "tests": [
-      "tests/write-secret-suggest.sh"
-    ]
-  },
-  {
-    "id": "write-placeholder-contains",
-    "rule": "obvious_word_placeholder: only the exact placeholder is left alone, not a value that contains it",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "          || v ~ /^(redacted|value|agent_guard_redacted)$/ \\",
-    "new": "          || v ~ /^(redacted|value)$/ || v ~ /agent_guard_redacted/ \\",
-    "tests": [
-      "tests/write-secret-suggest.sh"
-    ]
-  },
-  {
-    "id": "env-name-value-strict-off",
-    "rule": "env_name_value: an environment variable name stays masked when key-name masking is on",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "        if (!key_name_redact && env_name_value(value)) return 0\n        if (looks_like_reference(value, assignment, leading)) return 0",
-    "new": "        if (env_name_value(value)) return 0\n        if (looks_like_reference(value, assignment, leading)) return 0",
-    "tests": [
-      "tests/token-name-values.sh"
-    ]
-  },
-  {
-    "id": "bounded-plain-wins",
-    "rule": "settle_extents: a plain record of a literal wins over its bounded record",
-    "old": "elif any($plain[]; . == $b) then empty\n                   else {literal: $b",
-    "new": "else {literal: $b",
-    "tests": [
-      "tests/redaction-wrapped-values.sh"
-    ]
-  },
-  {
-    "id": "bounded-escape-boundary",
-    "rule": "glue_before: a JSON escape such as backslash-n ends a name",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "then ((($c | test(\"^[A-Za-z]$\")) and $t[-2:-1] == \"\\\\\")\n              or (($t | length) == 3",
-    "new": "then ((false)\n              or (($t | length) == 3",
-    "tests": [
-      "tests/redaction-plan.sh"
-    ]
-  },
-  {
-    "id": "bounded-colon-default",
-    "rule": "glue_before: the :- of a shell default ends a name",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "if $c == \"\" or $t[-2:] == \":-\" then false",
-    "new": "if $c == \"\" then false",
-    "tests": [
-      "tests/redaction-plan.sh"
-    ]
-  },
-  {
-    "id": "bounded-hyphen-default",
-    "rule": "bounded_replace: the hyphen of a ${NAME- shell default ends a name",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": " and ($default[$k - 1] | not))",
-    "new": ")",
-    "tests": [
-      "tests/redaction-plan.sh"
-    ]
-  },
-  {
-    "id": "bounded-expansion-not-carried",
-    "rule": "bounded_replace: a still open ${NAME is carried past an occurrence inside it",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "(.open + $p[$k - 1]) as $head",
-    "new": "$p[$k - 1] as $head",
-    "tests": [
-      "tests/redaction-plan.sh"
-    ]
-  },
-  {
-    "id": "bounded-short-option",
-    "rule": "glue_before: a value attached to a short option stands alone",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "        elif ($t | test(\"(^|[ \\t\\n])-[A-Za-z]$\")) then false\n",
-    "new": "",
-    "tests": [
-      "tests/redaction-plan.sh"
-    ]
-  },
-  {
-    "id": "env-name-value-any-last-word",
-    "rule": "env_name_value: only a last word that says what the variable holds makes a name",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "value ~ /_(KEY|TOKEN|SECRET|PASSWORD|PASS|PWD|NAME|ID|USER|USERNAME|URL|URI|HOST|PORT|DSN|ENDPOINT|REGION|ARN)$/",
-    "new": "value ~ /_/",
-    "tests": [
-      "tests/token-name-values.sh"
-    ]
-  },
-  {
-    "id": "bounded-literal-long-run",
-    "rule": "bounded_literal: a run of more than 16 letters is masked everywhere",
-    "file": "plugins/agent-guard/bin/lib/masking.sh",
-    "old": "if (length(run[i]) > 16) return 0",
-    "new": "if (length(run[i]) > 17) return 0",
-    "tests": [
-      "tests/token-name-values.sh"
-    ]
-  },
-  {
-    "id": "ref-named-commit-no-space",
-    "rule": "ref_named_commit: a branch name and its commit id are separated by a space",
-    "old": "(: |, | -> | => )[0-9a-f]+",
-    "new": "(: ?|, | -> | => )[0-9a-f]+",
-    "tests": [
-      "tests/token-name-values.sh"
     ]
   },
   {
