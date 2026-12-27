@@ -550,7 +550,11 @@ fn commit_block(stop: Stop) -> Block {
                  path of the repository written out."
             ),
         ),
-        Stop::Failed(why) => Block::check_failed(why),
+        Stop::Failed(why) => {
+            let mut block = Block::check_failed(why);
+            block.text += " The user can also run this command in a terminal of their own.";
+            block
+        }
     }
 }
 
@@ -657,6 +661,9 @@ mod tests {
             let text = Block::new(reason, "why").to_string();
             assert!(text.starts_with(&first), "{text}");
         }
+        let block = commit_block(Stop::Failed("x".to_owned()));
+        assert_eq!(block.reason, Reason::CheckFailed);
+        assert!(block.text.contains("in a terminal of their own"));
         for (host, reader) in [
             (Host::Claude, "with the Read tool"),
             (Host::Codex, "with a shell command on that file alone"),

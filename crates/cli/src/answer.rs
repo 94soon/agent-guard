@@ -192,10 +192,16 @@ impl Answer {
     }
 }
 
+/// Why a check did not finish when its time ran out.
+pub const LATE: &str = "it took too long";
+
 /// The answer to an event whose check did not finish. `input` is what the host
 /// sent, as far as it was read.
 pub fn unfinished(host: Host, event: Event, why: &str, input: &[u8]) -> Answer {
-    let block = Block::check_failed(why);
+    let block = match why {
+        LATE => Block::check_late(),
+        _ => Block::check_failed(why),
+    };
     let failed = |answer: Answer| Answer {
         outcome: Outcome::Degraded,
         rule: Some(Reason::CheckFailed.code()),
@@ -322,6 +328,17 @@ mod tests {
             output["hookSpecificOutput"]["updatedToolOutput"],
             json!({"stdout": "[REDACTED]", "isImage": false})
         );
+        // Only a check that ran out of time can end otherwise the next time.
+        for event in [Event::PreTool, Event::Prompt] {
+            let retry = |why| {
+                let answer = unfinished(Host::Claude, event, why, b"");
+                let line = answer.stderr.lines().next().unwrap().to_owned();
+                (answer.code, line)
+            };
+            let line = |retry| format!("agent-guard: blocked; reason=check_failed; retry={retry}");
+            assert_eq!(retry(LATE), (2, line("same-call")));
+            assert_eq!(retry("x"), (2, line("no")));
+        }
         // Also when the event itself cannot be read.
         let answer = unfinished(Host::Claude, Event::PostTool, "x", b"{");
         assert!(answer.stdout.contains(r#""stdout":"[REDACTED]""#));

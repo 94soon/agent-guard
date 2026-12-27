@@ -60,7 +60,6 @@ impl Reason {
         }
     }
 
-    // Whether the agent may try again, and how.
     fn retry(self) -> &'static str {
         match self {
             Reason::ProtectedFile
@@ -78,6 +77,8 @@ impl Reason {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Block {
     pub reason: Reason,
+    /// Whether the agent may try again, and how.
+    retry: &'static str,
     /// What was found and what to do, in lines without a line break at the end.
     /// It never holds a secret value.
     pub text: String,
@@ -89,6 +90,7 @@ impl Block {
     pub fn new(reason: Reason, text: impl Into<String>) -> Self {
         Block {
             reason,
+            retry: reason.retry(),
             text: text.into(),
             view: String::new(),
         }
@@ -105,6 +107,20 @@ impl Block {
             ),
         )
     }
+
+    /// The block for a check that ran out of time.
+    pub fn check_late() -> Self {
+        Block {
+            retry: "same-call",
+            ..Block::new(
+                Reason::CheckFailed,
+                "the check did not finish in time. The content of this call need not be the \
+                 cause.\n\
+                 Try the same call once more. If it blocks again, tell the user, who can run \
+                 `agent-guard doctor`.",
+            )
+        }
+    }
 }
 
 impl fmt::Display for Block {
@@ -113,7 +129,7 @@ impl fmt::Display for Block {
             f,
             "agent-guard: blocked; reason={}; retry={}",
             self.reason.code(),
-            self.reason.retry()
+            self.retry
         )?;
         for line in self.text.lines() {
             write!(f, "\nagent-guard: {line}")?;

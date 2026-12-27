@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 
 use guard::Host;
 
-use crate::answer::{Answer, unfinished};
+use crate::answer::{Answer, LATE, unfinished};
 use crate::event::Event;
 use crate::state::{Record, State};
 
@@ -38,7 +38,7 @@ impl Run {
         panic::set_hook(Box::new(move |_| run.give_up("the program failed")));
         thread::spawn(move || {
             thread::sleep(event.limit());
-            run.give_up("it took too long");
+            run.give_up(LATE);
         });
         run
     }

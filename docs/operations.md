@@ -85,7 +85,7 @@ Start with `agent-guard doctor`. It names what is wrong and how to repair it.
 
 | What you see | What it means and what to do |
 | --- | --- |
-| `reason=check_failed` | The check did not finish. The message says why. It is neither a clean result nor a finding |
+| `reason=check_failed` | The check did not finish. The message says why. It is neither a clean result nor a finding. With `retry=same-call` it ran out of time, and the same call can go through once more |
 | `there is no program for …` | The installation has no program for this computer. Install the plugin again from a release, or build the program with `scripts/build-program.sh` |
 | `the personal settings cannot be used` | The message names the line of `~/.config/agent-guard/settings`, or who else can change the file |
 | Every call is blocked after an update to 4.0 | A policy pack or `AGENT_GUARD_PII_HOOK_MODE` is still there. See [Policy packs of older releases](configuration.md#policy-packs-of-older-releases) |

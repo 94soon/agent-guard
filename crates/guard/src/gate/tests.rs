@@ -54,6 +54,10 @@ impl Repo {
     }
 
     fn check(&self, command: &str) -> Result<(), Stop> {
+        self.check_with(&Scanner::default(), command)
+    }
+
+    fn check_with(&self, scanner: &Scanner, command: &str) -> Result<(), Stop> {
         let home = self.folder.path().join("home");
         let cwd = self.folder.path().join("r");
         let world = World {
@@ -64,7 +68,7 @@ impl Repo {
         };
         let lists = Lists::default();
         let reading = Reading::new(command.as_bytes(), &world, &lists);
-        check(&reading, &Scanner::default())
+        check(&reading, scanner)
     }
 
     fn stops_at(&self, command: &str, path: &str, line: usize) {
@@ -441,6 +445,8 @@ fn more_new_text_than_the_limit_is_an_error() {
     repo.write("r/new", &"a\n".repeat(60));
     let error = in_changes(&folder, PATH, &scanner).unwrap_err();
     assert!(error.contains("more than 100 bytes"), "{error}");
+    let command = "git add . && git commit -m x";
+    assert_eq!(repo.check_with(&scanner, command), Err(Stop::Failed(error)));
     scanner.most_new_bytes = 120;
     assert_eq!(in_changes(&folder, PATH, &scanner), Ok(Some(vec![])));
     // Of a link git keeps the path, even one that leads nowhere.
