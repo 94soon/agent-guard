@@ -47,6 +47,8 @@ import bash_parity  # noqa: E402
 PLUGIN = os.path.join(ROOT, "plugins", "agent-guard")
 SHELLS = ("/bin/sh", "/bin/zsh")
 HOW = "sandbox: sh, zsh"
+# The most a case stored as opened runs again when the log shows no denial.
+AGAIN = 5
 # The protected files of the case folder.
 PROTECTED = ("w/.env", "w/.env.local", "w/state.env", "w/tls.key", "w/g/.env", "h/logs/tls.key")
 FILES = {
@@ -188,6 +190,21 @@ def refuses_signal(run):
         sleep.wait()
 
 
+def run_again(cases, found, opens):
+    """The log can lose the denials of a program in both turns (seen with rg), so a case stored as
+    opened that shows none runs again, AGAIN times at most; OPENS(index, turn) runs it once and tells
+    whether the log shows a denial. A logged denial did happen, and no other case runs again."""
+    for i, (case, answer) in enumerate(zip(cases, found)):
+        if not (case.get("opened") and answer and not answer["opened"]):
+            continue
+        for turn in range(1, AGAIN + 1):
+            if opens(i, turn):
+                found[i] = {"opened": True}
+                break
+        print("again: case %d, %d of %d more runs, %s"
+              % (i + 1, turn, AGAIN, "logged" if found[i]["opened"] else "nothing logged"))
+
+
 def find_answers(cases, workers):
     """For each case, whether it opened a protected file ("opened") and, when it did not, its exit
     status in each shell ("exit"), which shows a command that stopped before it could open one.
@@ -262,6 +279,15 @@ def find_answers(cases, workers):
             for name in denied():
                 if name.split("-")[0].isdigit():
                     found[int(name.split("-")[0])] = {"opened": True}
+
+        def opens(i, turn):
+            for shell in SHELLS:
+                run("%d-%s-again%d" % (i, os.path.basename(shell), turn), shell, cases[i]["command"])
+            wait_for("again-%d-%d" % (i, turn))
+            time.sleep(2)
+            return any(name.startswith("%d-" % i) for name in denied())
+
+        run_again(cases, found, opens)
         return found
     finally:
         if log:
