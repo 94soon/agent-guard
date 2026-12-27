@@ -32,7 +32,7 @@ fn each_place_acts_on_its_own_findings() {
         assert!(held(scanner.find_in_prompt(text)), "{rule}");
         assert_eq!(held(scanner.find_in_output(text, &[])), masks, "{rule}");
         assert_eq!(held(scanner.find_in_input(text, None)), blocks, "{rule}");
-        let in_repository = scanner.find_in_repository(text, Some("a.txt"), &none);
+        let in_repository = scanner.find_in_repository(text, Some("a.txt"), &[], &none);
         assert_eq!(held(in_repository), blocks, "{rule}");
     }
 }
@@ -42,7 +42,7 @@ fn an_allow_comment_counts_in_the_repository_alone() {
     let text = format!("{} # gitleaks:allow\n", fake("jwt", seed()).text);
     let scanner = Scanner::default();
     let none = IgnoreList::default();
-    let in_repository = scanner.find_in_repository(text.as_bytes(), Some("a"), &none);
+    let in_repository = scanner.find_in_repository(text.as_bytes(), Some("a"), &[], &none);
     assert_eq!(rules(in_repository), [""; 0]);
     assert_eq!(
         rules(scanner.find_in_input(text.as_bytes(), Some("a"))),
@@ -70,7 +70,7 @@ fn a_checksum_of_a_lockfile_is_no_secret() {
     let blocked = |path| {
         [
             rules(scanner.find_in_input(text.as_bytes(), Some(path))),
-            rules(scanner.find_in_repository(text.as_bytes(), Some(path), &none)),
+            rules(scanner.find_in_repository(text.as_bytes(), Some(path), &[], &none)),
         ]
     };
     assert_eq!(blocked("a/go.sum"), [["jwt"], ["jwt"]]);
@@ -103,7 +103,7 @@ fn an_ignore_file_covers_a_rule_at_a_line_of_a_file() {
     ] {
         fs::write(folder.path().join(IGNORE_FILE), entry).unwrap();
         let ignored = IgnoreList::read(&[&folder.path().join("missing"), folder.path()]).unwrap();
-        let found = scanner.find_in_repository(text.as_bytes(), Some("a.txt"), &ignored);
+        let found = scanner.find_in_repository(text.as_bytes(), Some("a.txt"), &[], &ignored);
         let mut found = rules(found);
         found.dedup();
         assert_eq!(found, left, "{entry}");

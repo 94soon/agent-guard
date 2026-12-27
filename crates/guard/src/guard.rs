@@ -2,6 +2,7 @@
 //! blocks.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use secret_filter::Found;
 use serde_json::Value;
@@ -9,6 +10,7 @@ use serde_json::Value;
 use crate::block::{Block, Host, Reason};
 use crate::folders::tool::{self, LeftOut};
 use crate::folders::{self, Plan};
+use crate::gate::{self, Secret, Stop};
 use crate::lists::{Lists, Patterns, normalize};
 use crate::names::Names;
 use crate::reading::Reading;
@@ -76,7 +78,14 @@ impl Guard {
                 ),
             ));
         }
-        self.check_text(command, None, "this command")
+        self.check_text(command, None, "this command")?;
+        gate::check(reading, &self.scanner).map_err(commit_block)
+    }
+
+    /// Judges what is staged in the repository around `folder`. `programs` is
+    /// the `PATH` to look for git in.
+    pub fn check_staged(&self, folder: &Path, programs: &[u8]) -> Result<(), Block> {
+        gate::check_staged(folder, programs, &self.scanner).map_err(commit_block)
     }
 
     /// Judges a call of any other tool, by what it writes, reads and sends.
@@ -294,6 +303,41 @@ fn secret_block(found: &[Found], what: &str) -> Block {
             first.line, first.rule
         ),
     )
+}
+
+fn commit_block(stop: Stop) -> Block {
+    match stop {
+        Stop::Secret(Secret { path, line, rule }) => {
+            let place = match path.is_empty() {
+                true => "the message of a commit".to_owned(),
+                false => format!("{path}, line {line},"),
+            };
+            Block::new(
+                Reason::SecretValue,
+                format!(
+                    "{place} holds a secret value that this commit or push would record: rule \
+                     {rule}.\n\
+                     Take the value out of the file, and out of any commit that has it and was not \
+                     pushed yet, and try again."
+                ),
+            )
+        }
+        Stop::ChecksOff => Block::new(
+            Reason::SecretValue,
+            "this command turns off the checks that the repository has for a commit or a push, \
+             such as with `--no-verify`.\n\
+             Run it without that. If a check fails, fix what it reports.",
+        ),
+        Stop::Unknown(why) => Block::new(
+            Reason::Unreadable,
+            format!(
+                "what this commit or push would record cannot be looked through: {why}.\n\
+                 Run it as a command of its own, as `git -C FOLDER commit ...` with the absolute \
+                 path of the repository written out."
+            ),
+        ),
+        Stop::Failed(why) => Block::check_failed(why),
+    }
 }
 
 // Where `text` starts in the command, counted in words.

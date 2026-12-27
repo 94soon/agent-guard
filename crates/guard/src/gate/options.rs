@@ -1,0 +1,465 @@
+//! Reads the words of `git add`, `git commit` and `git push`.
+
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+
+use cmdfacts::text::{holds, is_one_of, name_len};
+use cmdfacts::{Fact, Word};
+
+use super::content::Push;
+
+/// A word as git gets it, or None where only the running shell knows it.
+pub type Arg = Option<Vec<u8>>;
+
+/// What a subcommand does.
+#[derive(Debug, PartialEq)]
+pub enum Act {
+    Add {
+        files: Files,
+        /// Those that git does not know yet too.
+        untracked: bool,
+        ignored: bool,
+    },
+    /// What is staged, and these files.
+    Commit(Files),
+    Push(Push),
+    /// The subcommand is not known, so that it may be a commit.
+    Any,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Files {
+    None,
+    All,
+    Named(Vec<OsString>),
+}
+
+/// The options between `git` and the subcommand.
+#[derive(Debug, Default, PartialEq)]
+pub struct Globals {
+    /// The values of `-C`.
+    pub folders: Vec<OsString>,
+    /// The options that name the repository.
+    pub repository: Vec<OsString>,
+    /// The aliases that `-c` makes.
+    pub aliases: Vec<(String, String)>,
+    pub turns_off: bool,
+    /// Which repository it is cannot be told.
+    pub is_unsure: bool,
+}
+
+pub fn args(words: &[&Word]) -> Vec<Arg> {
+    let mut args = Vec::new();
+    for word in words {
+        match &word.value {
+            Fact::Known(values) => args.extend(values.iter().map(|v| Some(v.bytes.clone()))),
+            _ => args.push(None),
+        }
+    }
+    args
+}
+
+/// Splits the words behind `git`: the options, then the subcommand with its
+/// own words. The subcommand is None where there is none.
+pub fn globals(args: &[Arg]) -> (Globals, Option<(&Arg, &[Arg])>) {
+    let mut globals = Globals::default();
+    let mut at = 0;
+    while let Some(arg) = args.get(at) {
+        at += 1;
+        let option = match arg {
+            Some(option) if option.starts_with(b"-") => option.as_slice(),
+            _ => return (globals, Some((arg, &args[at..]))),
+        };
+        let equals = option.iter().position(|b| *b == b'=');
+        let name = &option[..equals.unwrap_or(option.len())];
+        if !is_one_of(name, "-C -c --config-env --git-dir --work-tree --namespace") {
+            continue;
+        }
+        let value = match equals {
+            Some(equals) => Some(option[equals + 1..].to_vec()),
+            None => {
+                at += 1;
+                args.get(at - 1).cloned().flatten()
+            }
+        };
+        match (name, value) {
+            (b"-c" | b"--config-env", Some(setting)) => {
+                globals.turns_off |= skips_checks(&setting);
+                let setting = String::from_utf8_lossy(&setting);
+                if let Some((key, value)) = setting.split_once('=') {
+                    let is_alias = key
+                        .get(..6)
+                        .is_some_and(|k| k.eq_ignore_ascii_case("alias."));
+                    if is_alias && name == b"-c" {
+                        globals
+                            .aliases
+                            .push((key[6..].to_owned(), value.to_owned()));
+                    }
+                }
+            }
+            (b"-c" | b"--config-env", None) => {}
+            (_, None) => globals.is_unsure = true,
+            (b"-C", Some(folder)) => globals.folders.push(OsString::from_vec(folder)),
+            (name, Some(value)) => {
+                let option = [name, b"=", &value].concat();
+                globals.repository.push(OsString::from_vec(option));
+            }
+        }
+    }
+    (globals, None)
+}
+
+/// What the subcommand `name` does with its words, and whether they turn off
+/// the checks of the repository. None for one that records nothing. With
+/// `is_filled` it gets more words, from the input of xargs.
+pub fn act(name: &Arg, args: &[Arg], is_filled: bool) -> Option<(Act, bool)> {
+    let Some(name) = name else {
+        return Some((Act::Any, args.iter().flatten().any(|arg| skips_hooks(arg))));
+    };
+    match name.as_slice() {
+        b"add" | b"stage" => Some((add(args, is_filled), false)),
+        b"commit" => Some(commit(args, is_filled)),
+        b"push" => Some(push(args, is_filled)),
+        _ => None,
+    }
+}
+
+/// `--no-verify` and `--no-gpg-sign`, which git also takes shortened.
+fn skips_hooks(option: &[u8]) -> bool {
+    let is_short_for = |full: &[u8]| option.len() > "--no-".len() && full.starts_with(option);
+    is_short_for(b"--no-verify") || is_short_for(b"--no-gpg-sign")
+}
+
+// The files among the operands of a subcommand.
+#[derive(Default)]
+struct Operands {
+    named: Vec<OsString>,
+    is_open: bool,
+}
+
+impl Operands {
+    fn add(&mut self, arg: &Arg) {
+        match arg {
+            Some(name) => self.named.push(OsStr::from_bytes(name).to_owned()),
+            None => self.is_open = true,
+        }
+    }
+}
+
+// Goes through the words of a subcommand. `letters` are the short options with
+// a value, `attached` those that take it only from their own word, and `long`
+// the long ones with one. `option` gets each option, a short one alone.
+fn walk(
+    args: &[Arg],
+    (letters, attached, long): (&[u8], &[u8], &str),
+    mut option: impl FnMut(&[u8], Option<&[u8]>),
+) -> Operands {
+    let mut operands = Operands::default();
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_deref() {
+            Some(b"--") => {
+                args.by_ref().for_each(|arg| operands.add(arg));
+            }
+            Some([b'-', b'-', ..]) => {
+                let word = arg.as_deref().unwrap_or_default();
+                let equals = word.iter().position(|b| *b == b'=');
+                let name = &word[..equals.unwrap_or(word.len())];
+                match equals {
+                    Some(equals) => option(name, Some(&word[equals + 1..])),
+                    None if is_one_of(name, long) => {
+                        option(name, args.next().and_then(|value| value.as_deref()));
+                    }
+                    None => option(name, None),
+                }
+            }
+            Some([b'-', cluster @ ..]) if !cluster.is_empty() => {
+                for (at, letter) in cluster.iter().enumerate() {
+                    let rest = Some(&cluster[at + 1..]).filter(|rest| !rest.is_empty());
+                    let name = [b'-', *letter];
+                    if letters.contains(letter) {
+                        let next = || args.next().and_then(|value| value.as_deref());
+                        option(&name, rest.or_else(next));
+                    } else {
+                        option(&name, None);
+                        if !attached.contains(letter) {
+                            continue;
+                        }
+                    }
+                    break;
+                }
+            }
+            _ => operands.add(arg),
+        }
+    }
+    operands
+}
+
+fn add(args: &[Arg], is_filled: bool) -> Act {
+    let (mut is_all, mut untracked, mut ignored) = (is_filled, true, false);
+    let operands = walk(args, (b"", b"", "--chmod"), |name, _| match name {
+        b"-A" | b"--all" | b"--no-ignore-removal" | b"--pathspec-from-file" => is_all = true,
+        b"-u" | b"--update" => untracked = false,
+        b"-f" | b"--force" => ignored = true,
+        _ => {}
+    });
+    let files = match operands {
+        Operands { is_open: true, .. } => Files::All,
+        Operands { named, .. } if !named.is_empty() && !is_filled => Files::Named(named),
+        _ if is_all || !untracked => Files::All,
+        _ => Files::None,
+    };
+    Act::Add {
+        files,
+        untracked,
+        ignored,
+    }
+}
+
+fn commit(args: &[Arg], is_filled: bool) -> (Act, bool) {
+    const LONG: &str = "--message --file --author --date --template --cleanup --reuse-message \
+                        --reedit-message --fixup --squash --trailer --pathspec-from-file";
+    let (mut is_all, mut turns_off) = (is_filled, false);
+    let operands = walk(args, (b"mFcCt", b"uS", LONG), |name, _| match name {
+        b"-n" => turns_off = true,
+        b"-a" | b"-p" | b"--all" | b"--patch" | b"--interactive" | b"--pathspec-from-file" => {
+            is_all = true;
+        }
+        name => turns_off |= skips_hooks(name),
+    });
+    let files = match operands {
+        _ if is_all => Files::All,
+        Operands { is_open: true, .. } => Files::All,
+        Operands { named, .. } if !named.is_empty() => Files::Named(named),
+        _ => Files::None,
+    };
+    (Act::Commit(files), turns_off)
+}
+
+fn push(args: &[Arg], is_filled: bool) -> (Act, bool) {
+    const LONG: &str = "--repo --receive-pack --exec --push-option --recurse-submodules";
+    let mut push = Push {
+        any_branch: is_filled,
+        ..Push::default()
+    };
+    let (mut turns_off, mut deletes) = (false, false);
+    let mut remote = None;
+    let operands = walk(args, (b"o", b"", LONG), |name, value| match name {
+        b"--all" | b"--branches" | b"--mirror" => {
+            push.any_branch = true;
+            push.tags |= name == b"--mirror";
+        }
+        b"--tags" | b"--follow-tags" => push.tags = true,
+        b"-d" | b"--delete" => deletes = true,
+        b"--repo" => remote = value.map(<[u8]>::to_vec),
+        name => turns_off |= skips_hooks(name),
+    });
+    push.any_branch |= operands.is_open;
+    let mut named = operands.named.into_iter().map(OsString::into_vec);
+    let remote = named.next().or(remote);
+    push.remote = remote.map(|name| String::from_utf8_lossy(&name).into_owned());
+    // `tag NAME` is one refspec of two words, and the name alone is another.
+    let refspecs: Vec<Vec<u8>> = named.filter(|refspec| refspec != b"tag").collect();
+    if deletes {
+        push.sources = Some(Vec::new());
+    } else if !refspecs.is_empty() {
+        push.any_branch |= refspecs
+            .iter()
+            .any(|refspec| refspec.contains(&b'*') || refspec == b":");
+        let source = |refspec: &Vec<u8>| {
+            let refspec = refspec.strip_prefix(b"+").unwrap_or(refspec);
+            let source = refspec.split(|b| *b == b':').next().unwrap_or_default();
+            let is_one = !source.is_empty() && !source.contains(&b'*') && source[0] != b'^';
+            is_one.then(|| OsString::from_vec(source.to_vec()))
+        };
+        push.sources = Some(refspecs.iter().filter_map(source).collect());
+    }
+    (Act::Push(push), turns_off)
+}
+
+// Whether a setting, as `-c` takes it, turns off hooks or signatures.
+fn skips_checks(setting: &[u8]) -> bool {
+    let equals = setting.iter().position(|b| *b == b'=');
+    let (key, value) = setting.split_at(equals.unwrap_or(setting.len()));
+    key.eq_ignore_ascii_case(b"core.hooksPath")
+        || key.eq_ignore_ascii_case(b"commit.gpgSign")
+            && !value.is_empty()
+            && !is_one_of(&value[1..].to_ascii_lowercase(), "1 true yes on")
+}
+
+/// Whether an assignment such as `HUSKY=0` turns off the hooks of git.
+pub fn assignment_skips_checks(raw: &[u8]) -> bool {
+    let (name, value) = raw.split_at(name_len(raw));
+    match name {
+        b"HUSKY" => value == b"=0",
+        b"LEFTHOOK" => matches!(value, b"=0" | b"=false"),
+        b"HUSKY_SKIP_HOOKS" | b"OVERCOMMIT_DISABLE" => true,
+        b"GIT_CONFIG_PARAMETERS" => holds(&value.to_ascii_lowercase(), b"hookspath"),
+        _ if name.starts_with(b"GIT_CONFIG_KEY_") => {
+            skips_checks(value.get(1..).unwrap_or_default())
+        }
+        _ => false,
+    }
+}
+
+/// Whether an assignment leads git to another repository.
+pub fn assignment_leads_elsewhere(raw: &[u8]) -> bool {
+    let names = "GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY";
+    is_one_of(&raw[..name_len(raw)], names)
+}
+
+/// Whether `git config` with these words changes where the hooks are.
+pub fn sets_hooks(args: &[Arg]) -> bool {
+    let is_key = |arg: &Arg| {
+        arg.as_ref()
+            .is_some_and(|a| a.eq_ignore_ascii_case(b"core.hooksPath"))
+    };
+    let Some(at) = args.iter().position(is_key) else {
+        return false;
+    };
+    let unsets = |arg: &Arg| {
+        arg.as_ref()
+            .is_some_and(|a| is_one_of(a, "--unset --unset-all unset"))
+    };
+    at + 1 < args.len() || args.iter().any(unsets)
+}
+
+/// The word as text that a shell reads as this one word.
+pub fn quoted(arg: &Arg) -> Vec<u8> {
+    let Some(arg) = arg else {
+        return b"\"$word\"".to_vec();
+    };
+    let parts: Vec<&[u8]> = arg.split(|b| *b == b'\'').collect();
+    [b"'", &parts.join(&br"'\''"[..])[..], b"'"].concat()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(text: &str) -> Vec<Arg> {
+        let words = text.split_whitespace();
+        words
+            .map(|word| Some(word.as_bytes().to_vec()).filter(|_| word != "?"))
+            .collect()
+    }
+
+    fn act_of(text: &str) -> (Act, bool) {
+        let args = args(text);
+        act(&args[0], &args[1..], false).unwrap()
+    }
+
+    #[test]
+    fn the_files_of_a_commit_are_read_from_its_words() {
+        let named = |names: &[&str]| Files::Named(names.iter().map(Into::into).collect());
+        for (text, files, turns_off) in [
+            ("commit -m x", Files::None, false),
+            ("commit -mnote -q", Files::None, false),
+            ("commit -m -n", Files::None, false),
+            ("commit --message --no-verify", Files::None, false),
+            ("commit -uno -Sn --fixup HEAD", Files::None, false),
+            ("commit -am x", Files::All, false),
+            ("commit -m x a b", named(&["a", "b"]), false),
+            ("commit -m ? -- -n", named(&["-n"]), false),
+            ("commit ?", Files::All, false),
+            ("commit -qnm x", Files::None, true),
+            ("commit --no-ver -m x", Files::None, true),
+            ("commit --no-gpg-sign", Files::None, true),
+            ("commit --no-edit", Files::None, false),
+        ] {
+            assert_eq!(act_of(text), (Act::Commit(files), turns_off), "{text}");
+        }
+    }
+
+    #[test]
+    fn the_commits_of_a_push_are_read_from_its_words() {
+        for (text, remote, sources, any_branch, tags) in [
+            ("push", None, None, false, false),
+            ("push -u origin", Some("origin"), None, false, false),
+            (
+                "push origin a +b:c :d",
+                Some("origin"),
+                Some("a b"),
+                false,
+                false,
+            ),
+            (
+                "push -o x origin tag v1",
+                Some("origin"),
+                Some("v1"),
+                false,
+                false,
+            ),
+            (
+                "push origin --delete a",
+                Some("origin"),
+                Some(""),
+                false,
+                false,
+            ),
+            ("push origin ?", Some("origin"), None, true, false),
+            ("push --mirror", None, None, true, true),
+            (
+                "push origin refs/heads/*:refs/heads/*",
+                Some("origin"),
+                Some(""),
+                true,
+                false,
+            ),
+        ] {
+            let push = Push {
+                remote: remote.map(str::to_owned),
+                sources: sources.map(|all| all.split_whitespace().map(Into::into).collect()),
+                any_branch,
+                tags,
+            };
+            assert_eq!(act_of(text), (Act::Push(push), false), "{text}");
+        }
+        assert!(act_of("push --no-verify").1);
+        assert!(!act_of("push -n").1);
+    }
+
+    #[test]
+    fn the_files_of_an_add_are_read_from_its_words() {
+        for (text, files, untracked, ignored) in [
+            ("add a", Files::Named(vec!["a".into()]), true, false),
+            ("add -A", Files::All, true, false),
+            ("add -u", Files::All, false, false),
+            ("add -f a", Files::Named(vec!["a".into()]), true, true),
+            ("stage ?", Files::All, true, false),
+            ("add", Files::None, true, false),
+        ] {
+            let add = Act::Add {
+                files,
+                untracked,
+                ignored,
+            };
+            assert_eq!(act_of(text), (add, false), "{text}");
+        }
+    }
+
+    #[test]
+    fn the_options_before_the_subcommand_are_read() {
+        let args = args("-C a --no-pager --git-dir=g -C b -c alias.X=commit -c a=b ci -m x");
+        let (globals, sub) = globals(&args);
+        let expected = Globals {
+            folders: vec!["a".into(), "b".into()],
+            repository: vec!["--git-dir=g".into()],
+            aliases: vec![("X".into(), "commit".into())],
+            ..Globals::default()
+        };
+        assert_eq!(globals, expected);
+        assert_eq!(sub.unwrap().0.as_deref(), Some(&b"ci"[..]));
+        let of = |text: &str| super::globals(&self::args(text)).0;
+        assert!(of("-C ? commit").is_unsure);
+        assert!(of("-c core.hookspath=/dev/null commit").turns_off);
+        assert!(of("--config-env=core.hooksPath=X commit").turns_off);
+        assert!(of("-c commit.gpgsign=false commit").turns_off);
+        assert!(!of("-c commit.gpgsign=true commit").turns_off);
+    }
+
+    #[test]
+    fn a_word_is_quoted_so_that_a_shell_reads_it_as_it_is() {
+        assert_eq!(quoted(&Some(b"it's $x".to_vec())), br"'it'\''s $x'");
+    }
+}

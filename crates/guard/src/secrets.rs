@@ -141,10 +141,13 @@ impl Scanner {
 
     /// Finds the secrets that block a commit in the content of a repository,
     /// but for those on a line with an allow comment and those in `ignored`.
+    /// `lines` has the number of each line in the file, if the text is only a
+    /// part of it.
     pub fn find_in_repository(
         &self,
         text: &[u8],
         path: Option<&str>,
+        lines: &[usize],
         ignored: &IgnoreList,
     ) -> Result<Vec<Found>, Error> {
         let options = FindOptions {
@@ -154,6 +157,9 @@ impl Scanner {
             ..FindOptions::default()
         };
         let mut found = find(&self.filter, text, &options)?;
+        for item in &mut found {
+            item.line = lines.get(item.line - 1).copied().unwrap_or(item.line);
+        }
         found.retain(|item| {
             blocks(item)
                 && !is_checksum(text, path, item)
