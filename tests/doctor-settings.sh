@@ -2,8 +2,8 @@
 # P-4: doctor has a settings section. It reports what doctor itself reads in
 # its own environment: an accepted enum, number or list value as is, a path or
 # URL only as "set", and never an unrecognized value. Values that differ from
-# the default, unrecognized values and deprecated names are marked, and one
-# line says that hook environments may differ.
+# the default and unrecognized values are marked, and one line says that hook
+# environments may differ.
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 GUARD="$ROOT/plugins/agent-guard/bin/agent-guard"
@@ -29,7 +29,7 @@ COMMAND_WRAPPING KEY_NAME_REDACT TRACKED_FILE_EXCEPTION KNOWN_VALUE_REDACT SCAN_
 CODEX_TRUST_CHECK EXPERIMENTAL_REDACTOR PII_PROVIDER PII_LANGUAGE PII_SKIP SCAN_INPUT_MAX_BYTES
 PII_TIMEOUT_SECONDS GITLEAKS_HELPER_IDLE_SECONDS GITLEAKS_HELPER_MAX_RSS_MIB GITLEAKS_HELPER
 DENY_READ_PATHS DENY_BASH_PATTERNS GITLEAKS_CONFIG MASK_DENY_VALUES GITLEAKS_BIN_DIR RUST_CORE_BIN
-PII_REDACT_URL GITLEAKS_HELPER_TRACE BIN BIN_DIR'
+PII_REDACT_URL GITLEAKS_HELPER_TRACE BIN'
 UNSET=
 for n in $NAMES; do UNSET="$UNSET -u AGENT_GUARD_$n"; done
 doctor() {
@@ -75,9 +75,12 @@ expect "and never printed by the section" '! grep -F "setting  " "$CASE/err" | g
 doctor $OFFLINE AGENT_GUARD_GITLEAKS_HELPER=off
 expect "a helper value that is not a path is shown as off" 'line GITLEAKS_HELPER | grep -qF " off"'
 
-doctor $OFFLINE AGENT_GUARD_BIN_DIR="$CASE/links"
-expect "deprecated name BIN_DIR is marked" 'line BIN_DIR | grep -qF deprecated'
-expect "and its value is not printed" '! grep -F "setting  " "$CASE/err" | grep -qF "$CASE/links"'
+# Names the CLI does not read as settings: the installer's link directory, two
+# test seams, and a name with no reader.
+doctor $OFFLINE AGENT_GUARD_BIN_DIR="$CASE/links" AGENT_GUARD_GITLEAKS_CHECKSUMS_URL="$url_marker" AGENT_GUARD_REPO=zq9/fork \
+  AGENT_GUARD_PII_HOOK_REQUEST=1
+expect "a name doctor does not read is not listed" \
+  '! line BIN_DIR && ! line GITLEAKS_CHECKSUMS_URL && ! line REPO && ! line PII_HOOK_REQUEST'
 
 doctor $OFFLINE AGENT_GUARD_PROMPT_GUARD_MODE=block,warn AGENT_GUARD_SCAN_INPUT_MAX_BYTES=1 AGENT_GUARD_PII_TIMEOUT_SECONDS=0 \
   AGENT_GUARD_GITLEAKS_HELPER_MAX_RSS_MIB=5000

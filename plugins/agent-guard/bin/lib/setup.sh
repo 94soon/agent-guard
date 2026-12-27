@@ -102,13 +102,9 @@ setup_suggest_gitleaks_runtime_repair() {
 }
 
 # Only a write needs the directory, so a setup that installs nothing still runs.
-SETUP_INSTALL_DIR_NOTICED=0
 setup_require_install_dir() {
-  [ "$GITLEAKS_BIN_DIR_LEGACY" != 3 ] \
-    || die "setup: no gitleaks install directory: HOME is unset and AGENT_GUARD_BIN_DIR no longer selects one; set AGENT_GUARD_GITLEAKS_BIN_DIR"
-  [ "$GITLEAKS_BIN_DIR_LEGACY" = 2 ] && [ "$SETUP_INSTALL_DIR_NOTICED" = 0 ] || return 0
-  SETUP_INSTALL_DIR_NOTICED=1
-  gitleaks_bin_dir_notice install >&2
+  [ -n "$GITLEAKS_PRIVATE_BIN_DIR" ] \
+    || die "setup: no gitleaks install directory: HOME is unset; set AGENT_GUARD_GITLEAKS_BIN_DIR"
 }
 
 # $3, when set, installs into a staging directory and prints nothing about
@@ -535,7 +531,6 @@ EOF
     shift
   done
 
-  gitleaks_bin_dir_notice >&2 || :
   jq_ok=1; awk_ok=1; git_ok=1; gitleaks_ok=1
   setup_status_line jq       || jq_ok=0
   [ "$jq_ok" -eq 0 ] || setup_jq_lookbehind_status_line

@@ -7,9 +7,7 @@
 # accepted-values table of docs/configuration.md). A value is printed only when
 # it is an accepted spelling or a plain number; a path or URL prints as "set"
 # and anything unrecognized is never echoed. Kinds: mode (always listed),
-# enum, list, number (accepted = min-max), helper, path, deprecated (accepted =
-# what is deprecated). The deprecated entries are the ones whose warning
-# period runs now; drop each one when its setting is removed.
+# enum, list, number (accepted = min-max), helper, path.
 DOCTOR_SETTINGS='INFRA_FAILURE_MODE mode unset open,closed
 PROMPT_GUARD_MODE mode block block,warn,off,mask
 OUTPUT_REDACT mode mask mask,off
@@ -43,6 +41,5 @@ GITLEAKS_BIN_DIR path unset -
 RUST_CORE_BIN path unset -
 PII_REDACT_URL path unset -
 GITLEAKS_HELPER_TRACE path unset -
-BIN path unset -
-BIN_DIR deprecated - gitleaks-dir'
+BIN path unset -'
 AG_LIB_VERSION=3.22.7
