@@ -707,18 +707,6 @@ need_gitleaks() {
     || die_with_status "${1:-2}" "gitleaks config not found: $GITLEAKS_CONFIG"
 }
 
-# Deprecation notice for the CLI meaning of AGENT_GUARD_BIN_DIR. It names the
-# settings, never their values: Codex copies SessionStart text into the model
-# context. $1 = install also reports state 2, where setup now installs into the
-# default directory instead.
-gitleaks_bin_dir_notice() {
-  case $GITLEAKS_BIN_DIR_LEGACY:${1:-} in
-    1:*) printf '%s\n' "agent-guard: AGENT_GUARD_BIN_DIR is deprecated as the gitleaks directory. While AGENT_GUARD_GITLEAKS_BIN_DIR is unset, the gitleaks and warm helper in it are still looked up there and setup --install still installs there, but a later release reads only AGENT_GUARD_GITLEAKS_BIN_DIR (default ~/.agent-guard/bin). Set AGENT_GUARD_GITLEAKS_BIN_DIR to that directory to keep using it." ;;
-    2:install) printf '%s\n' "agent-guard: AGENT_GUARD_BIN_DIR no longer selects the gitleaks directory (it stays the installer link directory), so setup --install installs into ~/.agent-guard/bin. Set AGENT_GUARD_GITLEAKS_BIN_DIR to install elsewhere." ;;
-    *) return 1 ;;
-  esac
-}
-
 # The release target of the warm gitleaks helper for this platform, in
 # helper_target. Fails where no helper is released.
 gitleaks_helper_target() {

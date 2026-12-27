@@ -102,13 +102,9 @@ setup_suggest_gitleaks_runtime_repair() {
 }
 
 # Only a write needs the directory, so a setup that installs nothing still runs.
-SETUP_INSTALL_DIR_NOTICED=0
 setup_require_install_dir() {
-  [ "$GITLEAKS_BIN_DIR_LEGACY" != 3 ] \
-    || die "setup: no gitleaks install directory: HOME is unset and AGENT_GUARD_BIN_DIR no longer selects one; set AGENT_GUARD_GITLEAKS_BIN_DIR"
-  [ "$GITLEAKS_BIN_DIR_LEGACY" = 2 ] && [ "$SETUP_INSTALL_DIR_NOTICED" = 0 ] || return 0
-  SETUP_INSTALL_DIR_NOTICED=1
-  gitleaks_bin_dir_notice install >&2
+  [ -n "$GITLEAKS_PRIVATE_BIN_DIR" ] \
+    || die "setup: no gitleaks install directory: HOME is unset; set AGENT_GUARD_GITLEAKS_BIN_DIR"
 }
 
 # $3, when set, installs into a staging directory and prints nothing about
@@ -253,11 +249,11 @@ setup_install_gitleaks_helper() {
 # the helper links, and the helper could run here (logging on, a pin for this
 # platform and a hash tool to check the download against it, a usable state
 # directory, no installed helper that cannot run, and no helper path the
-# helper installer refuses). It never runs through doctor, and never replaces a gitleaks
-# already in the private directory: that is selected before PATH, so the new
-# one is used from the next scan, and removing it goes back.
+# helper installer refuses). It never replaces a gitleaks already in the
+# private directory: that is selected before PATH, so the new one is used from
+# the next scan, and removing it goes back.
 setup_replaces_path_gitleaks() {
-  [ "$SETUP_VIA_DOCTOR" = 0 ] && [ -n "$2" ] && [ "$1" = "$GITLEAKS_DEFAULT_VERSION" ] \
+  [ -n "$2" ] && [ "$1" = "$GITLEAKS_DEFAULT_VERSION" ] \
     && [ -z "${AGENT_GUARD_GITLEAKS_BIN:-}" ] && [ -z "${AGENT_GUARD_GITLEAKS_HELPER:-}" ] \
     && ! gitleaks_helper_log_blocks && gitleaks_official_pin && gitleaks_clean_cache_hasher \
     && gitleaks_helper_state_usable \
@@ -477,18 +473,7 @@ setup_gitleaks_helper_status_line() {
   return 0
 }
 
-# Install arguments reach setup through doctor only during their deprecation.
-# Warned once, as setup's parser reads the first one, so an argument it never
-# reads (after --help or an unknown one) is not; the warning names no value.
-SETUP_VIA_DOCTOR=0
 SETUP_HELP_SHOWN=0
-setup_doctor_install_arg() {
-  [ "$SETUP_VIA_DOCTOR" = 1 ] || return 0
-  SETUP_VIA_DOCTOR=2
-  cli_ref_init
-  info "$PROGRAM: install arguments to doctor are deprecated: doctor still passes them to setup now, but a later release refuses them in doctor. To install, run $AG_CLI_REF setup with --install or --install-gitleaks-helper."
-}
-
 do_setup() {
   install=0
   helper_install=0
@@ -496,22 +481,20 @@ do_setup() {
   checksum=""
   while [ $# -gt 0 ]; do
     case "$1" in
-      --install) install=1; setup_doctor_install_arg ;;
+      --install) install=1 ;;
       --gitleaks-version)
-        setup_doctor_install_arg
         shift
         [ $# -gt 0 ] || die "setup: --gitleaks-version requires a value"
         version=$1
         ;;
-      --gitleaks-version=*) setup_doctor_install_arg; version=${1#--gitleaks-version=} ;;
+      --gitleaks-version=*) version=${1#--gitleaks-version=} ;;
       --gitleaks-checksum)
-        setup_doctor_install_arg
         shift
         [ $# -gt 0 ] || die "setup: --gitleaks-checksum requires a value"
         checksum=$1
         ;;
-      --gitleaks-checksum=*) setup_doctor_install_arg; checksum=${1#--gitleaks-checksum=} ;;
-      --install-gitleaks-helper) helper_install=1; setup_doctor_install_arg ;;
+      --gitleaks-checksum=*) checksum=${1#--gitleaks-checksum=} ;;
+      --install-gitleaks-helper) helper_install=1 ;;
       -h|--help)
         cat >&2 <<'EOF'
 Usage:
@@ -548,7 +531,6 @@ EOF
     shift
   done
 
-  gitleaks_bin_dir_notice >&2 || :
   jq_ok=1; awk_ok=1; git_ok=1; gitleaks_ok=1
   setup_status_line jq       || jq_ok=0
   [ "$jq_ok" -eq 0 ] || setup_jq_lookbehind_status_line
@@ -980,9 +962,9 @@ ${path_line:+$path_line
 # for ~/.zshrc or ~/.bashrc when its managed block is the inline form, the
 # file the block sources is missing or older, or the gitleaks PATH pair is
 # there. An rc without a managed block only gets a hint: adding one turns
-# on command wrapping, which only setup-shell does. Doctor never writes an rc.
+# on command wrapping, which only setup-shell does.
 setup_shell_migrate() {
-  [ "$SETUP_VIA_DOCTOR" = 0 ] && [ -n "${HOME:-}" ] || return 0
+  [ -n "${HOME:-}" ] || return 0
   sm_status=0
   for sm_sh in zsh bash; do
     sm_rc=$HOME/.${sm_sh}rc

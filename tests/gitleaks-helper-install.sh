@@ -407,11 +407,8 @@ expect "a relative HOME still reaches the installed client for hook input" \
 rm -rf "$CASE/relhome"
 
 # The private directory follows the gitleaks one: AGENT_GUARD_GITLEAKS_BIN_DIR,
-# else ~/.agent-guard/bin. AGENT_GUARD_BIN_DIR is the installer's link
-# directory; the CLI reads it as the gitleaks directory only while that is
-# deprecated and only when a gitleaks is already in it (see
-# tests/gitleaks-bin-dir-deprecation.sh). With it set and no gitleaks there,
-# the helper goes to the home directory, with a notice, and is found there.
+# else ~/.agent-guard/bin. AGENT_GUARD_BIN_DIR, the installer's link directory,
+# does not select it (tests/gitleaks-bin-dir.sh).
 if [ -z "$REAL_GITLEAKS" ]; then
   cp "$CASE/good.tar.gz" "$CASE/download/$asset"
   (
@@ -423,11 +420,10 @@ if [ -z "$REAL_GITLEAKS" ]; then
     (cd "$CASE/work" && pre "echo $marker" | "$GUARD" hook-pre-tool >/dev/null 2>&1)
     echo "$?" >"$CASE/o.hook"
   )
-  expect "with only AGENT_GUARD_BIN_DIR set the helper is installed under the home directory, not under it, with a notice" \
+  expect "with only AGENT_GUARD_BIN_DIR set the helper is installed under the home directory, not under it" \
     '[ "$(cat "$CASE/o.status")" = 0 ] && [ -x "$CASE/home/.agent-guard/bin/gitleaks-helper/agent-guard-scan" ] \
      && (cd "$CASE/home/.agent-guard/bin/gitleaks-helper" && shasum -a 256 -c SHA256SUMS >/dev/null 2>&1) \
-     && [ ! -e "$CASE/other-bin/gitleaks-helper" ] \
-     && grep -qF "AGENT_GUARD_BIN_DIR no longer selects the gitleaks directory" "$CASE/o.err"'
+     && [ ! -e "$CASE/other-bin/gitleaks-helper" ]'
   expect "and scans use the helper installed there, with the same deny" \
     '[ "$(cat "$CASE/o.hook")" = "$missing_status" ] && grep -qF -- "--gitleaks|$CASE/bin/gitleaks|" "$CALLS"'
   rm -rf "$CASE/home/.agent-guard/bin/gitleaks-helper"
@@ -635,14 +631,6 @@ HTTP
   hook "echo $marker" AGENT_GUARD_GITLEAKS_BIN_DIR="$P" PATH="$CASE/path-gl:$PATH"
   expect "and hook scans then run the official build through the helper, with the same deny" \
     '[ "$(cat "$CASE/h.status")" = "$missing_status" ] && grep -qF -- "--gitleaks|$P/gitleaks|" "$CALLS"'
-  # Never from doctor, which only passes install arguments on while they are
-  # deprecated: it installs nothing in place of a working gitleaks.
-  P="$CASE/p-path-doctor"
-  : >"$URLS"
-  env PATH="$TOOLS_PATH" TMPDIR="$CASE/tmp" AGENT_GUARD_GITLEAKS_BIN_DIR="$P" \
-    "$GUARD" doctor --install --gitleaks-checksum "$gl_sum" >"$CASE/s.out" 2>"$CASE/s.err"
-  expect "doctor with install arguments does not replace the PATH build" \
-    '[ ! -e "$P/gitleaks" ] && [ "$(urls)" = 0 ] && grep -q "gitleaks already available" "$CASE/s.err"'
   # The helper turned off: the PATH build stays.
   P="$CASE/p-path-off"
   si "$P" AGENT_GUARD_GITLEAKS_HELPER=off
@@ -973,11 +961,10 @@ if [ -n "$target" ]; then
   ss "$S" AGENT_GUARD_HOOK_HOST=codex
   expect "Codex: the next session start of the same install shows nothing" 'quiet'
   # Codex with a warning the model must see: the warning keeps its context,
-  # and the hint is added to the user message alone.
+  # and the hint is added to the user message alone. The warning here is about
+  # an environment setting that only the personal settings file may set.
   S="$CASE/hs3"
-  mkdir -p "$CASE/hint-legacy"
-  cp "$CASE/bin/gitleaks" "$CASE/hint-legacy/gitleaks"
-  ss "$S" AGENT_GUARD_HOOK_HOST=codex AGENT_GUARD_BIN_DIR="$CASE/hint-legacy" AGENT_GUARD_GITLEAKS_BIN_DIR=
+  ss "$S" AGENT_GUARD_HOOK_HOST=codex AGENT_GUARD_BIN=not-in-the-file
   expect "Codex beside another notice: the notice keeps its context and the hint only joins the user message" \
     'ctx=$(jq -r ".hookSpecificOutput.additionalContext" "$CASE/ss.out") && [ -n "$ctx" ] && [ "$ctx" != null ] \
      && hint_is "$ctx"'
