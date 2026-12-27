@@ -3401,7 +3401,7 @@
      "--",
      "sh",
      "-c",
-     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && printf '%s\\n' '{\"id\":\"p\",\"version\":1,\"rules\":[{\"id\":\"a-output\",\"events\":[\"PostToolUse\",\"PostToolUseFailure\"],\"effect\":\"allow\",\"check\":\"output\",\"scope\":{\"repository\":{\"root\":\"{{REPO}}\"},\"tools\":[\"Bash\"],\"finding\":{\"rule\":\"generic-api-key\",\"value\":\"{{UUID}}\"}}}]}' >\"$p/p.json\""
+     "p=\"$HOME/.config/agent-guard/policies\"; mkdir -p \"$p\" && printf '%s\\n' '{\"id\":\"p\",\"version\":1,\"rules\":[{\"id\":\"a-output\",\"events\":[\"PostToolUse\",\"PostToolUseFailure\"],\"effect\":\"allow\",\"check\":\"output\",\"scope\":{\"repository\":{\"root\":\"{{REPO}}\"},\"tools\":[\"Bash\"],\"finding\":{\"rule\":\"generic-api-key\",\"value\":\"{{HEX}}\"}}}]}' >\"$p/p.json\""
     ],
     "stdin": ""
    },
@@ -3418,7 +3418,7 @@
       "command": "make"
      },
      "tool_response": {
-      "stdout": "  key: '{{UUID}}',\n",
+      "stdout": "api_key = \"{{HEX}}\"\n",
       "stderr": "",
       "interrupted": false
      }
@@ -3444,7 +3444,7 @@
       "interrupted": false
      }
     },
-    "native": "defer probe-finding",
+    "native": "defer scan-finding",
     "expect": "rewrite-output"
    },
    {
@@ -3541,7 +3541,7 @@
       "interrupted": false
      }
     },
-    "native": "defer probe-finding",
+    "native": "defer scan-finding",
     "expect": "rewrite-output"
    },
    {

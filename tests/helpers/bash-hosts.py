@@ -38,11 +38,7 @@ def snapshot(state):
                     del event[field]
                 events.append(event)
         else:
-            data = path.read_bytes() if path.is_file() else None
-            if path.parent.name == "gitleaks-clean" and re.fullmatch("[a-f0-9]{64}", path.name):
-                # The last line is the scan time, in seconds.
-                data = re.sub(rb"\n[0-9]+\n\Z", b"\n#\n", data)
-            files[path.relative_to(state)] = (path.stat().st_mode, data)
+            files[path.relative_to(state)] = (path.stat().st_mode, path.read_bytes() if path.is_file() else None)
     return files, events
 
 

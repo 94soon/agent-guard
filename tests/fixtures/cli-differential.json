@@ -1306,9 +1306,9 @@
   ]
  },
  {
-  "name": "scanner-missing-default",
+  "name": "config-missing-default",
   "settings": {
-   "AGENT_GUARD_GITLEAKS_BIN": "/nonexistent/gitleaks"
+   "AGENT_GUARD_GITLEAKS_CONFIG": "/nonexistent/gitleaks.toml"
   },
   "steps": [
    {
@@ -1328,9 +1328,9 @@
   ]
  },
  {
-  "name": "scanner-missing-open",
+  "name": "config-missing-open",
   "settings": {
-   "AGENT_GUARD_GITLEAKS_BIN": "/nonexistent/gitleaks",
+   "AGENT_GUARD_GITLEAKS_CONFIG": "/nonexistent/gitleaks.toml",
    "AGENT_GUARD_INFRA_FAILURE_MODE": "open"
   },
   "steps": [
@@ -1351,9 +1351,9 @@
   ]
  },
  {
-  "name": "scanner-missing-post-closed",
+  "name": "config-missing-post-closed",
   "settings": {
-   "AGENT_GUARD_GITLEAKS_BIN": "/nonexistent/gitleaks",
+   "AGENT_GUARD_GITLEAKS_CONFIG": "/nonexistent/gitleaks.toml",
    "AGENT_GUARD_INFRA_FAILURE_MODE": "closed"
   },
   "steps": [

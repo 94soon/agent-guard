@@ -2,10 +2,9 @@
 # Compare the core with the CLI on a live probe and on each deny-pattern
 # refusal. macOS arm64 only.
 set -u
-src=${1:?plugin root with libexec/agent-guard-hook required}
-[ -x "$src/libexec/agent-guard-hook" ] || { echo "no native core in $src/libexec" >&2; exit 2; }
-# A short path: the helper socket the scanner client opens lives under it.
-work=$(mktemp -d /tmp/agr.XXXX) || exit 2
+src=${1:?plugin root with a built libexec required}
+[ -x "$src/libexec/agent-guard-hook-Darwin-arm64" ] || { echo "no native core in $src/libexec" >&2; exit 2; }
+work=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-engine.XXXXXX") || exit 2
 trap 'rm -rf "$work"' EXIT
 work=$(CDPATH= cd -- "$work" && pwd -P) || exit 2
 cp -R "$src" "$work/engine"
@@ -95,7 +94,7 @@ done
 # file is blocked for the reason the CLI gives.
 mkdir -p "$work/state.tree"
 chmod 700 "$work/state.tree"
-# The first scan with a gitleaks config is the CLI's.
+# The first call of a state directory is the CLI's.
 payload=$(jq -nc --arg d "$work/repo" \
   '{session_id:"engine",hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"ls"},cwd:$d}')
 run engine off state.tree ''
@@ -150,6 +149,43 @@ done <<'ROWS'
 4000|0|echo x > out.txt
 8000|62|grep -r --include=*.{n} a .
 ROWS
+
+# A state directory the core cannot write: the CLI answers, but not a search the
+# core would have left protected files out of.
+printf 'A=1\n' >"$work/repo/.env"
+printf 'plain\n' >"$work/repo/plain.txt"
+bash_call() { # STATE COMMAND
+  payload=$(jq -nc --arg c "$2" --arg d "$work/repo" \
+    '{session_id:"engine",hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c},cwd:$d}')
+  run engine on "$1" ''
+}
+answer() { # LABEL STATUS TRACE
+  if [ "$(cat "$work/status"):$(sed 's/ core-.*//' "$work/trace")" = "$2:$3" ]; then
+    echo "ok - $1: $3"
+  else
+    echo "not ok - $1: status $(cat "$work/status"), trace $(cat "$work/trace"), not $2 and $3" >&2
+    fail=1
+  fi
+}
+unwritable() { # LABEL REASON STATE
+  bash_call "$3" 'grep -rn plain .'
+  answer "$1, a search" 2 block
+  grep -q 'can write its state directory' "$work/err" || { echo "not ok - $1: the block names no state directory" >&2; fail=1; }
+  bash_call "$3" 'cat plain.txt'
+  answer "$1, another command" 0 "defer $2"
+}
+bash_call state.tree 'grep -rn plain .'
+answer 'a folder search leaves protected files out' 0 rewrite
+mkdir -p "$work/state.mode" "$work/state.parent" "$work/state.real"
+chmod 700 "$work/state.mode"
+run engine off state.mode ''
+chmod 500 "$work/state.mode/agent-guard" "$work/state.parent"
+ln -s "$work/state.real" "$work/state.link"
+unwritable 'a state directory of another mode' state-private state.mode
+unwritable 'a state directory that cannot be made' state-missing state.parent
+unwritable 'a link in the path' state-path state.link
+chmod 700 "$work/state.mode/agent-guard" "$work/state.parent"
+rm "$work/repo/.env" "$work/repo/plain.txt"
 
 # The refusals: the engine ends as the CLI does, and both keep in the audit
 # record the reason they print, or null when they print none. SETTINGS are

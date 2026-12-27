@@ -6,8 +6,8 @@
 # batch the CLI would (its unit tests compare the two) and answers the call.
 # Calls at once leave every one of their events. macOS arm64 only.
 set -u
-src=${1:?plugin root with libexec/agent-guard-hook required}
-[ -x "$src/libexec/agent-guard-hook" ] || { echo "no native core in $src/libexec" >&2; exit 2; }
+src=${1:?plugin root with a built libexec required}
+[ -x "$src/libexec/agent-guard-hook-Darwin-arm64" ] || { echo "no native core in $src/libexec" >&2; exit 2; }
 work=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-prune.XXXXXX") || exit 2
 trap 'rm -rf "$work"' EXIT
 # A path without links, as the core's state and run directory checks need.

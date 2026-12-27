@@ -637,7 +637,7 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
 
     let sandbox = Sandbox::new()?;
     eprintln!("sandbox {}", sandbox.base.display());
-    let digest = |label: &str| format!("{:x}", Sha256::digest(label));
+    let hex = format!("{:x}", Sha256::digest("synthetic value"));
     let filler = |length: usize| -> String {
         "plain words of a long note
 "
@@ -646,21 +646,15 @@ fn compare(args: &Args, out_path: &Path) -> Result<()> {
         .take(length)
         .collect()
     };
-    let hex = digest("synthetic uuid");
-    let uuid = [
-        &hex[..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..32],
-    ]
-    .join("-");
     let vars = [
         ("{{REPO}}", sandbox.repo.clone()),
         ("{{KEY_BLOCK}}", fake("private-key", seed()).text),
         ("{{TOKEN}}", fake("github-pat", seed()).value().to_owned()),
-        ("{{HEX}}", digest("synthetic value")[..40].to_owned()),
-        ("{{UUID}}", uuid),
+        ("{{JWT}}", fake("jwt", seed()).value().to_owned()),
+        ("{{BEARER}}", fake("bearer-token", seed()).text),
+        // Letters and digits that only a name in front of them gives away.
+        ("{{VALUE}}", fake("token", seed()).value().to_owned()),
+        ("{{HEX}}", hex[..40].to_owned()),
         // Long plain texts of an exact length, for the size limits of a hook input.
         ("{{TEXT_65536}}", filler(65536)),
         ("{{TEXT_65537}}", filler(65537)),

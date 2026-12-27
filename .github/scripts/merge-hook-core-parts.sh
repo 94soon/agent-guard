@@ -50,12 +50,10 @@ jq -s --slurpfile corpus "$corpus" --slurpfile allow "$allow" '
   def total(f): map(f) | add;
   def counts(f): map(f | to_entries[]) | group_by(.key) | map({key: .[0].key, value: (map(.value) | add)}) | from_entries;
   . as $parts
-  | ["tool", "platform", "entry", "locale", "baseline", "candidate", "scanner_version", "scanner_sha256",
+  | ["tool", "platform", "entry", "locale", "baseline", "candidate",
      "corpus_sha256", "compared", "not_compared", "manifest_commands_run", "case_count", "complete", "aborted",
-     "differences", "different_cases", "native", "native_expected", "native_late", "native_slow",
-     "native_on_deny_matches", "expected_deny", "cases"] as $known
+     "differences", "different_cases", "native", "native_expected", "native_on_deny_matches", "expected_deny", "cases"] as $known
   | {native: ["allow", "allow_by_tool", "allowed_unclean", "block", "defer", "notice"], native_expected: ["steps", "unexpected"],
-     native_late: ["cases", "steps"], native_slow: ["cases", "steps"],
      native_on_deny_matches: ["decided", "deferred", "steps", "untraced"],
      expected_deny: ["missed", "native_reasons", "not_deferred_as_expected", "steps"]} as $inner
   | if any($parts[]; . as $p | (keys | sort) != ($known | sort)
@@ -71,7 +69,6 @@ jq -s --slurpfile corpus "$corpus" --slurpfile allow "$allow" '
       tool: same("tool"),
       platform: ($parts | map(.platform) | unique | join("; ")),
       entry: same("entry"), locale: same("locale"), baseline: same("baseline"), candidate: same("candidate"),
-      scanner_version: same("scanner_version"), scanner_sha256: same("scanner_sha256"),
       corpus_sha256: same("corpus_sha256"), compared: same("compared"), not_compared: same("not_compared"),
       manifest_commands_run: ($parts | map(.manifest_commands_run[]) | unique),
       case_count: total(.case_count),
@@ -85,8 +82,6 @@ jq -s --slurpfile corpus "$corpus" --slurpfile allow "$allow" '
         allowed_unclean: total(.native.allowed_unclean), defer: counts(.native.defer)
       },
       native_expected: {steps: total(.native_expected.steps), unexpected: total(.native_expected.unexpected)},
-      native_late: {steps: total(.native_late.steps), cases: total(.native_late.cases)},
-      native_slow: {steps: total(.native_slow.steps), cases: total(.native_slow.cases)},
       native_on_deny_matches: {
         steps: total(.native_on_deny_matches.steps), deferred: total(.native_on_deny_matches.deferred),
         decided: total(.native_on_deny_matches.decided), untraced: total(.native_on_deny_matches.untraced)

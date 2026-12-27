@@ -1,5 +1,5 @@
 #!/bin/sh
-# bash-differential.sh DEVTOOLS SCANNER JQ OUT STRIDE GENERATED ORACLE_COUNT:
+# bash-differential.sh DEVTOOLS JQ OUT STRIDE GENERATED ORACLE_COUNT:
 # with a built native hook core in plugins/agent-guard/libexec, a Bash
 # PreToolUse call through the launcher with AGENT_GUARD_NATIVE_HOOKS=on ends as
 # the CLI alone ends it: exit status, standard output (the deny JSON too) and
@@ -9,25 +9,24 @@
 # Codex's shape (bash_corpus.py). Then ORACLE_COUNT generated commands go
 # through bash_oracle.py, which compares output only and runs in parallel. A
 # pull request runs a sample, the daily run all of them.
-# DEVTOOLS is agent-guard-devtools, SCANNER the pinned gitleaks and JQ the
-# reference jq, all absolute; results go to the existing directory OUT.
-# bash-parity.yml runs it. macOS arm64 only.
+# DEVTOOLS is agent-guard-devtools and JQ the reference jq, both absolute;
+# results go to the existing directory OUT. bash-parity.yml runs it. macOS
+# arm64 only.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 devtools=${1:?agent-guard-devtools required}
-scanner=${2:?gitleaks required}
-jq=${3:?jq required}
-out=${4:?output directory required}
-stride=${5:?stride required}
-generated=${6:?generated count required}
-oracle=${7:?oracle count required}
+jq=${2:?jq required}
+out=${3:?output directory required}
+stride=${4:?stride required}
+generated=${5:?generated count required}
+oracle=${6:?oracle count required}
 cd "$ROOT"
-sh tests/helpers/native-plugin-copy.sh "$out/plugin"
+cp -R plugins/agent-guard "$out/plugin"
 python3 -I native/hook-core/bash_corpus.py "$out/bash-corpus.json" "$stride" "$generated"
 # The CLI needs over 20 seconds of CPU for a 120 KB body.
 "$devtools" cli-differential --timeout 180 \
   --baseline "$out/plugin/bin/agent-guard" --candidate "$out/plugin/bin/agent-guard" \
-  --scanner "$scanner" --entry manifest --candidate-native --native-allow Bash \
+  --entry manifest --candidate-native --native-allow Bash \
   --corpus "$out/bash-corpus.json" --out "$out/bash-differential.json"
 "$jq" -e '.complete == true and .differences == 0' "$out/bash-differential.json" >/dev/null
 "$jq" -c '{cases: (.cases | length), native, native_expected}' "$out/bash-differential.json"
@@ -41,7 +40,7 @@ printf '[{"name": "weakened-rule", "steps": [{"args": ["hook-pre-tool"], "input"
   >"$out/weakened-corpus.json"
 if "$devtools" cli-differential \
   --baseline "$out/plugin/bin/agent-guard" --candidate "$out/weakened/bin/agent-guard" \
-  --scanner "$scanner" --entry manifest --candidate-native --native-allow Bash \
+  --entry manifest --candidate-native --native-allow Bash \
   --corpus "$out/weakened-corpus.json" --out "$out/weakened-differential.json" 2>/dev/null; then
   echo '::error::the control found no difference: a weakened deny rule is no longer reported'
   exit 1
@@ -62,7 +61,7 @@ one_byte_control() {
     "$name" >"$out/$name-corpus.json"
   if "$devtools" cli-differential \
     --baseline "$out/plugin/bin/agent-guard" --candidate "$out/$name/bin/agent-guard" \
-    --scanner "$scanner" --entry manifest --candidate-native --native-allow Bash \
+    --entry manifest --candidate-native --native-allow Bash \
     --corpus "$out/$name-corpus.json" --out "$out/$name-differential.json" 2>/dev/null; then
     echo "::error::the $name control found no difference: a one-byte change is no longer reported"
     exit 1
@@ -82,8 +81,8 @@ oracle_control() {
   name=$1 reason=$2 output=$3 status=$4 expected=$5
   cp -R "$out/plugin" "$out/$name"
   printf '#!/bin/sh\n[ -z "${AGENT_GUARD_NATIVE_TRACE:-}" ] || echo "defer %s" >"$AGENT_GUARD_NATIVE_TRACE"\nprintf %%s "%s"\nexit %s\n' \
-    "$reason" "$output" "$status" >"$out/$name/libexec/agent-guard-hook"
-  python3 -I native/hook-core/bash_oracle.py "$out/$name" "$scanner" "$jq" 8 >"$out/bash-$name.json" 2>"$out/bash-$name.err" || :
+    "$reason" "$output" "$status" >"$out/$name/libexec/agent-guard-hook-Darwin-arm64"
+  python3 -I native/hook-core/bash_oracle.py "$out/$name" "$jq" 8 >"$out/bash-$name.json" 2>"$out/bash-$name.err" || :
   "$jq" -e --argjson expected "$expected" '.commands == 8 and (.violations | length) == $expected
     and (.workdirs | .cases > .left_to_cli and .left_to_cli > 0
       and (.wrong | length) == .cases - (if $expected == 0 then .left_to_cli else 0 end))' \
@@ -135,7 +134,7 @@ for cli, core, allowed in [
     (cannot_tell, passes, False),
     (passes, path, False),
     (other, path, False),
-    ((2, b"", b"agent-guard: gitleaks is missing;" + closed), path, False),
+    ((2, b"", b"agent-guard: jq is missing;" + closed), path, False),
     ((2, b"", cannot_tell[2].replace(b"=closed", b"=open")), path, False),
     ((2, b"", cannot_tell[2] + b"agent-guard: more\n"), path, False),
     (cannot_tell, other, False),
@@ -181,5 +180,5 @@ except FileNotFoundError:
     sys.exit(0)
 sys.exit("::error::bash_parity.unread went on without one of its shells")
 EOF
-python3 -I native/hook-core/bash_oracle.py "$out/plugin" "$scanner" "$jq" "$oracle" "${ORACLE_INDEX:-0}" "${ORACLE_PARTS:-1}" >"$out/bash-oracle.json"
+python3 -I native/hook-core/bash_oracle.py "$out/plugin" "$jq" "$oracle" "${ORACLE_INDEX:-0}" "${ORACLE_PARTS:-1}" >"$out/bash-oracle.json"
 "$jq" -c 'del(.violations)' "$out/bash-oracle.json"

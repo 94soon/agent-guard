@@ -4,31 +4,27 @@ compares AGENT_GUARD_NATIVE_HOOKS=on with the shell CLI through the launcher:
     python3 -I native/hook-core/corpus.py tests/fixtures/cli-differential.json \
         tests/fixtures/native-hook-differential.json \
         plugins/agent-guard/config/deny-read-paths.txt \
-        tests/fixtures/native-hook-helper-control.json \
         tests/fixtures/native-hook-policy-pack.json \
         tests/fixtures/native-hook-policy-pack-org.json \
         tests/fixtures/native-hook-org-pack.json
 
-The fourth file is the control: a helper stand-in that records its calls in a
-file the helper allowlist does not name, so the differential must report the
-second call a deferred scan makes there. The fifth holds the policy pack
-cases and the personal settings file: the core answers beside a pack only
-where no rule applied and the CLI would refuse no pack, and beside a settings
-file only before a tool and when the file sets nothing but the masking
-record. The sixth holds the cases run over the organization pack in
-the seventh.
+The fourth file holds the policy pack cases and the personal settings file:
+the core answers beside a pack only where no rule applied and the CLI would
+refuse no pack, and beside a settings file only before a tool and when the file
+sets nothing but the masking record. The fifth holds the cases run over the
+organization pack in the sixth.
 
 Every case starts with a clean Read, so the state a warm session has exists
 and the step after it is one the native core can answer.
 """
 import json, sys, copy, hashlib
-src, out, deny, control, packs, org, org_pack = sys.argv[1:8]
+src, out, deny, packs, org, org_pack = sys.argv[1:7]
 corpus = json.load(open(src))
 def ev(tool_input, tool='Read'):
     return {"hook_event_name": "PreToolUse", "session_id": "parity", "cwd": "{{REPO}}",
             "tool_name": tool, "tool_input": tool_input}
-# A clean Read leaves the probe cache and the reap marker a warm session has,
-# so the step after it is one the native core can answer.
+# A clean Read leaves the reap marker a warm session has, so the step after it is
+# one the native core can answer.
 warm = {"args": ["hook-pre-tool"], "input": ev({"file_path": "{{REPO}}/README.md"})}
 def in_scope(case):
     st = case["steps"][0]
@@ -166,32 +162,8 @@ write_cases = [
     ("multiedit", ev({"file_path": "{{REPO}}/a.txt", "edits": [{"old_string": "a", "new_string": "b"}]}, "MultiEdit"), "untraced", {}),
     ("notebookedit", ev({"notebook_path": "{{REPO}}/a.ipynb", "new_source": "x"}, "NotebookEdit"), "untraced", {}),
     ("pre-grep", ev({"pattern": "TODO", "path": "{{REPO}}"}, "Grep"), "untraced", {}),
-    # The helper client, installed where setup --install-gitleaks-helper puts
-    # it (the case's helper field): a stand-in that records each call in a
-    # file the helper owns, the same turned off, one that cannot run, and the
-    # recorded checksums with no client.
-    ("helper-clean", wr("plain"), "allow", {}, "listed"),
-    ("helper-finding", wr("{{TOKEN}}"), "defer scan-finding", {}, "listed"),
-    # The stand-in whose file is compared on every step, on a clean call: the
-    # other half of the control below (helper-unlisted-finding). A core that
-    # starts it and then runs out of time (defer scan-timeout, defer late)
-    # leaves a second line there before the CLI's, so on a step the core can
-    # answer the runner's speed would decide the comparison. With an unknown
-    # setting the core leaves the call before it reads a clock or the input,
-    # so each side's CLI runs the stand-in once.
-    ("helper-unlisted-clean", wr("plain"), "defer env-setting",
-     {"AGENT_GUARD_UNKNOWN_SETTING": "1"}, "unlisted"),
-    ("helper-off", wr("plain"), "allow", {"AGENT_GUARD_GITLEAKS_HELPER": "off"}, "listed"),
-    ("helper-not-executable", wr("plain"), "allow", {}, "not-executable"),
-    ("helper-missing", wr("plain"), "allow", {}, "sums-only"),
-    # Only the personal settings file names a client, a trace file or another
-    # gitleaks directory; the CLI ignores one in the environment, and the core
-    # leaves such a call to it.
-    ("helper-path", wr("plain"), "defer env-setting",
-     {"AGENT_GUARD_GITLEAKS_HELPER": "/nonexistent/agent-guard-scan"}, "listed"),
-    ("helper-trace", wr("plain"), "defer env-setting",
-     {"AGENT_GUARD_GITLEAKS_HELPER_TRACE": "/nonexistent/helper-trace"}, "listed"),
-    ("gitleaks-bin-dir", wr("plain"), "defer env-setting", {"AGENT_GUARD_GITLEAKS_BIN_DIR": "/nonexistent/bin"}),
+    # A setting of an older version, which the CLI names in a notice.
+    ("retired-setting", wr("plain"), "allow", {"AGENT_GUARD_GITLEAKS_BIN": "/nonexistent/gitleaks"}),
     # The marker the shell integration exports reaches every hook of a session
     # started from such a shell, and only SessionStart reads it: the core
     # answers as without it. A setting it does not know is left to the CLI.
@@ -200,22 +172,13 @@ write_cases = [
     ("shell-init-marker-finding", wr("{{TOKEN}}"), "defer scan-finding", {"AGENT_GUARD_SHELL_INIT_VERSION": "3.0.0"}),
     ("unknown-setting", wr("plain"), "defer env-setting", {"AGENT_GUARD_UNKNOWN_SETTING": "1"}),
 ]
-# Each case the core answers runs again through a helper stand-in whose file
-# is compared: it holds the scanner's arguments and the bytes it was given,
-# so the core must hand over the same bytes as the shell. The stand-in is the
-# one the allowlist names, here and in every -bytes case below: a core that
-# passed its checks too late to answer (defer late) started it before the CLI.
-write_cases += [(name + "-bytes", step_input, native, {}, "listed")
-                for name, step_input, native, env, *helper in write_cases if native == "allow" and not env and not helper]
-for name, step_input, native, env, *helper in write_cases:
+for name, step_input, native, env in write_cases:
     c = {"name": name, "steps": [warm, {"args": ["hook-pre-tool"], "input": step_input, "native": native}]}
     if env:
         c["env"] = env
-    if helper:
-        c["helper"] = helper[0]
     cases.append(c)
-# UserPromptSubmit on both hosts: the core answers a prompt that gitleaks and
-# the assignment probe both find clean, and defers anything else.
+# UserPromptSubmit on both hosts: the core answers a prompt without a finding
+# and defers anything else.
 def pr(prompt, drop=False):
     p = {"hook_event_name": "UserPromptSubmit", "session_id": "parity", "cwd": "{{REPO}}"}
     if not drop:
@@ -238,16 +201,15 @@ prompt_cases = [
     ("prompt-over-input-limit", pr("{{TEXT_270000}}"), "defer input-size", {}),
     ("prompt-token", pr("use {{TOKEN}} now"), "defer scan-finding", {}),
     ("prompt-key-block", pr("{{KEY_BLOCK}}"), "defer scan-finding", {}),
-    # The values are low-entropy words gitleaks has no rule for: only the
-    # assignment probe finds them.
-    ("prompt-env-assignment", pr("DB_PASSWORD=swordfish-swordfish"), "defer probe-finding", {}),
-    ("prompt-export-assignment", pr("export API_TOKEN=swordfish-swordfish"), "defer probe-finding", {}),
-    ("prompt-colon-assignment", pr("client_secret: swordfish-swordfish"), "defer probe-finding", {}),
-    ("prompt-json-assignment", pr('{"api_key":"swordfish-swordfish"}'), "defer probe-finding", {}),
-    ("prompt-cr-before-key", pr("progress 100%\rAPI_KEY=swordfish-swordfish"), "defer probe-finding", {}),
-    ("prompt-assignment-after-lines", pr("deploy notes\n\nDB_PASSWORD=swordfish-swordfish\n"), "defer probe-finding", {}),
-    ("prompt-injected-assignment", pr("<task-notification>\n<task-id>abc123</task-id>\nDB_PASSWORD=swordfish-swordfish\n"
-                                      "</task-notification>"), "defer probe-finding", {}),
+    # Only the name in front of it tells that the value is a secret.
+    ("prompt-env-assignment", pr("DB_PASSWORD={{VALUE}}"), "defer scan-finding", {}),
+    ("prompt-export-assignment", pr("export API_TOKEN={{VALUE}}"), "defer scan-finding", {}),
+    ("prompt-colon-assignment", pr("client_secret: {{VALUE}}"), "defer scan-finding", {}),
+    ("prompt-json-assignment", pr('{"api_key":"{{VALUE}}"}'), "defer scan-finding", {}),
+    ("prompt-cr-before-key", pr("progress 100%\rAPI_KEY={{VALUE}}"), "defer scan-finding", {}),
+    ("prompt-assignment-after-lines", pr("deploy notes\n\nDB_PASSWORD={{VALUE}}\n"), "defer scan-finding", {}),
+    ("prompt-injected-assignment", pr("<task-notification>\n<task-id>abc123</task-id>\nDB_PASSWORD={{VALUE}}\n"
+                                      "</task-notification>"), "defer scan-finding", {}),
     ("prompt-empty", pr(""), "defer prompt-empty", {}),
     ("prompt-only-newlines", pr("\n\n"), "defer prompt-empty", {}),
     ("prompt-null", pr(None), "defer prompt-empty", {}),
@@ -262,26 +224,17 @@ prompt_cases = [
     ("prompt-pii-mode", pr("plain"), "defer env-setting", {"AGENT_GUARD_PII_HOOK_MODE": "block"}),
     ("prompt-guard-warn", pr("plain"), "defer env-setting", {"AGENT_GUARD_PROMPT_GUARD_MODE": "warn"}),
     ("prompt-guard-off", pr("plain"), "defer env-setting", {"AGENT_GUARD_PROMPT_GUARD_MODE": "off"}),
-    ("prompt-key-name-redact", pr("plain"), "defer env-setting", {"AGENT_GUARD_KEY_NAME_REDACT": "on"}),
     ("prompt-warning-dir", pr("plain"), "defer env-setting", {"AGENT_GUARD_WARNING_DIR": "/nonexistent/warnings"}),
     ("prompt-shell-init-marker", pr("plain"), "allow", {"AGENT_GUARD_SHELL_INIT_VERSION": "3.0.0"}),
-    ("prompt-helper-clean", pr("plain"), "allow", {}, "listed"),
-    ("prompt-helper-finding", pr("use {{TOKEN}} now"), "defer scan-finding", {}, "listed"),
 ]
-# Each clean prompt runs again through the helper stand-in that records the
-# bytes it was given, so the core must scan the same bytes as the shell.
-prompt_cases += [(name + "-bytes", step_input, native, {}, "listed")
-                 for name, step_input, native, env, *helper in prompt_cases if native == "allow" and not env and not helper]
 for host in ("claude", "codex"):
-    for name, step_input, native, env, *helper in prompt_cases:
+    for name, step_input, native, env in prompt_cases:
         c = {"name": ("codex-" if host == "codex" else "") + name,
              "steps": [warm, {"args": ["hook-user-prompt"], "input": step_input, "native": native}]}
         if host == "codex":
             c["host"] = "codex"
         if env:
             c["env"] = env
-        if helper:
-            c["helper"] = helper[0]
         cases.append(c)
 # Files a prompt names with @: name, prompt, files, and the Claude answer. The
 # core defers each file a deny rule matches; Codex attaches none of them.
@@ -342,8 +295,7 @@ for host in ("claude", "codex"):
         c["host"] = "codex"
     cases.append(c)
 # PostToolUse (Claude) of a tool without the changed-file backstop: the core
-# answers an output that gitleaks and the assignment pass both find clean,
-# and defers anything the CLI could rewrite, before any scan where it can.
+# answers an output without a finding and defers anything the CLI could rewrite.
 def po(response, tool="Read", tool_input=None, drop=False, name_key="tool_name"):
     p = {"hook_event_name": "PostToolUse", "session_id": "parity", "cwd": "{{REPO}}", name_key: tool,
          "tool_input": {"file_path": "{{REPO}}/src/lib.js"} if tool_input is None else tool_input}
@@ -353,11 +305,7 @@ def po(response, tool="Read", tool_input=None, drop=False, name_key="tool_name")
 def read_out(content):
     return {"type": "text", "file": {"filePath": "{{REPO}}/src/lib.js", "content": content,
             "numLines": content.count("\n"), "startLine": 1, "totalLines": content.count("\n")}}
-# The prompt cases' assignment values, and token shapes built in pieces so no
-# file here holds one whole.
 prompt_text = {name: step["prompt"] for name, step, *_ in prompt_cases if isinstance(step.get("prompt"), str)}
-bearer = "Authorization: " + "Bear" + "er " + "q" * 16
-jwt = "e" + "yJ" + "a" * 12 + ".e" + "yJ" + "b" * 12 + "." + "c" * 12
 post_cases = [
     ("post-read-text", po(read_out("line one\nline two\n")), "allow", {}),
     ("post-read-unicode", po(read_out(korean + " " + japanese + " " + chr(0x1F600) + "\n")), "allow", {}),
@@ -387,29 +335,20 @@ post_cases = [
     ("post-tool-key", po("plain", name_key="tool"), "allow", {}),
     ("post-unknown-tool", po("plain", "SomeNewTool", {}), "allow", {}),
     ("post-shell-init-marker", po(read_out("plain\n")), "allow", {"AGENT_GUARD_SHELL_INIT_VERSION": "3.0.0"}),
-    ("post-helper-clean", po(read_out("plain\n")), "allow", {}, "listed"),
-    ("post-helper-finding", po(read_out("token = {{TOKEN}}\n")), "defer scan-finding", {}, "listed"),
     ("post-read-token", po(read_out("token = {{TOKEN}}\n")), "defer scan-finding", {}),
+    ("post-read-token-bare", po(read_out("{{TOKEN}}\n")), "defer scan-finding", {}),
     ("post-read-key-block", po(read_out("{{KEY_BLOCK}}")), "defer scan-finding", {}),
     ("post-token-in-key", po({"{{TOKEN}}": "x"}), "allow", {}),
-    ("post-env-assignment", po(read_out(prompt_text["prompt-env-assignment"] + "\n")), "defer probe-finding", {}),
-    ("post-json-assignment", po(read_out(prompt_text["prompt-json-assignment"])), "defer probe-finding", {}),
-    ("post-bearer", po(bearer), "defer bearer", {}),
-    # The CLI's bearer and JWT greps and its binary payload pass, which the
-    # core runs as the CLI runs them: an output they leave as it is goes on.
+    ("post-env-assignment", po(read_out(prompt_text["prompt-env-assignment"] + "\n")), "defer scan-finding", {}),
+    ("post-json-assignment", po(read_out(prompt_text["prompt-json-assignment"])), "defer scan-finding", {}),
+    ("post-bearer", po("{{BEARER}}"), "defer scan-finding", {}),
     ("post-bearer-short", po("Bearer ab"), "allow", {}),
     ("post-bearer-word", po(read_out("the bearer of this note\n")), "allow", {}),
-    ("post-bearer-seven", po("Bear" + "er " + "a" * 7), "allow", {}),
-    ("post-bearer-eight", po("Bear" + "er " + "a" * 8), "defer bearer", {}),
-    ("post-bearer-upper", po({"h": "BEAR" + "ER " + "b" * 10}), "defer bearer", {}),
-    ("post-bearer-tab-seven", po("Bear" + "er\t" + "a" * 7), "allow", {}),
-    ("post-bearer-tab-upper", po({"h": "BEAR" + "ER\t" + "b" * 10}), "defer bearer", {}),
-    ("post-bearer-tab-read", po(read_out("x\n" + "bear" + "er \t" + "d" * 9 + "\n")), "defer bearer", {}),
     ("post-bearer-at-end", po(["x bearer"]), "allow", {}),
-    ("post-bearer-finding", po(read_out("Bear" + "er ab\ntoken = {{TOKEN}}\n")), "defer scan-finding", {}),
-    ("post-jwt", po(read_out(jwt + "\n")), "defer jwt", {}),
-    ("post-jwt-two-parts", po(read_out(jwt.rsplit(".", 1)[0] + "\n")), "allow", {}),
+    ("post-jwt", po(read_out("{{JWT}}\n")), "defer scan-finding", {}),
     ("post-jwt-word", po("the eyJ prefix"), "allow", {}),
+    # The binary payload pass of the CLI, which the core repeats: an output it
+    # leaves as it is goes on.
     ("post-image", po([{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="}}]),
      "defer binary-payload", {}),
     ("post-image-empty-data", po([{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": ""}}]),
@@ -422,12 +361,9 @@ post_cases = [
     ("post-base64-key", po({"base64": "plain"}), "allow", {}),
     ("post-media-type-text", po({"base64": "QUJD", "mediaType": "text/plain"}), "allow", {}),
     ("post-base64-numbers", po({"n": [1.5, 100000000000000000000, -0.0, 1e-07], "t": "base64"}), "allow", {}),
-    ("post-base64-bearer-short", po({"a": "base64 note", "b": "Bear" + "er ab"}), "allow", {}),
     ("post-bash-base64", po({"stdout": "base64 -d done\n", "stderr": "", "interrupted": False}, "Bash",
                             {"command": "make"}), "allow", {}),
     ("post-base64-finding", po(read_out("base64 note\ntoken = {{TOKEN}}\n")), "defer scan-finding", {}),
-    ("post-base64-helper-finding", po(read_out("base64 note\ntoken = {{TOKEN}}\n")), "defer scan-finding", {},
-     "listed"),
     ("post-nul", po("a" + chr(0) + "b"), "defer response-bytes", {}),
     ("post-escape", po("a" + chr(27) + "[0m b"), "defer response-bytes", {}),
     ("post-record-separator", po("a" + chr(30) + "b"), "defer response-bytes", {}),
@@ -452,41 +388,17 @@ post_cases = [
     ("post-pii-mask", po(read_out("plain\n")), "defer env-setting", {"AGENT_GUARD_PII_HOOK_MODE": "mask"}),
     ("post-deny-read-mask", po(read_out("plain\n")), "defer env-setting", {"AGENT_GUARD_DENY_READ_MODE": "mask"}),
 ]
-# An assignment in a tool's output is what the CLI's probe finds, which the
-# core runs before any scan; a bare token is left to the scan.
-assigned = {"post-helper-finding", "post-read-token", "post-bearer-finding", "post-base64-finding",
-            "post-base64-helper-finding"}
-post_cases = [(name, step_input, "defer probe-finding" if name in assigned else native, env, *helper)
-              for name, step_input, native, env, *helper in post_cases]
-post_cases += [
-    ("post-helper-finding-bare", po(read_out("{{TOKEN}}\n")), "defer scan-finding", {}, "listed"),
-    ("post-read-token-bare", po(read_out("{{TOKEN}}\n")), "defer scan-finding", {}),
-    ("post-bearer-finding-bare", po(read_out("Bear" + "er ab\n{{TOKEN}}\n")), "defer scan-finding", {}),
-    ("post-base64-helper-finding-bare", po(read_out("base64 note\n{{TOKEN}}\n")), "defer scan-finding", {},
-     "listed"),
-]
-# Not the outputs over 64 KiB: the stand-in's record of one passes the file
-# size limit the scan runs under (ulimit -f 128 in dash), so the record is cut
-# and the CLI masks the output; the core's unit tests hold that limit.
-post_cases += [(name + "-bytes", step_input, native, {}, "listed")
-               for name, step_input, native, env, *helper in post_cases
-               if native == "allow" and not env and not helper and name not in ("post-read-65537", "post-read-250000")]
-for name, step_input, native, env, *helper in post_cases:
+for name, step_input, native, env in post_cases:
     c = {"name": name, "steps": [warm, {"args": ["hook-post-tool"], "input": step_input, "native": native}]}
     if env:
         c["env"] = env
-    if helper:
-        c["helper"] = helper[0]
     cases.append(c)
 # A repeated key, which only raw text can hold: jq and the core both keep its
 # first place and last value.
 dup = ('{"hook_event_name":"PostToolUse","session_id":"parity","cwd":"{{REPO}}","tool_name":"Read",'
        '"tool_input":{},"tool_response":{"a":"first","b":"middle","a":"last","c":{"x":"1","x":"2"}}}')
-for name, helper in (("post-duplicate-keys", None), ("post-duplicate-keys-bytes", "listed")):
-    c = {"name": name, "steps": [warm, {"args": ["hook-post-tool"], "stdin": dup, "native": "allow"}]}
-    if helper:
-        c["helper"] = helper
-    cases.append(c)
+cases.append({"name": "post-duplicate-keys",
+              "steps": [warm, {"args": ["hook-post-tool"], "stdin": dup, "native": "allow"}]})
 # The changed-file backstop of a mutation tool after the repository changed:
 # files the case writes (untracked, or staged with stage), and a command both
 # sides run first (setup). The core answers when the added lines, the
@@ -584,31 +496,20 @@ backstop_cases = [
     ("backstop-write-control", wrote("{{REPO}}/a\nb"), "defer target-bytes", {}, False, None),
     ("backstop-write-number", wrote(3), "defer target", {}, False, None),
 ]
-# Each case the core answers runs again through the helper stand-in that
-# records the bytes each scan was given, and so does each finding: after a
-# finding, the core's calls up to it come before the CLI's.
-backstop_cases += [(name + "-bytes", step_input, native, files, stage, script, "listed")
-                   for name, step_input, native, files, stage, script in list(backstop_cases)
-                   if native == "allow"]
-backstop_cases += [(name + "-helper", step_input, native, files, stage, script, "listed")
-                   for name, step_input, native, files, stage, script, *helper in list(backstop_cases)
-                   if not helper and native == "defer scan-finding"]
-for name, step_input, native, files, stage, script, *helper in backstop_cases:
+for name, step_input, native, files, stage, script in backstop_cases:
     steps = [warm] + ([setup(script)] if script else [])
     c = {"name": name, "steps": steps + [{"args": ["hook-post-tool"], "input": step_input, "native": native}]}
     if files:
         c["files"] = files
     if stage:
         c["stage"] = True
-    if helper:
-        c["helper"] = helper[0]
     cases.append(c)
 # The PostToolUse cases taken from the CLI corpus.
 for name, native in (("warm-post-read-clean", "allow"), ("warm-post-read-key-block", "defer scan-finding"),
                      ("warm-post-bash-clean", "allow"), ("warm-post-write-clean", "allow"),
                      ("warm-post-mcp-nested-token", "defer scan-finding"),
-                     ("warm-post-mcp-text-assignment", "defer probe-finding"),
-                     ("warm-post-bash-assignment", "defer probe-finding"),
+                     ("warm-post-mcp-text-assignment", "defer scan-finding"),
+                     ("warm-post-bash-assignment", "defer scan-finding"),
                      ("warm-post-bash-token", "defer scan-finding"),
                      ("warm-post-bash-key-block", "defer scan-finding"),
                      ("warm-post-bash-changed-tree", "allow"),
@@ -678,10 +579,6 @@ for name, command, native in [
 print("rules", len(rules))
 json.dump(cases, open(out, "w"), indent=1, ensure_ascii=True)
 open(out, "a").write("\n")
-control_cases = [{"name": "helper-unlisted-finding", "helper": "unlisted",
-                  "steps": [warm, {"args": ["hook-pre-tool"], "input": wr("{{TOKEN}}"), "native": "defer scan-finding"}]}]
-json.dump(control_cases, open(control, "w"), indent=1, ensure_ascii=True)
-open(control, "a").write("\n")
 print(len(cases))
 # Policy packs in the personal layer, made by a command both sides run after
 # the warm Read. Directories that cannot be listed would stop the comparison
@@ -846,12 +743,12 @@ pack_decisions = [
      [pre(wr(generic_text), excepted, B), pre(R, "allow")]),
     # An output exception only removes findings, which the core never answers:
     # it defers each output that holds one, and the CLI decides.
-    ("pack-allow-output", {"p.json": pack([allow_output("{{UUID}}")])}, {},
-     [post(bash_said("  key: '{{UUID}}',\n"), "defer scan-finding", "allow"),
-      post(bash_said(generic_text + "token {{TOKEN}}\n"), "defer probe-finding", RW),
+    ("pack-allow-output", {"p.json": pack([allow_output("{{HEX}}")])}, {},
+     [post(bash_said(generic_text), "defer scan-finding", "allow"),
+      post(bash_said(generic_text + "token {{TOKEN}}\n"), "defer scan-finding", RW),
       post(bash_said("nothing\n"), "allow"), post(po(read_out(cust)), "allow")]),
     ("pack-allow-output-not-exact", {"p.json": pack([allow_output("{{HEX}}0")])}, {},
-     [post(bash_said(generic_text), "defer probe-finding", RW), post(bash_said("nothing\n"), "allow")]),
+     [post(bash_said(generic_text), "defer scan-finding", RW), post(bash_said("nothing\n"), "allow")]),
     ("pack-allow-other-path", {"p.json": pack([allow_secret("generic-api-key", "{{HEX}}", path="docs/*.md")])}, {},
      [pre(wr(generic_text), excepted, B)]),
     ("pack-allow-secret-real-token", {"p.json": pack([allow_secret("generic-api-key", "{{HEX}}")])}, {},

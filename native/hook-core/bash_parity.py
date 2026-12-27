@@ -325,16 +325,15 @@ def payload(command, cwd):
                       ensure_ascii=False, separators=(",", ":")).encode()
 
 
-def sandbox(base, scanner, jq):
-    """Make the directories of one worker under BASE (a short /tmp path: the
-    gitleaks helper's socket path must stay under 103 bytes) and a git
-    repository to run in. Returns the environment and the working directory."""
+def sandbox(base, jq):
+    """Make the directories of one worker under BASE and a git repository to
+    run in. Returns the environment and the working directory."""
     base = os.path.realpath(base)
     for d in ("h", "s/agent-guard", "t", "w"):
         os.makedirs(os.path.join(base, d), mode=0o700, exist_ok=True)
     os.chmod(os.path.join(base, "s"), 0o700)
     work = os.path.join(base, "w")
-    env = {"PATH": ":".join([os.path.dirname(scanner), os.path.dirname(jq), "/usr/bin", "/bin", "/usr/sbin", "/sbin"]),
+    env = {"PATH": ":".join([os.path.dirname(jq), "/usr/bin", "/bin", "/usr/sbin", "/sbin"]),
            "HOME": os.path.join(base, "h"), "XDG_STATE_HOME": os.path.join(base, "s"),
            "TMPDIR": os.path.join(base, "t"), "AGENT_GUARD_HOOK_HOST": "claude"}
     # The mode an infrastructure failure ends in (closed, or the default): the

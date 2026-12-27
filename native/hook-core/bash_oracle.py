@@ -1,17 +1,15 @@
 """Asks the shell CLI about every Bash command the native core answers:
 
-    python3 -I native/hook-core/bash_oracle.py PLUGIN SCANNER JQ COUNT [INDEX PARTS]
+    python3 -I native/hook-core/bash_oracle.py PLUGIN JQ COUNT [INDEX PARTS]
 
-PLUGIN is a plugin root whose libexec holds the core, SCANNER the gitleaks and
-JQ the jq both sides find first on PATH. COUNT commands are generated from
+PLUGIN is a plugin root whose libexec holds the core and JQ the jq both sides
+find first on PATH. COUNT commands are generated from
 bash_parity.seeds (the Bash commands of tests/fixtures/*.json and tests/run.sh,
 a path for each deny-read-paths rule and a command for each deny-bash-patterns
 rule) with quotes split and nested, backslashes, neighbouring UTF-8 letters,
 `$`, separators, wrappers and here-documents applied (a fixed seed, so a run is
 reproducible); bash_parity.REQUESTS take the first places. Shard INDEX of PARTS takes commands INDEX, INDEX + PARTS, ...
-Compare the core's first answer and its answer with the
-CLI's clean entry cached. The CLI never sees a clean entry from the core.
-A core that defers must write nothing. Report defer reasons separately.
+The core answers each command twice, before the CLI and after it. A core that defers must write nothing. Report defer reasons separately.
 AGENT_GUARD_INFRA_FAILURE_MODE applies to both sides. Under closed, what a check
 cannot resolve is a block, not a notice, and the run starts with
 bash_parity.UNRESOLVED.
@@ -20,11 +18,9 @@ the core must answer, as the CLI does and with the status the case names, or,
 where the case says so, leave the call to the CLI both times. The
 launcher with the core must end the same way.
 
-Each worker has its own HOME, state directory and TMPDIR under /tmp (the
-gitleaks helper's socket path must stay short) and a git repository to run
-in, removed at the end.
+Each worker has its own HOME, state directory and TMPDIR under /tmp and a git
+repository to run in, removed at the end.
 """
-import glob
 import json
 import os
 import shutil
@@ -35,13 +31,13 @@ import threading
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bash_parity  # noqa: E402
 
-plugin, scanner, jq, count = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+plugin, jq, count = sys.argv[1], sys.argv[2], int(sys.argv[3])
 repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-core = os.path.join(plugin, "libexec", "agent-guard-hook")
+core = os.path.join(plugin, "libexec", "agent-guard-hook-Darwin-arm64")
 launcher = os.path.join(plugin, "hooks", "launch.sh")
 
 seeds = bash_parity.seeds(repo_root)
-index, parts = map(int, sys.argv[5:]) if len(sys.argv) > 5 else (0, 1)
+index, parts = map(int, sys.argv[4:]) if len(sys.argv) > 4 else (0, 1)
 mode = os.environ.get("AGENT_GUARD_INFRA_FAILURE_MODE", "")
 commands = ((bash_parity.UNRESOLVED if mode == "closed" else []) +
             (bash_parity.REQUESTS + bash_parity.generate(seeds, count))[:count])[index::parts]
@@ -74,7 +70,7 @@ workdirs = {"cases": 0, "left_to_cli": 0, "wrong": []}
 def worker(batch, with_workdirs):
     base = bash_parity.make_base()
     try:
-        env, work = bash_parity.sandbox(base, scanner, jq)
+        env, work = bash_parity.sandbox(base, jq)
         trace = os.path.join(base, "trace")
         # A warning on one arm must not suppress the other arm's output.
         env["AGENT_GUARD_WARNING_DIR"] = os.path.join(base, "warning")
@@ -102,12 +98,8 @@ def worker(batch, with_workdirs):
             return r.returncode, r.stdout, r.stderr
 
         def ask_both(data, cwd):
-            """The core's first answer, the CLI's, and the core's with the CLI's clean entry cached."""
-            first = ask_core(data, cwd)
-            for entry in glob.glob(os.path.join(env["XDG_STATE_HOME"], "agent-guard", "gitleaks-clean", "?" * 64)):
-                os.remove(entry)
-            cli = ask_launcher(data, cwd, "off")
-            return first, cli, ask_core(data, cwd)
+            """The core's first answer, the CLI's, and the core's after the CLI's."""
+            return ask_core(data, cwd), ask_launcher(data, cwd, "off"), ask_core(data, cwd)
 
         # A glob command builds both deny-path regex files.
         ask_launcher(payload("ls *.md", work), work, "off")

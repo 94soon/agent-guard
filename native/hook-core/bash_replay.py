@@ -1,13 +1,12 @@
 """Replays recorded Bash commands through the shell CLI alone and through the
 native core, and compares what each ends with:
 
-    python3 -I native/hook-core/bash_replay.py PLUGIN SCANNER JQ INPUTS OUT
+    python3 -I native/hook-core/bash_replay.py PLUGIN JQ INPUTS OUT
 
-PLUGIN is a copy made by tests/helpers/native-plugin-copy.sh (its launcher
-offers the core Bash), SCANNER the gitleaks and JQ the jq both sides find first
-on PATH. INPUTS is a file of hook inputs, one JSON object a line, each with the
-command in tool_input.command (a line that is not one is counted and skipped).
-OUT is a new directory (mode 700) that gets:
+PLUGIN is a plugin root whose libexec holds the core and JQ the jq both sides
+find first on PATH. INPUTS is a file of hook inputs, one JSON object a line,
+each with the command in tool_input.command (a line that is not one is counted
+and skipped). OUT is a new directory (mode 700) that gets:
 
   results.jsonl          the command's sha256, the shell's and the core's
                          decision, the rule the shell named, the line the core
@@ -44,7 +43,7 @@ import threading
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bash_parity  # noqa: E402
 
-plugin, scanner, jq, inputs, out_dir = sys.argv[1:6]
+plugin, jq, inputs, out_dir = sys.argv[1:5]
 launcher = os.path.join(plugin, "hooks", "launch.sh")
 KILLED = b"Killed: 9"
 RULE = re.compile(rb"matched (deny-[a-z-]+ (?:line [0-9]+|entry '[^']*'))|reason=([a-z_]+)")
@@ -110,7 +109,7 @@ lock = threading.Lock()
 def worker(index):
     base = bash_parity.make_base()
     try:
-        env, work = bash_parity.sandbox(base, scanner, jq)
+        env, work = bash_parity.sandbox(base, jq)
         trace = os.path.join(base, "trace")
         parts = ("h", "s", "t")
 

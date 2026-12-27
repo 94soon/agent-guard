@@ -1,5 +1,5 @@
 #!/bin/sh
-# Usage: sh bash-replay.sh SCANNER JQ INPUTS OUT
+# Usage: sh bash-replay.sh JQ INPUTS OUT
 # Replays the Bash commands of INPUTS (hook inputs, one JSON object a line)
 # through the shell CLI alone and the native core (native/hook-core/
 # bash_replay.py describes OUT and its classes). Run from a built core in
@@ -11,20 +11,19 @@
 # the directory since the run started, or cannot be read. Controls run first: a touch of a guarded temp directory is killed, one inside a command
 # substitution is found in the log though nothing else shows it, and a replay
 # of one command whose own state directory is guarded fails and is found there
-# too. SCANNER, JQ and INPUTS are absolute.
+# too. JQ and INPUTS are absolute.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
-SCANNER=${1:?gitleaks required}
-JQ=${2:?jq required}
-INPUTS=${3:?inputs file required}
-OUT=${4:?new output directory required}
+JQ=${1:?jq required}
+INPUTS=${2:?inputs file required}
+OUT=${3:?new output directory required}
 [ "$(uname -s)" = Darwin ] || { echo 'bash-replay: needs macOS (sandbox-exec and the macOS core)' >&2; exit 2; }
 WORK=$(mktemp -d /tmp/agr.XXXX)
 # A sandbox path filter and its log name the real path, and /tmp is a symlink.
 WORK=$(CDPATH= cd -- "$WORK" && pwd -P)
 stream=
 trap '[ -z "$stream" ] || { kill "$stream"; wait "$stream"; } 2>/dev/null || :; rm -rf "$WORK"' 0 HUP INT TERM
-sh "$ROOT/tests/helpers/native-plugin-copy.sh" "$WORK/plugin"
+cp -R "$ROOT/plugins/agent-guard" "$WORK/plugin"
 STATE=${XDG_STATE_HOME:-$HOME/.local/state}
 [ ! -d "$STATE" ] || STATE=$(CDPATH= cd -- "$STATE" && pwd -P)
 STATE=$STATE/agent-guard
@@ -133,7 +132,7 @@ printf '{"tool_input":{"command":"ls"}}\n' >"$WORK/control-inputs"
 profile '(regex #"^/private/tmp/agor[.][^/]+/s/agent-guard/")' >"$WORK/replay-control.sb"
 since=$(lines)
 if sandbox-exec -f "$WORK/replay-control.sb" python3 -I "$ROOT/native/hook-core/bash_replay.py" \
-  "$WORK/plugin" "$SCANNER" "$JQ" "$WORK/control-inputs" "$WORK/control-out" >/dev/null 2>"$WORK/control.err"; then
+  "$WORK/plugin" "$JQ" "$WORK/control-inputs" "$WORK/control-out" >/dev/null 2>"$WORK/control.err"; then
   echo 'bash-replay: control failed: a replay with a process killed for touching guarded state passed' >&2
   exit 1
 fi
@@ -145,7 +144,7 @@ echo 'bash-replay: controls ok' >&2
 since=$(lines)
 status=0
 sandbox-exec -f "$WORK/profile.sb" python3 -I "$ROOT/native/hook-core/bash_replay.py" \
-  "$WORK/plugin" "$SCANNER" "$JQ" "$INPUTS" "$OUT" || status=$?
+  "$WORK/plugin" "$JQ" "$INPUTS" "$OUT" || status=$?
 found=0
 denials "$since" "$STATE" >"$WORK/denied" || found=$?
 case $found in

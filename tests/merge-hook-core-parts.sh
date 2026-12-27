@@ -21,12 +21,11 @@ report() {
   jq -n --argjson names "$r_names" '{
       tool: "cli-differential", platform: "Darwin runner", entry: "manifest", locale: null,
       baseline: {sha256: "b", shell: "sh", settings: ["X"]}, candidate: {sha256: "c", shell: "sh", settings: ["X"]},
-      scanner_version: "8", scanner_sha256: "s", corpus_sha256: "k", compared: "all", not_compared: ["t"],
+      corpus_sha256: "k", compared: "all", not_compared: ["t"],
       manifest_commands_run: ["claude PreToolUse"], case_count: ($names | length), complete: true, aborted: null,
       differences: 0, different_cases: [],
-      native: {allow: 2, block: 3, notice: 4, allow_by_tool: {Read: 2}, allowed_unclean: 0, defer: {late: 1}},
-      native_expected: {steps: 3, unexpected: 0}, native_late: {steps: 0, cases: []},
-      native_slow: {steps: 0, cases: []},
+      native: {allow: 2, block: 3, notice: 4, allow_by_tool: {Read: 2}, allowed_unclean: 0, defer: {"scan-finding": 1}},
+      native_expected: {steps: 3, unexpected: 0},
       native_on_deny_matches: {steps: 1, deferred: 1, decided: 0, untraced: 0},
       expected_deny: {steps: 1, missed: 0, not_deferred_as_expected: 0, native_reasons: {deny: 1}},
       cases: ($names | map({name: ., equal: true}))
@@ -55,7 +54,7 @@ merge() { sh "$MERGE" "$CASE/corpus.json" 3 "$1/parts" "$1/out" >"$1/log" 2>&1; 
 
 parts "$CASE/good"
 if merge "$CASE/good" && jq -e '.complete and .differences == 0 and .case_count == 4 and ([.cases[].name] | sort) == ["a","b","c","d"]
-    and .native.allow == 6 and .native.block == 9 and .native.notice == 12 and .native.allow_by_tool == {Read: 6, Write: 1} and .native.defer == {late: 3}
+    and .native.allow == 6 and .native.block == 9 and .native.notice == 12 and .native.allow_by_tool == {Read: 6, Write: 1} and .native.defer == {"scan-finding": 3}
     and .expected_deny.native_reasons == {deny: 3} and .baseline.settings == ["X"] and .parts == 3' \
     "$CASE/good/out/native-hook-differential.json" >/dev/null \
   && [ -f "$CASE/good/out/native-hook-oracle.json" ] && [ -f "$CASE/good/out/native-hook-policy-pack.json" ] \
