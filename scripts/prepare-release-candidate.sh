@@ -15,7 +15,7 @@ case $n in
   ''|0*|*[!0-9]*) echo "candidate number must be a positive integer (got: $n)" >&2; exit 2 ;;
 esac
 CDPATH= cd -- "$(dirname -- "$0")/.."
-sh scripts/bump-release-version.sh "$v"
+sh scripts/bump-release-version.sh "$v" candidate
 new=
 trap 'rm -f "$new"' EXIT
 for f in plugins/agent-guard/.claude-plugin/plugin.json plugins/agent-guard/.codex-plugin/plugin.json \

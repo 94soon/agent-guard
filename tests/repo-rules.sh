@@ -235,12 +235,24 @@ check_prompt_messages() {
   return "$bad"
 }
 
+# The release PR writes the exact version of the GitHub Action guidance and the
+# CLI's VERSION together (scripts/bump-release-version.sh).
+check_action_version() {
+  d=$1 bad=0
+  want=@v$(sed -n 's/^VERSION=//p' "$d/plugins/agent-guard/bin/agent-guard")
+  for f in docs/integrations.md SECURITY.md plugins/agent-guard/SECURITY.md; do
+    [ "$(grep -oE '@v[0-9]+\.[0-9]+\.[0-9]+' "$d/$f" | sort -u)" = "$want" ] \
+      || { echo "action-version: $f does not name $want alone"; bad=1; }
+  done
+  return "$bad"
+}
+
 check_all() {
   all=0
   sh "$1/scripts/build-hook-core.sh" --check-reviewed-cli || all=1
   for check in check_translations check_english check_links check_doc_layout \
       check_old_repo_path check_compat_switches check_levels check_bash_parity \
-      check_collecting_steps check_prompt_messages; do
+      check_collecting_steps check_prompt_messages check_action_version; do
     "$check" "$1" || all=1
   done
   return "$all"
@@ -306,6 +318,8 @@ control 'a translation outside the translated set' 'translation: docs/operations
 control 'a translation without language navigation' 'language-nav: docs/installation.ja.md' drop_exact docs/installation.ja.md '[English](installation.md) · [한국어](installation.ko.md) · 日本語'
 control 'a translated code example that differs' 'code-block: README.ja.md' in_first_block README.ja.md
 control 'Korean prose in an English guide' 'english-only: docs/operations.md' append docs/operations.md '한국어 문장입니다.'
+control 'an action version that is not the release' 'action-version: docs/integrations.md' \
+  replace_text docs/integrations.md "agent-guard@v$(sed -n 's/^VERSION=//p' "$ROOT/plugins/agent-guard/bin/agent-guard")" agent-guard@v99.0.1
 control 'a link to a missing file' 'link: CONTRIBUTING.md -> docs/missing.md' append CONTRIBUTING.md '[x](docs/missing.md)'
 control 'a link to a missing heading' 'anchor: CONTRIBUTING.md -> docs/configuration.md#no-such-heading' append CONTRIBUTING.md '[x](docs/configuration.md#no-such-heading)'
 control 'a new per-PR document' 'doc-layout: docs/plan-notes.md' add_file docs/plan-notes.md '# Plan'
