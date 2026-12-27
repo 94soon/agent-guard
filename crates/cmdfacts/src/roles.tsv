@@ -109,7 +109,6 @@ jq,gojq	-	1	program:jq	-f --from-file
 jq,gojq	-	*	read	-
 perl	-	-[lnpwai0]	flag	-
 perl	-	-e -E	program:perl	-
-perl	-	*	unknown	-
 python,python3	-	-[bBdEIOqsSuvx]	flag	-
 python,python3	-	-c	program:python	-
 python,python3	-	stdin	program:python	-
@@ -197,7 +196,6 @@ openssl	req,genrsa,genpkey,ecparam	-new -x509 -nodes -noenc -batch -text -noout 
 openssl	req,genrsa,genpkey,ecparam	-newkey -days -subj -addext -algorithm -pkeyopt -name	value	-
 
 git	-	-C	chdir	-
-git	-	-c	unknown	-
 git	-	--no-pager	flag	-
 git	commit	-m --message	message	-e --edit
 git	commit	-F --file	read	-

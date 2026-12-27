@@ -198,6 +198,7 @@ fn a_search_among_other_commands_leaves_the_files_out() {
         "A=1; . ./env.sh; git grep --untracked x -- '*'",
         "source venv/bin/activate 2>/dev/null && grep -rn x .",
         ". a.sh; . b.sh; find . -type f | xargs grep x",
+        "setopt nonomatch 2>/dev/null; for u in x y; do printf %s \"$(grep -rohE \"[ :]$u\" src)\"; done",
     ] {
         assert!(rewritten(&folder, text).contains(".env"), "{text}");
     }
@@ -206,6 +207,9 @@ fn a_search_among_other_commands_leaves_the_files_out() {
         "f() { cd src; }; f; git grep --untracked x -- *.ts",
     );
     assert!(matches!(plan, Plan::Rewritten(_)), "{plan:?}");
+    // Other options change what a name or a glob means.
+    let plan = plan_in(&folder, "setopt nonomatch globdots; grep -rn x src");
+    assert!(matches!(plan, Plan::Blocked(_)), "{plan:?}");
 }
 
 #[test]

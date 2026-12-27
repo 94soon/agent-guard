@@ -983,6 +983,8 @@ impl State<'_> {
                 }
                 self.distrust();
             }
+            // A glob without a match stays as it is written, as in sh.
+            b"setopt" if args.iter().all(|w| literal(w) == Some(b"nonomatch")) => {}
             b"eval" | b"alias" | b"setopt" | b"shopt" | b"emulate" => self.distrust(),
             b"export" | b"declare" | b"typeset" | b"local" | b"readonly" | b"read" | b"unset"
             | b"mapfile" | b"readarray" | b"getopts" | b"let" | b"printf" => {
@@ -1418,7 +1420,7 @@ fn sources(name: &Fact<Vec<u8>>) -> bool {
 /// What a program makes that `cd` can go to.
 pub fn makes(name: &[u8]) -> Made {
     const NOTHING: &str = "pushd popd [ test : printf export unset set read local declare typeset \
-         readonly shift wait exit return break continue mkdir touch";
+         readonly setopt shift wait exit return break continue mkdir touch";
     if is_one_of(name, "cp mv ln install rsync ditto") {
         Made::Copies
     } else if name.is_empty() || is_inert(name) || is_one_of(name, NOTHING) {
