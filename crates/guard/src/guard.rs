@@ -730,6 +730,8 @@ mod tests {
             block.text.contains("line 1, rule github-pat, and 2 more."),
             "{block}"
         );
+        assert!(block.text.contains("Take the value out"), "{block}");
+        assert!(![0, 1, 2].iter().any(|n| block.text.contains(&token(*n))));
     }
 
     #[test]
