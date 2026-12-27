@@ -554,6 +554,11 @@ mod tests {
             ),
             ("terraform apply -var-file=\"$FILE\"", 1),
             ("terraform $VERB -var-file=prod.tfvars", 1),
+            ("terraform apply -var-file=prod-\"$NAME\"", 1),
+            ("terraform apply \"-var-file=dev$X\"", 0),
+            ("terraform apply-all$X -var-file=prod.tfvars", 0),
+            ("terraform destroy; python3 -c 'print(1, 2)'", 0),
+            ("python3 -c 'import terraform'", 0),
             ("T=terraform; $T apply -var-file=prod.tfvars", 1),
             ("terraform apply -var-file=dev.tfvars", 0),
             ("terraform apply", 0),
@@ -567,6 +572,74 @@ mod tests {
         ] {
             assert_eq!(fitting(&guard, command), expected, "{command}");
         }
+    }
+
+    #[test]
+    fn only_an_option_has_its_value_in_the_next_word() {
+        let rule = "[[rule]]\nid = \"a\"\ncommand = \"x\"\nargs = [\"*a=b\"]\neffect = \"deny\"\n";
+        let guard = guard(rule);
+        for (command, expected) in [("x a=b", 1), ("x --a b", 1), ("x a b", 0)] {
+            assert_eq!(fitting(&guard, command), expected, "{command}");
+        }
+    }
+
+    #[test]
+    fn a_star_stands_for_any_text_once() {
+        for (pattern, text, expected) in [
+            ("a", "a", true),
+            ("a", "ab", false),
+            ("a*c", "abc", true),
+            ("*b*", "abc", true),
+            ("a*bc*c", "abc", false),
+            ("a*bc*c", "abcc", true),
+            ("a**", "a", true),
+        ] {
+            assert_eq!(fits(pattern, text.as_bytes()), expected, "{pattern} {text}");
+        }
+    }
+
+    #[test]
+    fn an_input_agrees_by_its_type_and_value() {
+        let expected = "a = 0.5\nb = true\nc = [\"x*\", 1]\n";
+        let expected = toml::Value::Table(toml::from_str(expected).unwrap());
+        for (given, agrees_with) in [
+            (json!({"a": 0.5, "b": true, "c": ["xy", 1], "d": 2}), true),
+            (json!({"a": 0.6, "b": true, "c": ["xy", 1]}), false),
+            (json!({"a": 0.5, "b": false, "c": ["xy", 1]}), false),
+            (json!({"a": 0.5, "b": true, "c": ["xy", 2]}), false),
+            (json!({"a": 0.5, "b": true, "c": ["xy"]}), false),
+            (json!({"a": 0.5, "b": true, "c": "xy"}), false),
+        ] {
+            assert_eq!(agrees(&expected, &given), agrees_with, "{given}");
+        }
+    }
+
+    #[test]
+    fn a_rule_says_what_it_does() {
+        for (rule, expected) in [
+            (
+                "tool = \"t\"\neffect = \"ask\"",
+                "asks the user about calls of t",
+            ),
+            (
+                "tool = \"t\"\ninput = { a = 1 }\neffect = \"warn\"",
+                "warns about calls of t with the input {\"a\":1}",
+            ),
+            (
+                "command = \"x  y\"\neffect = \"deny\"",
+                "blocks the command `x y`",
+            ),
+            (
+                "command = \"x\"\nargs = [\"-a\", \"b\"]\neffect = \"deny\"\nmode = \"count\"",
+                "only counts the command `x` with the arguments `-a` and `b`",
+            ),
+        ] {
+            let rules = read(&format!("version = 1\n[[rule]]\nid = \"a\"\n{rule}")).unwrap();
+            assert!(!rules.forbids_personal);
+            assert_eq!(rules.rules[0].explain(), expected);
+        }
+        let forbids = read("version = 1\npersonal_exceptions = \"forbid\"").unwrap();
+        assert!(forbids.forbids_personal);
     }
 
     #[test]
@@ -675,6 +748,15 @@ mod tests {
                 "one of",
             ),
             (format!("version = 1\n{rule}tool = \"\""), "one of"),
+            (format!("version = 1\n{rule}command = \" \""), "one of"),
+            (
+                format!(
+                    "version = 1\n[[allow]]\nid = \"a\"\nvalue_sha256 = \"{}\"\n\
+                     repository = \"example.com/a/b\"\npath = \"a\"",
+                    "g".repeat(64)
+                ),
+                "line 2: `value_sha256`",
+            ),
             (
                 format!("version = 1\n{rule}tool = \"a\"\nmod = \"count\""),
                 "line 6: unknown field",

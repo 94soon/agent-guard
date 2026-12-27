@@ -1,7 +1,7 @@
 name: Mutants
 
 # Changes the code of the rules in one place at a time and lists each change that
-# no test notices. It takes about an hour, so somebody starts it by hand after a
+# no test notices. It takes about two hours, so somebody starts it by hand after a
 # larger change of the rules.
 on:
   workflow_dispatch:
@@ -43,7 +43,7 @@ jobs:
           # A change can make a loop that never ends and takes all the memory.
           ulimit -v 8000000
           cargo mutants --no-shuffle --package guard --file 'crates/guard/src/**' --shard "$SHARD/16" \
-            --output "$RUNNER_TEMP" -- --lib || case $? in 2 | 3) ;; *) exit 1 ;; esac
+            --test-workspace=true --output "$RUNNER_TEMP" || case $? in 2 | 3) ;; *) exit 1 ;; esac
           cat "$RUNNER_TEMP/mutants.out/missed.txt" "$RUNNER_TEMP/mutants.out/timeout.txt"
         env:
           SHARD: ${{ matrix.shard }}

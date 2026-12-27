@@ -240,6 +240,17 @@ fn a_configuration_adds_to_the_built_in_rules_or_replaces_them() {
     found.sort();
     assert_eq!(found, ["base", "jwt", "mine"]);
 
+    // What the third file extends is not read.
+    let extends = |name: &str| {
+        let file = folder.path().join(name);
+        format!("[extend]\npath = '{}'\n", file.display())
+    };
+    write("third.toml", &(extends("missing.toml") + &rule("mine")));
+    write("second.toml", &extends("third.toml"));
+    let first = write("first.toml", &extends("second.toml"));
+    let scanner = Scanner::with_config(&first, false).unwrap();
+    assert_eq!(rules(scanner.find_in_input(text, None)), ["mine"]);
+
     let relative = write("relative.toml", "[extend]\npath = 'base.toml'\n");
     let broken = write("broken.toml", "[[rules]\n");
     let bad_rule = write("bad.toml", "[[rules]]\nid = \"a\"\nregex = '''('''\n");

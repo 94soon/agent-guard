@@ -481,8 +481,7 @@ fn reads_store(name: &[u8], args: &[&[u8]]) -> bool {
                 .take(2)
                 .collect::<Vec<_>>();
             matches!(config[..], [&b"config", key] if is_key(key))
-                || follows(args, &["global", "config", "-l|--list"])
-                || operands.first() == Some(&&b"config"[..])
+                || config.first() == Some(&&&b"config"[..])
                     && args.iter().any(|arg| is_word("-l|--list", arg))
         }
         b"mvn" | b"mvnw" => {

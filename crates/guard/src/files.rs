@@ -311,6 +311,73 @@ mod tests {
     }
 
     #[test]
+    fn only_a_file_that_is_gone_or_locked_is_passed_over() {
+        let read = |kind: ErrorKind| unless_lost(Path::new("a"), Err::<(), _>(kind.into()));
+        assert!(read(ErrorKind::NotFound).is_ok_and(|lost| lost.is_err()));
+        assert!(read(ErrorKind::PermissionDenied).is_ok_and(|lost| lost.is_err()));
+        assert!(read(ErrorKind::InvalidData).is_err());
+    }
+
+    #[test]
+    fn a_compressed_file_is_known_by_its_name() {
+        for (name, is_archive) in [
+            ("a.tar.old", true),
+            ("A.ZIP", true),
+            ("a.lz", true),
+            ("a.mz", true),
+            ("a.lz.txt", false),
+            ("a.zip/b.txt", false),
+        ] {
+            assert_eq!(is_archive_name(Path::new(name)), is_archive, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_binary_file_is_known_by_its_bytes() {
+        // Each piece of a file stands at its place, in a file of this length.
+        let is_binary = |length: usize, pieces: &[(usize, &[u8])]| {
+            let mut head = vec![b' '; length];
+            for (at, bytes) in pieces {
+                head[*at..at + bytes.len()].copy_from_slice(bytes);
+            }
+            is_binary(&head)
+        };
+        let office = b"\xd0\xcf\x11\xe0";
+        for (length, pieces, expected) in [
+            (4, &[(0, &b"PK\x03\x04"[..])][..], true),
+            (4, &[(0, b"PK\x03 ")], false),
+            (4, &[(0, b"PK \x04")], false),
+            (4, &[(0, b"  \x03\x04")], false),
+            (3, &[(0, b"PK\x03")], false),
+            (40, &[(34, b"LP"), (8, b"\x02\0\x01")], true),
+            (40, &[(34, b"LP")], false),
+            (40, &[(8, b"\x02\0\x01")], false),
+            (600, &[(0, office), (512, b"\xec\xa5")], true),
+            (600, &[(0, office)], false),
+            (513, &[(0, office)], true),
+            (514, &[(0, office)], false),
+            (53, &[(0, b"\x7fELF")], true),
+            (52, &[(0, b"\x7fELF")], false),
+            (60, &[], false),
+            (97, &[(0, b"\xed\xab\xee\xdb")], true),
+            (96, &[(0, b"\xed\xab\xee\xdb")], false),
+            (120, &[], false),
+            (40, &[(0, b"dex\n"), (36, b"\x70")], true),
+            (40, &[(0, b"dex\n")], false),
+            (40, &[(36, b"\x70")], false),
+            (80, &[(0, b"dey\n"), (40, b"dex\n"), (76, b"\x70")], true),
+            (80, &[(0, b"dey\n"), (40, b"dex\n")], false),
+            (80, &[(0, b"dey\n"), (76, b"\x70")], false),
+            (80, &[(40, b"dex\n"), (76, b"\x70")], false),
+            (300, &[(257, b"ustar")], true),
+            (300, &[(128, b"DICM")], true),
+            (40000, &[(32769, b"CD001")], true),
+        ] {
+            assert_eq!(is_binary(length, pieces), expected, "{length} {pieces:?}");
+        }
+    }
+
+    #[test]
     fn zstd_data_is_known_behind_other_frames() {
         let frame = b"\x51\x2a\x4d\x18\x02\0\0\0ab";
         assert!(is_binary(
