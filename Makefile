@@ -8,10 +8,10 @@ help:
 	@printf '\n'
 	@printf '  make help          Show this list (default).\n'
 	@printf '  make precheck      Run the checks to run before opening a pull request.\n'
-	@printf '  make test          Run the test suite (uses a mock gitleaks).\n'
+	@printf '  make test          Run the test suite (needs scripts/build-hook-core.sh first).\n'
 	@printf '  make test-unit     Run fast direct contracts (the unit suites in tests/levels.tsv).\n'
 	@printf '  make test-pleno-integration  Run opt-in tests against a real pleno endpoint.\n'
-	@printf '  make smoke-test    Run real git/jq/gitleaks end-to-end checks.\n'
+	@printf '  make smoke-test    Run the end-to-end checks of the CLI.\n'
 	@printf '  make submission-check  Validate plugin disclosures and marketplace metadata.\n'
 	@printf '  make submission-artifact SHA=<merged-main-sha>  Render an optional SHA-pinned marketplace entry.\n'
 

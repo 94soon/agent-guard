@@ -1,7 +1,7 @@
 #!/bin/sh
 # Usage: scripts/set-repo-owner.sh NEW_OWNER
-# Rewrites every tracked reference to the old owner path to NEW_OWNER/agent-guard,
-# including the gitleaks helper Go module path. Kept on purpose:
+# Rewrites every tracked reference to the old owner path to NEW_OWNER/agent-guard.
+# Kept on purpose:
 #   CHANGELOG.md                            released notes link to tags and commits as published
 #   tests/fixtures/handback-bot-mail.json   verbatim mail captured as scanner input
 #   AG_LEGACY_REPO in the CLI               installs registered from the old path keep working
@@ -47,6 +47,3 @@ done
 
 echo "remaining references (expected only in the kept files):"
 git grep -cF "$old_owner/$repo" || true
-# The Go module path is linked into the helper binaries, so their pinned sums change.
-echo "next: replace the sum lines of plugins/agent-guard/config/gitleaks-helper.sha256 with the output of"
-echo "      sh scripts/build-gitleaks-helper.sh --print-pins   (needs Go; the release helper assets change)"

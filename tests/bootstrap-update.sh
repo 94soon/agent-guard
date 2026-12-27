@@ -14,7 +14,6 @@ trap 'exit 143' TERM
 mkdir -p "$CASE_ROOT/download/bin" "$CASE_ROOT/home"
 "$ROOT/scripts/build-release-tarball.sh" 2.0.0 "$CASE_ROOT/download/agent-guard-2.0.0.tar.gz"
 (cd "$CASE_ROOT/download" && shasum -a 256 agent-guard-2.0.0.tar.gz >agent-guard-2.0.0.tar.gz.sha256)
-QA_REAL_GITLEAKS=$(command -v gitleaks 2>/dev/null || :)
 cat >"$CASE_ROOT/download/bin/curl" <<'STUB'
 #!/bin/sh
 out=
@@ -34,10 +33,6 @@ export QA_SOURCE="$ROOT" QA_DOWNLOAD="$CASE_ROOT/download"
 # All install and shell state belongs to this one temporary test environment.
 export HOME="$CASE_ROOT/home" SHELL=/bin/zsh AGENT_GUARD_VERSION=2.0.0
 export PATH="$CASE_ROOT/download/bin:/usr/bin:/bin"
-if [ -n "$QA_REAL_GITLEAKS" ]; then
-  PATH="$CASE_ROOT/download/bin:$(dirname "$QA_REAL_GITLEAKS"):/usr/bin:/bin"
-  export PATH
-fi
 export AGENT_GUARD_HOME="$CASE_ROOT/payload"
 check() { printf 'ok - %s\n' "$1"; }
 healthy() {
@@ -55,8 +50,6 @@ installed_state_unchanged() {
   healthy "$CASE_ROOT/custom bin/agent-guard"
 }
 real_runtime_qa() {
-  [ -n "$QA_REAL_GITLEAKS" ] || return 0
-  run "$1" version
   run "$1" doctor
   run "$1" check
   run "$1" smoke-test
@@ -72,11 +65,7 @@ real_runtime_qa "$CASE_ROOT/custom bin/agent-guard"
 [ "$(readlink "$CASE_ROOT/custom bin/agent-guard")" = "$AGENT_GUARD_HOME/bin/agent-guard" ]
 grep -q 'keep user data' "$AGENT_GUARD_HOME/local-note"
 check 'standalone update preserves custom public link and unrelated files'
-if [ -n "$QA_REAL_GITLEAKS" ]; then
-  check 'real gitleaks version, doctor, check and smoke pass before and after update'
-else
-  printf 'skip - real gitleaks unavailable; runtime update QA not run\n'
-fi
+check 'doctor, check and smoke-test pass before and after update'
 
 (cd "$CASE_ROOT" && run './custom bin/agent-guard' update)
 healthy "$CASE_ROOT/custom bin/agent-guard"
@@ -95,21 +84,13 @@ AGENT_GUARD_BIN_DIR="$CASE_ROOT/override" run "$CASE_ROOT/custom bin/agent-guard
 healthy "$CASE_ROOT/override/agent-guard"
 check 'explicit update link-directory override is honored'
 
-# A gitleaks beside the link: the setup that bootstrap runs does not select it,
-# whether the caller exports AGENT_GUARD_BIN_DIR or update passes it.
-mkdir -p "$CASE_ROOT/link-gl"
-printf '#!/bin/sh\nexit 0\n' >"$CASE_ROOT/link-gl/gitleaks"
-chmod +x "$CASE_ROOT/link-gl/gitleaks"
-# tests/run.sh exports a gitleaks selection of its own, which wins over it.
-(unset AGENT_GUARD_GITLEAKS_BIN_DIR AGENT_GUARD_GITLEAKS_BIN
-  AGENT_GUARD_BIN_DIR="$CASE_ROOT/link-gl" run sh "$ROOT/bootstrap.sh")
-if grep -F "$CASE_ROOT/link-gl/gitleaks" "$CASE_ROOT/err"; then exit 1; fi
-check 'bootstrap does not make an exported link directory the gitleaks directory'
-# An assignment before a function call can outlive it in sh; unset it here.
-(unset AGENT_GUARD_BIN_DIR AGENT_GUARD_GITLEAKS_BIN_DIR AGENT_GUARD_GITLEAKS_BIN
-  run "$CASE_ROOT/link-gl/agent-guard" update)
-if grep -F "$CASE_ROOT/link-gl/gitleaks" "$CASE_ROOT/err"; then exit 1; fi
-check 'update does not make its own link directory the gitleaks directory'
+# update of 3.x hands its installer AGENT_GUARD_GITLEAKS_BIN_DIR. That is not a
+# setting of the user, so nothing is said about it.
+(unset AGENT_GUARD_GITLEAKS_BIN
+  AGENT_GUARD_BIN_DIR="$CASE_ROOT/custom bin" \
+    AGENT_GUARD_GITLEAKS_BIN_DIR="$HOME/.agent-guard/bin" run sh "$ROOT/bootstrap.sh")
+if grep GITLEAKS "$CASE_ROOT/err"; then exit 1; fi
+check 'an update from 3.x names no retired setting'
 
 # The settings update hands to the installer, recorded by a stand-in for it.
 mkdir "$CASE_ROOT/recorder"
@@ -120,7 +101,7 @@ printf 'test settings: %s %s\n' "${AG_PLUGIN_TEST_MODE-unset}" "${AGENT_GUARD_RE
 STUB
 (unset AGENT_GUARD_BIN_DIR AGENT_GUARD_GITLEAKS_BIN_DIR AGENT_GUARD_GITLEAKS_BIN
   export QA_SOURCE="$CASE_ROOT/recorder" AG_PLUGIN_TEST_MODE=1 AGENT_GUARD_REPO=example/test
-  run "$CASE_ROOT/link-gl/agent-guard" update)
+  run "$CASE_ROOT/custom bin/agent-guard" update)
 grep -qxF "gitleaks dir: $HOME/.agent-guard/bin" "$CASE_ROOT/out"
 check 'update names the gitleaks directory for the setup of an older version'
 grep -qxF 'test settings: unset unset' "$CASE_ROOT/out"
@@ -356,77 +337,13 @@ for fault in extract commit interrupt interrupt-int link; do
   check "transaction $fault failure restores the working install and public link"
 done
 
-# v3.8.2 was the last release with an Intel macOS helper. Only `uname -m` is
-# faked, so a Linux runner proves the notice stays Darwin-only.
-mkdir -p "$CASE_ROOT/arch-bin" "$AGENT_GUARD_HOME/libexec"
-cat >"$CASE_ROOT/arch-bin/uname" <<'STUB'
-#!/bin/sh
-[ "${1:-}" = -m ] && { printf '%s\n' "$QA_UNAME_M"; exit 0; }
-exec /usr/bin/uname "$@"
-STUB
-cat >"$CASE_ROOT/fake-helper" <<'STUB'
-#!/bin/sh
-: >"$QA_HELPER_MARKER"
-cat >/dev/null
-printf '%s\n' '{"stdout":"native","type":"text"}'
-STUB
-chmod +x "$CASE_ROOT/arch-bin/uname" "$CASE_ROOT/fake-helper"
-install_helper() {
-  cp "$CASE_ROOT/fake-helper" "$AGENT_GUARD_HOME/libexec/$1"
-  (cd "$AGENT_GUARD_HOME/libexec" && shasum -a 256 "$1" >"$1.sha256")
-}
-retired_name=agent-guard-redact-x86_64-apple-darwin
-retired="$AGENT_GUARD_HOME/libexec/$retired_name"
-install_helper "$retired_name"
+for name in agent-guard-redact-aarch64-apple-darwin agent-guard-hook; do
+  printf 'old program\n' >"$AGENT_GUARD_HOME/libexec/$name"
+  printf 'old sum\n' >"$AGENT_GUARD_HOME/libexec/$name.sha256"
+done
 printf 'keep\n' >"$AGENT_GUARD_HOME/libexec/unrelated-note"
-PATH="$CASE_ROOT/arch-bin:$PATH" QA_UNAME_M=arm64 AGENT_GUARD_BIN_DIR="$CASE_ROOT/custom bin" \
-  run sh "$ROOT/bootstrap.sh"
-[ ! -e "$retired" ]
-[ ! -e "$retired.sha256" ]
+AGENT_GUARD_BIN_DIR="$CASE_ROOT/custom bin" run sh "$ROOT/bootstrap.sh"
+if grep -l old "$AGENT_GUARD_HOME/libexec"/agent-guard-*.sha256; then exit 1; fi
 grep -q keep "$AGENT_GUARD_HOME/libexec/unrelated-note"
-if grep -q 'Intel Mac' "$CASE_ROOT/err"; then exit 1; fi
-check 'update drops the retired Intel macOS helper and keeps other libexec files'
-PATH="$CASE_ROOT/arch-bin:$PATH" QA_UNAME_M=x86_64 AGENT_GUARD_BIN_DIR="$CASE_ROOT/custom bin" \
-  run sh "$ROOT/bootstrap.sh"
-if [ "$(/usr/bin/uname -s)" = Darwin ]; then
-  grep -q 'NOTICE: Intel Mac (x86_64) support ended after v3.8.2' "$CASE_ROOT/err"
-  grep -q 'AGENT_GUARD_VERSION=3.8.2 sh' "$CASE_ROOT/err"
-  check 'Intel Mac install shows the end-of-support notice'
-else
-  if grep -q 'Intel Mac' "$CASE_ROOT/err"; then exit 1; fi
-  check 'x86_64 Linux install shows no Intel Mac notice'
-fi
-
-# A leftover Intel helper with a valid checksum must stay unused; the arm64
-# control proves the same fake helper is selected where a target exists. The
-# hook takes the mock scanner only from the personal settings file the shim
-# writes under HOME.
-if [ "$(/usr/bin/uname -s)" = Darwin ]; then
-  export QA_HELPER_MARKER="$CASE_ROOT/helper-ran"
-  hook_payload='{"tool_name":"Read","tool_input":{},"tool_response":{"stdout":"key AGENT_GUARD_TEST_SECRET_0","type":"text"}}'
-  for arch in x86_64 arm64; do
-    case "$arch" in
-      x86_64) install_helper "$retired_name" ;;
-      arm64) install_helper agent-guard-redact-aarch64-apple-darwin ;;
-    esac
-    rm -f "$QA_HELPER_MARKER"
-    printf '%s\n' "$hook_payload" | env PATH="$CASE_ROOT/arch-bin:$PATH" QA_UNAME_M="$arch" \
-      AGENT_GUARD_HOOK_HOST=claude AGENT_GUARD_LOG_MODE=off AGENT_GUARD_RELEASE_CHECK=off \
-      AGENT_GUARD_PII_HOOK_MODE=off AGENT_GUARD_OUTPUT_REDACT=mask \
-      AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks" \
-      AG_TEST_CLI="$AGENT_GUARD_HOME/bin/agent-guard" AG_TEST_HOME_ROOT="$CASE_ROOT" \
-      "$ROOT/tests/helpers/agent-guard-personal" hook-post-tool >"$CASE_ROOT/out"
-    case "$arch" in
-      x86_64)
-        [ ! -e "$QA_HELPER_MARKER" ]
-        grep -q REDACTED "$CASE_ROOT/out"
-        if grep -q native "$CASE_ROOT/out"; then exit 1; fi ;;
-      arm64)
-        [ -e "$QA_HELPER_MARKER" ]
-        grep -q native "$CASE_ROOT/out" ;;
-    esac
-  done
-  check 'Intel Mac CLI ignores a leftover Intel helper and redacts with shell/jq'
-else
-  printf 'skip - Intel Mac helper selection needs a Darwin host\n'
-fi
+real_runtime_qa "$CASE_ROOT/custom bin/agent-guard"
+check 'update drops the programs of the previous version and keeps other libexec files'

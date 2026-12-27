@@ -2,7 +2,7 @@
 # Real published source -> candidate update; only candidate HTTP is substituted.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
-: "${AGENT_GUARD_NATIVE_ARTIFACT_DIR:?all three qualified artifacts required}"
+: "${AGENT_GUARD_NATIVE_ARTIFACT_DIR:?the programs of all seven platforms required}"
 previous=${1:-3.6.14}
 case "$previous" in
   3.6.14) previous_bootstrap_sha=2f6a796c1249d1a4ecdfa9b41507dcd61f34cc42dbb43013769c7cbac3112e12 ;;
@@ -21,11 +21,7 @@ env HOME="$case_dir/home" AGENT_GUARD_VERSION="$previous" AGENT_GUARD_HOME="$cas
   AGENT_GUARD_BIN_DIR="$case_dir/public" sh "$case_dir/old-bootstrap.sh" > "$case_dir/old.log" 2>&1 \
   || { cat "$case_dir/old.log" >&2; exit 1; }
 "$case_dir/public/agent-guard" version | grep -Fx "agent-guard $previous"
-retired="$case_dir/install/libexec/agent-guard-redact-x86_64-apple-darwin"
-if [ "$previous" = 3.7.1 ]; then
-  test -f "$retired"
-  test -f "$retired.sha256"
-fi
+[ "$previous" != 3.7.1 ] || ls "$case_dir/install/libexec"/agent-guard-redact-*
 printf 'preserve local file\n' > "$case_dir/install/local-note"
 cat > "$case_dir/http-bin/curl" <<'HTTP'
 #!/bin/sh
@@ -47,8 +43,9 @@ env HOME="$case_dir/home" PATH="$case_dir/http-bin:$PATH" AGENT_GUARD_VERSION="$
   || { cat "$case_dir/update.log" >&2; exit 1; }
 grep 'preserve local file' "$case_dir/install/local-note"
 test -d "$case_dir/install/libexec"
-test ! -e "$retired"
-test ! -e "$retired.sha256"
+if ls "$case_dir/install/libexec"/agent-guard-redact-* 2>/dev/null; then
+  echo 'a program of the previous version is still installed' >&2; exit 1
+fi
 env HOME="$case_dir/home" PATH="$case_dir/http-bin:$PATH" AGENT_GUARD_VERSION="$version" \
   AGENT_GUARD_HOME="$case_dir/fresh" AGENT_GUARD_BIN_DIR="$case_dir/fresh-bin" \
   sh "$ROOT/bootstrap.sh" > "$case_dir/fresh.log" 2>&1 \
@@ -56,12 +53,12 @@ env HOME="$case_dir/home" PATH="$case_dir/http-bin:$PATH" AGENT_GUARD_VERSION="$
 for prefix in install fresh; do
   (cd "$case_dir/$prefix/libexec" && shasum -a 256 -c ./*.sha256)
   "$case_dir/$prefix/bin/agent-guard" version | grep "agent-guard $version"
-  env HOME="$case_dir/home" AGENT_GUARD_EXPERIMENTAL_REDACTOR=rust "$case_dir/$prefix/bin/agent-guard" smoke-test
+  env HOME="$case_dir/home" "$case_dir/$prefix/bin/agent-guard" smoke-test
 done
 before=$(shasum -a 256 "$case_dir/install/bin/agent-guard")
 mkdir "$case_dir/broken"
 tar -xzf "$case_dir/download/agent-guard-$version.tar.gz" -C "$case_dir/broken"
-printf 'broken\n' >> "$case_dir/broken/libexec/agent-guard-redact-x86_64-unknown-linux-musl"
+printf 'broken\n' >> "$case_dir/broken/libexec/agent-guard-hook-Linux-x86_64"
 tar -czf "$case_dir/download/agent-guard-$version.tar.gz" -C "$case_dir/broken" .
 (cd "$case_dir/download" && shasum -a 256 "agent-guard-$version.tar.gz" > "agent-guard-$version.tar.gz.sha256")
 if env HOME="$case_dir/home" PATH="$case_dir/http-bin:$PATH" AGENT_GUARD_VERSION="$version" \
