@@ -887,6 +887,10 @@ impl Judge<'_> {
             if leaves_out(word, command) && whole {
                 // No output holds a name that is left out.
                 self.text(word, text, &Out::Text);
+            } else if word.role == Role::Filter && is_git_grep(command) && is_glob(word) {
+                // `folders` adds the protected files that it stands for to those
+                // the search leaves out.
+                self.text(word, text, &Out::Text);
             } else if word.role == Role::Filter && (not || finds) && whole {
                 // `find` prints the names it finds and opens no file.
                 self.text(word, text, out);
@@ -1220,14 +1224,21 @@ impl Judge<'_> {
         let Fact::Known(values) = &word.value else {
             return;
         };
-        let counts = self.names.lists.also_unnamed && matches!(word.role, Role::Read | Role::List);
+        let lists = self.names.lists;
+        let counts = lists.also_unnamed && matches!(word.role, Role::Read | Role::List);
         for value in values.iter().filter(|v| !v.globs.is_empty()) {
-            let held = || self.names.held(self.whole.1);
-            if self.glob.is_some() || !counts && !*self.names_any.get_or_insert_with(held) {
+            if self.glob.is_some() {
+                return;
+            }
+            // Asked only where it matters: it takes longer than all the rest.
+            let mut is_named = || {
+                let held = || self.names.held(self.whole.1);
+                *self.names_any.get_or_insert_with(held)
+            };
+            if !counts && !is_named() {
                 return;
             }
             let path = normalize(&live(value)[word.from..], self.world.home);
-            let lists = self.names.lists;
             let opens = |glob: &[u8]| {
                 walk(&world::Files, Path::new("/"), glob, &mut |path, _| {
                     lists.protects(path.as_os_str().as_bytes())
@@ -1236,7 +1247,7 @@ impl Judge<'_> {
             self.glob = if path.starts_with(b"/") {
                 opens(&path).then_some(path)
             } else {
-                self.dirs.glob(&path, opens)
+                self.dirs.glob(&path, is_named, opens)
             };
         }
     }
@@ -1592,6 +1603,19 @@ fn leaves_out(word: &Word, command: &Command) -> bool {
         _ => return false,
     };
     literal(word).is_some_and(|value| marks.iter().any(|m| value[from..].starts_with(m)))
+}
+
+fn is_git_grep(command: &Command) -> bool {
+    let is_grep = |word: &Word| word.role == Role::Name && literal(word) == Some(b"grep");
+    command.trusted
+        && command.name == Fact::Known(b"git".to_vec())
+        && words_of(command).any(is_grep)
+}
+
+// Whether git or the shell takes every value of a word for a pattern.
+fn is_glob(word: &Word) -> bool {
+    matches!(&word.value, Fact::Known(values)
+        if values.iter().all(|v| v.bytes.iter().any(|b| b"*?[".contains(b))))
 }
 
 fn reads_text(name: &[u8]) -> bool {

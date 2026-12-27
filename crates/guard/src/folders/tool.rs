@@ -8,7 +8,7 @@ use std::path::Path;
 use serde_json::Value;
 
 use super::{Answers, Folders, Names, Search, Takes, Tool, shown, shown_entry};
-use crate::held::{Below, Disk, Walk};
+use crate::held::{Below, Disk, NEAR, Walk};
 use crate::lists::{Lists, normalize};
 use crate::world::World;
 
@@ -54,7 +54,7 @@ pub fn left_out(input: &Value, lists: &Lists, world: &World<'_>) -> LeftOut {
         takes: Takes::All,
         is_top: false,
     };
-    let names = match answers.disk.below(&folder, search.walk) {
+    let names = match answers.disk.below(&folder, search.walk, NEAR) {
         // `link/..` is one folder by its name and another through the link.
         _ if path.split(|b| *b == b'/').any(|part| part == b"..") && goes_through_link(&folder) => {
             None

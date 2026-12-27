@@ -462,6 +462,8 @@ pub fn guard(host: Host, home: &Path, settings: &Settings) -> Result<Guard, Stri
     let mut lists =
         read(settings::DENY_READ_PATHS)?.map_or_else(Lists::default, |t| Lists::new(&t));
     lists.allows_committed = settings.word(settings::TRACKED_FILE_EXCEPTION) == "on";
+    lists.in_any_case = settings.word(settings::DENY_ANY_CASE) == "on";
+    lists.also_unnamed = settings.word(settings::DENY_GLOB_READS) == "on";
     let patterns = read(settings::DENY_BASH_PATTERNS)?.unwrap_or_default();
     let mut guard = Guard::new(host);
     guard.lists = lists;

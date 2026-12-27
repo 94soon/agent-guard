@@ -128,13 +128,14 @@ fn a_search_without_a_sure_place_blocks_where_a_protected_file_is() {
     }
     let many: Vec<_> = (0..70).map(|n| format!("cd d{n}; ")).collect();
     for text in [
-        "find . -type f | xargs grep x",
-        "find src -name '*.k*' | xargs -n1 rg x",
-        "find . -type f | grep -v a.ts | xargs grep x",
-        "find . -type f -exec grep x {} +",
-        "find . -type f -exec sh -c 'grep x \"$1\"' _ {} \\;",
-        "find . -name '*.ts' -o -type f | xargs grep x",
-        "find . ! \\( -name a.ts \\) | xargs grep x",
+        // A folder that the find names is read with all that is in it.
+        "find src -name '*' | xargs -n1 rg x",
+        "find . ! -type f | xargs grep -r x",
+        "find . -type f -o -type d | xargs grep -r x",
+        "find -s . -type f | xargs grep x",
+        "find . -type f $x | xargs grep x",
+        "find . -files0-from a | xargs grep x",
+        "sh -c 'find . -type f | xargs grep x'",
         "sh -c 'grep -r x .'",
         "sh <<'EOF'\ngrep -r x .\nEOF",
         "eval 'rg x'",
@@ -146,7 +147,7 @@ fn a_search_without_a_sure_place_blocks_where_a_protected_file_is() {
         "grep() { cat; }; grep -r x .",
         "echo `grep -r x .`",
         "cd src; grep -r 'x .",
-        "cd empty; cd -; find . -type f | xargs grep x",
+        "cd empty; cd -; sh -c 'grep -r x .'",
         "pushd empty; make; popd; sh -c 'grep -r x .'",
         "rg x src/*",
         // An option or a setting that is not known.
@@ -177,6 +178,56 @@ fn a_search_without_a_sure_place_blocks_where_a_protected_file_is() {
 }
 
 #[test]
+fn a_find_leaves_out_what_the_search_behind_it_may_not_read() {
+    let folder = folder_with(&["a.ts", ".env", "src/b.ts", "src/server.key", "in.pem/a.ts"]);
+    let all = " ! -iname '.env' ! -path '*/[iI][nN].[pP][eE][mM]/*' ! -iname 'server.key'";
+    let key = " ! -iname 'server.key'";
+    for (before, added, after) in [
+        ("find .", all, " -type f | xargs grep x"),
+        ("find .", all, " | xargs grep x"),
+        ("find", all, " -type f | xargs grep x"),
+        (
+            "find . -maxdepth 3 -xdev",
+            all,
+            " -type f | grep -v a | xargs grep x",
+        ),
+        ("find src", key, " -type f -print0 | xargs -0 rg x"),
+        ("find src a.ts", key, " -name '*.k*' -exec grep x {} +"),
+        (
+            "find src",
+            key,
+            " -type f -exec sh -c 'grep -o x \"$1\"' _ {} \\;",
+        ),
+        (
+            "find src",
+            key,
+            " \\( -name '*.ts' -o -type f \\) | xargs cat",
+        ),
+        ("find src", key, " ! \\( -name a.ts \\) | xargs grep x"),
+    ] {
+        let new = rewritten(&folder, &format!("{before}{after}"));
+        assert_eq!(new, format!("{before}{added}{after}"));
+        assert_eq!(plan_in(&folder, &new), Plan::Unchanged, "{new}");
+    }
+    // What stands in front of a `-o` holds for one side of it.
+    for tests in [
+        "-name '*.ts' -o -type f",
+        "-name x -prune -o -type f -print",
+        "-name a -exec cat {} \\; -o -name '*' -exec cat {} +",
+    ] {
+        let new = rewritten(&folder, &format!("find src {tests} | xargs grep x"));
+        assert_eq!(new, format!("find src{key} \\( {tests} \\) | xargs grep x"));
+        assert_eq!(plan_in(&folder, &new), Plan::Unchanged, "{new}");
+    }
+    // Of a folder that only the shell knows, the one it starts in decides.
+    let anywhere = "find $D -type f | xargs grep x";
+    assert!(rewritten(&folder, anywhere).contains(" ! -iname '.env*' "));
+    let clean = Folder::new("folders-find-clean");
+    clean.write("a.ts");
+    assert_eq!(plan_in(&clean, anywhere), Plan::Unchanged);
+}
+
+#[test]
 fn a_find_that_starts_a_reader_counts_by_the_setting() {
     let folder = folder_with(&["a.ts", "deep/.env"]);
     let world = World {
@@ -185,11 +236,10 @@ fn a_find_that_starts_a_reader_counts_by_the_setting() {
         path: PATH,
         is_set: &|_| false,
     };
-    let blocks = |text: &str, also_unnamed| {
+    let counts = |text: &str, also_unnamed| {
         let mut lists = Lists::default();
         lists.also_unnamed = also_unnamed;
-        let plan = plan(&Reading::new(text.as_bytes(), &world, &lists));
-        matches!(plan, Plan::Blocked(_))
+        plan(&Reading::new(text.as_bytes(), &world, &lists)) != Plan::Unchanged
     };
     for text in [
         "find . -type f -exec cat {} +",
@@ -197,15 +247,15 @@ fn a_find_that_starts_a_reader_counts_by_the_setting() {
         "find . -type f | xargs cat",
         "find deep -type f -exec sh -c 'cat \"$1\"' _ {} \\;",
     ] {
-        assert!(!blocks(text, false), "{text}");
-        assert!(blocks(text, true), "{text}");
+        assert!(!counts(text, false), "{text}");
+        assert!(counts(text, true), "{text}");
     }
     for text in [
         "find . -name '*.ts' -exec cat {} +",
         "find . -type f -exec wc -l {} +",
         "find . -type f | sort",
     ] {
-        assert!(!blocks(text, true), "{text}");
+        assert!(!counts(text, true), "{text}");
     }
 }
 
@@ -289,7 +339,7 @@ fn a_folder_not_looked_through_to_its_end_leaves_out_every_name() {
     assert!(all.contains(" --exclude='*.[pP][eE][mM]'"), "{all}");
     assert!(all.contains(" --exclude='*.[kK][eE][yY]'"), "{all}");
     assert_eq!(
-        plan_in(&folder, "find deep -type f | xargs grep x"),
+        plan_in(&folder, "sh -c 'grep -r x deep'"),
         Plan::Blocked(None)
     );
 }

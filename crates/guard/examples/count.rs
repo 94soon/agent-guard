@@ -17,10 +17,10 @@ use guard::{Guard, Host, World};
 use serde_json::Value;
 
 const CHOICES: [(&str, bool, bool); 4] = [
-    ("as it is", false, false),
+    ("both off", false, false),
     ("names in any case", true, false),
     ("reads that name no file", false, true),
-    ("both", true, true),
+    ("both, as it is", true, true),
 ];
 
 fn main() -> Result<(), Box<dyn Error>> {

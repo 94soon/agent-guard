@@ -1,19 +1,37 @@
 //! Finds the protected files below the folders that a search reads.
 
 use std::collections::{HashMap, HashSet};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, ErrorKind};
-use std::os::unix::ffi::OsStrExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use crate::lists::Lists;
+use crate::matcher::Matcher;
 
-/// How long all walks may take, and how many entries they may meet.
-const TIME: Duration = Duration::from_millis(300);
-const MOST_ENTRIES: usize = 200_000;
+/// How many entries all walks may meet, and how long that may take.
+#[derive(Clone, Copy)]
+pub struct Limit {
+    entries: usize,
+    time: Duration,
+}
+
+/// For a call that blocks without their answer.
+pub const FAR: Limit = Limit {
+    entries: 200_000,
+    time: Duration::from_millis(300),
+};
+/// For one where the whole list can take its place. The number of entries sets
+/// the end, about 8 ms, so that the same folder gets the same answer.
+pub const NEAR: Limit = Limit {
+    entries: 6_000,
+    time: Duration::from_millis(50),
+};
+/// How many entries the opening of a folder counts for, as it takes that long.
+const FOLDER: usize = 8;
 
 /// A protected file, or a link to one.
 pub struct Held {
@@ -43,12 +61,17 @@ pub struct Walk {
     pub follows_links: bool,
     /// Only the files in the folder itself.
     pub is_flat: bool,
+    /// Not the files that git keeps for itself.
+    pub skips_git: bool,
 }
 
 pub struct Disk<'a> {
     lists: &'a Lists,
+    last_names: Matcher,
     begun: Instant,
-    left: usize,
+    limit: Limit,
+    /// The entries met since then.
+    met: usize,
     /// What each walk found, by the real path of its folder.
     walked: HashMap<(PathBuf, Walk), Below>,
     /// The same by the name that a command gives the folder.
@@ -59,28 +82,35 @@ impl<'a> Disk<'a> {
     pub fn new(lists: &'a Lists) -> Self {
         Disk {
             lists,
+            last_names: lists.last_names(),
             begun: Instant::now(),
-            left: MOST_ENTRIES,
+            limit: FAR,
+            met: 0,
             walked: HashMap::new(),
             named: HashMap::new(),
         }
     }
 
-    pub fn below(&mut self, folder: &Path, walk: Walk) -> Below {
+    /// The protected files below a folder. `limit` counts from the first walk.
+    pub fn below(&mut self, folder: &Path, walk: Walk, limit: Limit) -> Below {
         let key = (folder.as_os_str().to_owned(), walk);
         if let Some(below) = self.named.get(&key) {
             return below.clone();
         }
+        self.limit = limit;
         let below = match folder.canonicalize() {
-            _ if self.count().is_none() => Below::Unsure,
+            _ if self.count().is_none() => return Below::Unsure,
             Ok(root) if self.is_inside(&root) => Below::Every,
             Ok(root) => {
                 let key = (root, walk);
                 match self.walked.get(&key) {
                     Some(below) => below.clone(),
                     None => {
-                        let held = self.walk(&key.0, walk);
-                        let below = held.map_or(Below::Unsure, |all| Below::These(Rc::new(all)));
+                        // With more time it may still reach the end.
+                        let Some(held) = self.walk(&key.0, walk) else {
+                            return Below::Unsure;
+                        };
+                        let below = Below::These(Rc::new(held));
                         self.walked.insert(key, below.clone());
                         below
                     }
@@ -95,8 +125,9 @@ impl<'a> Disk<'a> {
 
     // None where this is one look at the disk too many.
     fn count(&mut self) -> Option<()> {
-        self.left = self.left.checked_sub(1)?;
-        (self.left % 256 != 0 || self.begun.elapsed() <= TIME).then_some(())
+        self.met += 1;
+        let is_late = || self.met % 256 == 0 && self.begun.elapsed() > self.limit.time;
+        (self.met <= self.limit.entries && !is_late()).then_some(())
     }
 
     fn is_inside(&self, root: &Path) -> bool {
@@ -104,12 +135,12 @@ impl<'a> Disk<'a> {
     }
 
     fn is_protected(&self, path: &Path, is_folder: bool) -> bool {
-        // Disks that do not tell the cases apart open `.ENV` as `.env`.
-        let mut path = path.as_os_str().as_bytes().to_ascii_lowercase();
+        let mut path = path.as_os_str().as_bytes().to_vec();
         if is_folder {
             path.extend(b"/_");
         }
-        self.lists.protects(&path)
+        // Disks that do not tell the cases apart open `.ENV` as `.env`.
+        self.lists.protects(&path) || self.lists.protects(&path.to_ascii_lowercase())
     }
 
     // None where the walk did not reach the end. Only a folder this user may not
@@ -126,7 +157,10 @@ impl<'a> Disk<'a> {
         let mut left: Vec<(PathBuf, Option<Vec<u8>>, Rc<Path>)> =
             vec![(root.to_path_buf(), None, root.into())];
         while let Some((folder, owner, mut repository)) = left.pop() {
-            let entries = match entries(&folder) {
+            self.met += FOLDER;
+            // One more than it may still meet ends the walk.
+            let most = self.limit.entries.saturating_sub(self.met) + 1;
+            let entries = match entries(&folder, most) {
                 Ok(entries) => entries,
                 Err(e) if e.kind() == ErrorKind::PermissionDenied => continue,
                 Err(_) => return None,
@@ -136,8 +170,15 @@ impl<'a> Disk<'a> {
             }
             for entry in entries {
                 self.count()?;
-                let (path, name) = (entry.path(), entry.file_name().as_bytes().to_vec());
+                let name = entry.file_name().into_vec();
                 let kind = entry.file_type().ok()?;
+                let may_hit = self.last_names.is_in_one(&name);
+                if kind.is_file() && !may_hit && owner.is_none()
+                    || walk.skips_git && name == b".git"
+                {
+                    continue;
+                }
+                let path = folder.join(OsStr::from_bytes(&name));
                 let (target, is_folder) = if kind.is_symlink() {
                     let end = path.canonicalize();
                     match end.and_then(|end| Ok((end.metadata()?.is_dir(), end))) {
@@ -150,8 +191,7 @@ impl<'a> Disk<'a> {
                 };
                 // Nothing above it is protected, or it has an owner. Most names
                 // meet no entry of the list.
-                let hit = self.lists.may_end_with(&name.to_ascii_lowercase())
-                    && self.is_protected(&path, is_folder)
+                let hit = may_hit && self.is_protected(&path, is_folder)
                     || target
                         .as_ref()
                         .is_some_and(|end| self.is_protected(end, is_folder));
@@ -181,13 +221,14 @@ impl<'a> Disk<'a> {
     }
 }
 
-// What a folder holds, as far as this user may read it.
-fn entries(folder: &Path) -> io::Result<Vec<fs::DirEntry>> {
+// What a folder holds, as far as this user may read it and up to `most`.
+fn entries(folder: &Path, most: usize) -> io::Result<Vec<fs::DirEntry>> {
     let readable = |entry: &io::Result<fs::DirEntry>| {
         let error = entry.as_ref().err().map(io::Error::kind);
         error != Some(ErrorKind::PermissionDenied)
     };
-    fs::read_dir(folder)?.take_while(readable).collect()
+    let entries = fs::read_dir(folder)?.take_while(readable);
+    entries.take(most).collect()
 }
 
 // Whether a path has nothing at its end that the search could open.

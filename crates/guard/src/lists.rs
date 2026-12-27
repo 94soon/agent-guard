@@ -84,8 +84,8 @@ impl Lists {
         Lists {
             protected: lines.map(entry).collect(),
             allows_committed: true,
-            in_any_case: false,
-            also_unnamed: false,
+            in_any_case: true,
+            also_unnamed: true,
         }
     }
 
@@ -123,7 +123,7 @@ impl Lists {
 
     // A text as the names of the list are compared with it.
     fn folded<'t>(&self, text: &'t [u8]) -> Cow<'t, [u8]> {
-        match self.in_any_case {
+        match self.in_any_case && text.iter().any(u8::is_ascii_uppercase) {
             true => text.to_ascii_lowercase().into(),
             false => text.into(),
         }
@@ -134,11 +134,12 @@ impl Lists {
         fits(&self.folded(pattern.as_bytes()), text)
     }
 
-    /// Whether a path that ends with this name can be a protected one.
-    pub(crate) fn may_end_with(&self, name: &[u8]) -> bool {
-        let name = self.folded(name);
-        self.names()
-            .any(|entry| fits(basename(&self.folded(entry.as_bytes())), &name))
+    /// Finds the names, in any case, that a protected path can end with.
+    pub(crate) fn last_names(&self) -> Matcher {
+        let last = |entry: &str| Mode::Path.pattern(entry.rsplit('/').next().unwrap_or(entry));
+        let patterns = self.names().map(|entry| format!("^{}$", last(entry)));
+        let matcher = Matcher::new(patterns).expect("an entry makes a pattern");
+        matcher.in_any_case()
     }
 
     /// Whether an entry with a folder in it, such as `.aws/config`, names a path.

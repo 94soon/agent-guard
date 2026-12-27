@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Times the answer of the program to commands in a large repository.
+
+    python3 -I tests/hook-times.py PROGRAM [--runs N]
+
+Makes a repository with 20,000 files in a temporary folder and asks about each
+command there. Runs none of them. Ends with 1 where a median is over its limit.
+The limits are twice the goals on a developer's machine, for a slower runner.
+"""
+import argparse
+import json
+import os
+import statistics
+import subprocess
+import tempfile
+import time
+
+SEARCH, GIT = 40, 120
+COMMANDS = [
+    ("ls", SEARCH),
+    ("git grep -n foo", SEARCH),
+    ("git grep -n foo -- '*.ts' ':!*.test.ts'", SEARCH),
+    ("grep -rn foo .", SEARCH),
+    ("rg foo", SEARCH),
+    ("find . -name '*.ts' -print0 | xargs -0 grep -l foo", SEARCH),
+    ("git add -A; git commit -m x", GIT),
+    ("git commit -qam x && git fetch origin; git push", GIT),
+]
+
+
+def make_repository(top, env):
+    def git(*args):
+        subprocess.run(["git", "-C", top, *args], env=env, check=True, stdout=subprocess.DEVNULL)
+
+    git("init", "-q", "-b", "main")
+    for folder in range(400):
+        os.makedirs(f"{top}/src/d{folder}")
+        for file in range(50):
+            with open(f"{top}/src/d{folder}/f{file}.ts", "w") as out:
+                out.write(f"export const value = {folder * file};\n" * 20)
+    git("add", "-A")
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    for folder in range(9):
+        with open(f"{top}/src/d{folder}/f1.ts", "a") as out:
+            out.write("// changed\n")
+
+
+def main():
+    options = argparse.ArgumentParser()
+    options.add_argument("program", type=os.path.abspath)
+    options.add_argument("--runs", type=int, default=15)
+    options = options.parse_args()
+    with tempfile.TemporaryDirectory() as folder:
+        folder = os.path.realpath(folder)
+        env = {"HOME": f"{folder}/home", "XDG_STATE_HOME": f"{folder}/state",
+               "GIT_CONFIG_NOSYSTEM": "1", "PATH": os.environ["PATH"]}
+        for name in ("home", "state", "work"):
+            os.mkdir(f"{folder}/{name}", 0o700)
+        top = f"{folder}/work"
+        make_repository(top, env)
+        slow = 0
+        for command, limit in COMMANDS:
+            call = json.dumps({"session_id": "t", "hook_event_name": "PreToolUse",
+                               "tool_name": "Bash", "tool_input": {"command": command},
+                               "cwd": top}).encode()
+            times = []
+            for _ in range(options.runs):
+                begun = time.perf_counter()
+                answer = subprocess.run([options.program, "hook", "claude", "hook-pre-tool"],
+                                        input=call, cwd=top, env=env, capture_output=True)
+                times.append((time.perf_counter() - begun) * 1000)
+                if answer.returncode != 0:
+                    raise SystemExit(f"{command}: status {answer.returncode}\n{answer.stderr.decode()}")
+            median = statistics.median(times)
+            slow += median > limit
+            print(f"{'ok' if median <= limit else 'not ok'} - {median:.1f} ms, most "
+                  f"{max(times):.1f}, limit {limit}: {command}")
+    raise SystemExit(slow > 0)
+
+
+if __name__ == "__main__":
+    main()

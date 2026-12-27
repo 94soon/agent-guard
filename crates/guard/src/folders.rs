@@ -21,7 +21,7 @@ use cmdfacts::{
     words_of,
 };
 
-use crate::held::{Below, Disk, Held, Walk};
+use crate::held::{self, Below, Disk, Held, Walk};
 use crate::lists::Lists;
 use crate::reading::Reading;
 use crate::repository;
@@ -80,8 +80,12 @@ pub fn plan(reading: &Reading<'_>) -> Plan {
         // One that only the running shell knows may be the one it starts in.
         let start = [reading.world.folder().to_path_buf()];
         let start = &start[..usize::from(whole || known.is_empty())];
+        let limit = match search.place {
+            Some(_) => held::NEAR,
+            None => held::FAR,
+        };
         for folder in known.iter().chain(start) {
-            match answers.disk.below(folder, search.walk) {
+            match answers.disk.below(folder, search.walk, limit) {
                 Below::Every => return Plan::Blocked(None),
                 Below::These(more) => held.extend(answers.names(&more, folder, &search)),
                 Below::Unsure => whole = true,
@@ -94,7 +98,10 @@ pub fn plan(reading: &Reading<'_>) -> Plan {
             return Plan::Blocked(held.pop_first().map(|(name, _)| shown(&name)));
         };
         whole |= held.len() > MOST_NAMES;
-        if !whole && held.is_empty() {
+        // What a `find` gives on is told by its command, so that one in a folder
+        // that only the running shell knows stays as it is.
+        let is_apart = search.tool == Tool::Find && search.folders.open;
+        if held.is_empty() && (!whole || is_apart) {
             continue;
         }
         let words = if whole {
@@ -110,12 +117,33 @@ pub fn plan(reading: &Reading<'_>) -> Plan {
             held.iter().map(word).collect()
         };
         let all = words.join(" ").into_bytes();
-        if !text[..place.end].ends_with(&all) {
-            edits.push((place.end, words.clone()));
-        }
-        if let Some(start) = place.start {
-            if !text[start..].trim_ascii_start().starts_with(&all) {
+        let at_start = |start: usize| text[start..].trim_ascii_start().starts_with(&all);
+        match place {
+            Place::Ends { start, end } => {
+                if !text[..end].ends_with(&all) {
+                    edits.push((end, words.clone()));
+                }
+                if let Some(start) = start.filter(|start| !at_start(*start)) {
+                    edits.push((start, words));
+                }
+            }
+            // Two readers can stand behind one `find`.
+            Place::Tests { start, .. } if edits.iter().any(|(at, _)| *at == start) => {}
+            Place::Tests {
+                start,
+                end,
+                is_split: true,
+            } => {
                 edits.push((start, words));
+                edits.push((start, vec!["\\(".to_owned()]));
+                edits.push((end, vec!["\\)".to_owned()]));
+            }
+            Place::Tests { start, end, .. } => {
+                let mut words = words;
+                words.retain(|word| !holds(&text[start..end], word.as_bytes()));
+                if !words.is_empty() {
+                    edits.push((start, words));
+                }
             }
         }
     }
@@ -145,6 +173,7 @@ enum Tool {
     Rg,
     Ag,
     Git,
+    Find,
 }
 
 fn tool_named(name: &[u8]) -> Option<Tool> {
@@ -206,11 +235,22 @@ impl Folders {
     }
 }
 
-struct Place {
-    end: usize,
-    /// Behind the name of the program too: a word only the shell knows may
-    /// stand between, and may end the options.
-    start: Option<usize>,
+/// Where the exclusions go.
+enum Place {
+    Ends {
+        end: usize,
+        /// Behind the name of the program too: a word only the shell knows may
+        /// stand between, and may end the options.
+        start: Option<usize>,
+    },
+    /// In front of the tests of a `find`.
+    Tests {
+        start: usize,
+        end: usize,
+        /// They need parentheses, because a `-o` among them would let what is
+        /// in front hold for one side alone.
+        is_split: bool,
+    },
 }
 
 /// The files of its folders that a search reads.
@@ -497,7 +537,7 @@ impl Searches<'_> {
             // The files it searches are the ones a command before it lists.
             let known = self.found.len();
             for lister in before {
-                self.lister(lister, text, own);
+                self.lister(lister, text, own, mentions(raw, true));
             }
             let searched = |c: &&Command| {
                 named(c).is_some_and(|(name, ..)| tool_named(name).is_some() || name == b"git")
@@ -508,7 +548,7 @@ impl Searches<'_> {
         }
         if name == b"find" {
             if words.iter().any(|w| find::runs(literal(w))) && opens(raw) {
-                self.lister(command, text, own);
+                self.lister(command, text, own, mentions(raw, true));
             }
             return;
         }
@@ -530,7 +570,7 @@ impl Searches<'_> {
             Tool::Rg if has_option(&args, b"", b"", &["--files"]) => false,
             // Without an operand it reads its standard input.
             Tool::Rg | Tool::Ag => xargs || !piped || args.iter().any(Arg::is_searched),
-            Tool::Git => true,
+            Tool::Git | Tool::Find => true,
         };
         if !reads_folder {
             return;
@@ -551,7 +591,7 @@ impl Searches<'_> {
                         folders: folder(arg, &here),
                         walk: Walk {
                             is_flat: true,
-                            follows_links: false,
+                            ..Walk::default()
                         },
                         takes: Takes::Named {
                             ways: vec![vec![last.to_vec()]],
@@ -566,12 +606,14 @@ impl Searches<'_> {
     }
 
     // A command whose output names the files of a folder.
-    fn lister(&mut self, command: &Command, text: &[u8], own: bool) {
+    // `enters` tells whether what gets them reads a folder among them too.
+    fn lister(&mut self, command: &Command, text: &[u8], own: bool, enters: bool) {
         let Some((name, at, words)) = named(command) else {
             return;
         };
         if name == b"find" {
-            let search = find::search(&self.here(command), &words[at + 1..]);
+            let sure = own && command.trusted;
+            let search = find::search(&self.here(command), &words[at..], sure, enters);
             return self.found.push(search);
         }
         let args = args_of(name, &words[at + 1..]);
@@ -609,7 +651,7 @@ impl Searches<'_> {
             && (runtime(&args[..end.unwrap_or(args.len())])
                 || (self.world.is_set)(b"POSIXLY_CORRECT")
                 || holds(text, b"POSIXLY_CORRECT"));
-        let place = Place {
+        let place = Place::Ends {
             // The word before `--`, or the last one.
             end: match end {
                 Some(end) => words[at + args[end].word].span.end,
@@ -658,7 +700,7 @@ impl Searches<'_> {
             Tool::Grep => has_option(args, b"RS", b"ABCmdDef", &["--dereference-recursive"]),
             Tool::Rg => has_option(args, b"L", b"ABCmjMtTErefg", &["--follow"]),
             Tool::Ag => has_option(args, b"f", b"ABCmG", &["--follow"]),
-            Tool::Git => false,
+            Tool::Git | Tool::Find => false,
         };
         Search {
             tool,
@@ -667,6 +709,7 @@ impl Searches<'_> {
             walk: Walk {
                 follows_links: follows || !sure,
                 is_flat: false,
+                skips_git: takes == Takes::Indexed,
             },
             takes,
             is_top,
@@ -750,6 +793,9 @@ fn leave_out(tool: Tool, name: &str, is_folder: bool, is_top: bool) -> String {
         Tool::Grep => format!("--exclude='{name}'"),
         Tool::Rg => format!("--iglob='!{name}'"),
         Tool::Ag => format!("--ignore='{name}'"),
+        // Not every find has `-ipath`.
+        Tool::Find if is_folder => format!("! -path '*/{}/*'", in_any_case(name)),
+        Tool::Find => format!("! -iname '{name}'"),
         Tool::Git => {
             let top = if is_top { "top," } else { "" };
             // The name alone is a file: git looks at each path by itself. All
@@ -767,10 +813,10 @@ fn every_name(lists: &Lists, tool: Tool, is_top: bool) -> Vec<String> {
         let name = shown_entry(entry.rsplit('/').next().unwrap_or(entry));
         let name: String = match tool {
             Tool::Grep | Tool::Ag => in_any_case(&name),
-            Tool::Rg | Tool::Git => name,
+            Tool::Rg | Tool::Git | Tool::Find => name,
         };
         out.push(leave_out(tool, &name, false, is_top));
-        if matches!(tool, Tool::Grep | Tool::Git) && !entry.contains('/') {
+        if matches!(tool, Tool::Grep | Tool::Git | Tool::Find) && !entry.contains('/') {
             out.push(leave_out(tool, &name, true, is_top));
         }
     }

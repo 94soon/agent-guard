@@ -20,7 +20,9 @@ pub const FOLDER: &str = ".config/agent-guard";
 
 pub const CODEX_TRUST_CHECK: &str = "CODEX_TRUST_CHECK";
 pub const COMMAND_WRAPPING: &str = "COMMAND_WRAPPING";
+pub const DENY_ANY_CASE: &str = "DENY_ANY_CASE";
 pub const DENY_BASH_PATTERNS: &str = "DENY_BASH_PATTERNS";
+pub const DENY_GLOB_READS: &str = "DENY_GLOB_READS";
 pub const DENY_READ_MODE: &str = "DENY_READ_MODE";
 pub const DENY_READ_PATHS: &str = "DENY_READ_PATHS";
 pub const GITLEAKS_CONFIG: &str = "GITLEAKS_CONFIG";
@@ -44,10 +46,12 @@ enum Kind {
     Free,
 }
 
-const NAMES: [(&str, Kind); 13] = [
+const NAMES: [(&str, Kind); 15] = [
     (CODEX_TRUST_CHECK, Kind::Free),
     (COMMAND_WRAPPING, Kind::Ranked(&["off", "on"], "on")),
+    (DENY_ANY_CASE, Kind::Ranked(&["off", "on"], "on")),
     (DENY_BASH_PATTERNS, Kind::File),
+    (DENY_GLOB_READS, Kind::Ranked(&["off", "on"], "on")),
     (DENY_READ_MODE, Kind::Ranked(&["mask", "block"], "block")),
     (DENY_READ_PATHS, Kind::File),
     (GITLEAKS_CONFIG, Kind::File),

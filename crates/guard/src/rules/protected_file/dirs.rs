@@ -147,15 +147,26 @@ impl Dirs {
         } else {
             Made::Nothing
         };
-        self.look(path, copied, |dir, path| {
-            let there = || fs::symlink_metadata(OsStr::from_bytes(path)).is_ok();
-            (dir == world.cwd || there()) && !protected.is_safe(path, world.folder())
-        })
+        self.look(
+            path,
+            copied,
+            || true,
+            |dir, path| {
+                let there = || fs::symlink_metadata(OsStr::from_bytes(path)).is_ok();
+                (dir == world.cwd || there()) && !protected.is_safe(path, world.folder())
+            },
+        )
     }
 
     /// The first full path of the relative `glob` that `opens` a protected file.
-    pub fn glob(&mut self, glob: &[u8], opens: impl Fn(&[u8]) -> bool) -> Option<Vec<u8>> {
-        self.look(glob, self.now.made, |_, path| opens(path))
+    /// `anywhere` tells whether a folder that only the running shell knows counts.
+    pub fn glob(
+        &mut self,
+        glob: &[u8],
+        anywhere: impl FnMut() -> bool,
+        opens: impl Fn(&[u8]) -> bool,
+    ) -> Option<Vec<u8>> {
+        self.look(glob, self.now.made, anywhere, |_, path| opens(path))
     }
 
     // The first full path of `path` that is `held`, or `path` itself where it
@@ -164,10 +175,11 @@ impl Dirs {
         &mut self,
         path: &[u8],
         made: Made,
+        mut anywhere: impl FnMut() -> bool,
         held: impl Fn(&[u8], &[u8]) -> bool,
     ) -> Option<Vec<u8>> {
         let now = self.now.clone();
-        if now.unsure {
+        if now.unsure && anywhere() {
             return Some(path.to_vec());
         }
         for dir in &now.dirs {
@@ -177,7 +189,7 @@ impl Dirs {
             }
             let missing = || !Path::new(OsStr::from_bytes(dir)).is_dir();
             if now.dirs.len() > 1 && self.tried.len() > MOST_LOOKS
-                || made != Made::Nothing && missing()
+                || made != Made::Nothing && missing() && anywhere()
             {
                 return Some(path.to_vec());
             }

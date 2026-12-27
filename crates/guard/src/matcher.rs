@@ -20,72 +20,90 @@ enum Op {
     End,
 }
 
-fn either(a: Vec<Op>, b: Vec<Op>) -> Vec<Op> {
-    let (to_b, past_b) = (a.len() as isize + 2, b.len() as isize + 1);
-    [
-        vec![Op::Split(1, to_b)],
-        a,
-        vec![Op::Split(past_b, past_b)],
-        b,
-    ]
-    .concat()
+/// Makes the code before each of these places go on at the end of `ops`.
+fn join(ops: &mut [Op], ends: Vec<usize>) {
+    for at in ends {
+        let past = (ops.len() - at) as isize;
+        ops[at] = Op::Split(past, past);
+    }
 }
 
-struct Parser<'a>(std::iter::Peekable<std::iter::Copied<std::slice::Iter<'a, u8>>>);
+/// Puts the code for a pattern behind `ops`.
+struct Parser<'a> {
+    pattern: std::iter::Peekable<std::iter::Copied<std::slice::Iter<'a, u8>>>,
+    ops: &'a mut Vec<Op>,
+}
 
 impl Parser<'_> {
-    fn alternatives(&mut self) -> Option<Vec<Op>> {
-        let mut out = self.sequence()?;
-        while self.0.next_if_eq(&b'|').is_some() {
-            out = either(out, self.sequence()?);
+    fn alternatives(&mut self) -> Option<()> {
+        let mut ends = Vec::new();
+        loop {
+            let start = self.ops.len();
+            self.sequence()?;
+            if self.pattern.next_if_eq(&b'|').is_none() {
+                break;
+            }
+            let n = (self.ops.len() - start) as isize;
+            self.ops.insert(start, Op::Split(1, n + 2));
+            ends.push(self.ops.len());
+            self.ops.push(Op::End);
         }
-        Some(out)
+        join(self.ops, ends);
+        Some(())
     }
 
-    fn sequence(&mut self) -> Option<Vec<Op>> {
-        let mut out = Vec::new();
-        while let Some(c) = self.0.next_if(|c| !matches!(c, b'|' | b')')) {
-            let mut atom = match c {
+    fn sequence(&mut self) -> Option<()> {
+        while let Some(c) = self.pattern.next_if(|c| !matches!(c, b'|' | b')')) {
+            let start = self.ops.len();
+            let op = match c {
                 b'(' => {
-                    let inner = self.alternatives()?;
-                    self.0.next_if_eq(&b')')?;
-                    inner
+                    self.alternatives()?;
+                    self.pattern.next_if_eq(&b')')?;
+                    None
                 }
-                b'[' => vec![self.bracket()?],
-                b'.' => vec![Op::Set(u128::MAX, true)],
-                b'^' => vec![Op::Start],
-                b'$' => vec![Op::End],
-                b'\\' => vec![Op::Set(1 << self.0.next().filter(u8::is_ascii)?, false)],
+                b'[' => Some(self.bracket()?),
+                b'.' => Some(Op::Set(u128::MAX, true)),
+                b'^' => Some(Op::Start),
+                b'$' => Some(Op::End),
+                b'\\' => {
+                    let c = self.pattern.next().filter(u8::is_ascii)?;
+                    Some(Op::Set(1 << c, false))
+                }
                 b'*' | b'+' | b'?' => return None,
-                0x80.. => vec![Op::Set(0, true)],
-                _ => vec![Op::Set(1 << c, false)],
+                0x80.. => Some(Op::Set(0, true)),
+                _ => Some(Op::Set(1 << c, false)),
             };
-            while let Some(c) = self.0.next_if(|c| b"*+?".contains(c)) {
-                let n = atom.len() as isize;
-                atom = match c {
-                    b'?' => [vec![Op::Split(1, n + 1)], atom].concat(),
-                    b'+' => [atom, vec![Op::Split(-n, 1)]].concat(),
-                    _ => [vec![Op::Split(1, n + 2)], atom, vec![Op::Split(-n - 1, 1)]].concat(),
-                };
+            self.ops.extend(op);
+            while let Some(c) = self.pattern.next_if(|c| b"*+?".contains(c)) {
+                let n = (self.ops.len() - start) as isize;
+                match c {
+                    b'?' => self.ops.insert(start, Op::Split(1, n + 1)),
+                    b'+' => self.ops.push(Op::Split(-n, 1)),
+                    _ => {
+                        self.ops.insert(start, Op::Split(1, n + 2));
+                        self.ops.push(Op::Split(-n - 1, 1));
+                    }
+                }
             }
-            out.append(&mut atom);
         }
-        Some(out)
+        Some(())
     }
 
     fn bracket(&mut self) -> Option<Op> {
-        let negated = self.0.next_if_eq(&b'^').is_some();
+        let pattern = &mut self.pattern;
+        let negated = pattern.next_if_eq(&b'^').is_some();
         let (mut set, mut first) = (0u128, true);
         loop {
-            let c = self.0.next().filter(u8::is_ascii)?;
+            let c = pattern.next().filter(u8::is_ascii)?;
             if c == b']' && !std::mem::take(&mut first) {
                 break;
             }
             first = false;
-            if c == b'[' && self.0.next_if_eq(&b':').is_some() {
-                let name: Vec<u8> = std::iter::from_fn(|| self.0.next_if(|c| *c != b':')).collect();
-                self.0.next()?;
-                self.0.next_if_eq(&b']')?;
+            if c == b'[' && pattern.next_if_eq(&b':').is_some() {
+                let name: Vec<u8> =
+                    std::iter::from_fn(|| pattern.next_if(|c| *c != b':')).collect();
+                pattern.next()?;
+                pattern.next_if_eq(&b']')?;
                 let takes: fn(&u8) -> bool = match name.as_slice() {
                     b"alnum" => u8::is_ascii_alphanumeric,
                     b"space" => |c| matches!(c, b' ' | 9..=13),
@@ -95,11 +113,11 @@ impl Parser<'_> {
                 continue;
             }
             let mut last = c;
-            if self.0.next_if_eq(&b'-').is_some() {
-                if self.0.peek() == Some(&b']') {
+            if pattern.next_if_eq(&b'-').is_some() {
+                if pattern.peek() == Some(&b']') {
                     set |= 1 << b'-';
                 } else {
-                    last = self.0.next().filter(u8::is_ascii)?;
+                    last = pattern.next().filter(u8::is_ascii)?;
                 }
             }
             set |= (c..=last).fold(0, |set, c| set | (1 << c));
@@ -132,21 +150,28 @@ pub struct Matcher {
 impl Matcher {
     /// None for a pattern this does not read.
     pub fn new<P: AsRef<[u8]>>(patterns: impl IntoIterator<Item = P>) -> Option<Self> {
-        let mut ops: Option<Vec<Op>> = None;
+        let mut ops = Vec::new();
+        let mut ends = Vec::new();
         for pattern in patterns {
-            let mut parser = Parser(pattern.as_ref().iter().copied().peekable());
-            let one = parser.alternatives()?;
-            if parser.0.next().is_some() {
+            let start = ops.len();
+            ops.push(Op::End);
+            let mut parser = Parser {
+                pattern: pattern.as_ref().iter().copied().peekable(),
+                ops: &mut ops,
+            };
+            parser.alternatives()?;
+            if parser.pattern.next().is_some() {
                 return None;
             }
-            ops = Some(match ops {
-                Some(all) => either(one, all),
-                None => one,
-            });
+            ends.push(ops.len());
+            ops.push(Op::End);
+            ops[start] = Op::Split(1, (ops.len() - start) as isize);
         }
+        // The last one takes nothing, and a match is where the code ends.
+        ops.push(Op::Set(0, false));
+        join(&mut ops, ends);
         let mut matcher = Matcher {
-            // Without a pattern nothing matches.
-            ops: ops.unwrap_or(vec![Op::Set(0, false)]),
+            ops,
             later: Vec::new(),
             states: Vec::new(),
             known: HashMap::new(),
@@ -234,6 +259,12 @@ impl Matcher {
             let state = self.read(0, line);
             self.is_match(state)
         })
+    }
+
+    /// Whether a pattern is in `text`, whose line breaks are characters.
+    pub fn is_in_one(&mut self, text: &[u8]) -> bool {
+        let state = self.read(0, text);
+        self.is_match(state)
     }
 
     /// Where a line starts.

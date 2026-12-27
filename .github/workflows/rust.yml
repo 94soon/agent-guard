@@ -32,3 +32,6 @@ jobs:
       - run: cargo +1.85.1 fmt --check
       - run: cargo +1.85.1 clippy --locked --all-targets -- -D warnings
       - run: cargo +1.85.1 test --locked
+      - run: cargo +1.85.1 build --locked --release -p agent-guard
+      - name: Time commands in a large repository
+        run: python3 -I tests/hook-times.py target/release/agent-guard
