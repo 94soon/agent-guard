@@ -170,14 +170,7 @@ impl Scanner {
     /// Adds the rules of a rule file with the content `text`, or tells every line
     /// of it that is wrong.
     pub fn add_rules(&mut self, file: String, text: &str) -> Result<(), String> {
-        let filter = Filter::from_rule_file(text).map_err(|error| {
-            let issues = error.issues().iter();
-            let issues: Vec<String> = issues
-                .map(|issue| format!("line {}: {}", issue.line, issue.message))
-                .collect();
-            issues.join("; ")
-        })?;
-        self.added.push((file, filter));
+        self.added.push((file, added_filter(text)?));
         Ok(())
     }
 
@@ -289,6 +282,55 @@ impl Scanner {
         let excludes = self.filter.excludes_path(path);
         excludes.map_err(|error| Error(format!("{path}: {error}")))
     }
+}
+
+fn added_filter(text: &str) -> Result<Filter, String> {
+    Filter::from_rule_file(text).map_err(|error| {
+        let issues = error.issues().iter();
+        let issues: Vec<String> = issues
+            .map(|issue| format!("line {}: {}", issue.line, issue.message))
+            .collect();
+        issues.join("; ")
+    })
+}
+
+/// A rule of a rule file, for the one who wrote it.
+pub struct Explained {
+    pub id: String,
+    pub does: &'static str,
+    /// Whether it takes too long to run in a hook.
+    pub is_slow: bool,
+}
+
+/// Tells what each rule of a rule file does, or every line of it that is wrong.
+pub fn explain_rules(text: &str) -> Result<Vec<Explained>, String> {
+    /// An ordinary rule needs a thirtieth of it for the sample.
+    const SLOW: Duration = Duration::from_millis(5);
+    let filter = added_filter(text)?;
+    // Many places where a match could begin, in the length of a long output.
+    let letters = ('a'..='z').chain('A'..='Z').chain('0'..='9');
+    let sample = letters.collect::<String>().repeat(640);
+    let times = || filter.time_rules(sample.as_bytes(), &FindOptions::default());
+    let file: toml::Table = toml::from_str(text).map_err(|e| e.message().to_owned())?;
+    let rules = file.get("rules").and_then(|rules| rules.as_array());
+    let class = |id: &str| {
+        let rule = rules?.iter().find(|rule| rule["id"].as_str() == Some(id))?;
+        rule.get("class")?.as_str()
+    };
+    // Another program can take the time of one run.
+    let explained = times()
+        .into_iter()
+        .zip(times())
+        .map(|(item, again)| Explained {
+            does: match class(&item.rule) {
+                Some("personal") => "masks in output, and lets pass everywhere else",
+                Some("guess") => "blocks in commands, prompts, edits and commits",
+                _ => "masks in output, and blocks in commands, prompts, edits and commits",
+            },
+            is_slow: item.error.is_some() || item.time.min(again.time) > SLOW,
+            id: item.rule.to_string(),
+        });
+    Ok(explained.collect())
 }
 
 fn find(filter: &Filter, text: &[u8], options: &FindOptions<'_>) -> Result<Vec<Found>, Error> {

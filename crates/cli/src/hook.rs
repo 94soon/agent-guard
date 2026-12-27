@@ -387,8 +387,9 @@ pub fn left_behind(event: Event, settings: &Settings, home: &Path) -> Option<Str
     }
     let pack = rules::old_pack(home).filter(|_| has_checked(&[Event::PreTool, Event::PostTool]))?;
     Some(format!(
-        "{} is a policy pack, which version 4.0 does not read. Put its rules into a rules.toml, \
-         with the help of `agent-guard rules check`, and remove the pack",
+        "{} is a policy pack, which version 4.0 does not read. `agent-guard rules check` tells \
+         what each of its rules becomes. Move those that can be moved, drop the others, and remove \
+         the pack: calls go on when it is gone",
         pack.display()
     ))
 }

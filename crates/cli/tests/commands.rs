@@ -37,6 +37,69 @@ fn git(folder: &Folder, args: &[&str]) {
 }
 
 #[test]
+fn added_rules_are_told_before_they_are_used() {
+    let folder = Folder::new("rules-check");
+    let rules = folder.path().join("company");
+    fs::create_dir(&rules).unwrap();
+    let write = |name: &str, text: &str| fs::write(rules.join(name), text).unwrap();
+    let check = |more: &[&str]| {
+        let (code, said, _) = run(
+            &folder,
+            &[&["rules", "check", "company"], more].concat(),
+            &[],
+        );
+        (code, said)
+    };
+    assert_eq!(check(&[]), (0, "company\n  it has no rules\n".to_owned()));
+    write(
+        "rules.toml",
+        "version = 1\n\
+         [[rule]]\nid = \"a\"\ncommand = \"terraform apply\"\neffect = \"deny\"\n\
+         [[rule]]\nid = \"b\"\nfile = \"exports\"\neffect = \"deny\"\n",
+    );
+    write(
+        "secrets.toml",
+        "version = 1\nrules = [\n{ id = 'c', regex = 'CUST-[0-9]+', class = 'personal' },\n]",
+    );
+    let (code, said) = check(&["--try", "terraform apply -auto-approve"]);
+    assert_eq!(code, 0, "{said}");
+    for line in [
+        "ok    rules.toml: a blocks the command `terraform apply`",
+        "ok    rules.toml: b blocks what opens or sends the files exports",
+        "ok    secrets.toml: c masks in output, and lets pass everywhere else",
+        "terraform apply -auto-approve\n  a blocks the command",
+    ] {
+        assert!(said.contains(line), "{line}\n{said}");
+    }
+    let (_, said) = check(&["--try", "cat exports/a"]);
+    assert!(said.contains("reason=protected_file"), "{said}");
+    let (_, said) = check(&["--try", "ls"]);
+    assert!(said.contains("no added rule fits"), "{said}");
+
+    // One file tells what is wrong with it, and the other is told all the same.
+    write("rules.toml", "version = 1\nrule = 2\n");
+    write(
+        "secrets.toml",
+        "version = 1\nrules = [{ id = 'slow', regex = '[a-z0-9].{0,400}#' }]",
+    );
+    fs::create_dir(rules.join("policies")).unwrap();
+    write(
+        "policies/old.json",
+        r#"{"rules": [{"id": "d", "effect": "allow", "check": "read"}]}"#,
+    );
+    let (code, said) = check(&[]);
+    assert_eq!(code, 1);
+    for line in [
+        "FIX   rules.toml: line 2: ",
+        "FIX   secrets.toml: slow is too slow",
+        "old.json is a policy pack",
+        "d: it cannot be moved, so remove it with the pack",
+    ] {
+        assert!(said.contains(line), "{line}\n{said}");
+    }
+}
+
+#[test]
 fn a_scan_names_every_secret_and_its_status_tells_the_result() {
     let folder = Folder::new("scan");
     let secret = fake("jwt", seed());

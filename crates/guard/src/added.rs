@@ -50,7 +50,10 @@ enum On {
         words: Vec<String>,
         args: Vec<String>,
     },
-    File(Lists),
+    File {
+        pattern: String,
+        files: Lists,
+    },
 }
 
 #[derive(Deserialize)]
@@ -129,7 +132,10 @@ impl Rule {
                 words: command.split_whitespace().map(str::to_owned).collect(),
                 args: text.args.unwrap_or_default(),
             },
-            (None, None, Some(file)) => On::File(files(&file)?),
+            (None, None, Some(pattern)) => On::File {
+                files: files(&pattern)?,
+                pattern,
+            },
             _ => return Err("a rule has one of `tool`, `command` and `file`".into()),
         };
         Ok(Rule {
@@ -139,6 +145,35 @@ impl Rule {
             message: text.message,
             on,
         })
+    }
+
+    /// What the rule does, for the one who wrote it.
+    pub fn explain(&self) -> String {
+        let does = match self.effect {
+            _ if self.counts_only => "only counts",
+            Effect::Deny => "blocks",
+            Effect::Ask => "asks the user about",
+            Effect::Warn => "warns about",
+        };
+        let what = match &self.on {
+            On::Tool { name, input } if input.is_empty() => format!("calls of {name}"),
+            On::Tool { name, input } => {
+                format!(
+                    "calls of {name} with the input {}",
+                    serde_json::json!(input)
+                )
+            }
+            On::Command { words, args } if args.is_empty() => {
+                format!("the command `{}`", words.join(" "))
+            }
+            On::Command { words, args } => format!(
+                "the command `{}` with the arguments `{}`",
+                words.join(" "),
+                args.join("` and `")
+            ),
+            On::File { pattern, .. } => format!("what opens or sends the files {pattern}"),
+        };
+        format!("{does} {what}")
     }
 
     /// Whether the rule is about a call of this tool.
@@ -164,7 +199,7 @@ impl Rule {
         }
         let name = self.to_string();
         match self.on {
-            On::File(files) => Ok((files, name)),
+            On::File { files, .. } => Ok((files, name)),
             on => Err(Rule { on, ..self }),
         }
     }
@@ -172,7 +207,7 @@ impl Rule {
     /// The files the rule is about.
     pub(crate) fn files(&self) -> Option<&Lists> {
         match &self.on {
-            On::File(files) => Some(files),
+            On::File { files, .. } => Some(files),
             _ => None,
         }
     }
@@ -197,7 +232,7 @@ impl Rule {
                     || names(&words[0], reading.text)
                         && judge(reading, Names::of_text(reading.lists, in_text)).is_some()
             }
-            On::File(files) => {
+            On::File { files, .. } => {
                 let reading = Reading::new(reading.text, reading.world, files);
                 // A folder too large to look through may hold none of the files.
                 let is_search = || match folders::plan(&reading) {

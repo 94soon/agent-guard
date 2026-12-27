@@ -1,5 +1,8 @@
 //! The files with the rules that a company or a user adds.
 
+pub mod check;
+mod old_pack;
+
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -59,19 +62,26 @@ fn each_file(
     name: &str,
     mut read: impl FnMut(&Path, &str) -> Result<(), String>,
 ) -> Result<(), String> {
-    let company = (PathBuf::from(COMPANY), Owner::Administrator);
-    let personal = (home.join(settings::FOLDER), Owner::User);
-    for (folder, owner) in [company, personal] {
+    for (folder, owner) in folders(home) {
         let file = folder.join(name);
-        text_of(&file, owner)
+        text_of(&file, Some(owner))
             .and_then(|text| text.map_or(Ok(()), |text| read(&file, &text)))
             .map_err(|why| format!("{}: {why}", file.display()))?;
     }
     Ok(())
 }
 
-/// What a file says, or None if it is not there.
-fn text_of(file: &Path, owner: Owner) -> Result<Option<String>, String> {
+/// The folder of the company and that of the user.
+fn folders(home: &Path) -> [(PathBuf, Owner); 2] {
+    [
+        (PathBuf::from(COMPANY), Owner::Administrator),
+        (home.join(settings::FOLDER), Owner::User),
+    ]
+}
+
+/// What a file says, or None if it is not there. Without an `owner` anybody may
+/// change it.
+fn text_of(file: &Path, owner: Option<Owner>) -> Result<Option<String>, String> {
     match fs::symlink_metadata(file) {
         Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
             return Ok(None);
@@ -79,8 +89,9 @@ fn text_of(file: &Path, owner: Owner) -> Result<Option<String>, String> {
         _ => {}
     }
     match owner {
-        Owner::Administrator => owned::check_in_place(file, 0)?,
-        Owner::User => drop(owned::check(file)?),
+        Some(Owner::Administrator) => owned::check_in_place(file, 0)?,
+        Some(Owner::User) => drop(owned::check(file)?),
+        None => {}
     }
     let text = fs::read_to_string(file);
     text.map(Some)
@@ -92,19 +103,25 @@ fn text_of(file: &Path, owner: Owner) -> Result<Option<String>, String> {
 pub fn old_pack(home: &Path) -> Option<PathBuf> {
     let personal = home.join(settings::FOLDER);
     let mut folders = PACKS.iter().map(Path::new).chain([&*personal]);
-    folders.find_map(|folder| {
-        let mut files: Vec<PathBuf> = fs::read_dir(folder.join("policies"))
-            .ok()?
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|path| {
-                let name = path.file_name().unwrap_or_default().to_string_lossy();
-                name.ends_with(".json") && !name.starts_with('.')
-            })
-            .collect();
-        files.sort();
-        files.into_iter().next()
-    })
+    folders.find_map(|folder| packs(folder).into_iter().next())
+}
+
+/// The policy packs in a folder, or the folder that may hold some if it cannot be
+/// read.
+fn packs(folder: &Path) -> Vec<PathBuf> {
+    let folder = folder.join("policies");
+    let entries: Result<Vec<_>, _> = fs::read_dir(&folder).and_then(Iterator::collect);
+    let mut files: Vec<PathBuf> = match entries {
+        Ok(entries) => entries.iter().map(fs::DirEntry::path).collect(),
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Vec::new(),
+        Err(_) => return vec![folder],
+    };
+    files.retain(|path| {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        name.ends_with(".json") && !name.starts_with('.')
+    });
+    files.sort();
+    files
 }
 
 #[cfg(test)]
@@ -152,7 +169,7 @@ mod tests {
         let why = owned::check_in_place(&other, owned::user() + 1).unwrap_err();
         assert!(why.ends_with("belongs to another user"), "{why}");
         assert!(
-            text_of(&folder.path().join("none"), Owner::Administrator)
+            text_of(&folder.path().join("none"), Some(Owner::Administrator))
                 .unwrap()
                 .is_none()
         );

@@ -32,6 +32,7 @@ usage: agent-guard check
        agent-guard hook claude|codex EVENT
        agent-guard logs [status|export [--output FILE]]
        agent-guard mask-file [--key-paths] [--] FILE
+       agent-guard rules check [FOLDER] [--try COMMAND]
        agent-guard scan-path [--] PATH...
        agent-guard scan-staged
        agent-guard scan-working-tree
@@ -55,6 +56,7 @@ fn main() -> ExitCode {
         ["exec", ..] => exec::run(&args[1..]),
         ["logs", ..] => texts().and_then(|args| logs::run(&args)),
         ["mask-file", ..] => view::mask_file(&paths),
+        ["rules", "check", ..] => texts().and_then(|args| rules::check::run(&args[1..])),
         ["scan-path", ..] => scan::run("scan-path", &paths),
         ["scan-staged"] => scan::run("scan-staged", &[]),
         ["scan-working-tree"] => scan::run("scan-working-tree", &[]),
