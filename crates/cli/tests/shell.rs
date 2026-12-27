@@ -316,6 +316,25 @@ fn the_functions_find_another_version_or_say_that_there_is_none() {
 }
 
 #[test]
+fn an_rc_file_read_in_a_background_job_masks_too() {
+    for name in SHELLS.into_iter().filter(|name| is_there(name)) {
+        let shell = Shell::new(name, "background");
+        for read in [
+            ". \"$HOME/rc\"; cat secret",
+            "f() { . \"$HOME/rc\"; cat secret; }; f",
+        ] {
+            let script = format!("unset -f cat; {{ {read}; echo after; }} & wait");
+            let told = shell.call(&script).told;
+            assert_eq!(
+                told,
+                format!("DB_PASSWORD={MASK}\nafter\n"),
+                "{name}: {read}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_shell_without_claude_code_stays_as_it_is() {
     for name in SHELLS.into_iter().filter(|name| is_there(name)) {
         let shell = Shell::new(name, "plain");

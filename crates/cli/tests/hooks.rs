@@ -178,6 +178,24 @@ fn a_changed_search_must_run_as_it_was_changed() {
 }
 
 #[test]
+fn a_search_that_cannot_be_checked_afterwards_does_not_run() {
+    for host in HOSTS {
+        let session = Session::new("no-note", host);
+        session.write(".env", "A=1\n");
+        let state = session.folder.path().join(".local/state/agent-guard");
+        fs::create_dir_all(&state).unwrap();
+        fs::write(state.join("notes"), "").unwrap();
+        let answer = session.hook("hook-pre-tool", bash("rg x"));
+        assert_eq!(answer.code, 2);
+        assert!(
+            answer.stderr.contains("reason=check_failed"),
+            "{}",
+            answer.stderr
+        );
+    }
+}
+
+#[test]
 fn an_output_is_masked_in_the_form_of_the_host() {
     let token = token();
     for host in HOSTS {
