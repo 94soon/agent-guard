@@ -575,4 +575,4 @@ git_command_records() {
   ' || producer_signal_mark 255
 }
 
-AG_LIB_VERSION=3.22.7
+AG_LIB_VERSION=3.23.0
