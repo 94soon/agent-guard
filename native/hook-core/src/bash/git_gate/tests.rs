@@ -590,7 +590,8 @@ fn a_commit_or_push_is_scanned_and_blocked_as_the_cli_does_it() {
     };
     let [home, run, state, tmp, bin] = ["home", "run", "state", "tmp", "bin"].map(dir);
     let cli = crate::tests::built_cli();
-    let sample = crate::tests::sample_secret("github-token");
+    let sample = secret_filter_fake::fake("github-pat", secret_filter_fake::seed());
+    let sample = sample.value();
     // An external command git finds by name, executable or not to `command -v`.
     std::fs::write(bin.join("git-zzext"), "").unwrap();
     let jq = crate::path_lookup(std::env::var("PATH").unwrap().as_bytes(), "jq").unwrap();
@@ -687,7 +688,7 @@ fn a_commit_or_push_is_scanned_and_blocked_as_the_cli_does_it() {
             .args(["-c", &format!("{NEW_REPO}{setup}")])
             .current_dir(&repo)
             .env("HOME", &home)
-            .env("SAMPLE", &sample)
+            .env("SAMPLE", sample)
             .status()
             .unwrap();
         assert!(made.success(), "{setup}");

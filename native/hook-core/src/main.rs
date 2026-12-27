@@ -2955,28 +2955,6 @@ pub(crate) mod tests {
         fs::canonicalize(plugin.join("bin/agent-guard")).unwrap()
     }
 
-    // A made-up secret of a kind that tests/helpers/sample-secret.sh knows. The
-    // seed is printed, so a failed test shows it, and AGENT_GUARD_TEST_SEED
-    // makes the same values again.
-    pub(crate) fn sample_secret(kind: &str) -> String {
-        let seed = std::env::var("AGENT_GUARD_TEST_SEED").unwrap_or_else(|_| {
-            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-            now.subsec_nanos().to_string()
-        });
-        println!("{kind} made with seed {seed}");
-        let output = std::process::Command::new("sh")
-            .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../tests/helpers/sample-secret.sh"
-            ))
-            .args([kind, &seed])
-            .output()
-            .unwrap();
-        assert!(output.status.success());
-        let value = String::from_utf8(output.stdout).unwrap();
-        value.trim_end().to_owned()
-    }
-
     #[test]
     fn glob_matches_shell_case() {
         assert!(glob(b"*.env", b".env"));

@@ -5,7 +5,6 @@
 # record never holds anything of the output, and the setting never changes
 # what the hook answers. Every claim about something absent has a control that
 # shows the check sees it when it is there.
-# AG_TEST_RUST_CORE=PATH also runs the outputs through that redaction core.
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 CLI=${AGENT_GUARD_TEST_BIN:-"$ROOT/plugins/agent-guard/bin/agent-guard"}
@@ -31,7 +30,7 @@ SETTINGS="$H/.config/agent-guard/settings"
 W="$CASE/work"
 mkdir -p "$H/.config/agent-guard/policies" "$W"
 chmod 700 "$H" "$H/.config" "$H/.config/agent-guard" "$H/.config/agent-guard/policies"
-settings() { printf '%s\n' "AGENT_GUARD_GITLEAKS_BIN=$ROOT/tests/fixtures/mock-gitleaks" "$@" >"$SETTINGS"; chmod 600 "$SETTINGS"; }
+settings() { printf '%s\n' "$@" >"$SETTINGS"; chmod 600 "$SETTINGS"; }
 ON=AGENT_GUARD_MASK_MEASURE=on
 
 # post JSON [VAR=VALUE...]: one PostToolUse call. The background writer keeps
@@ -66,7 +65,7 @@ check 'the two rows read from tests/fixtures are the ones these checks are for' 
 
 # Made-up values. Each stands in the output of one case below.
 RANDOM_VALUE=zq81Kd0vXw37Rt5m
-GIT_VALUE=AGENT_GUARD_TEST_SECRET
+KEY_VALUE=$(secret-filter-fake value github-pat) || exit 1
 CODE="$KEY_LINE
 const garden = plant('$WORD_VALUE');
 function $WORD_VALUE() {
@@ -86,18 +85,19 @@ settings AGENT_GUARD_MASK_MEASURE=off
 post "$(event Bash "$(bash_out "$ENVS")")"
 check 'off: so does the value off' '[ ! -e "$LOG" ]'
 
-# The detector notes its records in the file its variable AG_MASK_TAGS names. A
+# The found values go to the file that the CLI's variable AG_MASK_VALUES names. A
 # value of that name from a repository's settings must not choose the file.
-printf 'API_TOKEN=%s\n' "$RANDOM_VALUE" >"$W/note"
-detect() { (cd "$W" && env -i PATH="$PATH" HOME="$H" TMPDIR="$CASE" XDG_STATE_HOME="$CASE/state" AG_MASK_TAGS="$CASE/chosen" "$1" exec -- cat note) >"$CASE/out" 2>"$CASE/err"; }
-detect "$CLI"
+post "$(event Bash "$(bash_out "$ENVS")")" AG_MASK_VALUES="$CASE/chosen"
 check 'off: the environment cannot name a file for found values' \
   'grep -Fq "[REDACTED]" "$CASE/out" && [ ! -e "$CASE/chosen" ]'
+SAVED=$CLI
 cp -R "$PLUGIN" "$CASE/unset"
-sed '/^AG_MASK_TAGS=/d' "$PLUGIN/bin/lib/masking.sh" >"$CASE/unset/bin/lib/masking.sh"
-detect "$CASE/unset/bin/agent-guard"
-check 'control: without its empty start the detector writes there' '[ -s "$CASE/chosen" ]'
-rm "$W/note" "$CASE/chosen"
+sed "/^AG_MASK_VALUES=/d" "$PLUGIN/bin/lib/masking.sh" >"$CASE/unset/bin/lib/masking.sh"
+CLI="$CASE/unset/bin/agent-guard"
+post "$(event Bash "$(bash_out "$ENVS")")" AG_MASK_VALUES="$CASE/chosen"
+CLI=$SAVED
+check 'control: without its empty start they are written there' '[ -s "$CASE/chosen" ]'
+rm "$CASE/chosen"
 
 # --- On: one line per output and per value -------------------------------------
 settings "$ON"
@@ -106,7 +106,7 @@ check 'on (control): the same output leaves a record, for the owner only' \
   '[ "$(rows .record | tr "\n" " ")" = "\"output\" \"value\" " ] && [ "$(ls -l "$LOG" | cut -c1-10)" = -rw------- ]'
 check 'the record format: these fields and nothing else' \
   '[ "$(rows "del(.time)")" = "{\"schema\":1,\"record\":\"output\",\"host\":\"claude\",\"tool\":\"Bash\",\"text\":\"env\",\"masked\":\"values\",\"why\":null}
-{\"schema\":1,\"record\":\"value\",\"host\":\"claude\",\"tool\":\"Bash\",\"text\":\"env\",\"family\":\"key-name\",\"length\":\"16-31\",\"classes\":\"lower+upper+digit\",\"look\":\"random\",\"places\":1,\"without_key\":0}" ] \
+{\"schema\":1,\"record\":\"value\",\"host\":\"claude\",\"tool\":\"Bash\",\"text\":\"env\",\"family\":\"assigned\",\"length\":\"16-31\",\"classes\":\"lower+upper+digit\",\"look\":\"random\",\"places\":1,\"without_key\":0}" ] \
    && rows .time | grep -Eqx "[0-9]{10}"'
 
 # values TOOL RESPONSE [VAR...]: the value rows of one output, without the
@@ -119,18 +119,23 @@ values() {
   rows 'select(.record == "value") | [.text, .family, .length, .classes, .look, .places, .without_key]'
 }
 got=$(values Read "$(read_out "$W/garden.ts" "$CODE")")
-check 'a word found by its key name counts every place, and those no key name stands before' \
-  '[ "$got" = "[\"source\",\"key-name\",\"8-15\",\"lower\",\"word\",4,3]" ]'
+check 'a word found by its key name is masked, and counted, only there' \
+  '[ "$got" = "[\"source\",\"assigned\",\"8-15\",\"lower\",\"word\",1,0]" ]'
 got=$(values Bash "$(bash_out "$QUOTED_LINE")")
 check 'a quoted value has its key name before it' \
-  '[ "$got" = "[\"env\",\"key-name\",\"8-15\",\"lower+upper+digit+space\",\"phrase\",1,0]" ]'
-got=$(values Bash "$(bash_out "id $GIT_VALUE and again $GIT_VALUE")")
-check 'a gitleaks finding' '[ "$got" = "[\"prose\",\"gitleaks\",\"16-31\",\"upper+symbol\",\"identifier\",2,2]" ]'
-# By default the key-name rule leaves a value that is itself a name alone.
-got=$(values Bash "$(bash_out "password=$GIT_VALUE")" AGENT_GUARD_KEY_NAME_REDACT=on)
-check 'a value two families find names both' '[ "$got" = "[\"env\",\"gitleaks+key-name\",\"16-31\",\"upper+symbol\",\"identifier\",1,0]" ]'
-got=$(values Bash "$(bash_out "Authorization: Bearer $RANDOM_VALUE")")
-check 'a known token shape' '[ "$got" = "[\"env\",\"token-shape\",\"16-31\",\"lower+upper+digit\",\"random\",1,1]" ]'
+  '[ "$got" = "[\"env\",\"assigned\",\"8-15\",\"lower+upper+digit+space\",\"phrase\",1,0]" ]'
+got=$(values Bash "$(bash_out "$ENVS
+again $RANDOM_VALUE")")
+check 'every place of a value counts, and those no key name stands before' \
+  '[ "$got" = "[\"env\",\"assigned\",\"16-31\",\"lower+upper+digit\",\"random\",2,1]" ]'
+got=$(values Bash "$(bash_out "id $KEY_VALUE and again $KEY_VALUE")")
+check 'a value found by its own form' \
+  '[ "$got" = "[\"unknown\",\"key\",\"32-63\",\"lower+upper+digit+symbol\",\"random\",2,2]" ]'
+settings "$ON" AGENT_GUARD_GITLEAKS_CONFIG="$CASE/rules.toml"
+printf '%s\n' '[extend]' 'useDefault = true' '[[rules]]' 'id = "marigold"' "regex = '''API_TOKEN=(zq[0-9A-Za-z]+)'''" >"$CASE/rules.toml"
+got=$(values Bash "$(bash_out "$ENVS")")
+check 'a rule of the user is not named, also beside another family' \
+  '[ "$got" = "[\"env\",\"assigned+user-rule\",\"16-31\",\"lower+upper+digit\",\"random\",1,0]" ]'
 settings "$ON" AGENT_GUARD_DENY_READ_MODE=mask
 printf 'NICKNAME=%s\n' "$RANDOM_VALUE" >"$W/.env"
 got=$(values Bash "$(bash_out "user $RANDOM_VALUE")")
@@ -146,7 +151,7 @@ printf '%s\n' '{"id":"m","version":1,"rules":[{"id":"c","events":["PostToolUse"]
 chmod 600 "$H/.config/agent-guard/policies/p.json"
 got=$(values Bash "$(bash_out "paid CUST-482177, secret=$WORD_VALUE, late CUST-482177")")
 rm "$H/.config/agent-guard/policies/p.json"
-check 'a policy pack match, beside a value found by its key name' '[ "$got" = "[\"unknown\",\"key-name\",\"8-15\",\"lower\",\"word\",1,0]
+check 'a policy pack match, beside a value found by its key name' '[ "$got" = "[\"unknown\",\"assigned\",\"8-15\",\"lower\",\"word\",1,0]
 [\"unknown\",\"policy-pack\",\"8-15\",\"upper+digit+symbol\",\"random\",2,2]" ]'
 
 # --- Outputs without a value of their own --------------------------------------
@@ -165,10 +170,9 @@ BIG=$(awk 'BEGIN { for (i = 0; i < 9000; i++) print "2026-01-02 10:00:00 INFO pl
 check 'an output masked whole says why, and names no value' \
   '[ "$(output_row Bash "$(bash_out "$BIG")")" = "[\"output\",\"Bash\",\"log\",\"whole\",\"size\"]" ]'
 
-MARKS=$(printf '\356\200\2000\356\200\201] [\356\200\2007\356\200\201] [\356\200\200')
-got=$(values Bash "$(bash_out "[$MARKS $ENVS")")
-check 'text that looks like the numbered markers does not lose the record' \
-  '[ "$got" = "[\"env\",\"key-name\",\"16-31\",\"lower+upper+digit\",\"random\",2,1]" ]'
+got=$(values Bash "$(bash_out "[REDACTED] $ENVS")")
+check 'text that looks like a mask does not count as one' \
+  '[ "$got" = "[\"env\",\"assigned\",\"16-31\",\"lower+upper+digit\",\"random\",1,0]" ]'
 rm -f "$LOG"
 post "$(event Bash "$(bash_out "$ENVS")")" AGENT_GUARD_HOOK_HOST=marigold
 check 'a host other than claude and codex is not written down' \
@@ -176,8 +180,8 @@ check 'a host other than claude and codex is not written down' \
 post "$(event Bash "$(bash_out "$ENVS")")" AGENT_GUARD_HOOK_HOST=codex
 check 'control: codex is' 'rows .host | grep -Fxq "\"codex\""'
 NUL=$(jq -nc '{stdout: "a\u0000b", stderr: ""}')
-check 'an output with a NUL character is other' \
-  '[ "$(output_row Bash "$NUL")" = "[\"output\",\"Bash\",\"unknown\",\"other\",null]" ]'
+check 'a string with a NUL character is masked without a family' \
+  '[ "$(values Bash "$NUL")" = "[\"unknown\",\"unknown\",\"1-3\",\"lower\",\"other\",1,1]" ]'
 
 # --- Kinds of text ---------------------------------------------------------------
 kind() { output_row Bash "$(bash_out "$1")" | jq -r '.[2]'; }
@@ -203,14 +207,14 @@ rm -f "$LOG"
 settings "$ON" AGENT_GUARD_PII_HOOK_MODE=mask
 post "$(event Read "$(read_out "$W/garden.ts" "$CODE
 $ENVS
-$MAIL id $GIT_VALUE")")"
+$MAIL id $KEY_VALUE")")"
 post "$(event mcp__garden__plant "$(bash_out "$ENVS")")"
 # leaked FILE: whether it holds a word of four letters or more of the outputs,
 # the paths or the tool, or the length or a digest of a value.
-fixed='bash env host key-name other output places prose read record schema source text time tool unknown value values word'
-printf '%s\n' "$CODE" "$ENVS" "$MAIL" "$W/garden.ts" garden plant "$GIT_VALUE" | tr -cs 'A-Za-z0-9_@.' '\n' \
+fixed='assigned bash env host other output places prose read record schema source text time tool unknown value values word'
+printf '%s\n' "$CODE" "$ENVS" "$MAIL" "$W/garden.ts" garden plant "$KEY_VALUE" | tr -cs 'A-Za-z0-9_@.' '\n' \
   | awk -v fixed="$fixed" 'BEGIN { n = split(fixed, f, " "); for (i = 1; i <= n; i++) skip[f[i]] = 1 } length($0) >= 4 && !(tolower($0) in skip)' >"$CASE/words"
-for value in "$RANDOM_VALUE" "$WORD_VALUE" "$GIT_VALUE"; do
+for value in "$RANDOM_VALUE" "$WORD_VALUE" "$KEY_VALUE"; do
   printf '%s' "$value" | shasum -a 256 | cut -c1-12
 done >>"$CASE/words"
 leaked() { grep -Fiq -f "$CASE/words" "$1"; }
@@ -228,7 +232,7 @@ check 'control: a record that holds any one of them is refused' '[ -z "$missed" 
 
 # --- The answer is the same with the setting on and off --------------------------
 printf '%s\n' "$(event Read "$(read_out "$W/garden.ts" "$CODE")")" "$(event Bash "$(bash_out "$ENVS
-$MAIL id $GIT_VALUE")")" "$(event Bash "$(bash_out plain)")" "$(event Bash "$(bash_out "$BIG")")" \
+$MAIL id $KEY_VALUE")")" "$(event Bash "$(bash_out plain)")" "$(event Bash "$(bash_out "$BIG")")" \
   "$(event Bash "$(jq -nc '{stdout: "a\u0000b", stderr: ""}')")" >"$CASE/events"
 same=yes
 for host in claude codex; do
@@ -341,43 +345,20 @@ MANY=$(event Bash "$(bash_out "$MANY")")
 check 'eight hooks at once: every line is whole and none is lost' \
   '[ "$(jq -c .record "$LOG" | sort | uniq -c | tr -s " " | tr "\n" ";")" = " 8 \"output\"; 320 \"value\";" ]'
 
-# --- Both redactors --------------------------------------------------------------------
-cat >"$CASE/core" <<'EOF'
-#!/bin/sh
-echo ran >>"${0%/*}/core-ran"
-exec jq -c '.secrets as $s | .response | walk(if type == "string" then reduce $s[] as $x (.;
-  ($x | if type == "string" then {literal: ., replacement: "[REDACTED]"} else . end) as $x
-  | split($x.literal) | join($x.replacement)) else . end)'
-EOF
-chmod 755 "$CASE/core"
-both() { # CORE
-  rm -f "$LOG"
-  settings "$ON" "AGENT_GUARD_RUST_CORE_BIN=$1"
-  while IFS= read -r json; do post "$json"; done <"$CASE/events"
-  rows 'del(.time)'
-}
-jq_rows=$(both /nonexistent)
-for core in "$CASE/core" ${AG_TEST_RUST_CORE:+"$AG_TEST_RUST_CORE"}; do
-  core_rows=$(both "$core")
-  check "the redaction core and jq give the same record (${core##*/})" \
-    '[ -n "$jq_rows" ] && [ "$core_rows" = "$jq_rows" ]'
-done
-check 'control: the core ran' '[ -s "$CASE/core-ran" ]'
-
 # --- The summary ---------------------------------------------------------------------------
 summary() { env -i PATH="$PATH" HOME="$H" TMPDIR="$CASE" XDG_STATE_HOME="$CASE/state" AGENT_GUARD_RELEASE_CHECK=off "$CLI" logs masking >"$CASE/sum" 2>"$CASE/err"; }
 rm -f "$LOG"
 summary
 check 'summary: without a record it says how to turn it on' 'grep -q "^No records. AGENT_GUARD_MASK_MEASURE=on" "$CASE/sum"'
 # One line in the earlier file, one cut short, and counts that differ in every
-# column, so a swapped column shows.
+# column, so a swapped column shows. Releases before 4.0 wrote key-name.
 out_line='{"schema":1,"record":"output","time":1767225600,"host":"claude","tool":"Bash","text":"source"'
 value_line='{"schema":1,"record":"value","time":1767225600,"host":"claude","tool":"Bash","text":"source"'
 printf '%s\n' "$out_line,\"masked\":\"none\",\"why\":null}" >"$LOG.1"
 printf '%s\n' "$out_line,\"masked\":\"values\",\"why\":null}" "$out_line,\"masked\":\"none\",\"why\":null}" \
   "$out_line,\"masked\":\"whole\",\"why\":\"size\"}" \
   "$value_line,\"family\":\"key-name\",\"length\":\"8-15\",\"classes\":\"lower\",\"look\":\"word\",\"places\":12,\"without_key\":9}" \
-  "$value_line,\"family\":\"gitleaks\",\"length\":\"16-31\",\"classes\":\"lower+digit\",\"look\":\"random\",\"places\":1,\"without_key\":0}" \
+  "$value_line,\"family\":\"key\",\"length\":\"16-31\",\"classes\":\"lower+digit\",\"look\":\"random\",\"places\":1,\"without_key\":0}" \
   '{"schema":1,"record":"val' >"$LOG"
 chmod 600 "$LOG" "$LOG.1"
 summary
@@ -385,19 +366,9 @@ row_is() { grep -Fxq -- "$1" "$CASE/sum"; }
 check 'summary: outputs, rates, families, shapes and places, from both files' \
   'row_is "Checked outputs: 4, 2026-01-01T00:00:00Z to 2026-01-01T00:00:00Z" &&
    row_is "| source | 4 | 1 | 25% | 1 | 25% | 2 | 13 |" && row_is "| Bash | 4 | 1 | 25% | 1 | 25% | 2 | 13 |" &&
-   row_is "| key-name | 1 | 12 | 9 | 75% |" && row_is "| gitleaks | 1 | 1 | 0 | 0% |" &&
+   row_is "| key-name | 1 | 12 | 9 | 75% |" && row_is "| key | 1 | 1 | 0 | 0% |" &&
    row_is "| source | word | 1 | 12 | 9 | 75% |" && row_is "| word | lower | 8-15 | 1 | 12 | 9 | 75% |" &&
    row_is "| 10-49 | 1 | 1 |" && row_is "| 1 | 1 | 0 |" && row_is "| size | 1 |"'
-
-# --- The key names are the detector's -----------------------------------------------------
-in_sync() { # NAME FILE
-  sync_text=$(sed -n "s/^      $1 = \"\(.*\)\"\$/\1/p" "$2")
-  [ -n "$sync_text" ] && grep -Fq "\"$sync_text\" as \$$1" "$PLUGIN/scripts/mask-measure.sh"
-}
-check 'the key names are the ones secretish_env_values reads' \
-  'in_sync core "$PLUGIN/bin/lib/masking.sh" && in_sync qualifier "$PLUGIN/bin/lib/masking.sh"'
-sed 's/^      core = "password|/&passcode|/' "$PLUGIN/bin/lib/masking.sh" >"$CASE/masking.sh"
-check 'control: a word added to the detector alone is seen' '! in_sync core "$CASE/masking.sh"'
 
 printf '\npass: %s\nfail: %s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

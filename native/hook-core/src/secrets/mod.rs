@@ -15,6 +15,8 @@ mod config;
 mod exceptions;
 mod files;
 mod mask;
+#[cfg(test)]
+mod tests;
 
 use std::ffi::OsString;
 use std::fs;
@@ -75,6 +77,12 @@ fn names_rule(named: &str, found: &Found) -> bool {
         || (OLD_HEURISTIC_RULES.contains(&named) && found.class != Class::Key)
 }
 
+/// Whether the filter was made with the rules of the crate. The crate cannot be
+/// asked for its rules, but the paths that it always skips come with them.
+fn has_builtin_rules(filter: &Filter) -> bool {
+    filter.excludes_path("node_modules") == Ok(true)
+}
+
 fn blocks(found: &Found) -> bool {
     found.origin != Origin::SecretFilter || CRATE_RULES_THAT_BLOCK.contains(&&*found.rule)
 }
@@ -108,6 +116,9 @@ impl Scanner {
         let texts: Vec<&str> = layers.texts.iter().map(String::as_str).collect();
         let filter = Filter::with_configs(&texts)
             .map_err(|e| format!("the gitleaks config {} cannot be used: {e}", file.display()))?;
+        if layers.has_default_rules && !has_builtin_rules(&filter) {
+            return Err("the built-in rules are missing".into());
+        }
         Ok(Scanner {
             filter,
             output_filter: (!layers.has_default_rules).then(Filter::builtin),
@@ -259,6 +270,7 @@ struct Options {
     exceptions: Option<OsString>,
     report: Option<OsString>,
     known: Option<OsString>,
+    values: Option<OsString>,
 }
 
 impl Options {
@@ -271,6 +283,7 @@ impl Options {
                 b"--exceptions" => &mut options.exceptions,
                 b"--report" => &mut options.report,
                 b"--known" => &mut options.known,
+                b"--values" => &mut options.values,
                 _ => break,
             };
             let [value, rest @ ..] = rest else {
@@ -323,6 +336,7 @@ impl Options {
 /// `--config FILE` adds a gitleaks configuration. `--exceptions FILE` takes the
 /// user's exceptions, and `--report FILE` receives those that were used.
 /// `--known FILE` lists values to mask wherever they stand, one on each line.
+/// `--values FILE` receives the values that `mask json` found, as a JSON array.
 ///
 /// `find` and `scan-path` exit with 0 and print `clean`, or exit with 1 and
 /// print one line for each finding. The word tells a finished check from a
@@ -386,7 +400,14 @@ fn command(args: &[OsString]) -> Result<(i32, Vec<u8>), Error> {
             };
             let scanner = options.scanner(false)?;
             let output = match form {
-                "json" => mask::json(&scanner, &read_input()?, &known, &mut exceptions)?,
+                "json" => {
+                    let masked = mask::json(&scanner, &read_input()?, &known, &mut exceptions)?;
+                    if let Some(file) = &options.values {
+                        fs::write(file, serde_json::Value::from(masked.values).to_string())
+                            .map_err(|e| format!("the found values cannot be written: {e}"))?;
+                    }
+                    masked.json
+                }
                 "text" => {
                     known.extend(mask::printed_values(&args[2..])?);
                     mask::text(&scanner, &read_input()?, &known)?

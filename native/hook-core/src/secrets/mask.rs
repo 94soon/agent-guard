@@ -1,5 +1,6 @@
 //! Replaces the secrets in a text or in the strings of a JSON value.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
 use std::io::Read;
@@ -7,6 +8,7 @@ use std::ops::Range;
 use std::path::Path;
 
 use aho_corasick::AhoCorasick;
+use secret_filter::{Class, Found, Origin};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -65,6 +67,13 @@ pub(super) fn printed_values(command: &[OsString]) -> Result<Vec<String>, Error>
     Ok(values)
 }
 
+/// What [`json`] masked.
+pub(super) struct Masked {
+    pub(super) json: Vec<u8>,
+    /// Each found value once, as `{"value": "", "family": ""}`.
+    pub(super) values: Vec<Value>,
+}
+
 /// Masks the secrets in the strings of one JSON value.
 ///
 /// Object keys stay, because two of them could become the same one, and so do
@@ -75,7 +84,7 @@ pub(super) fn json(
     input: &[u8],
     known: &[String],
     exceptions: &mut Exceptions,
-) -> Result<Vec<u8>, Error> {
+) -> Result<Masked, Error> {
     let mut value = parse(input)?;
     let mut leaves = Vec::new();
     collect_strings(&mut value, &mut Vec::new(), &mut leaves);
@@ -93,6 +102,7 @@ pub(super) fn json(
         joined.as_bytes(),
         found.iter().map(|item| item.start..item.end).collect(),
     )?;
+    let values = values_with_family(&joined, &ranges, &found);
 
     let mut changed = false;
     let mut start = 0;
@@ -111,10 +121,43 @@ pub(super) fn json(
         }
         start = end + 1;
     }
-    if !changed {
-        return Ok(input.to_vec());
+    let json = if changed {
+        serde_json::to_vec(&value).map_err(|_| "the masked JSON cannot be written")?
+    } else {
+        input.to_vec()
+    };
+    Ok(Masked { json, values })
+}
+
+/// The masked values with what found each of them: the words of [`family`],
+/// joined by `+`.
+fn values_with_family(text: &str, ranges: &[Range<usize>], found: &[Found]) -> Vec<Value> {
+    let mut families: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for item in found {
+        let at = ranges.partition_point(|range| range.end <= item.start);
+        if let Some(value) = ranges.get(at).and_then(|range| text.get(range.clone())) {
+            families.entry(value).or_default().insert(family(item));
+        }
     }
-    serde_json::to_vec(&value).map_err(|_| "the masked JSON cannot be written".into())
+    families
+        .into_iter()
+        .map(|(value, names)| {
+            let names: Vec<&str> = names.into_iter().collect();
+            json!({"value": value, "family": names.join("+")})
+        })
+        .collect()
+}
+
+/// A fixed word for the kind of rule. The ID of a rule is not one, because users
+/// name their own rules.
+fn family(found: &Found) -> &'static str {
+    match (found.origin, found.class) {
+        (Origin::Config, _) => "user-rule",
+        (Origin::Literal, _) => "known-value",
+        (_, Class::Key) => "key",
+        (_, Class::Assigned) => "assigned",
+        (_, Class::Guess) => "guess",
+    }
 }
 
 /// The new text of an edit, and the text it replaces.

@@ -21,6 +21,10 @@ memchr = "=2.8.3"
 # The ordered set serde_json also uses, pinned to the compiler's supported MSRV.
 indexmap = "=2.11.4"
 
+[dev-dependencies]
+# Makes the secrets that the tests need, so that no file has to hold one.
+secret-filter-fake = { git = "https://github.com/94soon/secret-filter", rev = "0bcafa2e4db88f25e0a02505304401908b693d40" }
+
 [profile.release]
 lto = true
 codegen-units = 1

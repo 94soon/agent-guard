@@ -10,6 +10,7 @@ dependencies = [
  "indexmap",
  "memchr",
  "secret-filter",
+ "secret-filter-fake",
  "serde",
  "serde_json",
  "sha2",
@@ -179,6 +180,17 @@ source = "git+https://github.com/94soon/secret-filter?rev=be11ccdf9fcab5f8440969
 dependencies = [
  "aho-corasick",
  "memchr",
+ "regex",
+ "regex-syntax",
+ "serde",
+ "toml",
+]
+
+[[package]]
+name = "secret-filter-fake"
+version = "0.0.0"
+source = "git+https://github.com/94soon/secret-filter?rev=0bcafa2e4db88f25e0a02505304401908b693d40#0bcafa2e4db88f25e0a02505304401908b693d40"
+dependencies = [
  "regex",
  "regex-syntax",
  "serde",

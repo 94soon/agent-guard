@@ -13,32 +13,19 @@ MASK_MEASURE_MAX_BYTES=16777216
 # The largest outputs take about two seconds on an idle machine.
 MASK_MEASURE_SECONDS=20
 
-# Input: the output before masking; the output with each secret replaced by a
-# numbered marker; the secret list; the output before and after the PII pass
-# and before and after the pack pass (null for a pass that masked nothing);
-# then the detector's stages and records, which name the family of a secret.
+# Input: the output before and after the secrets pass; the values that pass
+# found, with their family; the output before and after the PII pass and before
+# and after the pack pass. The outputs of a pass that masked nothing are null.
 # shellcheck disable=SC2016 # jq variables
 MASK_MEASURE_JQ='
 def after_key:
-  # core and qualifier are secretish_env_values'"'"'s (tests/mask-measure.sh
-  # compares them). Up to one word may stand between the key and the value: a
-  # scheme (`Bearer`), a type, or a value masked before this one.
+  # Up to one word may stand between the key and the value: a scheme
+  # (`Bearer`), a type, or a value masked before this one.
   "password|passwd|passphrase|db[_-]?pass(word)?|secret|secret[_-]?key|token|refresh[_-]?token|auth[_-]?token|session[_-]?key|api[_-]?key|access[_-]?key|private[_-]?key|signing[_-]?key|encryption[_-]?key|credential|client[_-]?secret|bearer|webhook" as $core
   | "([_-](id|ids|value|val|hash|b64|base64|hex|enc|encrypted|encoded|raw|str|string|pem|cert|json|prod|production|dev|development|staging|stage|test|local|old|new|current|primary|secondary|backup|main|default|[0-9]+))*" as $qualifier
   | test("(" + $core + "|[_-](pat|pwd))" + $qualifier
          + "[\"\u0027`\\\\\\])]*[ \t]*[:=]+>?[ \t]*([^ \t,;]{1,40}[ \t]+)?(=[ \t]*)?(\\[REDACTED\\][ \t]*)*[^ \t,;]{0,40}$"; "i");
 def line_tail: .[-160:] | split("\n") | last // "";
-# Each marker of the string: which of the $count secrets, and whether a key
-# stands before it. Text of the output that only looks like a marker stays text.
-def marked_places($count):
-  split("[\uE000") as $parts
-  | foreach range(0; $parts | length) as $k ({before: ""};
-      ($parts[$k] | split("\uE001]")) as $p
-      | if $k > 0 and ($p[0] | . != null and test("^[0-9]{1,9}$") and tonumber < $count) then
-          {id: ($p[0] | tonumber), key: (.before | after_key),
-           before: (.before + "[REDACTED]" + ($p[1:] | join("\uE001]")) | line_tail)}
-        else {before: (.before + $parts[$k] | line_tail)} end;
-      select(has("id")) | {id, key});
 # Each span of $pre that a pass replaced to make $post. A value runs to the
 # text that follows its placeholder; without such text its shape is unknown.
 def replaced_places($pre; $post):
@@ -57,10 +44,13 @@ def replaced_places($pre; $post):
           rest: $rest[(($value // "") + $text | length):],
           before: (.before + $holder + $text | line_tail)};
        select(.masked) | {value, key});
-def pass_places($pre; $post; $family):
-  [$pre | .. | strings] as $a | [$post | .. | strings] as $b
-  | range(0; $a | length) | select($a[.] != $b[.])
-  | replaced_places($a[.]; $b[.]) + {family: $family};
+def pass_places($pre; $post):
+  if $pre == null then empty
+  else
+    [$pre | .. | strings] as $a | [$post | .. | strings] as $b
+    | range(0; $a | length) | select($a[.] != $b[.])
+    | replaced_places($a[.]; $b[.])
+  end;
 def length_range:
   length | if . < 4 then "1-3" elif . < 8 then "4-7" elif . < 16 then "8-15"
            elif . < 32 then "16-31" elif . < 64 then "32-63" else "64+" end;
@@ -114,39 +104,27 @@ def text_kind:
     else "unknown" end;
 [inputs] as $d
 | {time: now | floor, host: $host, tool: $tool, text: ($d[0] | text_kind)} as $base
-| $d[2] as $secrets
-| [$d[7:][] | select(type == "object" and has("stage"))] as $stages
-| [$d[7:][] | select(type != "object" or (has("stage") | not)) | if type == "object" then .literal else . end] as $records
+| ($d[2] | map({key: .value, value: .family}) | from_entries) as $family
 | (if $why != "" or $whole == "1" then []
    else
-     ([if $d[1] == null then empty else $d[1] | .. | strings | marked_places($secrets | length) end]
-      | group_by(.id)
-      | map($secrets[.[0].id] as $s
-            | (if ($s | type) == "string" then $s else $s.literal end) as $literal
-            | {value: (if ($s | type) == "object" and $s.contextual == true
-                       then $literal[($s.replacement | split("[REDACTED]")[0] | length):] else $literal end),
-               family: ([range(0; $records | length) as $i | select($records[$i] == $literal)
-                         | first($stages[] | select($i < .upto)) | .stage] | unique | join("+")
-                        | if . == "" then "unknown" else . end),
-               places: length, without_key: (map(select(.key | not)) | length)}))
-     + ([(if $d[3] == null then empty else pass_places($d[3]; $d[4]; "pii") end),
-         (if $d[5] == null then empty else pass_places($d[5]; $d[6]; "policy-pack") end)]
-        | group_by([.family, .value])
-        | map({value: .[0].value, family: .[0].family, places: length,
-               without_key: (map(select(.key | not)) | length)}))
+     [(pass_places(if $d[1] == null then null else $d[0] end; $d[1])
+       | .family = ($family[.value // ""] // "unknown")),
+      (pass_places($d[3]; $d[4]) | .family = "pii"),
+      (pass_places($d[5]; $d[6]) | .family = "policy-pack")]
+     | group_by([.family, .value])
+     | map({value: .[0].value, family: .[0].family, places: length,
+            without_key: (map(select(.key | not)) | length)})
    end) as $values
 | (if $why != "" or $whole == "1" then ["whole", (if $why == "" then "error" else $why end)]
    elif $values != [] then ["values", null]
-   # The redactor masks every string past its own work limit.
-   elif $secrets != [] then ["whole", "work"]
    elif $changed == "1" then ["other", null]
    else ["none", null] end) as [$masked, $reason]
 | ({schema: 1, record: "output"} + $base + {masked: $masked, why: $reason}),
   ($values[] | {schema: 1, record: "value"} + $base + {family} + (.value | shape) + {places, without_key})
 '
 
-# Reads the variables redact_tool_output_response leaves: resp, out, secrets,
-# the did_ flags, WHOLE_MASK_REASON and the mm_ copies.
+# Reads the variables redact_tool_output_response leaves: resp, out, the did_
+# flags, WHOLE_MASK_REASON and the mm_ copies.
 mask_measure_record() {
   mm_dir=$(audit_directory create) || return 0
   case ${tool:-} in
@@ -156,26 +134,12 @@ mask_measure_record() {
     *) mm_tool=other ;;
   esac
   case "${AGENT_GUARD_HOOK_HOST:-}" in codex) mm_host=codex ;; *) mm_host=claude ;; esac
-  mm_marked=null
-  case "$conservative_done:$secrets" in
-    1:*) secrets='[]' ;;
-    0:'[]') ;;
-    *)
-      # The same redactor with a marker for each secret, so every place counts
-      # as it was replaced, whether the Rust core or jq did it.
-      mm_specs=$(printf '%s' "$secrets" | jq -c 'to_entries | map(
-        "[\uE000\(.key)\uE001]" as $mark
-        | .value | if type == "string" then {literal: ., replacement: $mark}
-                   else .replacement |= (split("[REDACTED]") | join($mark)) end)') \
-        && mm_marked=$(redact_tool_response_json "$resp" "$mm_specs") || return 0
-      ;;
-  esac
   mm_pack_out=null
   if [ "$did_pack" -eq 1 ]; then mm_pack_out=$out; else mm_pack_in=null; fi
   mm_changed=0
   [ "$out" = "$resp" ] || mm_changed=1
-  mm_lines=$(printf '%s\n' "$resp" "$mm_marked" "$secrets" "$mm_pii_in" "$mm_pii_out" \
-      "$mm_pack_in" "$mm_pack_out" "$mm_records" \
+  mm_lines=$(printf '%s\n' "$resp" "$mm_masked" "${mm_values:-[]}" "$mm_pii_in" "$mm_pii_out" \
+      "$mm_pack_in" "$mm_pack_out" \
     | jq -ncr --arg tool "$mm_tool" --arg host "$mm_host" \
         --arg why "${WHOLE_MASK_REASON:-}" --arg whole "$conservative_done" --arg changed "$mm_changed" \
         "$MASK_MEASURE_JQ") || return 0
@@ -235,7 +199,8 @@ def table($title; $head; $rows): "", "### " + $title, "", ($head | row), ($head 
 [inputs | fromjson? | select(type == "object" and .schema == 1)] as $all
 | [$all[] | select(.record == "output")] as $outputs
 | [$all[] | select(.record == "value")] as $values
-| [$values[] | select(.family | split("+") | index("key-name"))] as $key
+# Releases before 4.0 wrote "key-name" for "assigned".
+| [$values[] | select(.family | split("+") | index("assigned") or index("key-name"))] as $key
 # The rows of a table over outputs, with the values of the same group.
 | def rates(f):
     [$outputs | group_by(f) | sort_by(-length)[]
