@@ -24,7 +24,7 @@ tree() {
   cp "$ROOT/.claude-plugin/marketplace.json" "$t/.claude-plugin/"
   cp "$ROOT/.agents/plugins/marketplace.json" "$t/.agents/plugins/"
   cp "$ROOT/deployment/claude-managed-settings.example.json" "$t/deployment/"
-  cp "$ROOT/README.md" "$t/"
+  cp "$ROOT/README.md" "$ROOT/Cargo.toml" "$ROOT/Cargo.lock" "$t/"
   sums "$t" >"$t/native/hook-core/reviewed-cli.sha256"
 }
 sums() { (cd "$1" && shasum -a 256 plugins/agent-guard/bin/agent-guard plugins/agent-guard/bin/lib/*); }
@@ -43,6 +43,14 @@ if [ "$(sed -n 's/^VERSION=//p' "$t/plugins/agent-guard/bin/agent-guard")" = 98.
   ok "the CLI and bin/lib name the release the candidate is for"
 else
   bad "the CLI and bin/lib name the release the candidate is for"
+fi
+# cargo refuses a lock file that does not match, so both name the version.
+if [ "$(diff "$CASE/before/Cargo.toml" "$t/Cargo.toml" | grep '^>')" = '> version = "98.7.6"' ] \
+    && [ "$(diff "$CASE/before/Cargo.lock" "$t/Cargo.lock" | grep '^>' | sort | uniq -c | tr -s ' ')" \
+      = " $(find "$ROOT/crates" -name Cargo.toml | wc -l | tr -d ' ') > version = \"98.7.6\"" ]; then
+  ok "the program and its lock file name the release the candidate is for"
+else
+  bad "the program and its lock file name the release the candidate is for"
 fi
 if [ "$(jq -r .version "$t/plugins/agent-guard/.claude-plugin/plugin.json")" = 98.7.6-rc.3 ] \
     && [ "$(jq -r .version "$t/plugins/agent-guard/.codex-plugin/plugin.json")" = 98.7.6-rc.3 ] \
@@ -146,13 +154,12 @@ if [ "$(printf '%s\n' "$steps" | grep -c 'gh release')" -eq 1 ] \
 else
   bad "the candidate is a prerelease that is never latest, with no archive, installer, formula or tap change"
 fi
-if printf '%s\n' "$steps" | grep -Fq '[ "$DISPATCH_REF" = refs/heads/main ] && [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ]' \
-    && [ "$(printf '%s\n' "$steps" | grep -c 'if \[ "$DRY_RUN" = true \]; then')" -eq 1 ] \
+if [ "$(printf '%s\n' "$steps" | grep -c 'if \[ "$DRY_RUN" = true \]; then')" -eq 1 ] \
     && [ "$(printf '%s\n' "$steps" | sed -n '/if \[ "$DRY_RUN" = true \]; then/,$p' | grep -c 'git push\|gh release')" -eq 2 ] \
     && printf '%s\n' "$steps" | grep -Fq 'sh tests/native-hook-differential.sh'; then
-  ok "a candidate is cut from current main after the native differential, and a dry run publishes nothing"
+  ok "a candidate is cut after the native differential, and a dry run publishes nothing"
 else
-  bad "a candidate is cut from current main after the native differential, and a dry run publishes nothing"
+  bad "a candidate is cut after the native differential, and a dry run publishes nothing"
 fi
 # The release flow reads X.Y.Z tags alone, so a candidate tag is never the
 # previous version or the measured base, though its commit sits beside main

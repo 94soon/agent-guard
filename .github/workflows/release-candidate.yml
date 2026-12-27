@@ -1,9 +1,9 @@
 name: release candidate
-# A candidate exists to measure the native hook core
-# (AGENT_GUARD_NATIVE_HOOKS=on) from a real marketplace install before any
-# release ships it. It must not reach a user who did not ask for it:
-# - the tag vX.Y.Z-rc.N is on a commit beside main, so main, its marketplace
-#   catalog and every release tag stay as they are; release.yml and
+# A candidate exists to try a program from a real marketplace install before any
+# release ships it, also one of a branch that is not merged yet. It must not
+# reach a user who did not ask for it:
+# - the tag vX.Y.Z-rc.N is on a commit beside its branch, so main, its
+#   marketplace catalog and every release tag stay as they are; release.yml and
 #   performance.yml read only strict X.Y.Z tags, never an -rc.N one;
 # - the GitHub release is a prerelease and never the latest one, which is what
 #   bootstrap.sh and "agent-guard update" follow;
@@ -50,17 +50,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
-      - name: Require current main and a new candidate of an unreleased version
-        env:
-          DISPATCH_REF: ${{ github.ref }}
+      - name: Require a new candidate of an unreleased version
         run: |
           set -euo pipefail
-          git fetch origin main --tags
-          if [ "$DRY_RUN" != true ] \
-              && ! { [ "$DISPATCH_REF" = refs/heads/main ] && [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ]; }; then
-            echo 'A candidate is cut from current main; a branch dispatch is allowed only for a dry run' >&2
-            exit 1
-          fi
+          git fetch origin --tags
           strict='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
           printf '%s\n' "$RELEASE_VERSION" | grep -Eq "$strict" || {
             echo "version must be canonical X.Y.Z without leading zeros (got: $RELEASE_VERSION)" >&2
@@ -94,6 +87,10 @@ jobs:
           # Exit 3 here: bin/agent-guard or bin/lib changed since the core was
           # reviewed against them, and a candidate without a core has no use.
           sh scripts/build-hook-core.sh aarch64-apple-darwin plugins/agent-guard/libexec
+          for platform in 'Darwin arm64' 'Darwin x86_64' 'Linux x86_64' 'Linux aarch64'; do
+            sh scripts/build-program.sh "$platform"
+          done
+          [ "$("plugins/agent-guard/libexec/$(uname -sm)/agent-guard" version)" = "agent-guard $RELEASE_VERSION" ]
       - name: The candidate ends every corpus call as its CLI alone does
         run: |
           set -euo pipefail
@@ -115,11 +112,11 @@ jobs:
           git add -u
           # libexec is ignored so that no branch holds a binary; this commit is
           # reachable from its tag alone.
-          git add -f plugins/agent-guard/libexec/agent-guard-hook plugins/agent-guard/libexec/agent-guard-hook.sha256
+          git add -f plugins/agent-guard/libexec
           git commit -m "chore(release): $tag"
           git tag "$tag"
           {
-            printf 'Candidate %s: commit %s beside main at %s\n\n' "$tag" "$(git rev-parse HEAD)" "$base"
+            printf 'Candidate %s: commit %s beside %s\n\n' "$tag" "$(git rev-parse HEAD)" "$base"
             git diff --stat "$base" HEAD | sed 's/^/    /'
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$DRY_RUN" = true ]; then
@@ -128,11 +125,12 @@ jobs:
           fi
           notes="$RUNNER_TEMP/candidate-notes.md"
           {
-            printf 'Release candidate for measuring the native hook core (on by default, macOS arm64) from a marketplace install. '
+            printf 'Release candidate for a trial from a marketplace install. '
             printf 'It is not a release: Homebrew, agent-guard update and the default marketplace catalog do not offer it.\n\n'
-            printf -- '- Built from main at %s; the tag is a commit beside main.\n' "$base"
+            printf -- '- Built from %s; the tag is a commit beside it.\n' "$base"
             printf -- '- The CLI reports %s and the plugin version is %s-rc.%s.\n' "$RELEASE_VERSION" "$RELEASE_VERSION" "$CANDIDATE"
             printf -- '- libexec/agent-guard-hook in the plugin is the attached core; native-hook-differential.json is its comparison with the CLI alone.\n'
+            printf -- '- The program of 4.0 checks the calls that the macOS arm64 core is offered a second time. It decides nothing: its reason codes go to agent-guard/compare/answers.log in the state folder.\n'
             printf -- '- setup --install-gitleaks-helper downloads from v%s, which is not published; an installed helper keeps working.\n\n' "$RELEASE_VERSION"
             printf 'Claude Code:\n\n'
             printf '    claude plugin marketplace remove agent-guard\n'

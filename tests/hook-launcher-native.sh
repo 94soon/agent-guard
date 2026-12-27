@@ -269,6 +269,51 @@ for shell in $shells; do
     sed 's/^/  record: /' "$(timing_newest "$S")" 2>/dev/null
   fi
 
+  # The program of 4.0 gets the same input. Its answer goes to the log alone,
+  # and the launcher does not wait for it.
+  CS="$CASE/native-compare-$shell"
+  mkdir -p "$NX/Darwin arm64"
+  cat >"$NX/Darwin arm64/agent-guard" <<'EOF'
+#!/bin/sh
+cat >"$CORE_LOG.compared"
+echo '{"not":"for the host"}'
+[ "${NEW_MODE:-}" = pass ] && exit 0
+[ "${NEW_MODE:-}" = crash ] && exit 7
+sleep 2
+echo 'agent-guard: blocked; reason=protected_file; retry=no' >&2
+exit 2
+EOF
+  chmod 755 "$NX/Darwin arm64/agent-guard"
+  compare_bad=
+  # compare_case MODE NEW STATUS SUB LINE
+  compare_case() {
+    rm -rf "$CS"
+    # Not through "native", which waits for what the launcher leaves behind.
+    printf '%s' "$payload" | env TMPDIR="$NT" CORE_LOG="$CL" CORE_MODE="$1" \
+      XDG_STATE_HOME="$CS" NEW_MODE="$2" \
+      "$PERSONAL" --run "$shell" "$NL" claude "$4" "$NC/3.0.9" >"$OUT" 2>"$ERR"
+    cc_status=$?
+    [ "$2" = slow ] && [ -e "$CS/agent-guard/compare/answers.log" ] && compare_bad="$compare_bad ($1 $2: waited)"
+    cc_tries=0
+    until [ -s "$CS/agent-guard/compare/answers.log" ] || [ "$cc_tries" -ge 100 ]; do
+      cc_tries=$((cc_tries + 1))
+      sleep 0.1
+    done
+    [ "$cc_status" -eq "$3" ] && ! grep -q 'for the host' "$OUT" && [ ! -s "$ERR" ] && no_leftover \
+      && [ "$(cat "$CL.compared")" = "$payload" ] \
+      && [ "$(cut -f 2-6 "$CS/agent-guard/compare/answers.log" | tr '\t' '|')" = "claude|$4|$5" ] \
+      || compare_bad="$compare_bad ($1 $2 $4)"
+  }
+  compare_case allow slow 0 hook-pre-tool 'Read|0|protected_file'
+  compare_case block pass 2 hook-pre-tool 'Read|2|pass'
+  compare_case defer pass 0 hook-pre-tool 'Read|0|pass'
+  compare_case allow crash 0 hook-post-tool 'Read|0|status 7'
+  rm -rf "$NX/Darwin arm64"
+  if [ -z "$compare_bad" ]; then
+    ok "$shell: the answers of the 4.0 program are logged beside the launcher's and change nothing"
+  else
+    bad "$shell: the answers of the 4.0 program are logged beside the launcher's and change nothing:$compare_bad"
+  fi
 done
 
 printf 'passed: %s\nfailed: %s\n' "$pass" "$fail"

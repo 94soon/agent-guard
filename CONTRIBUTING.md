@@ -687,14 +687,15 @@ branch SHA.
 
 ## Release candidates
 
-`release-candidate.yml` cuts `vX.Y.Z-rc.N` from current `main`, so that the
-native hook core can be measured from a real marketplace install before a
+`release-candidate.yml` cuts `vX.Y.Z-rc.N` from the branch it is dispatched
+on, so that a program can be tried from a real marketplace install before a
 release ships it. Dispatch it with the version the candidate is for
 (one after the latest release) and the candidate number. On a macOS arm64
-runner it runs `scripts/prepare-release-candidate.sh`, builds the core into
-`plugins/agent-guard/libexec` with `scripts/build-hook-core.sh` and runs
+runner it runs `scripts/prepare-release-candidate.sh`, builds the core with
+`scripts/build-hook-core.sh` and the program of every platform with
+`scripts/build-program.sh` into `plugins/agent-guard/libexec`, and runs
 `tests/native-hook-differential.sh` on that tree. It then commits the result
-beside `main`, pushes the tag alone and creates a GitHub prerelease that is
+beside the branch, pushes the tag alone and creates a GitHub prerelease that is
 not the latest release.
 
 A candidate reaches only someone who adds the marketplace at its tag. `main`,
@@ -704,7 +705,7 @@ installers and the Homebrew tap are not touched, and `release.yml` and
 candidate reports `X.Y.Z` (its version line holds digits and dots, and the
 core embeds it); the plugin manifests report `X.Y.Z-rc.N`, so a host caches
 the candidate apart from the release. `dry_run` builds and checks without
-pushing anything and may run on a branch. `tests/release-candidate.sh` covers
+pushing anything. `tests/release-candidate.sh` covers
 the tree change and what the workflow may publish; it cuts no candidate.
 
 `scripts/bump-release-version.sh` writes

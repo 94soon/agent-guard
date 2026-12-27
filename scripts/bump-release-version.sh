@@ -60,6 +60,15 @@ rewrite README.md sed -E "s|agent-guard@[0-9]+\.[0-9]+\.[0-9]+|agent-guard@${v}|
 # Without this the binary ships a stale literal even after a tag bump
 # (v1.1.1 shipped with VERSION=1.0.0 because this step was missing).
 rewrite plugins/agent-guard/bin/agent-guard sed -E "s|^VERSION=[0-9]+\.[0-9]+\.[0-9]+$|VERSION=${v}|"
+# The program's own version, and the crates of this tree in the lock file, which
+# are the ones without a source.
+rewrite Cargo.toml sed -E "s|^version = \"[0-9.]+\"$|version = \"${v}\"|"
+rewrite Cargo.lock awk -v v="$v" '
+  function put() { if (own) sub(/\nversion = "[0-9.]+"/, "\nversion = \"" v "\"", part); printf "%s", part }
+  $0 == "[[package]]" { put(); part = ""; own = 1 }
+  /^source = / { own = 0 }
+  { part = part $0 "\n" }
+  END { put() }'
 # Each bin/lib file names its release on its last line, and the CLI
 # refuses one that names another.
 for f in plugins/agent-guard/bin/lib/*.sh; do

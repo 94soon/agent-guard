@@ -101,6 +101,8 @@ esac
 # its caches: absolute, no control character, reached without a symlink, and
 # a 0700 directory the current user owns.
 timing_log() {
+  # This shell also reads from the pipe, so writing to it never ends it.
+  [ -z "$compared" ] || echo "$2" >&8
   [ "$timing" -eq 1 ] || return 0
   # Nothing here runs a command: a slow clock or a stalled state directory
   # cannot hold up a verdict already made. The writer takes the end sample as
@@ -210,6 +212,34 @@ timing_write() {
       esac
     fi
   ) 2>/dev/null || :
+}
+# The program of 4.0 checks a copy of the saved input in the background, and its
+# answer is thrown away. compare/answers.log in the state directory gets one
+# line for each call: the time, host, hook, tool, the status this launcher gave,
+# "pass" or the reason code of the program, and its milliseconds.
+compared=
+compare_run() {
+  umask 077
+  cd=${XDG_STATE_HOME:-${HOME:-}/.local/state}/agent-guard/compare
+  # shellcheck disable=SC3067
+  mkdir -p "$cd" && [ ! -L "$cd" ] && [ -O "$cd" ] || exit 0
+  ct=$(timing_tool 9<&-)
+  c0=$(now_ms)
+  # What one hook leaves for a later one is kept apart: the call that ran is the
+  # one the launcher answered.
+  cw=$(XDG_STATE_HOME="$cd/$sub" "$cx" hook "$host" "$sub" 2>&1 >/dev/null 6<&- 9<&-)
+  cs=$?
+  c1=$(now_ms)
+  case "$cs:$cw" in
+    0:*) cw=pass ;;
+    2:*'; reason='*) cw=${cw#*; reason=} cw=${cw%%;*} ;;
+    *) cw="status $cs" ;;
+  esac
+  case "$cw" in *[!a-z0-9_\ -]*) cw=unknown ;; esac
+  # Nothing is read when the launcher was killed.
+  read -r cs <&9 || cs=-
+  [ ! -e "$cd/answers.log" ] || [ "$(wc -c <"$cd/answers.log")" -lt 16777216 ] || exit 0
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$((c0 / 1000))" "$host" "$sub" "${ct:--}" "$cs" "$cw" "$((c1 - c0))" >>"$cd/answers.log"
 }
 # timing_take NAME: creates the lock file NAME, for one caller only. The shell
 # does it: with the mkdir of uutils coreutils (Ubuntu 26.04) several callers at
@@ -874,10 +904,18 @@ native_run() {
       [ "$?" -eq 1 ] || nw=1
     fi
   fi
+  # Opened here: bash 3.2 dies when a function called by this one runs it.
+  cx="$nr/libexec/Darwin arm64/agent-guard"
+  if [ -x "$cx" ] && { mkfifo -m 600 "$nd/status" \
+      && command exec 6<"$nd/input" 7<"$nd/input" 8<>"$nd/status" 9<"$nd/status"; } 2>/dev/null; then
+    compare_run <&7 >/dev/null 2>&1 3<&- 4<&- 5<&- 7<&- 8<&- &
+    exec 6<&- 7<&- 9<&-
+    compared=1
+  fi
   # A third reader, for the timing writer alone: every command this shell
   # starts closes it.
   if [ "$timing" -eq 1 ] && { command exec 6<"$nd/input"; } 2>/dev/null; then ti=1; fi
-  rm -f -d "$nd/input" "$nd" 2>/dev/null
+  rm -f -d "$nd/status" "$nd/input" "$nd" 2>/dev/null
   if [ -e "$nd/input" ] || [ -L "$nd/input" ]; then
     # The input stays on disk: no native answer, and the user is told.
     exec 4<&- 3<&5 5<&-
