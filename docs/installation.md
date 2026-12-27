@@ -466,6 +466,27 @@ the plugin-local setup and acceptance checks, and re-trust changed Codex hooks.
 Use only the hosts installed on that machine. For Jamf-managed Claude Code,
 advance the managed marketplace tag through the administrator rollout instead.
 
+## Before the next major version
+
+The next major version drops or replaces the features below. This version still
+runs them as before. If you have one of them on, the session start of Claude
+Code or Codex names it once per version (at every session start with
+`AGENT_GUARD_LOG_MODE=off`, which keeps no record). The commands say it on
+standard error each time you run them, and GitHub warns about the Action
+inputs in the workflow run.
+
+| Feature today | In the next major version | What to do |
+| --- | --- | --- |
+| [Policy packs](configuration.md#policy-packs) | Replaced by two rule files in the agent-guard config folder: `secrets.toml` (what to find) and `rules.toml` (what to block or ask) | After the upgrade, the calls a pack looks at are blocked, also for a pack that only masks, until you move the pack to the rule files or remove its file |
+| [Personal data checks](configuration.md#pii-handling) (the `AGENT_GUARD_PII_*` settings) | Become rules in `secrets.toml`. The connections to outside services (`http` and `pleno`) end | After the upgrade, the calls these checks look at are blocked, also with `mask`, until you move the settings to `secrets.toml` or switch them off |
+| [Container guard](configuration.md#containers-other-sessions-own) (`AGENT_GUARD_SESSION_ROLE` and `protected-containers.txt`). It is also on, without any setting, for Claude Code or Codex agents whose name (`agent_type`) contains `review` | Removed, for those agents too. The session start does not name it for them | Use the permission rules of Claude Code or Codex |
+| `AGENT_GUARD_KEY_NAME_REDACT` and `AGENT_GUARD_WRITE_SECRET_MODE=suggest` | Removed. A block message always names the line, the rule and how to fix it | Delete the settings. To mask a name itself, add a rule to `secrets.toml` after the upgrade |
+| `agent-guard plugin install`, `update` and `uninstall`, and the check for a newer release | Removed | Use the plugin commands of Claude Code or Codex |
+| Choosing or installing gitleaks: `AGENT_GUARD_GITLEAKS_BIN`, `AGENT_GUARD_GITLEAKS_BIN_DIR`, the settings that start with `AGENT_GUARD_GITLEAKS_HELPER`, `setup --install`, `setup --install-gitleaks-helper`, `checksum`, and the Action inputs `gitleaks-version`, `gitleaks-checksum` and `require-checksum` | No longer needed: the rules come inside agent-guard | Keep them until you upgrade, then delete them |
+
+The two rule files are not available yet. Their format will be documented with
+the version that reads them.
+
 ## Removing an installation
 
 Remove each route through the manager that owns it: use the Claude Code or

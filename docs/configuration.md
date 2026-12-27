@@ -11,6 +11,12 @@ that already happened, and a `closed` decision that misses the host timeout
 never reaches the host. A Claude `PreToolUse` or `UserPromptSubmit` hook that
 times out or crashes blocks in either mode (Claude Code 2.1.295 and later).
 
+> **Deprecated:** The next major version drops or replaces policy packs, the PII
+> settings, the container guard, `AGENT_GUARD_KEY_NAME_REDACT`,
+> `AGENT_GUARD_WRITE_SECRET_MODE=suggest` and the settings that choose or install
+> gitleaks. `AGENT_GUARD_GITLEAKS_CONFIG` stays. See
+> [Before the next major version](installation.md#before-the-next-major-version).
+
 ## Infrastructure policy
 
 `AGENT_GUARD_INFRA_FAILURE_MODE` controls an unavailable dependency, policy, or
@@ -714,8 +720,8 @@ such as a demo database. Agent Guard keeps a review session out of them. The
 check applies to a Bash command only in:
 
 - a session started with `AGENT_GUARD_SESSION_ROLE=review` in its environment;
-- a Claude Code agent whose `agent_type` contains `review` (a reviewer
-  subagent, or `claude --agent` with such a name).
+- a Claude Code or Codex agent whose `agent_type` contains `review` (a
+  reviewer subagent, or `claude --agent` with such a name).
 
 `AGENT_GUARD_SESSION_ROLE` accepts only `review`; unset or empty means no
 effect. Any other value, such as `Review` or `reveiw`, is an error that fails
@@ -727,8 +733,9 @@ variable and the accepted values, never the value. Fix or unset the variable.
 
 Any other session is not affected. A session that is only told to review in
 its prompt carries neither marker; start it with
-`AGENT_GUARD_SESSION_ROLE=review`. Nothing marks a Codex session by itself:
-restrict what Codex may run with Codex's own command rules.
+`AGENT_GUARD_SESSION_ROLE=review`. Where Codex sends no `agent_type`, only that
+variable marks the session. You can also restrict what Codex may run with
+Codex's own command rules.
 
 In those sessions a `docker`, `podman` or `nerdctl` command, their compose
 forms included, is refused when:

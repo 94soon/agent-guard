@@ -204,7 +204,7 @@ hook hook-session-start '{}' AGENT_GUARD_SHELL_INIT_VERSION=0.0.1 AGENT_GUARD_IN
 expect "SessionStart stays quiet for a setting that only tightens" 'status_is 0 && ! grep -qF INFRA_FAILURE_MODE "$CASE/out"'
 settings "AGENT_GUARD_GITLEAKS_BIN=$CLEAN/gitleaks"
 hook hook-session-start '{}' AGENT_GUARD_SHELL_INIT_VERSION=0.0.1 AGENT_GUARD_GITLEAKS_BIN="$CLEAN/gitleaks"
-expect "SessionStart stays quiet for an environment value the file also sets" 'status_is 0 && ! grep -qF GITLEAKS_BIN "$CASE/out"'
+expect "SessionStart stays quiet for an environment value the file also sets" 'status_is 0 && ! grep -qF "agent-guard ignored" "$CASE/out"'
 
 # --- SessionStart tells the user that the next stable release removes open ---
 settings "AGENT_GUARD_INFRA_FAILURE_MODE=open"
@@ -216,6 +216,65 @@ done
 no_settings
 hook hook-session-start '{}' AGENT_GUARD_SHELL_INIT_VERSION=0.0.1 AGENT_GUARD_INFRA_FAILURE_MODE=open
 expect "SessionStart does not announce the removal for an ignored environment open" 'status_is 0 && ! grep -qF "next stable release" "$CASE/out"'
+
+# --- SessionStart names what the next major version drops, once per version ---
+NOTICE_STATE="$CASE/notice-state"
+start() { # environment assignments
+  hook hook-session-start '{}' AGENT_GUARD_SHELL_INIT_VERSION=0.0.1 AGENT_GUARD_LOG_MODE=on \
+    XDG_STATE_HOME="$NOTICE_STATE" "$@"
+}
+# The features the message names, in its order.
+names() { grep -oE 'Policy packs|Personal data checks|The container guard|KEY_NAME_REDACT|WRITE_SECRET_MODE|Choosing or installing gitleaks' "$CASE/out" | tr '\n' ,; }
+noticed() { # $1 label, $2 the features it must name; the rest go to start
+  no_label=$1 no_want=$2
+  shift 2
+  rm -rf "$NOTICE_STATE"
+  start "$@"
+  expect "$no_label" 'status_is 0 && [ "$(names)" = "$no_want" ]'
+}
+noticed "nothing the next major version drops is on: no notice" ''
+expect "control: that start did speak and names no major version" '[ -s "$CASE/out" ] && ! grep -qF "next major version" "$CASE/out"'
+noticed "SESSION_ROLE is named" 'The container guard,' AGENT_GUARD_SESSION_ROLE=review
+noticed "KEY_NAME_REDACT=on is named" 'KEY_NAME_REDACT,' AGENT_GUARD_KEY_NAME_REDACT=on
+noticed "KEY_NAME_REDACT=off is not" '' AGENT_GUARD_KEY_NAME_REDACT=off
+noticed "a helper limit is named" 'Choosing or installing gitleaks,' AGENT_GUARD_GITLEAKS_HELPER_IDLE_SECONDS=60
+for line in PII_HOOK_MODE=mask PII_PROVIDER=http; do
+  settings "AGENT_GUARD_$line"
+  noticed "$line is named" 'Personal data checks,'
+done
+settings AGENT_GUARD_PII_HOOK_MODE=off AGENT_GUARD_WRITE_SECRET_MODE=block
+noticed "PII checks off and WRITE_SECRET_MODE=block are not" ''
+settings AGENT_GUARD_WRITE_SECRET_MODE=suggest
+noticed "WRITE_SECRET_MODE=suggest is named" 'WRITE_SECRET_MODE,'
+for line in "GITLEAKS_BIN=$CLEAN/gitleaks" "GITLEAKS_BIN_DIR=$GL" GITLEAKS_HELPER=off; do
+  settings "AGENT_GUARD_$line"
+  noticed "${line%%=*} is named" 'Choosing or installing gitleaks,'
+done
+no_settings
+printf 'stack\n' >"$H/.config/agent-guard/protected-containers.txt"
+noticed "protected-containers.txt is named" 'The container guard,'
+rm "$H/.config/agent-guard/protected-containers.txt"
+printf '{}\n' >"$H/.config/agent-guard/policies/pack.json"
+noticed "a policy pack is named" 'Policy packs,'
+
+settings AGENT_GUARD_INFRA_FAILURE_MODE=open AGENT_GUARD_PII_HOOK_MODE=mask
+for host in claude codex; do
+  noticed "$host: one message names only what is on" 'Policy packs,Personal data checks,' AGENT_GUARD_HOOK_HOST=$host
+  expect "$host: it goes to the user only, next to the open notice" \
+    'jq -e "(.systemMessage | contains(\"next stable release removes\") and contains(\"next major version\")) and (.hookSpecificOutput.additionalContext // \"\" | contains(\"next major version\") | not)" "$CASE/out" >/dev/null'
+  start AGENT_GUARD_HOOK_HOST=$host
+  expect "$host: the next start says only the open notice" '[ -z "$(names)" ] && grep -qF "next stable release removes" "$CASE/out"'
+done
+start AGENT_GUARD_SESSION_ROLE=review
+expect "a feature turned on later is told" 'names | grep -qF "The container guard"'
+start
+start AGENT_GUARD_SESSION_ROLE=review
+expect "a feature already told stays told when it comes and goes" '[ -z "$(names)" ]'
+printf '0.0.1 policy pii container\n' >"$NOTICE_STATE/agent-guard/removal-notice"
+start
+expect "another version tells it again" '[ "$(names)" = "Policy packs,Personal data checks," ]'
+rm "$H/.config/agent-guard/policies/pack.json"
+no_settings
 
 # --- B3/B4/B7: a settings file that cannot be used refuses every tool call ----
 refused() { # $1 label, then a value the message must not show

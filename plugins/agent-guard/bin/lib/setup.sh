@@ -531,6 +531,9 @@ EOF
     shift
   done
 
+  [ "$install$helper_install" = 00 ] \
+    || info "$PROGRAM: the next major version removes setup --install and --install-gitleaks-helper; gitleaks no longer has to be installed, because the rules come inside agent-guard"
+
   jq_ok=1; awk_ok=1; git_ok=1; gitleaks_ok=1
   setup_status_line jq       || jq_ok=0
   [ "$jq_ok" -eq 0 ] || setup_jq_lookbehind_status_line

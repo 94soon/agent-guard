@@ -16161,9 +16161,9 @@ HOME="$ss_home_login_fish" SHELL=/bin/zsh PATH="$ss_login_fish_bin:$ORIGINAL_PAT
 run_session_start() {  # $1 = marker ('' => unset), $2 = HOME, $3 = $SHELL, $4 = PATH
   sh -c 'unset AGENT_GUARD_SHELL_INIT_VERSION
          [ -n "$1" ] && export AGENT_GUARD_SHELL_INIT_VERSION="$1"
-         HOME="$4" SHELL="$5" AGENT_GUARD_GITLEAKS_BIN="$3" PATH="$6" \
+         HOME="$3" SHELL="$4" PATH="$5" \
            exec "$2" hook-session-start' \
-    _ "$1" "$AG_CLI" "$MOCK_BIN/gitleaks" \
+    _ "$1" "$AG_CLI" \
     "${2:-$ss_home_bare}" "${3:-/bin/zsh}" "${4:-$MOCK_BIN:$ORIGINAL_PATH}"
 }
 
@@ -16315,7 +16315,7 @@ else
   fi
 fi
 
-vd_out=$(AGENT_GUARD_HOOK_HOST=codex AGENT_GUARD_GITLEAKS_BIN="$MOCK_BIN/gitleaks" \
+vd_out=$(AGENT_GUARD_HOOK_HOST=codex \
   PATH="$MOCK_BIN:$ORIGINAL_PATH" "$AG_CLI" hook-session-start 2>"$ERR")
 if [ $? -eq 0 ] && [ -z "$vd_out" ]; then
   ok "Codex SessionStart does not request Claude command-wrapping setup"
@@ -16324,7 +16324,7 @@ else
 fi
 
 vd_out=$(AGENT_GUARD_HOOK_HOST=codex AGENT_GUARD_SHELL_INIT_VERSION=0.0.1 \
-  AGENT_GUARD_GITLEAKS_BIN="$MOCK_BIN/gitleaks" PATH="$MOCK_BIN:$ORIGINAL_PATH" \
+  PATH="$MOCK_BIN:$ORIGINAL_PATH" \
   "$AG_CLI" hook-session-start 2>"$ERR")
 if [ $? -eq 0 ] && [ -z "$vd_out" ]; then
   ok "Codex SessionStart ignores Claude shell-integration version drift"
