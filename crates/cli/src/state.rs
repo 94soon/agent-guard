@@ -26,7 +26,7 @@ const KEPT_RECORDS: usize = 899;
 const MOST_ENTRIES: usize = 2000;
 
 /// How a check ended.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Outcome {
     #[default]
     Pass,

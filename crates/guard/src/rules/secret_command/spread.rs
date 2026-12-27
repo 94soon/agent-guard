@@ -337,9 +337,9 @@ fn redirects(nodes: &[Node]) -> impl Iterator<Item = &Redirect> {
     })
 }
 
-// Whether a name ends in a word for a secret, or in one with only qualifiers
-// after it: `GITHUB_TOKEN`, `api_key_old`, but not `TOKEN_FILE`.
-fn names_secret(name: &[u8]) -> bool {
+/// Whether the name of a variable ends in a word for a secret, or in one with
+/// only qualifiers after it: `GITHUB_TOKEN`, `api_key_old`, but not `TOKEN_FILE`.
+pub fn names_secret(name: &[u8]) -> bool {
     const SECRETS: &str = "password passwd passphrase dbpass db_pass secret secretkey secret_key \
         token sessionkey session_key apikey api_key accesskey access_key privatekey private_key \
         signingkey signing_key encryptionkey encryption_key credential bearer webhook _pat _pwd";

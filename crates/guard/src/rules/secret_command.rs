@@ -13,6 +13,8 @@ use crate::names::Names;
 use crate::reading::Reading;
 use crate::rules::protected_file::judge;
 
+pub use spread::names_secret;
+
 /// Programs that print a stored secret, and the words that make them do so. `|`
 /// separates words, and a `*` at the end stands for any ending.
 const STORES: [(&str, &[&str]); 18] = [

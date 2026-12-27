@@ -343,6 +343,15 @@ fn a_session_starts_with_what_the_settings_do_not_do() {
             assert_eq!(answer.code, 0);
             answer.stdout["systemMessage"].to_string()
         };
+        // Codex takes no copy of a shell.
+        let without_shell = start(&[]);
+        let is_told = without_shell.contains("/agent-guard:setup-shell");
+        assert_eq!(is_told, host == "claude", "{without_shell}");
+        let setup = session
+            .command(env!("CARGO_BIN_EXE_agent-guard"))
+            .args(["setup-shell", "--zsh"])
+            .output();
+        assert!(setup.unwrap().status.success());
         assert_eq!(start(&[]), "null");
         let loose = start(&[("AGENT_GUARD_OUTPUT_REDACT", "off")]);
         assert!(loose.contains("AGENT_GUARD_OUTPUT_REDACT"), "{loose}");

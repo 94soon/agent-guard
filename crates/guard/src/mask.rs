@@ -10,7 +10,8 @@ use serde_json::{Map, Value};
 use crate::secrets::{Error, Scanner};
 use crate::tools::is_figma_key;
 
-pub(crate) const MASK: &str = "[REDACTED]";
+/// What stands in the place of a secret.
+pub const MASK: &str = "[REDACTED]";
 
 /// What the search for secrets in an output knows about its call.
 #[derive(Default)]

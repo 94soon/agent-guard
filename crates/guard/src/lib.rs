@@ -32,4 +32,5 @@ pub use gate::{in_changes, in_index};
 pub use guard::{Change, Guard};
 pub use lists::{Lists, Patterns};
 pub use reading::Reading;
+pub use rules::secret_command::names_secret;
 pub use world::World;

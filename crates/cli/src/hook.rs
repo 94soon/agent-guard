@@ -15,9 +15,10 @@ use crate::answer::{Answer, unfinished};
 use crate::deadline::Run;
 use crate::event::{Event, Input};
 use crate::injected::{self, Injected};
+use crate::install::Install;
 use crate::settings::{self, Settings};
 use crate::state::{Outcome, State};
-use crate::view;
+use crate::{shell, view};
 
 /// The kind of note that tells what was left out of a folder search.
 const SEARCH_NOTE: &str = "search";
@@ -312,6 +313,11 @@ impl Hook {
                 names(&self.settings.retired)
             ));
         }
+        // What the shell loads finds the program through the link.
+        _ = Install::find().and_then(|install| install.select());
+        if self.host == Host::Claude {
+            said.extend(self.shell_notice());
+        }
         if said.is_empty() {
             return Answer::default();
         }
@@ -321,6 +327,27 @@ impl Hook {
             outcome: Outcome::Warned,
             ..Answer::shown(self.host, self.event, &text, for_agent)
         }
+    }
+
+    /// What to say if the shell of the user does not mask the commands that no
+    /// hook sees.
+    fn shell_notice(&self) -> Option<String> {
+        let home = Path::new(OsStr::from_bytes(&self.home));
+        let states = shell::rc_files(home)
+            .into_iter()
+            .map(|rc| shell::state(home, &rc));
+        let is_loaded = std::env::var_os("AGENT_GUARD_SHELL_INIT_VERSION").is_some();
+        let why = match states.max()? {
+            // The user can load it from another file.
+            shell::State::Missing if !is_loaded => "is not set up",
+            shell::State::Broken => "is set up but cannot load",
+            _ => return None,
+        };
+        Some(format!(
+            "The shell integration {why}, so the output of a command after `!` is not masked. Run \
+             /agent-guard:setup-shell, and start the shell and Claude Code again. To go without \
+             it, run setup-shell --no-command-wrapping."
+        ))
     }
 }
 
@@ -336,7 +363,7 @@ pub fn known_values(guard: &Guard, settings: &Settings, folder: &Path) -> Vec<St
 }
 
 /// What the settings say a call is judged by.
-fn guard(host: Host, settings: &Settings) -> Result<Guard, String> {
+pub fn guard(host: Host, settings: &Settings) -> Result<Guard, String> {
     let read = |name: &str| {
         let Some(path) = settings.path(name) else {
             return Ok(None);
