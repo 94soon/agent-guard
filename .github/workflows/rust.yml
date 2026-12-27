@@ -35,3 +35,35 @@ jobs:
       - run: cargo +1.85.1 build --locked --release -p agent-guard
       - name: Time commands in a large repository
         run: python3 -I tests/hook-times.py target/release/agent-guard
+  answers:
+    name: What commands open (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install the programs of the commands
+        if: runner.os == 'Linux'
+        # The sandbox needs user namespaces.
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends bubblewrap ripgrep silversearcher-ag strace tree zsh
+      - name: Install the programs of the commands
+        if: runner.os == 'macOS'
+        run: |
+          for pair in ag:the_silver_searcher gtimeout:coreutils php:php rg:ripgrep tree:tree wget:wget; do
+            command -v "${pair%%:*}" || brew install --quiet "${pair#*:}"
+          done
+      - name: Run each command in a sandbox and compare with the stored answers
+        run: python3 -I tests/verdict/answers.py "$RUNNER_TEMP/answers.jsonl"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: answers-${{ matrix.os }}
+          path: ${{ runner.temp }}/answers.jsonl

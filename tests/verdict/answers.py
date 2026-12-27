@@ -336,7 +336,9 @@ def find_answers(cases, tools, stored, workers):
             env = {"PATH": top + "/bin:/usr/bin:/bin:/usr/sbin:/sbin", "HOME": base + "/h", "TMPDIR": base + "/t",
                    # zsh writes a here-document to a file named by TMPPREFIX, not TMPDIR.
                    "TMPPREFIX": base + "/t/zsh", "XDG_STATE_HOME": base + "/s", "LC_ALL": "C",
-                   # gh asks for one before it reads anything.
+                   # git and gh ask for these before they read anything.
+                   "GIT_AUTHOR_NAME": "case", "GIT_AUTHOR_EMAIL": "case@example.invalid",
+                   "GIT_COMMITTER_NAME": "case", "GIT_COMMITTER_EMAIL": "case@example.invalid",
                    "GH_TOKEN": "none"}
             with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
                 process = subprocess.Popen([*system.argv(base), shell, "-c", command], cwd=base + "/w", env=env,
