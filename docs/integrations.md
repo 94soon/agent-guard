@@ -28,6 +28,8 @@ applies the read policy to files they name with `@`.
 
 The optional shell integration protects common `!` command-output cases by
 running them through `agent-guard exec`. It needs an explicit shell-rc update.
+Output redirected to a file is left as it is, and output into a pipe is masked
+([Claude shell integration](operations.md#claude-shell-integration)).
 It is a convenience layer, not a complete command interceptor; use normal host
 tools, `agx`, Git hooks, or CI for a stronger backstop.
 

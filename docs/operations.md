@@ -104,9 +104,24 @@ Restart the shell and every Claude Code session launched from it. The default
 installs command wrapping; `--no-command-wrapping` is the persistent opt-out and
 `AGENT_GUARD_COMMAND_WRAPPING=off` is a runtime opt-out. `agent-guard update`
 keeps the persistent opt-out (see `setup-shell --print-command-wrapping` in
-[Installing Agent Guard](installation.md#standalone-cli)). The integration is
-text-only and does not make interactive shell escapes a complete security
-boundary.
+[Installing Agent Guard](installation.md#standalone-cli)). The integration does
+not make interactive shell escapes a complete security boundary.
+
+Inside Claude Code the wrapped `cat`, `head` and `printenv` treat their output
+by where it goes:
+
+| Output goes to | What happens |
+| --- | --- |
+| The transcript, also with `2>/dev/null` or `2>&1` | Masked. Standard error is joined to standard output, NUL bytes are dropped and the output ends in one newline. |
+| A file, by `>`, `>>` or <code>>&#124;</code> on the command, a here-document into a file, or a redirection of the group, loop, function or subshell around it | The real program runs: the file holds its exact bytes, and standard error and the exit status are its own. |
+| A pipe or a command substitution | Masked and changed as for the transcript, so the next program reads masked text. Use `command cat` where it needs the exact bytes and prints no secret. |
+
+The wrapper counts output as going to a file only when the shell still holds
+the output file Claude Code gave it, on both standard output and standard
+error, and standard output is now another regular file. When it cannot see that,
+it masks, even if the output goes to a file: after `exec > file`, in a
+background job that outlives its shell, where `lsof` (macOS) or `/proc` (Linux)
+is not available, and in a Claude Code version that keeps its output elsewhere.
 
 ### fish
 
