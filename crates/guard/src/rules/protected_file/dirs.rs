@@ -6,7 +6,6 @@
 
 use std::collections::HashSet;
 use std::ffi::OsStr;
-use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::rc::Rc;
@@ -156,10 +155,7 @@ impl Dirs {
             path,
             copied,
             || true,
-            |dir, path| {
-                let there = || fs::symlink_metadata(OsStr::from_bytes(path)).is_ok();
-                (dir == world.cwd || there()) && !protected.is_safe(path, world.folder())
-            },
+            |path| !protected.is_safe(path, world.folder()),
         )
     }
 
@@ -203,7 +199,7 @@ impl Dirs {
         anywhere: impl FnMut() -> bool,
         opens: impl Fn(&[u8]) -> bool,
     ) -> Option<Vec<u8>> {
-        self.look(glob, self.now.made, anywhere, |_, path| opens(path))
+        self.look(glob, self.now.made, anywhere, opens)
     }
 
     // The first full path of `path` that is `held`, or `path` itself where it
@@ -213,7 +209,7 @@ impl Dirs {
         path: &[u8],
         made: Made,
         mut anywhere: impl FnMut() -> bool,
-        held: impl Fn(&[u8], &[u8]) -> bool,
+        held: impl Fn(&[u8]) -> bool,
     ) -> Option<Vec<u8>> {
         let now = self.now.clone();
         if now.unsure && anywhere() {
@@ -230,7 +226,7 @@ impl Dirs {
             {
                 return Some(path.to_vec());
             }
-            if held(dir, &full) {
+            if held(&full) {
                 return Some(full);
             }
         }

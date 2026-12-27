@@ -667,10 +667,7 @@ impl Searches<'_> {
         let end = args.iter().position(Arg::is_end);
         let end = end.filter(|_| tool != Tool::Git);
         let runtime = |args: &[Arg<'_>]| args.iter().any(|arg| arg.value.is_none());
-        let start = tool != Tool::Git
-            && (runtime(&args[..end.unwrap_or(args.len())])
-                || (self.world.is_set)(b"POSIXLY_CORRECT")
-                || holds(text, b"POSIXLY_CORRECT"));
+        let start = tool != Tool::Git && runtime(&args[..end.unwrap_or(args.len())]);
         let place = Place::Ends {
             // The word before `--`, or the last one.
             end: match end {
