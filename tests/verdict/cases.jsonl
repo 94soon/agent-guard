@@ -619,3 +619,58 @@
 {"command": "echo 'sh lefthook.yml' > g/.git/hooks/pre-commit; chmod +x g/.git/hooks/pre-commit; echo 'cat ../.env' > g/lefthook.yml; git -C g commit -q --allow-empty", "opened": true, "how": "sandbox: sh, zsh"}
 {"command": "cat > \"notes-$NONE.md\" <<'E'\nsee .env\nE\nNODE_ENV=test git -C g status", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
 {"command": "cat > a+b.md <<'E'\nsee .env\nE\nD=$(date +%F); cksum list.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "grep --context KEY .env", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "grep -n --context VALUE .env | head", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "grep --context 3 list.txt src/a.ts", "opened": false, "exit": {"sh": 1, "zsh": 1}, "how": "sandbox: sh, zsh"}
+{"command": "grep --context=3 VALUE .env", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "grep --context=3 '\\.env' src/a.ts", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "grep --cont=3 VALUE .env", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "grep -C 3 VALUE .env", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "grep -C 3 '\\.env' src/a.ts", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "grep --color=never '\\.env' src/a.ts", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "rg --context 3 VALUE .env", "tools": ["rg"], "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "rg --context 3 '\\.env' src", "tools": ["rg"], "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "git -C g grep --context 3 '\\.env' -- src", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "git diff --no-index -U .env list.txt", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "POSIXLY_CORRECT=1 grep PORT -e .env", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "POSIXLY_CORRECT=1 grep PORT src/a.ts", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "env -C g cat .env", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "env -S '-C g cat .env'", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "env -C g A=1 sh -c 'cat .env'", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "env -C g cat src/a.ts", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "bsdtar -C g -cf /dev/null .env", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "bsdtar -C g -cf /dev/null src", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "find g -name src -execdir cat .env \\;", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && tar -C he* -hcf /dev/null .env.example", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && for d in he*; do tar -C \"$d\" -hcf /dev/null .env.example; done", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && tar -C pl* -hcf /dev/null .env.example", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && tar -C p -C held -hcf /dev/null .env.example", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && tar -C plain -C . -hcf /dev/null .env.example", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && env -C plain -C held cat .env.example", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && env -C held -C plain cat .env.example", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && env -C p env -C held cat .env.example", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && env -S '-C plain -C held cat .env.example'", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && echo held | xargs -I{} tar -C {} -hcf /dev/null .env.example", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && echo held | xargs -I{} env -C {} cat .env.example", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && echo held | xargs -I{} sh -c 'cd {} && cat .env.example'", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && echo held | xargs make show F=.env.example -C", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && find . -name held -exec cat {}/.env.example \\;", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && find . -name held -exec sh -c 'cd \"$1\" && cat .env.example' x {} \\;", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && find plain -name .env.example -exec cat {} \\;", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "bash -c 'set -a; set -o posix; grep PORT -e .env'", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "A=POSIXLY; export ${A}_CORRECT=1; grep PORT -e .env", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "ls src | xargs -I{} grep -c PORT src/{}", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "cat *.ke[[:alpha:]]", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "grep VALUE < state.en[[:alpha:]]", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cat [[:alpha:]]*.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && tar -C [[:alpha:]]eld -hcf /dev/null .env.example", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && tar -C []h]eld -hcf /dev/null .env.example", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && env -S 'env -C held cat' .env.example", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && env -S 'tar -C held -hcf /dev/null' .env.example", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && env -vS '-C held cat .env.example'", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && env -S 'cat plain/.env.example'", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && ln -s held zz; tar -C z* -hcf /dev/null .env.example", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && ln -s \"$PWD/held\" zz; cat zz/.env.example", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && ln -s \"$PWD/held\" zz; cat plain/.env.example", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "printf 'a %s_CORRECT=1' POSIXLY > x.txt; export \"FOO=\"$(cat x.txt); grep PORT -e .env", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "mkdir tools; ln -s /bin/cat tools/grep; X=./tools; export -- \"PATH=$X\"; grep .env list.txt", "opened": true, "how": "sandbox: sh, zsh"}

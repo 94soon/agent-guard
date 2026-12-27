@@ -13,7 +13,7 @@ use std::rc::Rc;
 
 use indexmap::IndexSet;
 
-use super::dirs::{clean, Cwd, Dirs};
+use super::dirs::{self, clean, Cwd, Dirs};
 use super::facts::{self, words_of, Around, Value};
 use super::files::{may_open, names_git, Copied, Files, Moment, Rest, Source};
 use super::kept::{self, Runs};
@@ -84,10 +84,7 @@ pub(in crate::bash) fn judge(text: &[u8], world: &World<'_>, names: &mut Names) 
     let tree = world.read(text);
     let mut outside = Vec::new();
     without_bodies(&tree.nodes, text, &mut outside);
-    let mut uses = Uses {
-        moves: facts::names_cd(&quote::dequote(text, false)),
-        ..Uses::default()
-    };
+    let mut uses = Uses::default();
     uses.nodes(&tree.nodes, text);
     let mut judge = Judge {
         world,
@@ -186,8 +183,11 @@ impl Names {
             return self.literal(text);
         }
         let all = || matcher(entries(DENY_READ_PATHS), Mode::ShellExpanded);
-        any_line(self.globs.get_or_insert_with(all), text)
-            && entries(DENY_READ_PATHS).any(|entry| pinned(entry, text))
+        let globs = self.globs.get_or_insert_with(all);
+        let mut held = |text: &[u8]| {
+            any_line(globs, text) && entries(DENY_READ_PATHS).any(|entry| pinned(entry, text))
+        };
+        held(text) || without_classes(text).is_some_and(|text| held(&text))
     }
 
     // Whether text holds a protected name, as it is or as some other shell or
@@ -301,8 +301,7 @@ struct Uses {
     readers: usize,
     /// The variables that `mktemp -d` gives a value.
     temporary: Vec<Vec<u8>>,
-    /// A command may run in another directory, and where the `cd`s go.
-    moves: bool,
+    /// Where the `cd`s go.
     steps: IndexSet<Vec<u8>>,
 }
 
@@ -382,7 +381,6 @@ impl Uses {
         // Where a name may run something else, these have no roles.
         let moves = matches!(name.as_slice(), b"cd" | b"pushd" | b"popd")
             || !command.trusted && facts::enters(words_of(command));
-        self.moves |= moves || words_of(command).any(|w| w.role == Role::Chdir);
         for word in words_of(command) {
             let leads = match word.role {
                 Role::Folder | Role::Chdir => true,
@@ -1085,8 +1083,8 @@ impl Judge<'_> {
             names.has(Source::PROGRAM) || names.has(Source::ANY)
         };
         let alone = command.name == Fact::Known(Vec::new());
-        // It may be a file of a directory the command changed to.
-        if word.role == Role::Unknown && self.uses.moves && !self.names.personal {
+        // It may be a file.
+        if matches!(word.role, Role::Unknown | Role::Option) && !self.names.personal {
             if let Some(held) = self.names_file(word) {
                 self.found(&Out::Loose, held, None);
             }
@@ -1344,15 +1342,16 @@ impl Judge<'_> {
     // What only the whole path shows: a directory the command changed to, or
     // a template name that links to a protected file.
     fn names_file(&mut self, word: &Word) -> Option<Vec<u8>> {
-        let Fact::Known(values) = &word.value else {
-            return None;
-        };
         let (here, search) = (self.world.cwd, self.world.path);
-        values.iter().find_map(|value| {
-            let path = allow::normalize(&value.bytes[word.from..], self.world.home);
+        facts::names_in(word).find_map(|name| {
+            let path = allow::normalize(name, self.world.home);
             let absolute = path.starts_with(b"/");
             let links = || absolute && allow::has_env_exception(&path);
-            if allow::matches_deny(&path) || links() && !allow::is_safe(&path, here, search) {
+            let hidden = word.hidden && allow::has_env_exception(&path);
+            if hidden
+                || allow::matches_deny(&path)
+                || links() && !allow::is_safe(&path, here, search)
+            {
                 Some(path)
             } else if absolute {
                 None
@@ -1631,17 +1630,66 @@ fn copies_new(command: &Command) -> bool {
     new
 }
 
+// The length of the bracket `glob` starts with, where every shell ends it at the
+// same place. A `]` that comes first is one of its letters.
+fn bracket(glob: &[u8]) -> Option<usize> {
+    let mut at = match glob {
+        // dash takes `^` for a letter.
+        [b'[', b'^', b']', ..] => return None,
+        [b'[', b'!' | b'^', ..] => 2,
+        [b'[', ..] => 1,
+        _ => return None,
+    };
+    at += usize::from(glob.get(at) == Some(&b']'));
+    loop {
+        match glob.get(at..)? {
+            [b']', ..] => return Some(at + 1),
+            // `[:alpha:]`
+            [b'[', kind @ (b':' | b'.' | b'='), more @ ..] => {
+                at += 4 + find(more, &[*kind, b']'])?;
+            }
+            [_, ..] => at += 1,
+            [] => return None,
+        }
+    }
+}
+
+// `text` with `?` for each bracket that holds a `[:alpha:]` or starts with `]`,
+// which the patterns of the deny list do not read.
+fn without_classes(text: &[u8]) -> Option<Vec<u8>> {
+    let starts = ["[[:", "[[.", "[[=", "[![", "[^[", "[]", "[!]"];
+    if !starts
+        .iter()
+        .any(|start| find(text, start.as_bytes()).is_some())
+    {
+        return None;
+    }
+    let mut out = Vec::with_capacity(text.len());
+    let mut at = 0;
+    while at < text.len() {
+        let end = text[at..].iter().position(|b| b" \t\n/".contains(b));
+        let part = &text[at..end.map_or(text.len(), |end| at + end)];
+        let len = bracket(part);
+        out.push(len.map_or(text[at], |_| b'?'));
+        at += len.unwrap_or(1);
+    }
+    Some(out)
+}
+
 // Whether a glob and an entry of the deny list, with its `*`, can stand for
 // the same name.
 pub(super) fn meets(word: &[u8], name: &[u8]) -> bool {
-    // Any bracket stands for one character here.
+    // Any bracket stands for one character here, and one whose end the shells
+    // read differently, with what follows, for any.
     let mut one = Vec::with_capacity(word.len());
     let mut rest = word;
     while let [first, more @ ..] = rest {
-        let end = more.iter().position(|b| *b == b']');
-        (rest, _) = match end {
-            Some(end) if *first == b'[' => (&more[end + 1..], one.push(b'?')),
-            _ => (more, one.push(*first)),
+        let end = rest.iter().position(|b| *b == b'/').unwrap_or(rest.len());
+        let (part, below) = rest.split_at(end);
+        (rest, _) = match bracket(part) {
+            Some(len) => (&rest[len..], one.push(b'?')),
+            None if *first == b'[' && part.contains(&b']') => (below, one.push(b'*')),
+            None => (more, one.push(*first)),
         };
     }
     // ok[j]: the word from its byte i on meets the name from its byte j on.
@@ -1667,28 +1715,8 @@ pub(super) fn meets(word: &[u8], name: &[u8]) -> bool {
 
 // Whether `glob`, a path below `dir`, stands for a protected file that is there.
 fn opens(dir: &Path, glob: &[u8]) -> bool {
-    let glob = &glob[glob.iter().take_while(|b| **b == b'/').count()..];
-    let end = glob.iter().position(|b| *b == b'/').unwrap_or(glob.len());
-    let (first, rest) = glob.split_at(end);
-    if !first.iter().any(|b| b"*?[".contains(b)) {
-        let path = dir.join(OsStr::from_bytes(first));
-        return if rest.is_empty() {
-            path.exists() && allow::matches_deny(path.as_os_str().as_bytes())
-        } else {
-            opens(&path, rest)
-        };
-    }
-    let Ok(names) = std::fs::read_dir(dir) else {
-        return false;
-    };
-    names.flatten().any(|entry| {
-        let name = entry.file_name();
-        let hidden = name.as_bytes().starts_with(b".") && !first.starts_with(b".");
-        !hidden && meets(first, name.as_bytes()) && {
-            let path = entry.path();
-            allow::matches_deny(path.as_os_str().as_bytes())
-                || !rest.is_empty() && opens(&path, rest)
-        }
+    dirs::walk(dir, glob, &mut |path, _| {
+        allow::matches_deny(path.as_os_str().as_bytes())
     })
 }
 
