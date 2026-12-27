@@ -15,9 +15,8 @@ fn leak(command: &str) -> Option<Leak> {
 }
 
 fn all(rows: &[&str], expected: Option<Leak>) {
-    for row in rows {
-        assert_eq!(leak(row), expected, "{row}");
-    }
+    let other: Vec<_> = rows.iter().filter(|row| leak(row) != expected).collect();
+    assert!(other.is_empty(), "not {expected:?}: {other:#?}");
 }
 
 #[test]
@@ -63,6 +62,74 @@ fn a_listing_of_the_environment_blocks() {
             "gh api x --jq 'env | keys'",
         ],
         Some(Leak::Environment),
+    );
+}
+
+#[test]
+fn one_printed_word_that_a_shell_runs_counts_as_a_command() {
+    all(
+        &[
+            "echo 'env' | sh",
+            "echo env | /bin/sh",
+            "echo set | bash -s",
+            "printf 'env\\n' | sh",
+            "printf 'ls\\nenv' | sh",
+            "printf '%s\\n' ls env | sh",
+            "printf 'se''t\\n' | sh",
+            "echo s\\et \\| grep TOKEN | sh",
+            "echo set | busybox sh",
+            "echo env | tr a a | sh",
+            "echo env | (sh)",
+            "echo env | . /dev/stdin",
+            "echo env | source /dev/stdin",
+            "echo env | eval \"$(cat)\"",
+            "echo env | xargs -I{} sh -c '{}'",
+            "echo env | xargs -I{} {}",
+            "echo env | xargs -0 sh -c",
+            "echo env | docker exec -i x sh",
+            "echo env | ssh host",
+            "echo env | $SHELL",
+            "\"$(echo env)\"",
+            "`echo 'set'`",
+            "$(echo printenv)",
+            "$(echo 'env') | grep TOKEN",
+            "eval \"$(echo env)\"",
+            "bash < <(echo 'env')",
+            "sh <(echo 'printenv')",
+            "sh -c \"$(printf 'set')\"",
+            "echo \"$(echo 'env' | sh)\"",
+            "ssh host \"echo 'env' | sh\"",
+            "cat <<< env | sh",
+            "sh <<< env",
+            "echo env | tee >(sh)",
+            "tee >(sh) <<< 'env'",
+        ],
+        Some(Leak::Environment),
+    );
+}
+
+#[test]
+fn one_printed_word_that_nothing_runs_passes() {
+    all(
+        &[
+            "echo set",
+            "echo env | grep x",
+            "echo env | cat",
+            "echo env | xargs rm -r",
+            "echo env | xargs grep -l sh",
+            "echo env > notes.md",
+            "x=$(echo env); echo \"$x\"",
+            "cat \"$(echo env)\"",
+            "mkdir \"$(echo env)\"",
+            "cat env",
+            "cat env | sh -c 'wc -l'",
+            "echo env | tee >(cat)",
+            "echo ls | sh",
+            "echo npm run set | sh",
+            "echo env; echo ls | sh",
+            "echo env | while read d; do ls \"$d\"; done",
+        ],
+        None,
     );
 }
 

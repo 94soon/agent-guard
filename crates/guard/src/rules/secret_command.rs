@@ -98,9 +98,12 @@ fn may_hold_a_leak(reading: &Reading<'_>) -> bool {
     visit(&reading.script, reading.text, &mut |item, text| {
         let Item::Nodes(nodes) = item else { return };
         for node in nodes {
+            // The end of a line makes one word a text of its own.
+            let mut line = |text: Vec<u8>| look(&[&text, &b"\n"[..]].concat());
             match &node.kind {
+                Kind::Command(command) => output::printed(command).into_iter().for_each(line),
+                Kind::Redirect(redirect) => line(outline(&redirect.target, text)),
                 Kind::Word(word) if word.script.is_none() => look(&outline(word, text)),
-                Kind::Redirect(redirect) => look(&outline(&redirect.target, text)),
                 Kind::Body(body) if body.script.is_none() => look(&outline(&body.text, text)),
                 Kind::Unread(_) => look(&text[node.span.clone()]),
                 _ => {}

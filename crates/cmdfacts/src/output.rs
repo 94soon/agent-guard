@@ -297,6 +297,32 @@ pub fn hides_pattern(command: &Command, text: &[u8]) -> bool {
             })
 }
 
+/// What `echo` or `printf` prints, as far as its words are known. `printf` can
+/// put each of its words on a line of its own.
+pub fn printed(command: &Command) -> Vec<Vec<u8>> {
+    let words = words_of(command).filter(|w| w.role == Role::Printed);
+    let words: Vec<&[u8]> = words.filter_map(literal).collect();
+    let texts = match &command.name {
+        Fact::Known(name) if name == b"echo" => vec![words.join(&b' ')],
+        _ => words.into_iter().map(<[u8]>::to_vec).collect(),
+    };
+    texts.iter().map(|text| with_lines(text)).collect()
+}
+
+// With the ends of lines and the tabs that `\n` and `\t` stand for.
+fn with_lines(text: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut bytes = text.iter().copied().peekable();
+    while let Some(byte) = bytes.next() {
+        out.push(match byte {
+            b'\\' if bytes.next_if_eq(&b'n').is_some() => b'\n',
+            b'\\' if bytes.next_if_eq(&b't').is_some() => b'\t',
+            _ => byte,
+        });
+    }
+    out
+}
+
 /// Whether a command prints the variables of the shell with their values.
 pub fn prints_variables(command: &Command) -> bool {
     let Fact::Known(name) = &command.name else {

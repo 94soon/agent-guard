@@ -143,6 +143,8 @@ enum Out {
     Vars(Variables),
     /// Where it may name a file or run.
     Loose,
+    /// To a shell, or to where a command starts, so that one word runs too.
+    Shell,
 }
 
 /// What the whole command does with the files and variables it writes.
@@ -572,7 +574,7 @@ impl Judge<'_> {
         match out {
             Out::Text => {}
             Out::Vars(names) => self.held.push((names.clone(), hit)),
-            Out::Loose => {
+            Out::Loose | Out::Shell => {
                 self.hit.get_or_insert(hit);
             }
         }
@@ -652,7 +654,7 @@ impl Judge<'_> {
         if self.writes_apart(own, text) {
             self.pipes(out, after, text)
         } else {
-            Out::Loose
+            into(own, text)
         }
     }
 
@@ -683,7 +685,7 @@ impl Judge<'_> {
                 Kind::Command(command) if piped => {
                     end = match self.stdin_to(command, &Out::Text) {
                         Out::Text if self.writes_apart(&command.nodes, text) => continue,
-                        Out::Text => Some(Out::Loose),
+                        Out::Text => Some(into(&command.nodes, text)),
                         other => Some(other),
                     };
                     break;
@@ -692,7 +694,11 @@ impl Judge<'_> {
                     end = Some(self.read_by_loop(inner, text));
                     break;
                 }
-                Kind::Compound(..) | Kind::Unread(_) if piped => {
+                Kind::Compound(_, inner) if piped => {
+                    end = Some(into(inner, text));
+                    break;
+                }
+                Kind::Unread(_) if piped => {
                     end = Some(Out::Loose);
                     break;
                 }
@@ -707,7 +713,7 @@ impl Judge<'_> {
     // Where the standard input of a command goes when it prints to `out`.
     fn stdin_to(&self, command: &Command, out: &Out) -> Out {
         let Fact::Known(name) = &command.name else {
-            return Out::Loose;
+            return Out::Shell;
         };
         if name == b"read" && command.wrappers.is_empty() {
             return variables_of(command);
@@ -729,6 +735,14 @@ impl Judge<'_> {
             && words_of(command).all(only_text)
         {
             out.clone()
+        } else if runs_words(name)
+            || matches!(name.as_slice(), b"." | b"source" | b"{}")
+            // Also `docker exec -i x sh`.
+            || words_of(command)
+                .filter(|w| matches!(w.role, Role::Name | Role::Unknown))
+                .any(|w| literal(w).is_some_and(|w| is_shell(basename(w))))
+        {
+            Out::Shell
         } else {
             Out::Loose
         }
@@ -874,6 +888,13 @@ impl Judge<'_> {
         let out = printed.as_ref().unwrap_or(out);
         // The value of any variable goes there.
         self.any_opened |= !matches!(out, Out::Text) && output::prints_variables(command);
+        if matches!(out, Out::Shell) {
+            for line in output::printed(command) {
+                if self.names.runs(&line) {
+                    self.found(out, line, None);
+                }
+            }
+        }
         // An operand xargs adds can be `-e`, or a file of the list.
         let xargs = command.wrappers.iter().any(|w| w == b"xargs");
         let last = words_of(command).last();
@@ -986,6 +1007,10 @@ impl Judge<'_> {
                     self.text(word, text, &Out::Loose);
                 }
             }
+            // `sh <(...)`
+            _ if matches!(input, Out::Shell) && text[word.span.start] == b'<' => {
+                self.text(word, text, input);
+            }
             _ if kept || !word.role.opens() && may_open(word) => self.text(word, text, &Out::Loose),
             Role::Message if self.uses.fed_shell => self.text(word, text, &Out::Loose),
             // `grep -l NAME > list`: the list does not hold the name.
@@ -1005,8 +1030,9 @@ impl Judge<'_> {
             }
             Role::Program("sh") => {
                 self.any_opened = true;
-                self.text(word, text, &Out::Loose);
+                self.text(word, text, &Out::Shell);
             }
+            Role::Name if !alone && literal(word).is_none() => self.text(word, text, &Out::Shell),
             Role::Program(language) if !several && !opens_files(language, word) => {
                 self.text(word, text, out);
             }
@@ -1130,6 +1156,11 @@ impl Judge<'_> {
                 self.script(word.script.as_ref(), text, &Out::Loose);
             } else if op == b"<<<" {
                 self.any_opened |= word.role == Role::Program("sh");
+                if let (Out::Shell, Some(line)) = (input, literal(word)) {
+                    if self.names.runs(line) {
+                        self.found(input, line.to_vec(), None);
+                    }
+                }
                 self.text(word, text, input);
             } else if !self.names.are_protected() && op == b"<" {
                 self.inside(word, text, input);
@@ -1341,7 +1372,8 @@ impl Judge<'_> {
                     let raw = &text[piece.span.clone()];
                     self.mention(raw, out);
                     // `${x:=NAME}` gives x the name too.
-                    let into = sets_variable(raw).filter(|_| !matches!(out, Out::Loose));
+                    let into =
+                        sets_variable(raw).filter(|_| matches!(out, Out::Text | Out::Vars(_)));
                     if let Some(name) = into {
                         let mut names = vec![name.to_vec()];
                         if let Out::Vars(more) = out {
@@ -1391,9 +1423,8 @@ impl Judge<'_> {
         }
         match out {
             Out::Text => {}
-            Out::Loose if any => self.any_opened = true,
-            Out::Vars(_) if any => self.any_opened = true,
-            Out::Loose => {
+            _ if any => self.any_opened = true,
+            Out::Loose | Out::Shell => {
                 self.opened.insert(name[..len].to_vec());
             }
             Out::Vars(to) => self.passed_on.push((name[..len].to_vec(), to.clone())),
@@ -1550,6 +1581,18 @@ fn copies_new(command: &Command) -> bool {
         }
     }
     new
+}
+
+// Where text goes that these nodes take: to a shell among them, as in
+// `| (sh)` and `tee >(sh)`, or anywhere.
+fn into(nodes: &[Node], text: &[u8]) -> Out {
+    let mut uses = Uses::default();
+    uses.nodes(nodes, text);
+    if uses.fed_shell {
+        Out::Shell
+    } else {
+        Out::Loose
+    }
 }
 
 fn first_command(nodes: &[Node]) -> Option<&Command> {
