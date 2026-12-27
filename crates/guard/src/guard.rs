@@ -13,7 +13,7 @@ use crate::block::{Block, Host, Reason};
 use crate::changes;
 use crate::folders::tool::{self, LeftOut};
 use crate::folders::{self, Plan};
-use crate::gate::{self, Secret, Stop};
+use crate::gate::{self, Stop};
 use crate::lists::{Lists, Patterns, normalize};
 use crate::mask::{Known, Outcome};
 use crate::names::Names;
@@ -22,7 +22,7 @@ use crate::reading::Reading;
 use crate::rules::protected_file::{Advice, Hit};
 use crate::rules::secret_command::Leak;
 use crate::rules::{guard_config, protected_file, secret_command};
-use crate::secrets::{self, Scanner};
+use crate::secrets::{self, Scanner, Secret};
 use crate::tools::{self, Read};
 use crate::view::{self, View, ViewRules};
 use crate::world::World;
@@ -88,24 +88,21 @@ impl Guard {
         gate::check(reading, &self.scanner).map_err(commit_block)
     }
 
-    /// Judges what is staged in the repository around `folder`. `programs` is
-    /// the `PATH` to look for git in.
-    pub fn check_staged(&self, folder: &Path, programs: &[u8]) -> Result<(), Block> {
-        gate::check_staged(folder, programs, &self.scanner).map_err(commit_block)
-    }
-
     /// Judges what is new in the files of the repository around `folder`.
+    /// `programs` is the `PATH` to look for git in.
     pub fn check_changes(&self, folder: &Path, programs: &[u8]) -> Result<(), Block> {
-        gate::check_changes(folder, programs, &self.scanner).map_err(|stop| match stop {
-            Stop::Secret(Secret { path, line, rule }) => Block::new(
-                Reason::SecretValue,
-                format!(
-                    "a changed file holds a secret value: {path}, line {line}, rule {rule}.\n\
-                     Take the value out before anything records or sends it."
-                ),
+        let found = gate::in_changes(folder, programs, &self.scanner);
+        let found = found.map_err(Block::check_failed)?.unwrap_or_default();
+        let Some(Secret { path, line, rule }) = found.into_iter().next() else {
+            return Ok(());
+        };
+        Err(Block::new(
+            Reason::SecretValue,
+            format!(
+                "a changed file holds a secret value: {path}, line {line}, rule {rule}.\n\
+                 Take the value out before anything records or sends it."
             ),
-            stop => commit_block(stop),
-        })
+        ))
     }
 
     /// Whether a call may have changed a file.

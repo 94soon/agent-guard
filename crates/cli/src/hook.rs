@@ -74,7 +74,7 @@ impl Hook {
             event: run.event,
             text,
             input,
-            guard: guard(run.host, &settings, false)?,
+            guard: guard(run.host, &settings)?,
             settings,
             state,
             home,
@@ -335,9 +335,8 @@ pub fn known_values(guard: &Guard, settings: &Settings, folder: &Path) -> Vec<St
     }
 }
 
-/// What the settings say a call is judged by. `trusted` tells whether the
-/// working folder may choose the rules.
-pub fn guard(host: Host, settings: &Settings, trusted: bool) -> Result<Guard, String> {
+/// What the settings say a call is judged by.
+fn guard(host: Host, settings: &Settings) -> Result<Guard, String> {
     let read = |name: &str| {
         let Some(path) = settings.path(name) else {
             return Ok(None);
@@ -350,16 +349,24 @@ pub fn guard(host: Host, settings: &Settings, trusted: bool) -> Result<Guard, St
         read(settings::DENY_READ_PATHS)?.map_or_else(Lists::default, |t| Lists::new(&t));
     lists.allows_committed = settings.word(settings::TRACKED_FILE_EXCEPTION) == "on";
     let patterns = read(settings::DENY_BASH_PATTERNS)?.unwrap_or_default();
-    let scanner = settings.path(settings::GITLEAKS_CONFIG);
     Ok(Guard {
         host,
         lists,
         patterns: Patterns::read(&patterns).map_err(|line| {
             format!("line {line} of the file in AGENT_GUARD_DENY_BASH_PATTERNS is no expression")
         })?,
-        scanner: match scanner {
-            Some(file) => Scanner::with_config(file, trusted).map_err(|e| e.to_string())?,
-            None => Scanner::default(),
-        },
+        scanner: scanner(settings, false)?,
     })
+}
+
+/// The rules for secret values. `trusted` tells whether the working folder may
+/// choose them.
+pub fn scanner(settings: &Settings, trusted: bool) -> Result<Scanner, String> {
+    let mut scanner = match settings.path(settings::GITLEAKS_CONFIG) {
+        Some(file) => Scanner::with_config(file, trusted).map_err(|e| e.to_string())?,
+        None => Scanner::default(),
+    };
+    let most = settings.at_least(settings::SCAN_INPUT_MAX_BYTES, scanner.most_new_bytes);
+    scanner.most_new_bytes = most;
+    Ok(scanner)
 }

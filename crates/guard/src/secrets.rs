@@ -79,8 +79,40 @@ fn is_checksum(text: &[u8], path: Option<&str>, found: &Found) -> bool {
     lockfile.is_some_and(|kind| kind.is_checksum(text, found.start, found.end))
 }
 
+/// Where a secret value is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Secret {
+    /// Empty for the message of a commit.
+    pub path: String,
+    pub line: usize,
+    pub rule: String,
+}
+
+impl Secret {
+    pub(crate) fn new(path: &str, found: &Found) -> Self {
+        Secret {
+            path: path.to_owned(),
+            line: found.line,
+            rule: found.rule.to_string(),
+        }
+    }
+}
+
+/// The entry of `.gitleaksignore` that lets it pass.
+impl fmt::Display for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{}:{}", self.path, self.rule, self.line)
+    }
+}
+
+/// How much new text of a repository is looked through, unless the user says
+/// more. A second is enough for it.
+pub const NEW_BYTES: usize = 100 << 20;
+
 /// The rules to search with.
 pub struct Scanner {
+    /// A repository with more new text than this is not looked through.
+    pub most_new_bytes: usize,
     filter: Filter,
     // The built-in rules, when the user's configuration goes without them.
     // Output is masked by them all the same.
@@ -91,6 +123,7 @@ impl Default for Scanner {
     /// The built-in rules alone.
     fn default() -> Self {
         Scanner {
+            most_new_bytes: NEW_BYTES,
             filter: Filter::builtin(),
             for_output: None,
         }
@@ -113,6 +146,7 @@ impl Scanner {
             ))
         })?;
         Ok(Scanner {
+            most_new_bytes: NEW_BYTES,
             filter,
             for_output: (!layers.has_default_rules).then(Filter::builtin),
         })

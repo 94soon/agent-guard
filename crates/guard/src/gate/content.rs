@@ -31,8 +31,18 @@ pub struct Push {
     pub tags: bool,
 }
 
-/// Why git gave no answer.
+/// Why git gave no answer, or not all of it was looked at.
 pub type Error = String;
+
+/// Gets each file.
+type Each<'a> = &'a mut dyn FnMut(Added) -> Result<(), Error>;
+
+pub fn too_much(most: usize) -> Error {
+    format!(
+        "more than {most} bytes are new in this repository. Name large files in .gitignore, or \
+         set AGENT_GUARD_SCAN_INPUT_MAX_BYTES to a larger number"
+    )
+}
 
 /// How to ask git about a folder.
 pub struct Git {
@@ -133,35 +143,40 @@ impl Repository {
 
     /// The lines that the index adds to the last commit, or to every parent of
     /// a merge.
-    pub fn staged(&self, each: &mut dyn FnMut(Added)) -> Result<(), Error> {
+    pub fn staged(&self, each: Each<'_>) -> Result<(), Error> {
         let cached = OsString::from("--cached");
         let mut added = Vec::new();
-        self.diff(&[cached.clone()], &mut |file| added.push(file))?;
+        self.diff(&[cached.clone()], &mut |file| {
+            added.push(file);
+            Ok(())
+        })?;
         for parent in &self.merged {
             let mut new = Vec::new();
             self.diff(&[cached.clone(), parent.clone()], &mut |file| {
-                new.push(file)
+                new.push(file);
+                Ok(())
             })?;
             for file in &mut added {
                 let other = new.iter().find(|other| other.path == file.path);
                 file.keep(other.map_or(&[], |other| &other.lines));
             }
         }
-        added.into_iter().for_each(each);
-        Ok(())
+        added.into_iter().try_for_each(each)
     }
 
     /// The lines that the files that git knows add to the index.
-    pub fn changed(&self, specs: &[OsString], each: &mut dyn FnMut(Added)) -> Result<(), Error> {
+    pub fn changed(&self, specs: &[OsString], each: Each<'_>) -> Result<(), Error> {
         self.diff(&[&["--".into()], specs].concat(), each)
     }
 
-    /// The files git does not know, with those it ignores if `ignored`.
+    /// The files git does not know, with those it ignores if `ignored`. One of
+    /// more than `most` bytes is an error.
     pub fn untracked(
         &self,
         specs: &[OsString],
         ignored: bool,
-        each: &mut dyn FnMut(Added),
+        most: usize,
+        each: Each<'_>,
     ) -> Result<(), Error> {
         let mut git = self.git.command();
         git.args(["ls-files", "-z", "--others", "--full-name"]);
@@ -179,6 +194,7 @@ impl Repository {
                 }
                 // A repository in this one, of which git keeps the commit.
                 Ok(data) if data.is_dir() => continue,
+                Ok(data) if data.len() > most as u64 => return Err(too_much(most)),
                 Ok(_) => fs::read(&file),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
                 Err(e) => Err(e),
@@ -187,14 +203,14 @@ impl Repository {
                 path: String::from_utf8_lossy(name).into_owned(),
                 text: read.map_err(|e| format!("{} cannot be read: {e}", file.display()))?,
                 lines: Vec::new(),
-            });
+            })?;
         }
         Ok(())
     }
 
     /// The lines that each commit adds that the remote does not have, and the
     /// messages of these commits.
-    pub fn outgoing(&self, push: &Push, each: &mut dyn FnMut(Added)) -> Result<(), Error> {
+    pub fn outgoing(&self, push: &Push, each: Each<'_>) -> Result<(), Error> {
         let mut revisions: Vec<OsString> = Vec::new();
         let mut any_branch = push.any_branch;
         match &push.sources {
@@ -289,7 +305,7 @@ impl Repository {
         Ok(entries.any(|entry| !safe.contains(&entry)))
     }
 
-    fn diff(&self, args: &[OsString], each: &mut dyn FnMut(Added)) -> Result<(), Error> {
+    fn diff(&self, args: &[OsString], each: Each<'_>) -> Result<(), Error> {
         let mut git = self.git.command();
         git.arg("diff").args(DIFF_OPTIONS).args(args);
         stream(git, each)
@@ -326,7 +342,7 @@ const DIFF_OPTIONS: [&str; 11] = [
 ];
 
 fn output(mut git: Command) -> Result<Option<Vec<u8>>, Error> {
-    let out = git.output().map_err(|e| format!("git did not run: {e}"))?;
+    let out = git.output().map_err(failed)?;
     match out.status.code() {
         Some(0) => Ok(Some(out.stdout)),
         Some(_) => Ok(None),
@@ -334,13 +350,16 @@ fn output(mut git: Command) -> Result<Option<Vec<u8>>, Error> {
     }
 }
 
-fn stream(mut git: Command, each: &mut dyn FnMut(Added)) -> Result<(), Error> {
-    let failed = |e: io::Error| format!("git did not run: {e}");
+fn failed(e: io::Error) -> Error {
+    format!("git did not run: {e}")
+}
+
+fn stream(mut git: Command, each: Each<'_>) -> Result<(), Error> {
     let mut child = git.stdout(Stdio::piped()).spawn().map_err(failed)?;
     let out = child.stdout.take().expect("it is piped");
     let read = read_patch(BufReader::new(out), each);
     let status = child.wait().map_err(failed)?;
-    read.map_err(failed)?;
+    read?;
     match status.success() {
         true => Ok(()),
         false => Err(format!("git ended with {status}")),
@@ -350,7 +369,7 @@ fn stream(mut git: Command, each: &mut dyn FnMut(Added)) -> Result<(), Error> {
 // Reads what `git diff` and `git log` print with `DIFF_OPTIONS`. Every line of a
 // hunk starts with a blank, `+`, `-` or `\`, so that no content can be taken for
 // what stands around it.
-fn read_patch(mut from: impl BufRead, each: &mut dyn FnMut(Added)) -> io::Result<()> {
+fn read_patch(mut from: impl BufRead, each: Each<'_>) -> Result<(), Error> {
     enum In {
         Header,
         // The parents, and the number of the next line of the new file.
@@ -362,24 +381,25 @@ fn read_patch(mut from: impl BufRead, each: &mut dyn FnMut(Added)) -> io::Result
     let mut line = Vec::new();
     let mut done = |file: &mut Added| {
         let file = std::mem::take(file);
-        if !file.text.is_empty() {
-            each(file);
+        match file.text.is_empty() {
+            true => Ok(()),
+            false => each(file),
         }
     };
-    while from.read_until(b'\n', &mut line)? > 0 {
+    while from.read_until(b'\n', &mut line).map_err(failed)? > 0 {
         let bare = line.strip_suffix(b"\n").unwrap_or(&line);
         match &mut place {
             In::Message if bare == b"\0" => {
-                done(&mut file);
+                done(&mut file)?;
                 place = In::Header;
             }
             In::Message => file.text.extend_from_slice(&line),
             _ if bare == b"\0" => {
-                done(&mut file);
+                done(&mut file)?;
                 place = In::Message;
             }
             _ if bare.starts_with(b"diff --") => {
-                done(&mut file);
+                done(&mut file)?;
                 place = In::Header;
             }
             _ if bare.starts_with(b"@@") => {
@@ -410,8 +430,7 @@ fn read_patch(mut from: impl BufRead, each: &mut dyn FnMut(Added)) -> io::Result
         }
         line.clear();
     }
-    done(&mut file);
-    Ok(())
+    done(&mut file)
 }
 
 // `@@ -1 +2,3 @@`, with one `@` and one `-` more for each parent more.
@@ -432,6 +451,7 @@ mod tests {
         let mut each = |file: Added| {
             let text = String::from_utf8(file.text).unwrap();
             files.push((file.path, text, file.lines));
+            Ok(())
         };
         read_patch(patch.as_bytes(), &mut each).unwrap();
         files

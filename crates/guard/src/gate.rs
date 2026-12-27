@@ -16,10 +16,10 @@ use cmdfacts::{
     Command, Fact, Item, Kind, Made, Node, Script, Word, assigns, literal, visit, words_of,
 };
 
-use self::content::{Added, Git, Repository};
+use self::content::{Added, Error, Git, Repository};
 use self::options::{Act, Arg, Files, Globals};
 use crate::reading::Reading;
-use crate::secrets::{IgnoreList, Scanner};
+use crate::secrets::{IgnoreList, Scanner, Secret};
 use crate::world::World;
 
 /// How many aliases one command may stand behind.
@@ -51,17 +51,8 @@ pub enum Stop {
     Failed(String),
 }
 
-/// Where a secret value is.
-#[derive(Debug, PartialEq)]
-pub struct Secret {
-    /// Empty for the message of a commit.
-    pub path: String,
-    pub line: usize,
-    pub rule: String,
-}
-
-impl From<content::Error> for Stop {
-    fn from(why: content::Error) -> Self {
+impl From<Error> for Stop {
+    fn from(why: Error) -> Self {
         Stop::Failed(why)
     }
 }
@@ -101,27 +92,37 @@ pub fn check(reading: &Reading<'_>, scanner: &Scanner) -> Result<(), Stop> {
     Ok(())
 }
 
-/// Looks through all that is new in the files of the repository around `folder`.
-/// A folder in no repository has nothing to look through.
-pub fn check_changes(folder: &Path, programs: &[u8], scanner: &Scanner) -> Result<(), Stop> {
+/// Finds the secrets in all that is new in the files of the repository around
+/// `folder`, or None where there is no repository.
+pub fn in_changes(
+    folder: &Path,
+    programs: &[u8],
+    scanner: &Scanner,
+) -> Result<Option<Vec<Secret>>, Error> {
     let Some(repository) = Repository::open(Git::new(programs, folder, &[])?)? else {
-        return Ok(());
+        return Ok(None);
     };
-    scan(&repository, &Act::Commit(Files::None), folder, scanner)?;
+    let mut found = scan(&repository, &Act::Commit(Files::None), folder, scanner)?;
     let all = Act::Add {
         files: Files::All,
         untracked: true,
         ignored: false,
     };
-    scan(&repository, &all, folder, scanner)
+    found.extend(scan(&repository, &all, folder, scanner)?);
+    Ok(Some(found))
 }
 
-/// Judges what is staged in the repository around `folder`, for the hook that
-/// git runs before a commit.
-pub fn check_staged(folder: &Path, programs: &[u8], scanner: &Scanner) -> Result<(), Stop> {
-    let git = Git::new(programs, folder, &[])?;
-    let repository = Repository::open(git)?.ok_or("this folder is in no repository".to_owned())?;
-    scan(&repository, &Act::Commit(Files::None), folder, scanner)
+/// Finds the secrets in what is staged in the repository around `folder`, or
+/// None where there is no repository.
+pub fn in_index(
+    folder: &Path,
+    programs: &[u8],
+    scanner: &Scanner,
+) -> Result<Option<Vec<Secret>>, Error> {
+    let repository = Repository::open(Git::new(programs, folder, &[])?)?;
+    let act = Act::Commit(Files::None);
+    let found = repository.map(|repository| scan(&repository, &act, folder, scanner));
+    found.transpose()
 }
 
 /// One use of git that puts something into a commit or sends commits.
@@ -322,7 +323,12 @@ impl Gate<'_> {
                 false => None,
             };
             match repository {
-                Some(repository) => scan(&repository, &call.act, folder, scanner)?,
+                Some(repository) => {
+                    let found = scan(&repository, &call.act, folder, scanner)?;
+                    if let Some(first) = found.into_iter().next() {
+                        return Err(Stop::Secret(first));
+                    }
+                }
                 None if call.may_be_new && folders.len() == 1 && call.act != Act::Any => {
                     return Err(Stop::Unknown("its repository is not there yet"));
                 }
@@ -335,24 +341,27 @@ impl Gate<'_> {
 }
 
 // Looks through all that `act` would record.
-fn scan(repository: &Repository, act: &Act, folder: &Path, scanner: &Scanner) -> Result<(), Stop> {
+fn scan(
+    repository: &Repository,
+    act: &Act,
+    folder: &Path,
+    scanner: &Scanner,
+) -> Result<Vec<Secret>, Error> {
     let ignored = IgnoreList::read(&[&repository.top, folder]);
     let ignored = ignored.map_err(|e| e.to_string())?;
-    let mut stop = None;
+    let mut secrets = Vec::new();
+    let mut bytes = 0;
     let mut each = |file: Added| {
-        if stop.is_none() {
-            let path = Some(&*file.path).filter(|path| !path.is_empty());
-            stop = match scanner.find_in_repository(&file.text, path, &file.lines, &ignored) {
-                Ok(found) => found.into_iter().next().map(|found| {
-                    Stop::Secret(Secret {
-                        path: file.path,
-                        line: found.line,
-                        rule: found.rule.to_string(),
-                    })
-                }),
-                Err(e) => Some(Stop::Failed(e.to_string())),
-            };
+        bytes += file.text.len();
+        if bytes > scanner.most_new_bytes {
+            return Err(content::too_much(scanner.most_new_bytes));
         }
+        let path = Some(&*file.path).filter(|path| !path.is_empty());
+        let found = scanner.find_in_repository(&file.text, path, &file.lines, &ignored);
+        for found in found.map_err(|e| e.to_string())? {
+            secrets.push(Secret::new(&file.path, &found));
+        }
+        Ok(())
     };
     if matches!(act, Act::Commit(_) | Act::Any) {
         repository.staged(&mut each)?;
@@ -371,16 +380,16 @@ fn scan(repository: &Repository, act: &Act, folder: &Path, scanner: &Scanner) ->
         Act::Any => (&Files::None, None),
     };
     let specs = match files {
-        Files::None => return stop.map_or(Ok(()), Err),
+        Files::None => return Ok(secrets),
         // The whole repository, also from a folder in it.
         Files::All => &[OsString::from(":/")][..],
         Files::Named(specs) => specs,
     };
     repository.changed(specs, &mut each)?;
     if let Some(ignored) = untracked {
-        repository.untracked(specs, ignored, &mut each)?;
+        repository.untracked(specs, ignored, scanner.most_new_bytes, &mut each)?;
     }
-    stop.map_or(Ok(()), Err)
+    Ok(secrets)
 }
 
 // Where a use of git may run.

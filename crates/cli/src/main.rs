@@ -6,6 +6,7 @@ mod event;
 mod hook;
 mod injected;
 mod owned;
+mod scan;
 mod settings;
 mod state;
 #[cfg(test)]
@@ -17,7 +18,10 @@ use std::process::ExitCode;
 
 const USAGE: &str = "\
 usage: agent-guard hook claude|codex EVENT
-       agent-guard mask-file [--key-paths] [--] FILE";
+       agent-guard mask-file [--key-paths] [--] FILE
+       agent-guard scan-path [--] PATH...
+       agent-guard scan-staged
+       agent-guard scan-working-tree";
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -26,6 +30,9 @@ fn main() -> ExitCode {
     let done = match words[..] {
         ["hook", host, event] => Some(hook::run(host, event)),
         ["mask-file", ..] => view::mask_file(&paths),
+        ["scan-path", ..] => scan::run("scan-path", &paths),
+        ["scan-staged"] => scan::run("scan-staged", &[]),
+        ["scan-working-tree"] => scan::run("scan-working-tree", &[]),
         _ => None,
     };
     done.unwrap_or_else(|| {

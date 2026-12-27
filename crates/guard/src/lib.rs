@@ -5,6 +5,7 @@
 
 mod block;
 mod changes;
+mod files;
 mod folders;
 mod gate;
 mod guard;
@@ -26,6 +27,8 @@ pub mod view;
 mod world;
 
 pub use block::{Block, Host, Reason};
+pub use files::{Searched, in_files};
+pub use gate::{in_changes, in_index};
 pub use guard::{Change, Guard};
 pub use lists::{Lists, Patterns};
 pub use reading::Reading;

@@ -308,14 +308,35 @@ fn a_commit_that_cannot_be_looked_through_blocks() {
 fn the_hook_of_git_judges_what_is_staged() {
     let repo = Repo::new();
     let sub = repo.folder.path().join("r/sub");
-    let check = || check_staged(&sub, PATH, &Scanner::default());
-    assert_eq!(check(), Ok(()));
-    repo.write("r/clean", "SECRET\n");
+    let found = || {
+        let found = in_index(&sub, PATH, &Scanner::default()).unwrap();
+        let found = found.unwrap().into_iter().map(|found| found.to_string());
+        found.collect::<Vec<_>>()
+    };
+    assert_eq!(found(), [""; 0]);
+    repo.write("r/clean", "SECRET\n\nSECRET\n");
     repo.git("r", "add clean");
-    assert!(matches!(check(), Err(Stop::Secret(found)) if found.path == "clean"));
+    assert_eq!(found(), ["clean:jwt:1", "clean:jwt:3"]);
     // The user can let one finding pass, by its place.
     repo.write("r/.gitleaksignore", "clean:jwt:1\n");
-    assert_eq!(check(), Ok(()));
-    let outside = check_staged(Path::new("/"), PATH, &Scanner::default());
-    assert!(matches!(outside, Err(Stop::Failed(_))));
+    assert_eq!(found(), ["clean:jwt:3"]);
+    assert_eq!(
+        in_index(Path::new("/"), PATH, &Scanner::default()),
+        Ok(None)
+    );
+}
+
+#[test]
+fn more_new_text_than_the_limit_is_an_error() {
+    let repo = Repo::new();
+    let folder = repo.folder.path().join("r");
+    let mut scanner = Scanner::default();
+    scanner.most_new_bytes = 100;
+    repo.write("r/new", &"a\n".repeat(60));
+    let error = in_changes(&folder, PATH, &scanner).unwrap_err();
+    assert!(error.contains("more than 100 bytes"), "{error}");
+    scanner.most_new_bytes = 120;
+    assert_eq!(in_changes(&folder, PATH, &scanner), Ok(Some(vec![])));
+    repo.write("r/clean", "b\n");
+    assert!(in_changes(&folder, PATH, &scanner).is_err());
 }

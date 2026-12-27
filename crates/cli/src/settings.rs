@@ -98,15 +98,22 @@ impl Settings {
     /// The settings for a command that an agent reaches, or why the personal
     /// file cannot be used.
     pub fn of_user(home: &Path) -> Result<Self, String> {
-        let file = home.join(FOLDER).join("settings");
-        let in_file = match fs::symlink_metadata(&file) {
-            Ok(_) => read_file(&file).map_err(|why| format!("{}: {why}", file.display()))?,
-            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
-                BTreeMap::new()
+        Ok(Settings::merge(personal(home)?, variable))
+    }
+
+    /// The settings for a command that the user or a build server runs, where a
+    /// variable counts whatever it does.
+    pub fn of_command(home: &Path) -> Result<Self, String> {
+        let mut values = personal(home)?;
+        for (name, _) in &NAMES {
+            if let Some(value) = variable(name).filter(|value| !value.is_empty()) {
+                values.insert(name, value);
             }
-            Err(e) => return Err(format!("{} cannot be read: {e}", file.display())),
-        };
-        Ok(Settings::merge(in_file, variable))
+        }
+        Ok(Settings {
+            values,
+            ..Settings::default()
+        })
     }
 
     fn merge(
@@ -171,6 +178,12 @@ impl Settings {
         self.values.get(name).map(Path::new)
     }
 
+    /// The number of a setting that is not smaller than `least`.
+    pub fn at_least(&self, name: &str, least: usize) -> usize {
+        let number = self.values.get(name).and_then(|value| value.parse().ok());
+        number.map_or(least, |number: usize| number.max(least))
+    }
+
     /// The files of a setting that can have several.
     pub fn paths(&self, name: &str) -> impl Iterator<Item = &Path> {
         let value = self.values.get(name).map_or("", String::as_str);
@@ -181,6 +194,18 @@ impl Settings {
 fn variable(name: &str) -> Option<String> {
     let value = env::var_os(format!("{PREFIX}{name}"))?;
     Some(value.to_string_lossy().into_owned())
+}
+
+/// What the personal settings file sets, if there is one.
+fn personal(home: &Path) -> Result<BTreeMap<&'static str, String>, String> {
+    let file = home.join(FOLDER).join("settings");
+    match fs::symlink_metadata(&file) {
+        Ok(_) => read_file(&file).map_err(|why| format!("{}: {why}", file.display())),
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            Ok(BTreeMap::new())
+        }
+        Err(e) => Err(format!("{} cannot be read: {e}", file.display())),
+    }
 }
 
 fn read_file(file: &Path) -> Result<BTreeMap<&'static str, String>, String> {
