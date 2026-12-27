@@ -1,9 +1,9 @@
 ## Unreleased
 
 - 폐기 예정: 다음 메이저 버전에서 아래 기능이 빠지거나 바뀝니다. 켜 둔 기능이 있으면 세션을 시작할 때 버전마다 한 번 알리고, 없으면 아무것도 나오지 않습니다. 이번 릴리스의 판정과 가리기는 그대로입니다. 옮기는 법은 [설치 안내](https://github.com/94soon/agent-guard/blob/main/docs/installation.ko.md#before-the-next-major-version)에 있습니다. (94S-4065)
-  - 정책 묶음(policy pack): agent-guard 설정 폴더의 규칙 파일 두 개, `secrets.toml`(무엇을 찾을지)과 `rules.toml`(무엇을 막거나 물을지)로 바뀝니다. 정책 묶음이 보던 호출은 옮기거나 그 파일을 지울 때까지 막힙니다.
-  - 개인정보 검사(`AGENT_GUARD_PII_*`): `secrets.toml`의 규칙이 되고, 외부 서비스 연결 두 개(`http`, `pleno`)는 끝납니다. 이 검사가 보던 호출은 옮기거나 끌 때까지 막힙니다.
-  - 컨테이너 보호(`AGENT_GUARD_SESSION_ROLE`, `protected-containers.txt`): 없어집니다. Claude Code나 Codex의 권한 규칙을 쓰세요.
+  - 정책 묶음(policy pack): agent-guard 설정 폴더의 규칙 파일 두 개, `secrets.toml`(무엇을 찾을지)과 `rules.toml`(무엇을 막거나 물을지)로 바뀝니다. 업그레이드한 뒤에는 가리기만 하는 묶음이라도, 옮기거나 그 파일을 지울 때까지 묶음이 보는 호출이 막힙니다.
+  - 개인정보 검사(`AGENT_GUARD_PII_*`): `secrets.toml`의 규칙이 되고, 외부 서비스 연결 두 개(`http`, `pleno`)는 끝납니다. 업그레이드한 뒤에는 `mask`로 쓰던 경우에도, 옮기거나 끌 때까지 이 검사가 보는 호출이 막힙니다.
+  - 컨테이너 보호(`AGENT_GUARD_SESSION_ROLE`, `protected-containers.txt`): 없어집니다. 이름(`agent_type`)에 `review`가 들어간 Claude Code 에이전트에는 설정 없이도 켜져 있는데, 여기서도 없어지며 이 경우는 세션을 시작할 때 알리지 않습니다. Claude Code나 Codex의 권한 규칙을 쓰세요.
   - `AGENT_GUARD_KEY_NAME_REDACT`, `AGENT_GUARD_WRITE_SECRET_MODE=suggest`: 없어집니다. 설정을 지우세요. 차단 메시지가 항상 줄, 규칙, 고치는 법을 알려 줍니다.
   - `agent-guard plugin install`, `update`, `uninstall`과 새 릴리스 확인: 없어집니다. Claude Code나 Codex의 플러그인 명령을 쓰세요. 이 명령들은 이제 실행할 때 표준 오류로도 알립니다.
   - gitleaks 선택과 설치(`AGENT_GUARD_GITLEAKS_BIN`, `AGENT_GUARD_GITLEAKS_BIN_DIR`, `AGENT_GUARD_GITLEAKS_HELPER`로 시작하는 설정, `setup --install`, `setup --install-gitleaks-helper`, `checksum`, GitHub Action의 gitleaks 입력): 규칙이 agent-guard 안에 들어가므로 필요 없어집니다. 명령은 표준 오류로, Action 입력은 GitHub의 경고로도 알립니다. 업그레이드할 때까지는 지금처럼 두세요.

@@ -48,7 +48,7 @@ fi
 
 printf '%s\n' 'agent-guard: the next major version removes checksum; gitleaks no longer has to be installed, because the rules come inside agent-guard' >&2
 
-LOCAL_OS=$(uname -s |tr '[:upper:]' '[:lower:]')
+LOCAL_OS=$(uname -s | tr '[:upper:]' '[:lower:]')
 LOCAL_ARCH=$(uname -m)
 case "$LOCAL_ARCH" in
   x86_64|amd64) LOCAL_ARCH=x64 ;;

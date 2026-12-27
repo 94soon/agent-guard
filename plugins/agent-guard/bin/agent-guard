@@ -11683,10 +11683,10 @@ session_start_record() {
 # unless there is something to tell. Sets AG_REMOVAL_NOTICE.
 session_start_removal_notice() {
   AG_REMOVAL_NOTICE= rn_ids=
-  ! policy_packs_present || removal_notice_add policy 'Policy packs are replaced by two rule files in the agent-guard config folder, secrets.toml (what to find) and rules.toml (what to block or ask); calls your pack looks at stay blocked until you move the pack or remove it.'
+  ! policy_packs_present || removal_notice_add policy 'Policy packs are replaced by two rule files in the agent-guard config folder, secrets.toml (what to find) and rules.toml (what to block or ask); after the upgrade, calls your pack looks at are blocked until you move the pack or remove it.'
   case ${AGENT_GUARD_PII_HOOK_MODE:-off}${AGENT_GUARD_PII_PROVIDER:-} in
     off) ;;
-    *) removal_notice_add pii 'Personal data checks (the AGENT_GUARD_PII settings) become rules in a new file, secrets.toml, and the connections to outside services (http and pleno) end; calls they look at stay blocked until you move the settings or switch them off.' ;;
+    *) removal_notice_add pii 'Personal data checks (the AGENT_GUARD_PII settings) become rules in a new file, secrets.toml, and the connections to outside services (http and pleno) end; after the upgrade, calls they look at are blocked until you move the settings or switch them off.' ;;
   esac
   if [ -n "${AGENT_GUARD_SESSION_ROLE:-}" ] || [ -e "${HOME:-}/.config/agent-guard/protected-containers.txt" ]; then
     removal_notice_add container 'The container guard (AGENT_GUARD_SESSION_ROLE and protected-containers.txt) is removed; use the permission rules of Claude Code or Codex.'
