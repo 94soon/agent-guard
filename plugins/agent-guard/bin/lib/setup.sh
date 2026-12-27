@@ -991,4 +991,4 @@ setup_shell_migrate() {
   return "$sm_status"
 }
 
-AG_LIB_VERSION=3.22.7
+AG_LIB_VERSION=3.23.0
