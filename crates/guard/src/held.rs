@@ -51,8 +51,8 @@ pub enum Below {
     These(Rc<Vec<Held>>),
     /// Every file below a protected folder is protected.
     Every,
-    /// Not all of it was looked through.
-    Unsure,
+    /// Not all of it was looked through. Those found until then.
+    Unsure(Rc<Vec<Held>>),
 }
 
 /// How a search goes through a folder.
@@ -99,17 +99,18 @@ impl<'a> Disk<'a> {
         }
         self.limit = limit;
         let below = match folder.canonicalize() {
-            _ if self.count().is_none() => return Below::Unsure,
+            _ if self.count().is_none() => return Below::Unsure(Rc::default()),
             Ok(root) if self.is_inside(&root) => Below::Every,
             Ok(root) => {
                 let key = (root, walk);
                 match self.walked.get(&key) {
                     Some(below) => below.clone(),
                     None => {
+                        let mut held = Vec::new();
                         // With more time it may still reach the end.
-                        let Some(held) = self.walk(&key.0, walk) else {
-                            return Below::Unsure;
-                        };
+                        if self.walk(&key.0, walk, &mut held).is_none() {
+                            return Below::Unsure(Rc::new(held));
+                        }
                         let below = Below::These(Rc::new(held));
                         self.walked.insert(key, below.clone());
                         below
@@ -117,7 +118,7 @@ impl<'a> Disk<'a> {
                 }
             }
             Err(e) if leads_nowhere(&e) => Below::These(Rc::default()),
-            Err(_) => Below::Unsure,
+            Err(_) => Below::Unsure(Rc::default()),
         };
         self.named.insert(key, below.clone());
         below
@@ -143,16 +144,16 @@ impl<'a> Disk<'a> {
         self.lists.protects(&path) || self.lists.protects(&path.to_ascii_lowercase())
     }
 
-    // None where the walk did not reach the end. Only a folder this user may not
-    // read is passed over, as the search cannot read it either.
-    fn walk(&mut self, root: &Path, walk: Walk) -> Option<Vec<Held>> {
+    // Puts what it finds into `out`. None where the walk did not reach the end.
+    // Only a folder this user may not read is passed over, as the search cannot
+    // read it either.
+    fn walk(&mut self, root: &Path, walk: Walk, out: &mut Vec<Held>) -> Option<()> {
         match root.metadata() {
             Ok(root) if root.is_dir() => {}
-            Ok(_) => return Some(Vec::new()),
-            Err(e) if leads_nowhere(&e) => return Some(Vec::new()),
+            Ok(_) => return Some(()),
+            Err(e) if leads_nowhere(&e) => return Some(()),
             Err(_) => return None,
         }
-        let mut out = Vec::new();
         let mut entered = HashSet::from([root.to_path_buf()]);
         let mut left: Vec<(PathBuf, Option<Vec<u8>>, Rc<Path>)> =
             vec![(root.to_path_buf(), None, root.into())];
@@ -217,7 +218,7 @@ impl<'a> Disk<'a> {
                 }
             }
         }
-        Some(out)
+        Some(())
     }
 }
 

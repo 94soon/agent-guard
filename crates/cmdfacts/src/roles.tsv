@@ -73,7 +73,7 @@ grep,egrep,fgrep	-	--exclude --exclude-dir	pattern	-
 grep,egrep,fgrep	-	1	pattern	-e --regexp -f --file
 grep,egrep,fgrep	-	*	read	-
 rg	-	-[iISsnNlcovwxFUuHLPazqbp0.] --hidden --unrestricted --no-ignore --no-ignore-vcs --no-ignore-parent --no-ignore-global --no-ignore-dot --column --vimgrep --trim --stats --null --count-matches --crlf --line-regexp --passthru --line-buffered --one-file-system --glob-case-insensitive --multiline-dotall --binary --pretty --ignore-case --smart-case --case-sensitive --line-number --no-line-number --count --files-with-matches --files-without-match --only-matching --fixed-strings --word-regexp --invert-match --no-filename --with-filename --no-heading --heading --multiline --pcre2 --follow --text --no-messages --quiet --json --no-config --files	flag	-
-rg	-	-A -B -C -m -j -M -t -T -E -r --type --type-not --type-add --type-clear --engine--max-count --max-depth --context --after-context --before-context --color --colors --encoding --replace --sort --sortr --max-columns --threads	value	-
+rg	-	-A -B -C -m -j -M -t -T -E -r --type --type-not --type-add --type-clear --engine --max-count --max-depth --context --after-context --before-context --color --colors --encoding --replace --sort --sortr --max-columns --threads	value	-
 rg	-	-e --regexp	pattern	-
 rg	-	-f --file	read	-
 rg	-	-g --glob --iglob	filter	-

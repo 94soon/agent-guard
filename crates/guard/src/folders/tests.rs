@@ -144,6 +144,15 @@ fn a_search_without_a_sure_place_blocks_where_a_protected_file_is() {
         "c='grep -r'; $c x .",
         "c='rg x'\n$c . | head",
         "f() { cat; }; sudo sh -c 'grep -r x .'",
+        "alias a=b; find . -type f | xargs grep x",
+        "echo 'grep() { cat; }' > a.sh; . ./a.sh; grep -r x .",
+        "make; . ./a.sh; grep -r x .",
+        "make & . ./a.sh; find . -type f | xargs grep x",
+        "for i in 1 2; do . ./a.sh; grep -r x .; make; done",
+        ". /dev/stdin <<'E'\ngrep() { cat; }\nE\ngrep -r x .",
+        ". \"$f\"; grep -r x .",
+        ". ./a.sh; alias a=b; grep -r x .",
+        "{ . ./a.sh; eval \"$x\"; }; grep -r x .",
         "grep() { cat; }; grep -r x .",
         "echo `grep -r x .`",
         "cd src; grep -r 'x .",
@@ -186,6 +195,9 @@ fn a_search_among_other_commands_leaves_the_files_out() {
         "show() { git show HEAD:$1 | awk -v a=$2 'NR>=a'; }; show src/a.ts 1; git grep --untracked x",
         "for u in x y; do git grep --untracked \"$u\" -- src; done",
         "cd src && git grep --untracked x -- *.ts ':!*.test.ts'",
+        "A=1; . ./env.sh; git grep --untracked x -- '*'",
+        "source venv/bin/activate 2>/dev/null && grep -rn x .",
+        ". a.sh; . b.sh; find . -type f | xargs grep x",
     ] {
         assert!(rewritten(&folder, text).contains(".env"), "{text}");
     }
@@ -288,7 +300,7 @@ fn a_find_leaves_out_what_the_search_behind_it_may_not_read() {
 }
 
 #[test]
-fn a_find_that_starts_a_reader_counts_by_the_setting() {
+fn a_list_of_files_for_a_reader_counts_by_the_setting() {
     let folder = folder_with(&["a.ts", "deep/.env"]);
     let world = World {
         home: b"/h",
@@ -305,6 +317,8 @@ fn a_find_that_starts_a_reader_counts_by_the_setting() {
         "find . -type f -exec cat {} +",
         "find . -type f -execdir head -n 1 {} \\;",
         "find . -type f | xargs cat",
+        "rg --files --hidden | xargs cat",
+        "git ls-files -z | xargs -0 cat",
         "find deep -type f -exec sh -c 'cat \"$1\"' _ {} \\;",
     ] {
         assert!(!counts(text, false), "{text}");
@@ -314,6 +328,8 @@ fn a_find_that_starts_a_reader_counts_by_the_setting() {
         "find . -name '*.ts' -exec cat {} +",
         "find . -type f -exec wc -l {} +",
         "find . -type f | sort",
+        "rg --files | xargs wc -l",
+        "git ls-files | sort",
     ] {
         assert!(!counts(text, true), "{text}");
     }

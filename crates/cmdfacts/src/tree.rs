@@ -83,6 +83,8 @@ pub struct Command {
     pub wrappers: Vec<Vec<u8>>,
     /// Nothing before this command can have changed what the name runs.
     pub trusted: bool,
+    /// Only a file that the shell read before can have: `. venv/bin/activate`.
+    pub sourced: bool,
     pub cwd: Rc<Cwd>,
 }
 
@@ -648,6 +650,7 @@ impl<'a> Reader<'a> {
             name: Fact::Unread,
             wrappers: Vec::new(),
             trusted: false,
+            sourced: false,
             cwd: Rc::default(),
         };
         nodes.push(node(start..self.at, Kind::Command(command)));

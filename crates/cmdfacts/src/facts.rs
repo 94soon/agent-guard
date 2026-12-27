@@ -76,7 +76,9 @@ pub(crate) fn add(script: &mut Script, text: &[u8], around: &World<'_>) {
             .nodes
             .iter()
             .any(|n| matches!(n.kind, Kind::Unread(_))),
+        sourced: false,
         written: Rc::default(),
+        any_written: Rc::default(),
         linked: Rc::default(),
         depth: 0,
         looking: false,
@@ -89,6 +91,7 @@ pub(crate) fn add(script: &mut Script, text: &[u8], around: &World<'_>) {
         // A command can go to what a later one makes.
         let mut ahead = state.clone();
         (ahead.functions, ahead.written) = Default::default();
+        ahead.any_written = Rc::default();
         ahead.all_misread = Rc::new(Cell::new(ahead.all_misread.get()));
         ahead.looking = true;
         ahead.nodes(&mut script.nodes.to_vec(), text);
@@ -152,8 +155,12 @@ struct State<'a> {
     // `cd ..` may follow links.
     physical: bool,
     trusted: bool,
+    // Only files that the shell read may have changed what a name runs.
+    sourced: bool,
     // The names of the files any command so far may have written.
     written: Rc<RefCell<HashSet<Vec<u8>>>>,
+    // Whether any may have written one, also of a name that is not in the text.
+    any_written: Rc<Cell<bool>>,
     // The names in the paths `ln` got: folders that may not be there yet, and
     // whether it is the last of its path. `*` stands for any.
     linked: Rc<RefCell<Linked>>,
@@ -198,8 +205,14 @@ impl State<'_> {
     fn apart(&mut self, nodes: &mut [Node], text: &[u8]) {
         let mut inner = self.clone();
         inner.nodes(nodes, text);
-        self.trusted &= inner.trusted;
+        self.trust_as(&inner);
         self.unsure_after(&inner);
+    }
+
+    // Trusts what comes next no more than the commands of `inner` leave it.
+    fn trust_as(&mut self, inner: &State<'_>) {
+        self.trusted &= inner.trusted;
+        self.sourced &= inner.sourced;
     }
 
     // Only HOME has a value the command did not give it.
@@ -269,7 +282,7 @@ impl State<'_> {
                         if aside {
                             inner.cwd = self.cwd.clone();
                         }
-                        self.trusted &= inner.trusted;
+                        self.trust_as(&inner);
                         self.unsure_after(&inner);
                     } else {
                         self.run(node, text, &mut readers);
@@ -372,7 +385,7 @@ impl State<'_> {
                     let mut after = self.clone();
                     after.looking = true;
                     after.nodes(&mut nodes.to_vec(), text);
-                    self.trusted &= after.trusted;
+                    self.trust_as(&after);
                     // Each round may go on from where the last one ended.
                     after.cwd.unsure |= after.cwd != self.cwd;
                     self.unsure_after(&after);
@@ -447,7 +460,7 @@ impl State<'_> {
 
     // Any name may run something else from here on.
     fn distrust(&mut self) {
-        self.trusted = false;
+        (self.trusted, self.sourced) = (false, false);
         self.forget_all();
         self.cwd.join(Cwd::unknown());
         self.physical = true;
@@ -504,8 +517,9 @@ impl State<'_> {
         let reads = words
             .get(at)
             .is_some_and(|w| &text[w.span.clone()] == b"read");
-        command.trusted =
-            self.trusted && (reads || !words[..at].iter().any(|w| finds_programs(w, text)));
+        let is_found = reads || !words[..at].iter().any(|w| finds_programs(w, text));
+        command.trusted = self.trusted && is_found;
+        command.sourced = self.sourced && is_found;
         // What xargs fills in: in place of these, or as more words at the end.
         let mut fills = self.fills.to_vec();
         let mut appends = false;
@@ -535,13 +549,16 @@ impl State<'_> {
                 }
             };
             let name = basename(&full).to_vec();
-            command.trusted &= name == full
+            let is_standard = name == full
                 || STANDARD_DIRS
                     .iter()
                     .any(|dir| full.strip_prefix(*dir) == Some(&name));
             let lower = name.to_ascii_lowercase();
-            command.trusted &= !self.written.borrow().iter().any(|w| glob::fits(w, &lower))
+            let is_as_named = is_standard
+                && !self.written.borrow().iter().any(|w| glob::fits(w, &lower))
                 && !self.functions.borrow().contains(&name);
+            command.trusted &= is_as_named;
+            command.sourced &= is_as_named;
             let is_shell = is_one_of(&name, "sh bash dash zsh ksh ash");
             let mode = |w: &[u8]| w.ends_with(b"posix") || is_shell && w == b"allexport";
             let mut options = words[at + 1..].iter().filter_map(|w| literal(w));
@@ -550,6 +567,7 @@ impl State<'_> {
             }
             let misread =
                 self.all_misread.get() || self.misread.iter().any(|names| is_one_of(&name, names));
+            command.sourced &= !misread;
             command.name = Fact::Known(name.clone());
             // zsh: `repeat 2 cd x`, and `- cd x`.
             let hands_over = matches!(name.as_slice(), b"repeat" | b"-") && at + 1 < words.len();
@@ -799,8 +817,9 @@ impl State<'_> {
             depth: self.depth + 1,
             ..self.clone()
         };
-        inner.trusted &=
-            !matches!(script.nodes.last(), Some(n) if matches!(n.kind, Kind::Unread(_)));
+        let is_read = !matches!(script.nodes.last(), Some(n) if matches!(n.kind, Kind::Unread(_)));
+        inner.trusted &= is_read;
+        inner.sourced &= is_read;
         inner.nodes(&mut script.nodes, &text);
         script.text = Some(text);
         Some((script, inner.cwd))
@@ -828,11 +847,16 @@ impl State<'_> {
                     }
                 }
                 Kind::Redirect(r) if text[r.op.clone()].contains(&b'>') => {
-                    writes = true;
-                    named.push(&r.target);
+                    let is_file = &text[r.op.clone()] != b">&"
+                        && literal(&r.target) != Some(&b"/dev/null"[..]);
+                    writes |= is_file;
+                    named.extend(Some(&r.target).filter(|_| is_file));
                 }
                 _ => {}
             }
+        }
+        if writes && !sources(&command.name) {
+            self.any_written.set(true);
         }
         for word in named.into_iter().filter(|_| writes) {
             let Fact::Known(values) = &word.value else {
@@ -869,6 +893,9 @@ impl State<'_> {
             return self.distrust();
         };
         self.makes(makes(name));
+        if makes(name) == Made::Any && !sources(&command.name) {
+            self.any_written.set(true);
+        }
         if self.functions.borrow().contains(name) {
             if self.functions_move.get() {
                 self.cwd.join(Cwd::unknown());
@@ -931,11 +958,17 @@ impl State<'_> {
                 self.written.borrow_mut().insert(name.clone());
             }
             // What a sourced file does is not in the text: it could open a file
-            // itself just as well as go to another directory.
+            // itself just as well as go to another directory. One that a command
+            // before wrote is in the text.
             b"source" | b"." | b"unalias" | b"enable" | b"hash" | b"autoload" => {
-                let cwd = self.cwd.clone();
+                let (cwd, trusted) = (self.cwd.clone(), self.trusted || self.sourced);
                 self.distrust();
                 self.cwd = cwd;
+                let is_file = |w: &&Word| literal(w).is_some_and(|w| !w.starts_with(b"/dev/"));
+                self.sourced = trusted
+                    && !self.any_written.get()
+                    && sources(&command.name)
+                    && args.first().is_some_and(is_file);
             }
             b"trap" => {
                 // No `cd` leads to this name.
@@ -1376,6 +1409,10 @@ fn may_misread(word: &Word, text: &[u8]) -> bool {
 // `set -P` or `set -o physical`.
 fn turns_physical(word: &Word) -> bool {
     literal(word).is_none_or(|w| w == b"physical" || w.starts_with(b"-") && w.contains(&b'P'))
+}
+
+fn sources(name: &Fact<Vec<u8>>) -> bool {
+    matches!(name, Fact::Known(name) if matches!(name.as_slice(), b"source" | b"."))
 }
 
 /// What a program makes that `cd` can go to.

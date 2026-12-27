@@ -62,7 +62,7 @@ pub fn left_out(input: &Value, lists: &Lists, world: &World<'_>) -> LeftOut {
         }
         Below::Every => return LeftOut::All,
         Below::These(held) => Some(answers.names(&held, &folder, &search)),
-        Below::Unsure => None,
+        Below::Unsure(_) => None,
     };
     match names.filter(|names: &Names| names.len() <= super::MOST_TOOL_NAMES) {
         Some(names) if names.is_empty() => LeftOut::Nothing,

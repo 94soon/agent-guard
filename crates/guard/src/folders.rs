@@ -54,7 +54,9 @@ pub struct Rewritten {
 
 pub fn plan(reading: &Reading<'_>) -> Plan {
     let text = reading.text;
-    let also_readers = reading.lists.also_unnamed && holds(text, b"find");
+    let lists_files = |program: &&[u8]| holds(text, program);
+    let listers = [&b"find"[..], b"ls-files", b"--files"];
+    let also_readers = reading.lists.also_unnamed && listers.iter().any(lists_files);
     if !mentions(text, false) && !also_readers {
         return Plan::Unchanged;
     }
@@ -80,15 +82,19 @@ pub fn plan(reading: &Reading<'_>) -> Plan {
         // One that only the running shell knows may be the one it starts in.
         let start = [reading.world.folder().to_path_buf()];
         let start = &start[..usize::from(whole || known.is_empty())];
-        let limit = match search.place {
-            Some(_) => held::NEAR,
-            None => held::FAR,
-        };
         for folder in known.iter().chain(start) {
-            match answers.disk.below(folder, search.walk, limit) {
+            let mut below = answers.disk.below(folder, search.walk, held::NEAR);
+            if let (Below::Unsure(some), None) = (&below, &search.place) {
+                // One is enough to block, and only the end tells that none is there.
+                held.extend(answers.names(some, folder, &search));
+                if held.is_empty() {
+                    below = answers.disk.below(folder, search.walk, held::FAR);
+                }
+            }
+            match below {
                 Below::Every => return Plan::Blocked(None),
                 Below::These(more) => held.extend(answers.names(&more, folder, &search)),
-                Below::Unsure => whole = true,
+                Below::Unsure(_) => whole = true,
             }
         }
         let Some(place) = search.place else {
@@ -405,7 +411,7 @@ fn subcommand<'a>(args: &[Arg<'a>]) -> &'a [u8] {
 
 struct Searches<'a> {
     world: &'a World<'a>,
-    // Whether a `find` that starts a reader counts too.
+    // Whether a program that lists files for a reader counts too.
     also_readers: bool,
     found: Vec<Search>,
     // The here-documents another machine reads.
@@ -533,7 +539,8 @@ impl Searches<'_> {
             return;
         };
         let raw = &text[words[at].span.start..words[words.len() - 1].span.end];
-        let xargs = command.wrappers.iter().any(|w| w == b"xargs");
+        // Where a name is not trusted, no command behind it is read.
+        let xargs = name == b"xargs" || command.wrappers.iter().any(|w| w == b"xargs");
         let also_readers = self.also_readers;
         let opens = |raw| mentions(raw, false) || also_readers && reads(raw);
         if xargs && opens(raw) {
@@ -616,7 +623,7 @@ impl Searches<'_> {
             return;
         };
         if name == b"find" {
-            let sure = own && command.trusted;
+            let sure = own && (command.trusted || command.sourced);
             let search = find::search(&self.here(command), &words[at..], sure, enters);
             return self.found.push(search);
         }
@@ -646,7 +653,7 @@ impl Searches<'_> {
                 .iter()
                 .any(|arg| arg.role == Role::Read && arg.is_value)
             && !args.iter().any(Arg::is_searched);
-        let sure = command.trusted
+        let sure = (command.trusted || command.sourced)
             && !only_patterns
             && !args.iter().any(|arg| arg.role == Role::Unknown)
             && (tool != Tool::Git || !git_is_led(text, self.world));
