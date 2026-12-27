@@ -16,11 +16,13 @@ use std::time::Duration;
 
 use cmdfacts::text::{basename, is_one_of};
 use cmdfacts::{
-    Command, Fact, Item, Kind, Made, Node, Script, Word, assigns, literal, makes, visit, words_of,
+    Command, Fact, Item, Kind, Made, Node, Role, Script, Word, assigns, literal, makes, visit,
+    words_of,
 };
 
 use self::content::{Added, Error, Git, Moved, Repository, Sent};
 use self::options::{Act, Arg, Files, Globals};
+use crate::folders::is_shell;
 use crate::reading::Reading;
 use crate::secrets::{IgnoreList, Scanner, Secret};
 use crate::world::World;
@@ -444,12 +446,9 @@ fn folders(command: &Command, globals: &Globals) -> Option<Vec<PathBuf>> {
     if command.cwd.unsure || globals.is_unsure {
         return None;
     }
-    // The tree follows `-C` only for a program it trusts.
-    let to: PathBuf = globals
-        .folders
-        .iter()
-        .filter(|_| !command.trusted)
-        .collect();
+    // The tree follows `-C` only where it knows all the options.
+    let is_followed = words_of(command).any(|word| word.role == Role::Chdir);
+    let to: PathBuf = globals.folders.iter().filter(|_| !is_followed).collect();
     let dirs = command.cwd.dirs.iter();
     Some(
         dirs.map(|dir| Path::new(OsStr::from_bytes(dir)).join(&to))
@@ -477,10 +476,6 @@ fn git_at(command: &Command, words: &[&Word]) -> Option<usize> {
             matches!(next, b"commit" | b"push").then_some(at)
         }
     }
-}
-
-fn is_shell(word: &Word) -> bool {
-    literal(word).is_some_and(|name| is_one_of(basename(name), "eval sh bash dash zsh ksh ash"))
 }
 
 // Whether a text that is not read as commands holds `git` and a commit or push

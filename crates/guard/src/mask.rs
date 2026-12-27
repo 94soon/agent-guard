@@ -199,7 +199,7 @@ fn image_in(block: &Map<String, Value>) -> &'static [&'static str] {
             &["source", "data"]
         }
         Some("image") if is_image(&file["type"]) => &["file", "base64"],
-        Some("pdf") if file.is_object() => &["file", "base64"],
+        Some("pdf") => &["file", "base64"],
         Some("image") if is_image(field("mimeType")) => &["data"],
         _ if is_image(field("mediaType")) => &["base64"],
         _ => &[],
@@ -417,6 +417,96 @@ mod tests {
     }
 
     #[test]
+    fn a_value_of_words_goes_only_where_it_is_no_part_of_a_name() {
+        let mut scanner = Scanner::default();
+        let rule = "version = 1\n[[rules]]\nid = \"zone\"\nregex = 'zone=([a-z0-9-]+)'\n";
+        scanner.add_rules("secrets.toml".into(), rule).unwrap();
+        for (value, copies, expected) in [
+            ("quiet-harbor", "(quiet-harbor)", "([REDACTED])"),
+            ("quiet-harbor", r"a\nquiet-harbor", r"a\n[REDACTED]"),
+            ("quiet-harbor", "quiet-harbor-east", "quiet-harbor-east"),
+            ("quiet-harbor", "quiet-harbor_x", "quiet-harbor_x"),
+            ("quiet-harbor", "the-quiet-harbor", "the-quiet-harbor"),
+            ("quiet-harbor", "nquiet-harbor", "nquiet-harbor"),
+            ("quiet-harbor-7", "x-quiet-harbor-7x", "x-[REDACTED]x"),
+        ] {
+            let text = format!("zone={value} {copies}");
+            let masked = scanner.mask_text(text.as_bytes(), &[]).unwrap().unwrap();
+            let expected = format!("zone=[REDACTED] {expected}");
+            assert_eq!(String::from_utf8(masked).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn ranges_that_touch_are_masked_each_and_those_outside_not() {
+        assert_eq!(
+            merge(vec![4..6, 0..2, 2..4, 5..8, 9..9]),
+            [0..2, 2..4, 4..8]
+        );
+        assert_eq!(replace(b"abcd", 2, &[0..2, 3..4, 6..8]), b"a[REDACTED]cd");
+    }
+
+    /// Fails unless only strings differ.
+    fn assert_same_shape(before: &Value, after: &Value, label: &str) {
+        match (before, after) {
+            (Value::String(_), Value::String(_)) => {}
+            (Value::Array(before), Value::Array(after)) => {
+                assert_eq!(before.len(), after.len(), "{label}");
+                for (before, after) in before.iter().zip(after) {
+                    assert_same_shape(before, after, label);
+                }
+            }
+            (Value::Object(before), Value::Object(after)) => {
+                assert!(before.keys().eq(after.keys()), "{label}");
+                for (before, after) in before.values().zip(after.values()) {
+                    assert_same_shape(before, after, label);
+                }
+            }
+            _ => assert_eq!(before, after, "{label}"),
+        }
+    }
+
+    #[test]
+    fn a_result_of_claude_code_keeps_what_the_host_checks() {
+        let token = fake("github-pat", seed());
+        let text = include_str!("claude-outputs.json").replace("{{SECRET}}", token.value());
+        let outputs: Value = serde_json::from_str(&text).unwrap();
+        for case in outputs["cases"].as_array().unwrap() {
+            let label = case["label"].as_str().unwrap();
+            let output = &case["output"];
+            let inputs = case["tool_input"].as_object().unwrap();
+            let paths: Vec<&str> = inputs.values().filter_map(Value::as_str).collect();
+            let known = Known {
+                paths: &paths,
+                ..Known::default()
+            };
+            let (_, masked) = mask(output, &known);
+            let mut withheld = output.clone();
+            withhold(&mut withheld);
+            for result in [&masked, &withheld] {
+                assert!(!result.to_string().contains(token.value()), "{label}");
+                assert_same_shape(output, result, label);
+                for word in case["words"].as_array().unwrap() {
+                    let mut pointer = String::new();
+                    for step in word.as_array().unwrap() {
+                        pointer.push('/');
+                        pointer += &step.as_str().map_or(step.to_string(), str::to_owned);
+                    }
+                    assert!(output.pointer(&pointer).is_some(), "{label} {pointer}");
+                    assert_eq!(
+                        output.pointer(&pointer),
+                        result.pointer(&pointer),
+                        "{label}"
+                    );
+                }
+            }
+            for path in ["/filePath", "/file/filePath"] {
+                assert_eq!(output.pointer(path), masked.pointer(path), "{label}");
+            }
+        }
+    }
+
+    #[test]
     fn a_withheld_result_keeps_the_shape_that_the_host_checks() {
         let mut result = json!({
             "type": "text",
@@ -432,6 +522,13 @@ mod tests {
                 {"type": "image", "data": "text", "mimeType": "text/plain"},
                 {"type": "pdf", "file": {"base64": "JVBE", "filePath": "/w/b"}},
                 {"base64": "iVBO", "mediaType": "image/webp"},
+                {"type": "image", "file": {"type": "image/gif", "base64": "R0lG"}},
+                {"type": "image", "source":
+                    {"type": "base64", "media_type": "text/plain", "data": "text"}},
+                {"type": "document", "source":
+                    {"type": "text", "media_type": "application/pdf", "data": "text"}},
+                {"type": "image", "file": {"type": "text/plain", "base64": "text"}},
+                {"base64": "text", "mediaType": "text/plain"},
             ],
         });
         assert_eq!(withhold(&mut result), Outcome::Refusable);
@@ -449,6 +546,13 @@ mod tests {
                 {"type": "image", "data": "[REDACTED]", "mimeType": "text/plain"},
                 {"type": "pdf", "file": {"base64": "JVBE", "filePath": "[REDACTED]"}},
                 {"base64": "iVBO", "mediaType": "image/webp"},
+                {"type": "image", "file": {"type": "image/gif", "base64": "R0lG"}},
+                {"type": "image", "source":
+                    {"type": "base64", "media_type": "text/plain", "data": "[REDACTED]"}},
+                {"type": "document", "source":
+                    {"type": "text", "media_type": "application/pdf", "data": "[REDACTED]"}},
+                {"type": "image", "file": {"type": "text/plain", "base64": "[REDACTED]"}},
+                {"base64": "[REDACTED]", "mediaType": "text/plain"},
             ],
         });
         assert_eq!(result, expected);
@@ -479,6 +583,39 @@ mod tests {
         plain["note"] = "".into();
         let (outcome, _) = mask(&plain, &known);
         assert_eq!(outcome, Outcome::Unchanged, "seed {}", seed());
+    }
+
+    #[test]
+    fn only_what_lies_in_the_figma_field_stays() {
+        let known = Known {
+            is_figma: true,
+            ..Known::default()
+        };
+        let text = r#"zone=quiet-harbor "fileKey": "abcabcabcabcabcabcabca" zone=quiet-harbor"#;
+        for (regex, expected) in [
+            ("[abc]{22}", text.to_owned()),
+            ("zone=([a-z-]+)", text.replace("quiet-harbor", MASK)),
+            (
+                "[abc]{22}\" zone",
+                text.replace("abcabcabcabcabcabcabca\" zone", MASK),
+            ),
+        ] {
+            let mut scanner = Scanner::default();
+            let rule = format!("version = 1\n[[rules]]\nid = \"x\"\nregex = '{regex}'\n");
+            scanner.add_rules("secrets.toml".into(), &rule).unwrap();
+            let mut result = json!({ "text": text });
+            scanner.mask_result(&mut result, &known).unwrap();
+            assert_eq!(result["text"], expected, "{regex}");
+        }
+    }
+
+    #[test]
+    fn a_field_beside_the_bytes_of_an_image_is_no_part_of_it() {
+        let source = json!({"type": "base64", "media_type": "image/png", "data": "iVBO"});
+        let mut result = json!({"type": "image", "source": source, "note": {"data": "text"}});
+        withhold(&mut result);
+        assert_eq!(result["source"]["data"], "iVBO");
+        assert_eq!(result["note"]["data"], MASK);
     }
 
     #[test]

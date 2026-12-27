@@ -23,8 +23,8 @@ pub enum Fact<T> {
     Unread,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
 /// Why the rest of a text is not read.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Why {
     /// A quote, bracket, here-document or compound command that does not end.
     Open,
@@ -86,6 +86,13 @@ pub struct Command {
     /// Only a file that the shell read before can have: `. venv/bin/activate`.
     pub sourced: bool,
     pub cwd: Rc<Cwd>,
+}
+
+impl Command {
+    /// Whether the command runs behind `name`, as in `xargs cat`.
+    pub fn has_wrapper(&self, name: &str) -> bool {
+        self.wrappers.iter().any(|w| w == name.as_bytes())
+    }
 }
 
 /// `fd`, `op` and `target` in this order, blanks between the last two. The

@@ -125,11 +125,16 @@ fn known_values_are_found_in_output() {
 fn a_checksum_of_a_lockfile_is_no_secret() {
     let scanner = Scanner::default();
     let none = IgnoreList::default();
-    let hash = fake("generic-api-key", seed());
-    let hash = hash.value().chars().filter(char::is_ascii_alphanumeric);
-    let hash: String = hash.cycle().take(43).collect();
-    let token = fake("jwt", seed());
-    let text = format!("example.com/token v1.0.0 h1:{hash}=\n{}\n", token.value());
+    // Not every value looks like a secret in this line.
+    let line = (seed()..).find_map(|seed| {
+        let hash = fake("generic-api-key", seed);
+        let hash = hash.value().chars().filter(char::is_ascii_alphanumeric);
+        let hash: String = hash.cycle().take(43).collect();
+        let line = format!("example.com/token v1.0.0 h1:{hash}=\n");
+        let found = rules(scanner.find_in_input(line.as_bytes(), None));
+        (found == ["generic-api-key"]).then_some(line)
+    });
+    let text = line.unwrap() + fake("jwt", seed()).value() + "\n";
     let blocked = |path| {
         [
             rules(scanner.find_in_input(text.as_bytes(), Some(path))),
@@ -178,6 +183,8 @@ fn an_ignore_file_covers_a_rule_at_a_line_of_a_file() {
 fn the_pieces_of_a_large_text_share_their_ends() {
     for text in [
         vec![b'a'; MAX_INPUT_BYTES * 2],
+        // The only line break is too far away to cut there.
+        [&b"a\n"[..], &vec![b'a'; MAX_INPUT_BYTES * 2]].concat(),
         b"0123456789abcde\n".repeat(MAX_INPUT_BYTES / 8),
     ] {
         let pieces = pieces(&text);
@@ -204,6 +211,48 @@ fn a_large_text_is_searched_to_its_end() {
         panic!("{} findings", found.len());
     };
     assert_eq!((&*found.rule, found.line), ("jwt", lines + 1));
+    assert_eq!((found.start, found.end), (lines * 16, text.len()));
+}
+
+#[test]
+fn the_old_name_of_the_vendor_rule_covers_that_rule_alone() {
+    let folder = Folder::new("ignore-vendor");
+    let entry = "a.txt:agent-guard-vendor-token-shape:1";
+    fs::write(folder.path().join(IGNORE_FILE), entry).unwrap();
+    let ignored = IgnoreList::read(&[folder.path()]).unwrap();
+    let scanner = Scanner::default();
+    for (rule, is_covered) in [("vendor-token", true), ("jwt", false)] {
+        let text = fake(rule, seed()).text;
+        let found = in_repository(&scanner, &text, "a.txt", &ignored);
+        assert_eq!(!found.contains(&rule.to_owned()), is_covered, "{rule}");
+    }
+}
+
+#[test]
+fn a_configuration_leaves_files_out_by_their_path_in_a_repository() {
+    let folder = Folder::new("config-path");
+    let file = folder.path().join("a.toml");
+    let config = "[allowlist]\npaths = ['''^docs/''']\n\
+                  [[rules]]\nid = \"mine\"\nregex = '''mine-[0-9]+'''\n";
+    fs::write(&file, config).unwrap();
+    let scanner = Scanner::with_config(&file, false).unwrap();
+    let none = IgnoreList::default();
+    for (path, is_left_out) in [("docs/a", true), ("a", false)] {
+        assert_eq!(scanner.excludes_path(path).unwrap(), is_left_out, "{path}");
+        let found = in_repository(&scanner, "mine-1", path, &none);
+        assert_eq!(found.is_empty(), is_left_out, "{path}");
+    }
+}
+
+#[test]
+fn an_added_rule_ends_with_the_time_it_is_given() {
+    let mut scanner = Scanner::default();
+    scanner.add_rules("rules".to_owned(), ADDED).unwrap();
+    let none = IgnoreList::default();
+    let mut time = Duration::ZERO;
+    let text = b"key-1\n".repeat(1000);
+    let found = scanner.find_in_repository(&text, None, &[], &none, &mut time);
+    assert!(found.unwrap().1.is_err());
 }
 
 #[test]
@@ -237,6 +286,17 @@ fn a_configuration_adds_to_the_built_in_rules_or_replaces_them() {
     let mut found = rules(scanner.find_in_input(text, None));
     found.sort();
     assert_eq!(found, ["base", "jwt", "mine"]);
+
+    // What the third file extends is not read.
+    let extends = |name: &str| {
+        let file = folder.path().join(name);
+        format!("[extend]\npath = '{}'\n", file.display())
+    };
+    write("third.toml", &(extends("missing.toml") + &rule("mine")));
+    write("second.toml", &extends("third.toml"));
+    let first = write("first.toml", &extends("second.toml"));
+    let scanner = Scanner::with_config(&first, false).unwrap();
+    assert_eq!(rules(scanner.find_in_input(text, None)), ["mine"]);
 
     let relative = write("relative.toml", "[extend]\npath = 'base.toml'\n");
     let broken = write("broken.toml", "[[rules]\n");

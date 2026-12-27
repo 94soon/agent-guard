@@ -310,7 +310,7 @@ impl Guard {
     }
 
     /// Judges a name of a file to read.
-    pub fn check_read(&self, read: &Read, world: &World<'_>) -> Result<(), Block> {
+    fn check_read(&self, read: &Read, world: &World<'_>) -> Result<(), Block> {
         if !opens(read, &self.lists, world) {
             return Ok(());
         }
@@ -640,6 +640,25 @@ mod tests {
                 assert!(!block.text.contains(token.value()));
             }
         }
+    }
+
+    #[test]
+    fn a_message_counts_the_words_and_the_secrets() {
+        for (command, text, place) in [
+            (".env", ".env", " at word 1"),
+            ("cat   .env", ".env", " at word 2"),
+            ("cat a.env", ".env", " at word 2"),
+            ("cat 'x' a", ".env", ""),
+        ] {
+            assert_eq!(word_place(command.as_bytes(), text.as_bytes()), place);
+        }
+        let token = |offset| fake("github-pat", seed() + offset).value().to_owned();
+        let command = format!("echo {} {}\necho {}", token(0), token(1), token(2));
+        let block = guard().check_command(&command, &WORLD).unwrap_err();
+        assert!(
+            block.text.contains("line 1, rule github-pat, and 2 more."),
+            "{block}"
+        );
     }
 
     #[test]

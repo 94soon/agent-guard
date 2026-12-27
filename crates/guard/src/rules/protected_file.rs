@@ -21,14 +21,14 @@ use cmdfacts::glob::meets;
 use cmdfacts::output::{self, Runs};
 use cmdfacts::text::{basename, find, is_name_byte, is_one_of, name_len};
 use cmdfacts::{
-    Body, Command, Cwd, Fact, Kind, Made, Node, Part, Piece, Role, Script, Shape, Value, Word,
-    assigns, braces, can_open, clean, enters, is_inert, is_listed, literal, names_in, quote, walk,
-    words_of,
+    Body, Command, Cwd, Fact, Kind, Made, Node, Part, Piece, Quote, Role, Script, Shape, Value,
+    Word, assigns, braces, can_open, clean, enters, is_inert, is_listed, literal, names_in, quote,
+    walk, words_of,
 };
 use indexmap::IndexSet;
 
 use self::dirs::Dirs;
-use self::files::{Copied, Files, Moment, Rest, Source, may_open, names_git};
+use self::files::{Copied, Files, Rest, Source, may_open, names_git};
 use crate::folders::git_is_led;
 use crate::lists::{is_exempt, normalize};
 use crate::names::{Names, unquoted};
@@ -235,7 +235,7 @@ impl Uses {
             let redirect = |n: &Node| matches!(n.kind, Kind::Redirect(_));
             command.nodes.iter().any(redirect)
         };
-        self.by_xargs += usize::from(runs_by_xargs(command));
+        self.by_xargs += usize::from(command.has_wrapper("xargs"));
         // Also `docker exec x sh -c ...`.
         self.runs_text |= words_of(command)
             .filter_map(literal)
@@ -300,8 +300,7 @@ impl Uses {
                 | b"mkdir"
         );
         self.readers += usize::from(!named && !deaf);
-        self.output_moves |=
-            (name == b"exec" || command.wrappers.iter().any(|w| w == b"exec")) && redirects();
+        self.output_moves |= (name == b"exec" || command.has_wrapper("exec")) && redirects();
         self.reads_variables |= match name.as_slice() {
             b"trap" | b"alias" | b"source" | b"." | b"eval" => !scripts,
             b"set" | b"setopt" | b"shopt" => words_of(command).any(exports_all),
@@ -349,7 +348,7 @@ fn may_run(command: &Command, text: &[u8]) -> bool {
     let subcommand = words_of(command).filter(known).nth(1).is_some();
     let listed = is_listed(name) && !words_of(command).any(|w| w.role == Role::Unknown);
     !(command.trusted
-        && !command.wrappers.iter().any(|w| w == b"xargs")
+        && !command.has_wrapper("xargs")
         && !words_of(command).any(program)
         && !runs_files(name)
         && (listed || subcommand || is_quiet(name)))
@@ -378,10 +377,6 @@ fn runs_files(name: &[u8]) -> bool {
             | b"osascript"
             | b"ssh"
     )
-}
-
-fn runs_by_xargs(command: &Command) -> bool {
-    command.wrappers.iter().any(|w| w == b"xargs")
 }
 
 fn is_shell(name: &[u8]) -> bool {
@@ -441,9 +436,6 @@ fn is_quiet(name: &[u8]) -> bool {
         )
 }
 
-// A `|`, and what the rest of the command does where it is asked about.
-type Bar = (*const Node, Option<Moment>);
-
 struct Judge<'a> {
     world: &'a World<'a>,
     names: Names<'a>,
@@ -473,7 +465,7 @@ struct Judge<'a> {
     lower: OnceCell<(Vec<u8>, Vec<u8>)>,
     // Where what comes through each `|` goes, or None for where the last
     // command prints to.
-    piped: RefCell<HashMap<Bar, Option<Out>>>,
+    piped: RefCell<HashMap<*const Node, Option<Out>>>,
     // Where the part of the whole command starts that is read now.
     at: usize,
     // Where the command that is read now prints to, but for its own files.
@@ -660,29 +652,25 @@ impl Judge<'_> {
 
     // The same without the files it writes itself.
     fn pipes(&self, out: &Out, after: &[Node], text: &[u8]) -> Out {
-        let now = self.files.get().map(|files| files.moment(self.at));
-        let mut piped = false;
-        // Every command of a long pipeline asks for what follows it: what
-        // follows a `|` is read once, and again only when the rest of the
-        // command does something else.
+        // Every command of a long pipeline asks for what follows it, so what
+        // follows a `|` is read once.
         let mut bars = Vec::new();
         let mut end = None;
         for node in after {
             match &node.kind {
                 Kind::Operator => match &text[node.span.clone()] {
                     b"|" | b"|&" => {
-                        piped = true;
-                        let bar = (std::ptr::from_ref(node), now);
+                        let bar = std::ptr::from_ref(node);
                         if let Some(known) = self.piped.borrow().get(&bar) {
                             end = known.clone();
                             break;
                         }
                         bars.push(bar);
                     }
-                    b"\n" if piped => {}
+                    b"\n" if !bars.is_empty() => {}
                     _ => break,
                 },
-                Kind::Command(command) if piped => {
+                Kind::Command(command) => {
                     end = match self.stdin_to(command, &Out::Text) {
                         Out::Text if self.writes_apart(&command.nodes, text) => continue,
                         Out::Text => Some(into(&command.nodes, text)),
@@ -690,15 +678,15 @@ impl Judge<'_> {
                     };
                     break;
                 }
-                Kind::Compound(Shape::Loop, inner) if piped => {
+                Kind::Compound(Shape::Loop, inner) => {
                     end = Some(self.read_by_loop(inner, text));
                     break;
                 }
-                Kind::Compound(_, inner) if piped => {
+                Kind::Compound(_, inner) => {
                     end = Some(into(inner, text));
                     break;
                 }
-                Kind::Unread(_) if piped => {
+                Kind::Unread(_) => {
                     end = Some(Out::Loose);
                     break;
                 }
@@ -731,7 +719,7 @@ impl Judge<'_> {
         };
         if reads
             && command.trusted
-            && !command.wrappers.iter().any(|w| w == b"xargs")
+            && !command.has_wrapper("xargs")
             && words_of(command).all(only_text)
         {
             out.clone()
@@ -896,19 +884,14 @@ impl Judge<'_> {
             }
         }
         // An operand xargs adds can be `-e`, or a file of the list.
-        let xargs = command.wrappers.iter().any(|w| w == b"xargs");
+        let xargs = command.has_wrapper("xargs");
         let last = words_of(command).last();
-        let mut programs = 0;
         // What only the shell knows can be `-exec`.
         let finds = command.name == Fact::Known(b"find".to_vec());
         let whole = !finds || words_of(command).all(|w| matches!(w.value, Fact::Known(_)));
-        // The words before this one: `-not -path` of find, but not `! ! -path`.
-        let mut before: [Option<&[u8]>; 3] = [None; 3];
         for word in words_of(command) {
             let kept = self.uses.last_word && last.is_some_and(|l| l.span == word.span);
             let out = if xargs || kept { &Out::Loose } else { out };
-            let is_not = |word: Option<&[u8]>| matches!(word, Some(b"-not" | b"!"));
-            let not = is_not(before[1]) && !is_not(before[0]);
             if leaves_out(word, command) && whole {
                 // No output holds a name that is left out.
                 self.text(word, text, &Out::Text);
@@ -920,7 +903,7 @@ impl Judge<'_> {
                 // `folders` adds the protected files that it stands for to those
                 // the search leaves out.
                 self.text(word, text, &Out::Text);
-            } else if word.role == Role::Filter && (not || finds) && whole {
+            } else if word.role == Role::Filter && finds && whole {
                 // `find` prints the names it finds and opens no file.
                 self.text(word, text, out);
             } else {
@@ -931,18 +914,6 @@ impl Judge<'_> {
                 );
                 self.operand(word, command, text, out, &input);
                 self.unread = around;
-            }
-            if matches!(word.role, Role::Program(language) if language != "sh" && opens_files(language, word))
-            {
-                programs += 1;
-            }
-            before = [before[1], before[2], literal(word)];
-        }
-        // Several `-e` are one program, which can hold a name in parts.
-        if let (Some(last), 2..) = (last, programs) {
-            let whole = text[command.nodes[0].span.start..last.span.end].to_vec();
-            if self.names.held(&whole) {
-                self.found(&Out::Loose, whole, None);
             }
         }
     }
@@ -1104,7 +1075,7 @@ impl Judge<'_> {
         command.trusted
             && !self.uses.runs_text
             // What it prints may be the words of another command.
-            && self.uses.by_xargs == usize::from(runs_by_xargs(command))
+            && self.uses.by_xargs == usize::from(command.has_wrapper("xargs"))
             && self.names.are_protected()
             && !is_listed(name)
             && !expands_braces(name)
@@ -1486,10 +1457,9 @@ fn printed_variable(command: &Command) -> Option<Out> {
         b"-v" => literal(words.next()?),
         word => Some(word.strip_prefix(b"-v")?),
     };
-    Some(match name {
-        Some(name) if name_len(name) > 0 => Out::Vars([name[..name_len(name)].to_vec()].into()),
-        _ => Out::Loose,
-    })
+    Some(name.map_or(Out::Loose, |name| {
+        Out::Vars([name[..name_len(name)].to_vec()].into())
+    }))
 }
 
 // Where `read` puts its input.
@@ -1500,21 +1470,13 @@ fn variables_of(command: &Command) -> Out {
     while let Some(word) = words.next() {
         match literal(word) {
             // `-af` puts an array into f, and some shells know other letters.
-            Some([b'-', letters @ ..])
-                if letters.len() > 1
-                    && letters[..letters.len() - 1]
-                        .iter()
-                        .any(|b| b"aA".contains(b)) =>
-            {
+            Some([b'-', letters @ .., _]) if letters.iter().any(|b| b"aA".contains(b)) => {
                 return Out::Loose;
             }
             // The value of `-d` and the like is the next word, but in zsh some
             // of these take none and a name follows.
             Some([b'-', .., b'd' | b'n' | b'N' | b'p' | b't' | b'u' | b'i']) => {
-                let value = words.next().and_then(literal).unwrap_or_default();
-                if !value.is_empty() && name_len(value) == value.len() {
-                    names.push(value.to_vec());
-                }
+                names.extend(words.next().and_then(literal).map(<[u8]>::to_vec));
             }
             Some([b'-', ..]) => {}
             Some(name) if name_len(name) == name.len() => names.push(name.to_vec()),
@@ -1536,8 +1498,7 @@ fn loop_words(nodes: &[Node], text: &[u8]) -> Out {
     Out::Vars(name.into_iter().collect())
 }
 
-// Whether a here-document or a search gives the text. The shell engine lets
-// that go to a file of any name.
+// Whether a here-document or a search gives the text.
 fn is_fed(nodes: &[Node], text: &[u8]) -> bool {
     nodes.iter().any(|n| match &n.kind {
         Kind::Redirect(r) => matches!(&text[r.op.clone()], b"<<" | b"<<-"),
@@ -1628,15 +1589,19 @@ pub(super) fn opens_files(language: &str, word: &Word) -> bool {
 
 // A word without its quoting, its expansions as written.
 fn shown(pieces: &[Piece], text: &[u8]) -> Vec<u8> {
-    pieces
-        .iter()
-        .filter(|p| p.part != Part::Mark)
-        .flat_map(|p| match p.part {
-            Part::Code(_) => b"$()",
-            _ => &text[p.span.clone()],
-        })
-        .copied()
-        .collect()
+    let mut shown = Vec::new();
+    for piece in pieces {
+        let raw = &text[piece.span.clone()];
+        match piece.part {
+            Part::Mark => {}
+            Part::Code(_) => shown.extend(b"$()"),
+            Part::Text if piece.quote == Quote::Ansi => {
+                shown.extend(quote::ansi(raw).unwrap_or_else(|| raw.to_vec()));
+            }
+            _ => shown.extend(raw),
+        }
+    }
+    shown
 }
 
 // `!name` for rg, `:!name` and its other forms for git, and the options of

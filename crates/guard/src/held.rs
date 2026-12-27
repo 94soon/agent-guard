@@ -148,11 +148,8 @@ impl<'a> Disk<'a> {
     // Only a folder this user may not read is passed over, as the search cannot
     // read it either.
     fn walk(&mut self, root: &Path, walk: Walk, out: &mut Vec<Held>) -> Option<()> {
-        match root.metadata() {
-            Ok(root) if root.is_dir() => {}
-            Ok(_) => return Some(()),
-            Err(e) if leads_nowhere(&e) => return Some(()),
-            Err(_) => return None,
+        if !root.metadata().ok()?.is_dir() {
+            return Some(());
         }
         let mut entered = HashSet::from([root.to_path_buf()]);
         let mut left: Vec<(PathBuf, Option<Vec<u8>>, Rc<Path>)> =
@@ -242,4 +239,104 @@ fn leads_nowhere(e: &io::Error) -> bool {
         e.kind(),
         ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::PermissionDenied
     ) || e.raw_os_error() == Some(ELOOP)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::Folder;
+
+    const LONG: Duration = Duration::from_secs(60);
+
+    // The names of the files below the folder, or None where that is not sure.
+    fn names(lists: &Lists, folder: &Path, walk: Walk, limit: Limit) -> Option<Vec<String>> {
+        let Below::These(held) = Disk::new(lists).below(folder, walk, limit) else {
+            return None;
+        };
+        let own = |held: &Held| String::from_utf8(held.own.clone()).unwrap();
+        let mut names: Vec<String> = held.iter().map(own).collect();
+        names.sort();
+        Some(names)
+    }
+
+    #[test]
+    fn a_walk_that_does_not_reach_the_end_says_so() {
+        let folder = Folder::new("held-limit");
+        for i in 0..300 {
+            folder.write(&i.to_string());
+        }
+        let names = |entries, time| {
+            let limit = Limit { entries, time };
+            names(&Lists::default(), folder.path(), Walk::default(), limit)
+        };
+        // One for the folder itself, and what its opening counts for.
+        let all = 1 + FOLDER + 300;
+        assert_eq!(names(all, LONG), Some(Vec::new()));
+        assert_eq!(names(all - 1, LONG), None);
+        assert_eq!(names(1, LONG), None);
+        assert_eq!(names(0, LONG), None);
+        assert_eq!(names(all, Duration::ZERO), None);
+    }
+
+    #[test]
+    fn a_walk_finds_what_the_search_would_read() {
+        let folder = Folder::new("held-walk");
+        for name in [
+            "a.key",
+            "sub/b.key",
+            "sub/deep/c.key",
+            "other/d.key",
+            ".git/e.key",
+        ] {
+            folder.write(name);
+        }
+        folder.write("sub/.git/HEAD");
+        let limit = Limit {
+            entries: 100,
+            time: LONG,
+        };
+        let lists = Lists::default();
+        let names = |walk| names(&lists, folder.path(), walk, limit).unwrap();
+        let all = ["a.key", "b.key", "c.key", "d.key", "e.key"];
+        assert_eq!(names(Walk::default()), all);
+        let skips_git = Walk {
+            skips_git: true,
+            ..Walk::default()
+        };
+        assert_eq!(names(skips_git), all[..4]);
+
+        // Each belongs to the repository it is in.
+        let below = Disk::new(&lists).below(folder.path(), skips_git, limit);
+        let Below::These(held) = below else { panic!() };
+        for held in held.iter() {
+            let inner = [&b"b.key"[..], b"c.key"].contains(&&held.own[..]);
+            let expected = folder.path().join(if inner { "sub" } else { "" });
+            assert_eq!(*held.repository, *expected.components().as_path());
+        }
+    }
+
+    #[test]
+    fn a_name_the_disk_cannot_look_up_leaves_the_walk_unsure() {
+        let folder = Folder::new("held-error");
+        let names = |path: &Path| names(&Lists::default(), path, Walk::default(), FAR);
+        let long = "a".repeat(300);
+        assert_eq!(names(&folder.path().join("none")), Some(Vec::new()));
+        assert_eq!(names(&folder.path().join(&long)), None);
+        folder.link("none", "a/leads-nowhere");
+        assert_eq!(names(&folder.path().join("a")), Some(Vec::new()));
+        folder.link(&long, "b/too-long");
+        assert_eq!(names(&folder.path().join("b")), None);
+    }
+
+    #[test]
+    fn another_case_of_a_protected_name_is_found_whatever_the_setting() {
+        let folder = Folder::new("held-case");
+        folder.write("a.KEY");
+        let mut lists = Lists::default();
+        for in_any_case in [true, false] {
+            lists.in_any_case = in_any_case;
+            let found = names(&lists, folder.path(), Walk::default(), FAR);
+            assert_eq!(found, Some(vec!["a.KEY".to_owned()]));
+        }
+    }
 }

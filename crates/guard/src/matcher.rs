@@ -81,7 +81,7 @@ impl Parser<'_> {
                     b'+' => self.ops.push(Op::Split(-n, 1)),
                     _ => {
                         self.ops.insert(start, Op::Split(1, n + 2));
-                        self.ops.push(Op::Split(-n - 1, 1));
+                        self.ops.push(Op::Split(-n, 1));
                     }
                 }
             }
@@ -326,6 +326,7 @@ mod tests {
             ("a(b|c)+d", "ad", false),
             ("a(b|c)*d", "ad", true),
             ("ab?c", "ac", true),
+            ("ab?c", "abbc", false),
             ("^a$", "b\na\nb", true),
             ("^a$", "ba", false),
             ("(^|[^[:alnum:]_])a([^b-d]|$)", "x a", true),
@@ -338,6 +339,21 @@ mod tests {
         }
         assert!(is_in(&["a", "b", "c"], "xxb"));
         assert!(!is_in(&[], "a"));
+        for pattern in ["*a", "(a", "a)", "[a", "[[:digit:]]"] {
+            assert!(Matcher::new([pattern]).is_none(), "{pattern}");
+        }
+    }
+
+    #[test]
+    fn a_letter_can_stand_for_both_cases_and_a_line_break_for_itself() {
+        let mut any_case = Matcher::new(["aB"]).unwrap().in_any_case();
+        for text in ["ab", "AB", "Ab"] {
+            assert!(any_case.is_in(text.as_bytes()), "{text}");
+        }
+        let mut whole = Matcher::new(["^a.b$"]).unwrap();
+        assert!(whole.is_in_one(b"a\nb"));
+        assert!(!whole.is_in(b"a\nb"));
+        assert!(!whole.is_in_one(b"x\na.b"));
     }
 
     #[test]

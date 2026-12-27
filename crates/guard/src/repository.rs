@@ -169,6 +169,21 @@ pub mod tests {
     }
 
     #[test]
+    fn a_program_is_a_file_that_may_run() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = Folder::new("program");
+        folder.make("folder/tool");
+        folder.write("text/tool");
+        folder.write("bin/tool");
+        let tool = folder.path().join("bin/tool");
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+        let place = |name| folder.path().join(name).as_os_str().as_bytes().to_vec();
+        let places = ["folder", "none", "text", "bin"].map(place);
+        assert_eq!(program(&places.join(&b':'), "tool"), Some(tool));
+        assert_eq!(program(&places[..3].join(&b':'), "tool"), None);
+    }
+
+    #[test]
     fn a_file_is_committed_while_it_has_the_content_of_the_last_commit() {
         let folder = Folder::new("states");
         for name in ["a.key", "deep/b [1].key", "changed.key"] {

@@ -39,8 +39,7 @@ impl Kind {
     /// Whether all of `start..end` belongs to checksums.
     pub fn is_checksum(self, text: &[u8], start: usize, end: usize) -> bool {
         // A lockfile can be long, and a checksum is on one line.
-        let from = text[..start].iter().rposition(|b| *b == b'\n');
-        let from = from.map_or(0, |at| at + 1);
+        let from = text[..start].iter().rposition(|b| *b == b'\n').unwrap_or(0);
         let to = text[end..].iter().position(|b| *b == b'\n');
         let to = to.map_or(text.len(), |at| end + at);
         let mut found = PATTERNS[self.0].find_iter(&text[from..to]);

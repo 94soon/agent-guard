@@ -14,8 +14,7 @@ use crate::matcher::Matcher;
 use crate::names::Mode;
 use crate::repository;
 
-const PROTECTED_FILES: &str =
-    include_str!("../../../plugins/agent-guard/config/deny-read-paths.txt");
+const PROTECTED_FILES: &str = include_str!("protected-names.txt");
 
 /// The entries an exempt name is no match for.
 const RELAXED: [&str; 9] = [
@@ -110,7 +109,7 @@ impl Lists {
     }
 
     /// Whether a path is a protected file or lies below a protected folder.
-    pub fn protects(&self, path: &[u8]) -> bool {
+    pub(crate) fn protects(&self, path: &[u8]) -> bool {
         let rooted = [b"/", path].concat();
         let exempt = is_exempt(&rooted);
         let rooted = self.folded(&rooted);
@@ -404,6 +403,8 @@ mod tests {
         for (path, protected) in [
             ("vault-1.txt", true),
             ("vault-é.txt", true),
+            ("vault- .txt", true),
+            ("vault-/.txt", false),
             ("vault-12.txt", false),
             ("a/box7.db", true),
             ("box.db", false),

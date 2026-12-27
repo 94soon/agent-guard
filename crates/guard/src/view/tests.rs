@@ -50,12 +50,12 @@ fn the_name_of_a_file_tells_its_format() {
 #[test]
 fn dotenv_values_go_and_the_rest_stays() {
     let text = "# note\n\nexport A=x\nB = y z\nC=\"a \\\" b\" # c\nD='x'\r\nE=\n  F=x\nh.i=x # c\n\
-                U=https://x.example/?a=1&b=2 # it's (ok)\n";
+                U=https://x.example/?a=1&b=2 # it's (ok)\nexportG=x\n";
     let expected = "# note\n\nexport A=[REDACTED]\nB = [REDACTED]\nC=[REDACTED]\nD=[REDACTED]\nE=\n  \
-                    F=[REDACTED]\nh.i=[REDACTED]\nU=[REDACTED]\n";
+                    F=[REDACTED]\nh.i=[REDACTED]\nU=[REDACTED]\nexportG=[REDACTED]\n";
     let view = view(".env", text).unwrap();
     assert_eq!(view.masked(), expected);
-    assert_eq!(paths(&view), "A\nB\nC\nD\nF\nh.i\nU");
+    assert_eq!(paths(&view), "A\nB\nC\nD\nF\nh.i\nU\nexportG");
 }
 
 #[test]
@@ -144,6 +144,8 @@ fn a_value_that_may_go_on_in_the_next_line_leaves_no_view() {
                 "[s]\nword",
                 "[s]\nk = x\n  y",
                 "[s\nk = x",
+                "[]\nk = x",
+                "[a[b]\nk = x",
                 "k = x\\\n#y",
                 "k: x=y",
                 "=x",
@@ -175,7 +177,14 @@ fn a_value_that_may_go_on_in_the_next_line_leaves_no_view() {
                 "x",
                 "\"a\\u005fb\": x",
                 "- - x",
+                "- - a: x",
+                "-",
+                "- # b: x",
                 "-\n  x",
+                "--- a: x",
+                "a: x\n... b: x",
+                "%a: x",
+                "\"a\":x",
                 "a: x\n- y",
                 "# a\u{85}b: x",
             ],
@@ -212,6 +221,20 @@ fn a_view_shows_and_hides_what_the_user_says() {
         json.for_agent(&rules, &scanner).unwrap(),
         "{\n  \"port\": 80,\n  \"1\": \"[REDACTED]\",\n  \"l\": [\n    \"y\"\n  ]\n}\n"
     );
+
+    // A name with a dot in it could be two names.
+    for (name, text) in [
+        ("a.ini", "[a.b]\nc = x\n"),
+        ("a.ini", "[a]\nb.c = x\n"),
+        ("a.yaml", "a.b:\n  c: x\n"),
+        ("a.yaml", "a:\n  b.c: x\n"),
+    ] {
+        let mut rules = ViewRules::default();
+        rules.show("shown", "a.b.c").unwrap();
+        let shown = view(name, text).unwrap();
+        let shown = shown.for_agent(&rules, &scanner).unwrap();
+        assert_eq!(shown, text.replace('x', "[REDACTED]"));
+    }
 
     for text in ["(", "x*", "^.+$", "[A-Z0-9_]+"] {
         assert!(ViewRules::default().show("f", text).is_err(), "{text}");

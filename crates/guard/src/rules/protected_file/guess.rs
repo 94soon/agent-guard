@@ -85,11 +85,6 @@ impl Guess {
             meets(like, name)
         })
     }
-
-    /// Whether nothing of it is in the text, and all from outside the command.
-    pub fn is_outside(&self) -> bool {
-        self.outside && self.like.iter().all(|b| *b == b'*')
-    }
 }
 
 #[cfg(test)]
@@ -155,7 +150,7 @@ mod tests {
             assert!(!fits(like, outside, name), "{like} {name}");
         }
         let one = guesses(b"*", true).unwrap();
-        assert!(one.iter().all(|g| g.fits(None) && g.is_outside()));
+        assert!(one.iter().all(|g| g.fits(None)));
         let known = guesses(b"test", false).unwrap();
         assert!(!known.iter().any(|g| g.fits(None) || g.fits(Some(b""))));
     }

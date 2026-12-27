@@ -183,18 +183,15 @@ impl Git {
             }
         };
         let remote = if remote.is_empty() { "origin" } else { &remote };
-        let is_name = |b: u8| b.is_ascii_alphanumeric() || b"._-/".contains(&b);
         let origin = origin.answer()?;
-        if remote.bytes().all(is_name) && !remote.starts_with(['.', '/', '-']) {
-            let found = match remote {
-                "origin" => origin,
-                _ => one_of(remote)?.answer()?,
-            };
-            if found.is_some_and(|found| !found.is_empty()) {
-                return Ok(format!("--remotes={remote}").into());
-            }
-        }
-        Ok("--remotes".into())
+        let found = match remote {
+            "origin" => origin,
+            _ => one_of(remote)?.answer()?,
+        };
+        Ok(match found.is_some_and(|found| !found.is_empty()) {
+            true => format!("--remotes={remote}").into(),
+            false => "--remotes".into(),
+        })
     }
 }
 

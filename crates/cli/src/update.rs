@@ -45,6 +45,9 @@ fn update() -> Result<ExitCode, String> {
     }
     let mut shell = Command::new("sh");
     shell.env("AGENT_GUARD_HOME", install.root());
+    // Together they make the installer download from another repository.
+    shell.env_remove("AG_PLUGIN_TEST_MODE");
+    shell.env_remove("AGENT_GUARD_REPO");
     // The link to the command can be in a folder that the user chose.
     let is_chosen = env::var_os("AGENT_GUARD_BIN_DIR").is_some();
     if let Some(folder) = linked_from(&install).filter(|_| !is_chosen) {

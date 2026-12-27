@@ -283,7 +283,7 @@ impl Yaml {
                 return Some(kept(line));
             }
             let is_mark = |mark| rest.strip_prefix(mark).is_some_and(ends_word);
-            if is_mark("---") || is_mark("...") || rest.starts_with('%') {
+            if is_mark("---") || is_mark("...") {
                 return None;
             }
         }
@@ -298,7 +298,7 @@ impl Yaml {
         let is_ambiguous = list.is_ambiguous;
         let item = item.trim_start_matches(' ');
         let is_list = item.strip_prefix('-').is_some_and(ends_word);
-        if item.is_empty() || item.starts_with('#') || is_list {
+        if item.is_empty() || is_list {
             return None;
         }
         match yaml_key(item) {

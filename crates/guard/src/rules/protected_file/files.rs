@@ -16,7 +16,7 @@ use cmdfacts::{
 use super::guess::{self, Guess, Guesses, is_plain};
 
 /// Where text may come from. More than one of these can hold.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Source(u8);
 
 impl Source {
@@ -51,7 +51,7 @@ fn all(sources: impl Iterator<Item = Source>) -> Source {
 }
 
 /// What the commands from one place on do.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Rest {
     /// Of the names of the files they open, and of the commands they run.
     pub names: Source,
@@ -97,7 +97,6 @@ pub(super) struct Copied {
 }
 
 type Place = (usize, usize);
-pub(super) type Moment = (Rest, Rest, Option<usize>);
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Files {
@@ -192,14 +191,6 @@ impl Files {
         self.after_part(self.first(at))
     }
 
-    /// All that the answers here can take from `at`: two places of one moment
-    /// have the same.
-    pub(super) fn moment(&self, at: usize) -> Moment {
-        let guesses = !self.guesses.is_empty();
-        let part = guesses.then(|| self.first(at));
-        (self.rest(at), self.after(at), part)
-    }
-
     fn after_part(&self, part: usize) -> Rest {
         let next = part + usize::from(!self.unordered);
         self.parts.get(next).copied().unwrap_or_default()
@@ -247,11 +238,18 @@ impl Files {
     /// Whether the command itself works a name out: it is not only made of
     /// variables that were there before, or that `mktemp` gave a value.
     pub(super) fn is_worked_out(&self, word: &Word, text: &[u8]) -> bool {
-        word.pieces.iter().any(|p| match &p.part {
+        self.are_worked_out(&word.pieces, text)
+    }
+
+    fn are_worked_out(&self, pieces: &[Piece], text: &[u8]) -> bool {
+        pieces.iter().any(|p| match &p.part {
             Part::Param(Some(name), _) => self.is_set(name),
-            Part::Param(None, _) => {
+            Part::Param(None, inner) => {
                 let (name, rest) = expansion(&text[p.span.clone()]);
-                name.is_empty() || self.is_set(name) || is_default(rest)
+                name.is_empty()
+                    || self.is_set(name)
+                    || is_default(rest)
+                    || self.are_worked_out(inner, text)
             }
             part => !matches!(part, Part::Mark | Part::Text | Part::Tilde),
         })
@@ -354,17 +352,10 @@ impl Files {
                     continue;
                 }
                 Part::Tilde | Part::Arithmetic(_) => {}
-                Part::Param(Some(name), _) if self.is_set(name) => {
-                    let values = self.values_of.get(name)?.as_ref()?;
-                    if !values.iter().all(Guess::is_outside) {
-                        return None;
-                    }
-                }
-                Part::Param(Some(_), _) => {}
+                Part::Param(Some(name), _) if !self.is_set(name) => {}
                 Part::Param(None, inner) => {
                     let (name, rest) = expansion(raw);
-                    let has_code = inner.iter().any(|p| matches!(p.part, Part::Code(_)));
-                    if name.is_empty() || self.is_set(name) || has_code {
+                    if name.is_empty() || self.is_set(name) || self.are_worked_out(inner, text) {
                         return None;
                     }
                     if is_default(rest) {
@@ -438,7 +429,6 @@ impl Files {
                 _ => continue,
             };
             let name = match literal(word) {
-                Some(path) if path.starts_with(b"/dev/") => continue,
                 Some(path) => Some(basename(path).to_ascii_lowercase()),
                 None => last_part(word, text).filter(|name| is_plain(name)),
             };
@@ -446,14 +436,6 @@ impl Files {
                 Some(name) => _ = self.written.insert(name),
                 None => self.written_anywhere = true,
             }
-        }
-    }
-
-    // Whether a word may be the name of any file.
-    fn may_be_any(&self, word: &Word, text: &[u8]) -> bool {
-        match &word.value {
-            Fact::Known(values) => values.iter().any(|v| !v.globs.is_empty()),
-            _ => self.is_worked_out(word, text),
         }
     }
 
@@ -749,7 +731,6 @@ impl Files {
     // Which variables the command gives to programs.
     fn exports(&mut self, command: &Command, row: Option<&Row>, text: &[u8]) {
         let name: &[u8] = match &command.name {
-            Fact::Known(name) if name.is_empty() => return,
             Fact::Known(name) => name,
             _ => b"$",
         };
@@ -795,8 +776,8 @@ impl Files {
             Fact::Known(name) => name,
             _ => b"$",
         };
-        self.unordered |= is_one_of(name, "trap alias source . eval exec")
-            || command.wrappers.iter().any(|w| w == b"exec");
+        self.unordered |=
+            is_one_of(name, "trap alias source . eval exec") || command.has_wrapper("exec");
         let is_git = name == b"git";
         self.rest_now().git |= is_git;
         self.rest_now().fetches |= is_one_of(name, "curl wget");
@@ -834,10 +815,10 @@ impl Files {
         let is_target = |at: usize, w: &Word| {
             row.is_some() && w.role == Role::Write && (name != b"ln" || at == last)
         };
-        let by_xargs = command.wrappers.iter().any(|w| w == b"xargs");
+        let by_xargs = command.has_wrapper("xargs");
         let mut any = false;
         for (at, word) in words.iter().enumerate() {
-            if is_target(at, word) || !self.may_be_any(word, text) {
+            if is_target(at, word) || !self.is_worked_out(word, text) {
                 continue;
             }
             // A link shows the text that comes later.
@@ -894,7 +875,7 @@ impl Files {
         text: &[u8],
         stdin: Source,
     ) -> Source {
-        let is_wrapped = |name: &[u8]| command.wrappers.iter().any(|w| w == name);
+        let by_xargs = command.has_wrapper("xargs");
         let name: &[u8] = match &command.name {
             Fact::Known(name) => name,
             _ => b"$",
@@ -931,13 +912,13 @@ impl Files {
             }
         }
         self.give(b"_", words);
-        if (is_wrapped(b"exec") || name == b"exec") && words_of(command).count() == 1 {
+        if name == b"exec" {
             self.exec.add(stdin);
         }
         let has_script = words_of(command).any(|w| w.script.is_some());
         let is_shell = is_one_of(name, "sh bash dash zsh ksh ash");
         // Names, or commands, from the standard input.
-        if is_wrapped(b"xargs") || is_shell && !has_script {
+        if by_xargs || is_shell && !has_script {
             self.name(stdin);
         }
         match name {
@@ -946,8 +927,7 @@ impl Files {
                 self.any_variable = Source::ANY;
                 return Source::ANY;
             }
-            b"source" | b"." | b"alias" | b"trap" => self.any_variable = Source::ANY,
-            b"eval" if !has_script => self.any_variable = Source::ANY,
+            b"source" | b"." | b"alias" | b"trap" | b"eval" => self.any_variable = Source::ANY,
             _ => {}
         }
         // `$(< FILE)`
@@ -957,7 +937,7 @@ impl Files {
         if has_script {
             return runs;
         }
-        if command.trusted && !is_wrapped(b"xargs") {
+        if command.trusted && !by_xargs {
             match name {
                 b"read" | b"mapfile" | b"readarray" | b"getopts" => {
                     let from = stdin.and(words).and(self.value_of(b"@"));
@@ -988,7 +968,7 @@ impl Files {
         let mut printed = match row.map(|r| r.prints) {
             Some(Prints::Nothing) => return Source::NONE,
             // `xargs echo` prints its names.
-            Some(Prints::Words | Prints::Outside) if is_wrapped(b"xargs") => {
+            Some(Prints::Words | Prints::Outside) if by_xargs => {
                 return words.and(stdin);
             }
             Some(Prints::Words | Prints::Outside) => return words,
@@ -999,7 +979,7 @@ impl Files {
         for word in words_of(command).filter(|w| w.role == Role::Read) {
             printed.add(self.reads(word, text));
         }
-        if name == b"find" || is_wrapped(b"xargs") || name == b"git" || walks(command, name) {
+        if name == b"find" || by_xargs || name == b"git" || walks(command, name) {
             printed.add(Source::ANY);
         }
         printed
@@ -1033,18 +1013,11 @@ impl Files {
         for word in words_of(command).skip(1) {
             match literal(word) {
                 // `-af` and `-vf` hold the name f.
-                Some([b'-', letters @ ..])
-                    if letters.iter().any(|b| b"avA".contains(b)) && letters.len() > 1 =>
-                {
+                Some([b'-', letters @ .., _]) if letters.iter().any(|b| b"avA".contains(b)) => {
                     self.any_variable.add(from);
                 }
                 Some([b'-', ..]) => {}
-                Some(name) => {
-                    let len = name_len(name);
-                    if len > 0 {
-                        self.give(&name[..len], from);
-                    }
-                }
+                Some(name) => self.give(&name[..name_len(name)], from),
                 None => self.any_variable.add(from),
             }
         }
@@ -1190,8 +1163,6 @@ pub(super) fn last_part(word: &Word, text: &[u8]) -> Option<Vec<u8>> {
                 }
                 known.last_mut()?.extend(raw.to_ascii_lowercase());
             }
-            // No plain name, so nothing is sure.
-            Part::Unsure => known.last_mut()?.push(b'?'),
             _ => known.push(Vec::new()),
         }
     }

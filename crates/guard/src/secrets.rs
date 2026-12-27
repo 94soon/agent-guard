@@ -123,7 +123,7 @@ impl fmt::Display for Secret {
 
 /// How much new text of a repository is looked through, unless the user says
 /// more. A second is enough for it.
-pub const NEW_BYTES: usize = 100 << 20;
+const NEW_BYTES: usize = 100 << 20;
 
 /// The rules to search with.
 pub struct Scanner {
@@ -198,7 +198,11 @@ impl Scanner {
 
     /// Finds the secrets that block a command or an edit of the file `path`. An
     /// allow comment in it hides nothing, because the agent wrote it.
-    pub fn find_in_input(&self, text: &[u8], path: Option<&str>) -> Result<Vec<Found>, Error> {
+    pub(crate) fn find_in_input(
+        &self,
+        text: &[u8],
+        path: Option<&str>,
+    ) -> Result<Vec<Found>, Error> {
         let (found, added) = self.search_input(text, path)?;
         if found.is_empty() {
             added?;
@@ -231,7 +235,7 @@ impl Scanner {
     }
 
     /// Finds the secrets of every class in what the user wrote.
-    pub fn find_in_prompt(&self, text: &[u8]) -> Result<Vec<Found>, Error> {
+    pub(crate) fn find_in_prompt(&self, text: &[u8]) -> Result<Vec<Found>, Error> {
         let options = FindOptions::default();
         let mut found = find(&self.filter, text, &options)?;
         if found.is_empty() {
@@ -245,7 +249,7 @@ impl Scanner {
     }
 
     /// Finds the secrets that are masked, and every place of the `known` values.
-    pub fn find_in_output(&self, text: &[u8], known: &[&str]) -> Result<Vec<Found>, Error> {
+    pub(crate) fn find_in_output(&self, text: &[u8], known: &[&str]) -> Result<Vec<Found>, Error> {
         let options = FindOptions {
             literals: known,
             ..FindOptions::default()
@@ -266,7 +270,7 @@ impl Scanner {
     ///
     /// The rules of the rule files take their time from `for_added`. Whether they
     /// finished comes apart, because the findings count also if they did not.
-    pub fn find_in_repository(
+    pub(crate) fn find_in_repository(
         &self,
         text: &[u8],
         path: Option<&str>,
@@ -300,7 +304,7 @@ impl Scanner {
     }
 
     /// Whether the rules leave a file out by its path.
-    pub fn excludes_path(&self, path: &str) -> Result<bool, Error> {
+    pub(crate) fn excludes_path(&self, path: &str) -> Result<bool, Error> {
         let excludes = self.filter.excludes_path(path);
         excludes.map_err(|error| Error(format!("{path}: {error}")))
     }
@@ -398,7 +402,7 @@ fn pieces(text: &[u8]) -> Vec<Range<usize>> {
 
 /// The entries of `.gitleaksignore` files, each `path:rule:line`.
 #[derive(Default)]
-pub struct IgnoreList {
+pub(crate) struct IgnoreList {
     entries: Vec<(String, String, usize)>,
 }
 

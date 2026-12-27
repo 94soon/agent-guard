@@ -321,6 +321,10 @@ mod tests {
             Some(vec![Read::File("a".into())])
         );
         assert_eq!(
+            reads("Read", &json!([{"a": "b"}, 1, "c"])),
+            Some(vec![Read::File("b".into()), Read::File("c".into())])
+        );
+        assert_eq!(
             reads("WebSearch", &json!({"query": "tls.key"})),
             Some(vec![])
         );
@@ -332,6 +336,7 @@ mod tests {
         for (url, file) in [
             ("file:///a/b%2ekey?x#y", Some("/a/b.key")),
             (" FILE:/a/b ", Some("/a/b")),
+            ("file:/a/b\u{1}", Some("/a/b")),
             ("view-source:file:///a", Some("/a")),
             ("https://example.test/file:/a", None),
             ("https://example.test/a.key", None),
