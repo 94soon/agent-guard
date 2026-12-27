@@ -720,8 +720,8 @@ such as a demo database. Agent Guard keeps a review session out of them. The
 check applies to a Bash command only in:
 
 - a session started with `AGENT_GUARD_SESSION_ROLE=review` in its environment;
-- a Claude Code agent whose `agent_type` contains `review` (a reviewer
-  subagent, or `claude --agent` with such a name).
+- a Claude Code or Codex agent whose `agent_type` contains `review` (a
+  reviewer subagent, or `claude --agent` with such a name).
 
 `AGENT_GUARD_SESSION_ROLE` accepts only `review`; unset or empty means no
 effect. Any other value, such as `Review` or `reveiw`, is an error that fails
@@ -733,8 +733,9 @@ variable and the accepted values, never the value. Fix or unset the variable.
 
 Any other session is not affected. A session that is only told to review in
 its prompt carries neither marker; start it with
-`AGENT_GUARD_SESSION_ROLE=review`. Nothing marks a Codex session by itself:
-restrict what Codex may run with Codex's own command rules.
+`AGENT_GUARD_SESSION_ROLE=review`. Where Codex sends no `agent_type`, only that
+variable marks the session. You can also restrict what Codex may run with
+Codex's own command rules.
 
 In those sessions a `docker`, `podman` or `nerdctl` command, their compose
 forms included, is refused when:

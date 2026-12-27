@@ -1,4 +1,4 @@
-<!-- translated-from: docs/installation.md; source-blob: af63037b40823fdcdd780eb1456aaa1b390a0834 -->
+<!-- translated-from: docs/installation.md; source-blob: 631c5d8444b72b33119a0d6b54dee825c296f67a -->
 
 <a id="installing-agent-guard"></a>
 
@@ -283,8 +283,8 @@ agent-guard plugin update --host all
 | --- | --- | --- |
 | [정책 묶음(policy pack)](configuration.md#policy-packs)(영어) | agent-guard 설정 폴더의 규칙 파일 두 개로 바뀝니다: `secrets.toml`(무엇을 찾을지)과 `rules.toml`(무엇을 막거나 물을지) | 업그레이드한 뒤에는, 가리기만 하는 묶음이라도 묶음이 보는 호출이 막힙니다. 묶음을 규칙 파일로 옮기거나 묶음 파일을 지우면 풀립니다. |
 | [개인정보 검사](configuration.md#pii-handling)(영어, `AGENT_GUARD_PII_*` 설정) | `secrets.toml`의 규칙이 됩니다. 외부 서비스 연결(`http`, `pleno`)은 끝납니다. | 업그레이드한 뒤에는, `mask`로 쓰던 경우에도 이 검사가 보는 호출이 막힙니다. 설정을 `secrets.toml`로 옮기거나 끄면 풀립니다. |
-| [컨테이너 보호](configuration.md#containers-other-sessions-own)(영어, `AGENT_GUARD_SESSION_ROLE`과 `protected-containers.txt`). 이름(`agent_type`)에 `review`가 들어간 Claude Code 에이전트에는 설정이 없어도 켜져 있습니다. | 그런 에이전트에서도 없어집니다. 이 경우는 세션을 시작할 때 알리지 않습니다. | Claude Code나 Codex의 권한 규칙을 쓰세요. |
-| `AGENT_GUARD_KEY_NAME_REDACT`와 `AGENT_GUARD_WRITE_SECRET_MODE=suggest` | 없어집니다. 차단 메시지가 항상 줄, 규칙, 고치는 법을 알려 줍니다. | 설정을 지우세요. |
+| [컨테이너 보호](configuration.md#containers-other-sessions-own)(영어, `AGENT_GUARD_SESSION_ROLE`과 `protected-containers.txt`). 이름(`agent_type`)에 `review`가 들어간 Claude Code나 Codex 에이전트에는 설정이 없어도 켜져 있습니다. | 그런 에이전트에서도 없어집니다. 이 경우는 세션을 시작할 때 알리지 않습니다. | Claude Code나 Codex의 권한 규칙을 쓰세요. |
+| `AGENT_GUARD_KEY_NAME_REDACT`와 `AGENT_GUARD_WRITE_SECRET_MODE=suggest` | 없어집니다. 차단 메시지가 항상 줄, 규칙, 고치는 법을 알려 줍니다. | 설정을 지우세요. 이름 자체를 가리려면 업그레이드한 뒤 `secrets.toml`에 규칙을 더하세요. |
 | `agent-guard plugin install`, `update`, `uninstall`과 새 릴리스 확인 | 없어집니다. | Claude Code나 Codex의 플러그인 명령을 쓰세요. |
 | gitleaks 선택과 설치: `AGENT_GUARD_GITLEAKS_BIN`, `AGENT_GUARD_GITLEAKS_BIN_DIR`, `AGENT_GUARD_GITLEAKS_HELPER`로 시작하는 설정, `setup --install`, `setup --install-gitleaks-helper`, `checksum`, Action 입력 `gitleaks-version`, `gitleaks-checksum`, `require-checksum` | 필요 없어집니다. 규칙이 agent-guard 안에 들어갑니다. | 업그레이드할 때까지 그대로 두고, 그 뒤에 지우세요. |
 
