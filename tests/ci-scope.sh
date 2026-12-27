@@ -35,8 +35,7 @@ check() {
   # The macOS run step passes a leg's part, as the Linux one does.
   [ "$scope" != full ] || printf '%s\n' "$macos" | jq -e '[.[] | select(.shards == "4") | .part] == ["1","2","3"]' >/dev/null \
     || { printf 'not ok - a full run runs the three scanner parts on macOS\n'; exit 1; }
-  # gitleaks_rules has rows of its own, by the rule suites below.
-  actual=$(printf '%s\n' "$actual" | grep -v '^include=\|^macos=\|^gitleaks_rules=')
+  actual=$(printf '%s\n' "$actual" | grep -v '^include=\|^macos=')
   # A pull request kills a sample of a hook call's forks, anything else all.
   sweep=all
   [ "$scope" != subset ] || sweep=sample
@@ -86,14 +85,14 @@ check pull_request release/v1.2.3 subset 'plugins/agent-guard/bin/agent-guard' f
 check push main full 'docs/installation.md' true
 # A pull request that changes a macOS-sensitive file runs the macOS legs.
 for path in install.sh bootstrap.sh plugins/agent-guard/hooks/launch.sh \
-    native/gitleaks-helper/internal/local/peer_darwin.go scripts/build-hook-core.sh \
+    .github/actions/build-program/action.yml scripts/build-hook-core.sh \
     scripts/install-native-test-tools.sh tests/fixtures/fork-crash.c \
     .github/scripts/ci-scope.sh .github/workflows/ci.yml '"a\tb"'; do
   check pull_request feature/mac subset "$path" true "$pr_legs"
 done
 check pull_request feature/mac subset 'docs/installation.md
 install.sh' true "$pr_legs"
-for path in plugins/agent-guard/bin/agent-guard native/gitleaks-helper/internal/local/peer_linux.go \
+for path in plugins/agent-guard/bin/agent-guard native/hook-core/src/main.rs \
     tools/install.sh tests/native-install.sh; do
   check pull_request feature/mac subset "$path" true 0
 done
@@ -162,12 +161,12 @@ fi
 # Heavy workflows use the same complete jobs on the daily and release dispatches.
 triggers() { awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on && /^  [a-z_]+:/ { sub(/^  /, ""); sub(/:.*$/, ""); print }' "$1" | tr '\n' ' '; }
 trigger_tmp=$(mktemp -d)
-for workflow in mutation-check native-redaction gitleaks-helper legacy-tools native-platforms; do
+for workflow in mutation-check native-redaction legacy-tools native-platforms; do
   file="$ROOT/.github/workflows/$workflow.yml"
   # The path-filtered ones also start on a pull request (heavy-scope.sh), and
   # native-redaction on a main push.
   case "$workflow" in
-    native-redaction|gitleaks-helper|mutation-check) want='schedule workflow_dispatch pull_request push ' ;;
+    native-redaction|mutation-check) want='schedule workflow_dispatch pull_request push ' ;;
     *) want='schedule workflow_dispatch pull_request ' ;;
   esac
   [ "$(triggers "$file")" = "$want" ] || fail "$workflow runs on $want only"
@@ -285,13 +284,12 @@ perf_case pull_request true true '.github/scripts/performance-scope.sh'
 perf_case pull_request true true 'bench/instruction-count/run.sh'
 perf_case pull_request true false 'bench/native/run-packaged.sh'
 perf_case pull_request true false 'native/devtools/src/main.rs'
-perf_case pull_request true false 'scripts/build-native-artifact.sh'
-perf_case pull_request true false 'scripts/install-native-test-tools.sh'
+perf_case pull_request true false 'native/hook-core/src/main.rs'
+perf_case pull_request true false 'scripts/build-hook-core.sh'
+perf_case pull_request true false '.github/actions/build-program/action.yml'
 perf_case pull_request false true 'plugins/agent-guard/bin/agent-guard'
 perf_case pull_request false true 'plugins/agent-guard/config/gitleaks.toml'
 perf_case pull_request false true 'plugins/agent-guard/hooks/hooks.json'
-perf_case pull_request false true 'bench/process-count/fake-gitleaks.c'
-perf_case pull_request false true 'tests/fixtures/mock-gitleaks'
 perf_case pull_request false true '.github/scripts/write-performance-source.sh'
 perf_case pull_request false true "README.md
 plugins/agent-guard/bin/agent-guard"
@@ -300,9 +298,8 @@ perf_case pull_request true true '"plugins/agent-guard/a\tb"'
 perf_case pull_request false false 'README.md'
 perf_case pull_request false false 'docs/installation.ko.md'
 perf_case pull_request false false 'tests/run.sh'
-perf_case pull_request false false 'tests/fixtures/mock-gitleaks-extra'
+perf_case pull_request false false 'tests/fixtures/marker-rules.toml'
 perf_case pull_request false false 'xplugins/agent-guard/bin/agent-guard'
-perf_case pull_request false false 'bench/process-count/run.sh'
 perf_case pull_request false false ''
 [ "$(awk '/^permissions:/ { on = 1; next } /^[^ ]/ { on = 0 } on' "$perf")" = '  contents: read' ] \
   || fail 'performance workflow token is read-only'
@@ -477,7 +474,7 @@ grep -Fq 'name: Packaged performance evidence' "$perf" || fail 'packaged measure
 for text in 'Packaged performance evidence' 'continue-on-error: true'; do
   if grep -Fq "$text" "$native"; then fail "native qualification has no $text"; fi
 done
-grep -Fq 'needs: [scope, platform, installation, hook-core-build, hook-core-part, hook-core, gate]' "$native" || fail 'native aggregate waits for the platform, installation and hook core jobs'
+grep -Fq 'needs: [scope, program, installation, hook-core-part, hook-core, gate]' "$native" || fail 'native aggregate waits for the program, installation and hook core jobs'
 # No push run exists to reuse, so every run executes the platforms itself: the
 # aggregate has no reuse path that passes without them.
 if grep -Eq 'release-evidence|reuse-release-tree|REUSED' "$native"; then fail 'native platforms has no reused-tree path'; fi
@@ -485,24 +482,24 @@ if grep -Eq 'release-evidence|reuse-release-tree|REUSED' "$native"; then fail 'n
 # publish then takes artifacts only from a completed run (#840's dry run).
 native_jobs=$(awk '/^jobs:$/ { on = 1; next } on && /^[^ ]/ { exit } on && /^  [a-z0-9_-]+:$/ { sub(/^  /, ""); sub(/:$/, ""); print }' "$native")
 native_complete=$(awk '/^  complete:$/ { on = 1; next } on && /^  [^ ]/ { exit } on' "$native")
-# Run the aggregate's own shell block: it passes only when the platforms, the
+# Run the aggregate's own shell block: it passes only when the programs, the
 # installation and the hook core all succeeded. Must fail: any other result.
 native_agg_tmp=$(mktemp -d)
 printf '%s\n' "$native_complete" | awk '/^        run: \|$/ { on = 1; next } on && /^          / { print substr($0, 11) }' > "$native_agg_tmp/aggregate.sh"
 [ -s "$native_agg_tmp/aggregate.sh" ] || fail 'the native aggregate has a run block'
-for outcome in 'success success success success success 0' 'success success success success skipped 0' \
-  'failure success success success success 1' 'success failure success success success 1' 'success success failure success success 1' \
-  'skipped success success success success 1' 'success success skipped success success 1' 'success success success failure success 1' \
-  'success success success skipped skipped 1' 'success success success success failure 1' 'success success success success cancelled 1'; do
+for outcome in 'success success success success 0' \
+  'failure success success success 1' 'success failure success success 1' 'success success failure success 1' \
+  'skipped success success success 1' 'success success skipped success 1' \
+  'success success success failure 1' 'success success success skipped 1' 'success success success cancelled 1'; do
   # shellcheck disable=SC2086
   set -- $outcome
   got=0
-  SCOPE=success GATE=success RESULT=$1 INSTALL=$2 HOOK_CORE=$3 HOOK_CORE_BUILD=$4 HOOK_CORE_PART=$5 sh -e "$native_agg_tmp/aggregate.sh" > /dev/null 2>&1 || got=1
-  [ "$got" = "$6" ] || fail "native aggregate with platform=$1 installation=$2 hook-core=$3 build=$4 parts=$5 exits $got, want $6"
+  SCOPE=success GATE=success PROGRAM=$1 INSTALL=$2 HOOK_CORE=$3 HOOK_CORE_PART=$4 sh -e "$native_agg_tmp/aggregate.sh" > /dev/null 2>&1 || got=1
+  [ "$got" = "$5" ] || fail "native aggregate with program=$1 installation=$2 hook-core=$3 parts=$4 exits $got, want $5"
 done
 for env in 'SCOPE=failure GATE=success' 'SCOPE=success GATE=failure'; do
   # shellcheck disable=SC2086
-  if env $env RESULT=success INSTALL=success HOOK_CORE=success HOOK_CORE_BUILD=success HOOK_CORE_PART=success sh -e "$native_agg_tmp/aggregate.sh" > /dev/null 2>&1; then
+  if env $env PROGRAM=success INSTALL=success HOOK_CORE=success HOOK_CORE_PART=success sh -e "$native_agg_tmp/aggregate.sh" > /dev/null 2>&1; then
     fail "native aggregate with $env passes"
   fi
 done
@@ -551,137 +548,6 @@ grep -Fq 'uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9' 
   && grep -Fq 'install -qq --print-uris --no-install-recommends valgrind' "$count" \
   || fail 'the valgrind packages are cached under a key from the planned package list'
 [ "$(triggers "$count")" = 'pull_request ' ] || fail 'the PR comparison is not repeated on push'
-# Both platforms are qualified on a schedule and before release.
-helper_script=$ROOT/.github/scripts/gitleaks-helper-scope.sh
-helper_scope() { # $1 event, stdin changed paths -> the platform list
-  sh "$helper_script" "$1" | sed -n 's/^matrix=//p' | jq -r '[.include[].os] | join(" ")'
-}
-helper_case() { # $1 event, $2 expected platforms, $3 changed paths (newline separated)
-  got=$(printf '%s' "$3" | helper_scope "$1") || fail "helper scope runs for $1"
-  [ "$got" = "$2" ] || fail "helper scope for $1 [$3]: got '$got', want '$2'"
-  pass=$((pass + 1))
-}
-both='ubuntu-24.04 macos-15'
-helper_case push "$both" ''
-helper_case workflow_dispatch "$both" ''
-helper_case schedule "$both" ''
-# Release verification takes the macOS check from the push to main.
-grep -Fxq "$(printf 'gitleaks-helper.yml\tWarm gitleaks helper (macos-15)')" "$ROOT/.github/release-checks.tsv" || fail 'release requires the helper macOS check'
-grep -Fq 'name: Warm gitleaks helper (${{ matrix.os }})' "$ROOT/.github/workflows/gitleaks-helper.yml" || fail 'the helper job name carries its platform'
-pass=$((pass + 3))
-helper_case pull_request "$both" 'native/gitleaks-helper/cmd/agent-guard-scan/main.go'
-helper_case pull_request "$both" 'scripts/build-gitleaks-helper.sh'
-helper_case pull_request "$both" 'scripts/gitleaks-helper-notices.sh'
-helper_case pull_request ubuntu-24.04 'tests/gitleaks-helper-notices.sh'
-helper_case pull_request "$both" 'tests/gitleaks-helper.sh'
-helper_case pull_request "$both" 'tests/gitleaks-helper-corpus.sh'
-helper_case pull_request "$both" 'tests/fixtures/fake-gitleaks-helper.py'
-helper_case pull_request "$both" '.github/workflows/gitleaks-helper.yml'
-helper_case pull_request "$both" '.github/scripts/gitleaks-helper-scope.sh'
-helper_case pull_request "$both" "plugins/agent-guard/bin/agent-guard
-native/gitleaks-helper/go.sum"
-helper_case pull_request ubuntu-24.04 'plugins/agent-guard/bin/agent-guard'
-# A path git still quotes cannot be matched; it fails safe to both platforms.
-# A name that is not valid UTF-8 comes out raw; it must match in any locale.
-# (Passed as bytes: macOS cannot create such a file.)
-for locale in C.UTF-8 en_US.UTF-8; do
-  got=$(printf 'native/gitleaks-helper/ff\377\n' | LC_ALL=$locale helper_scope pull_request) \
-    && [ "$got" = "$both" ] || fail "a helper path that is not UTF-8 selects macOS under $locale: got '$got'"
-  pass=$((pass + 1))
-done
-helper_case pull_request "$both" '"native/gitleaks-helper/a\tb.txt"'
-helper_case pull_request ubuntu-24.04 'tests/fixtures/mock-gitleaks'
-helper_case pull_request ubuntu-24.04 'plugins/agent-guard/config/gitleaks.toml'
-helper_case pull_request ubuntu-24.04 'tests/gitleaks-helper-routing.sh'
-helper_case pull_request ubuntu-24.04 'bench/gitleaks-helper/compare-off.sh'
-helper_case pull_request ubuntu-24.04 'docs/native/gitleaks-helper/notes.md'
-helper_case pull_request ubuntu-24.04 ''
-helper_wf="$ROOT/.github/workflows/gitleaks-helper.yml"
-grep -Fq 'matrix: ${{ fromJSON(needs.scope.outputs.matrix) }}' "$helper_wf" \
-  && grep -Fq 'sh .github/scripts/gitleaks-helper-scope.sh "$GITHUB_EVENT_NAME" < "$RUNNER_TEMP/changed" >> "$GITHUB_OUTPUT"' "$helper_wf" \
-  || fail 'the helper picks its platforms from the changed paths'
-# The off-state comparison puts an unusable helper beside the unset state in
-# one tree, and adds the base only when the diff touches the helper call sites.
-off_job=$(awk '/^  off-state:/ { on = 1 } on' "$helper_wf")
-printf '%s\n' "$off_job" | grep -Fq 'runs-on: ubuntu-24.04' \
-  || fail 'the helper-off comparison runs on Linux'
-printf '%s\n' "$off_job" | grep -Fxq '    name: Unusable helper equals unset in the same tree' \
-  && printf '%s\n' "$off_job" | grep -Fxq '    timeout-minutes: 20' \
-  || fail 'the helper-off job is named for what it compares, with the original time limit'
-# The job runs only daily and at release, where HEAD^1 is just the last
-# commit: the base must be the merge base of the latest stable release tag.
-# Release tags sit beside main, so git describe would stop at an older tag.
-printf '%s\n' "$off_job" | grep -Fxq '          fetch-depth: 0' \
-  && printf '%s\n' "$off_job" | grep -Fq 'base=$(git merge-base "$tag" HEAD)' \
-  && printf '%s\n' "$off_job" | grep -Fq "git tag --list 'v*' --sort=-version:refname" \
-  && ! printf '%s\n' "$off_job" | grep -Fq 'git describe' \
-  && printf '%s\n' "$off_job" | grep -Fq 'helper-call-sites.sh "$base" HEAD' \
-  || fail 'the helper-off job asks the call-site script about the latest stable release'
-printf '%s\n' "$off_job" | grep -Fq 'git worktree add --detach base-checkout "$SITES_BASE"' \
-  && printf '%s\n' "$off_job" | grep -Fq 'compare-off.sh "$RUNNER_TEMP/official/gitleaks" "$GITHUB_WORKSPACE/base-checkout" "$SITES_SCOPE"' \
-  && ! printf '%s\n' "$off_job" | grep -Fq 'HEAD^1' \
-  || fail 'the helper-off comparison base is the latest stable release, not HEAD^1'
-printf '%s\n' "$off_job" | grep -Fxq '              sh bench/gitleaks-helper/compare-off.sh "$RUNNER_TEMP/official/gitleaks"' \
-  && printf '%s\n' "$off_job" | grep -Fq 'exit 1' \
-  || fail 'the helper-off comparison runs without a base when untouched and fails without an answer'
-# The call-site script on real diffs of the CLI: the variants a same-tree
-# comparison misses (work added where both states run, a plain branch folded
-# into the wrapper, a wrapper call dropped) are found, a change unrelated to
-# the helper is not, and a diff that cannot run is an error, not "none".
-sites_script="$ROOT/.github/scripts/helper-call-sites.sh"
-sites_cli=plugins/agent-guard/bin/agent-guard
-sites_lib=plugins/agent-guard/bin/lib/gitleaks.sh
-sites_mask=plugins/agent-guard/bin/lib/masking.sh
-sites_tmp=$(mktemp -d)
-trap 'rm -rf "$sites_tmp"' 0
-(
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_CEILING_DIRECTORIES="$sites_tmp"
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
-repo="$sites_tmp/repo"
-git init -q "$repo" && mkdir -p "$repo/plugins/agent-guard/bin/lib" && cp "$ROOT/$sites_cli" "$repo/$sites_cli" \
-  && cp "$ROOT/$sites_lib" "$repo/$sites_lib" && cp "$ROOT/$sites_mask" "$repo/$sites_mask" \
-  && git -C "$repo" add . && git -C "$repo" -c user.email=t@example.test -c user.name=t commit -qm base || exit 1
-base_rev=$(git -C "$repo" rev-parse HEAD) || exit 1
-sites_case() { # $1 description, $2 expected output, $3 awk program applied to $5 (default: the CLI), $4 .gitattributes
-  rm -f "$repo/.gitattributes"
-  git -C "$repo" checkout -q "$base_rev" -- . || exit 1
-  sites_file=${5:-$sites_cli}
-  awk "$3" "$ROOT/$sites_file" >"$repo/$sites_file.new" && mv "$repo/$sites_file.new" "$repo/$sites_file" || exit 1
-  [ -z "${4:-}" ] || { printf '%s\n' "$4" >"$repo/.gitattributes" && git -C "$repo" add .gitattributes || exit 1; }
-  git -C "$repo" diff --quiet "$base_rev" -- . && fail "the $1 variant changes the CLI"
-  git -C "$repo" -c user.email=t@example.test -c user.name=t commit -qam "$1" || exit 1
-  got=$(cd "$repo" && sh "$sites_script" "$base_rev" HEAD 2>/dev/null) || fail "call-site script on the $1 variant"
-  [ "$got" = "$2" ] || fail "the $1 variant gives '$got', not '$2'"
-}
-sites_case 'work before the helper case' scope=full '{ print } /^gitleaks_helper_selected\(\) \{/ { print "  jq -n null >/dev/null" }' '' "$sites_lib"
-sites_case 'plain branch through the wrapper' scope=cost '/^          "\$gl" stdin "\$GITLEAKS_HOOK_INPUT_FLAG" --report-format json/ && !done { sub(/"\$gl"/, "gitleaks_exec \"$gl\""); done = 1 } { print }' '' "$sites_mask"
-sites_case 'wrapper call dropped' scope=cost '/gitleaks_exec "\$ag_gs_dir" "\$GITLEAKS_BIN" "\$@"/ && !done { sub(/gitleaks_exec /, ""); done = 1 } { print }' '' "$sites_lib"
-sites_case 'work in a function that calls the wrapper' scope=cost '{ print } /^gitleaks_scan\(\) \{/ { print "  jq -n null >/dev/null" }' '' "$sites_lib"
-sites_case 'output change in a function that calls the wrapper' scope=cost '{ sub(/secret-like value detected in/, "secret-like value found in") } { print }' '' "$sites_lib"
-sites_case 'file sourced from an unrelated function' scope=full '{ print } /^block_on_scan_status\(\) \{/ { print "  . ./extra.sh" }'
-sites_case 'helper function definition line' scope=full '{ sub(/^gitleaks_helper_selected\(\) \{/, "gitleaks_helper_selected() { :;") } { print }' '' "$sites_lib"
-sites_case 'work on the definition line of a caller function' scope=cost '/^detect_output_secret_records\(\) \(/ { sub(/\(\) \(/, "() ( jq -n null >/dev/null;") } { print }' '' "$sites_mask"
-sites_case 'helper function defined with a space before the parentheses' scope=full '/^block_on_scan_status\(\) \{/ { print "gitleaks_helper_extra () {\n  :\n}\n" } { print }'
-sites_case 'indented helper function inside a caller' scope=full '{ print } /^gitleaks_scan\(\) \{/ { print "  gitleaks_helper_extra() { :; }" }' '' "$sites_lib"
-sites_case 'work before the helper case, file marked -diff' scope=full '{ print } /^gitleaks_helper_selected\(\) \{/ { print "  jq -n null >/dev/null" }' 'plugins/agent-guard/bin/lib/gitleaks.sh -diff' "$sites_lib"
-sites_case 'work in a caller, file given another diff driver' scope=cost '{ print } /^gitleaks_scan\(\) \{/ { print "  jq -n null >/dev/null" }' 'plugins/agent-guard/bin/lib/gitleaks.sh diff=cpp' "$sites_lib"
-sites_case 'conditional sourcing in an unrelated function' scope=full '{ print } /^block_on_scan_status\(\) \{/ { print "  if [ -r ./extra.sh ]; then . ./extra.sh; fi" }'
-sites_case 'change unrelated to the helper' scope=none '{ print } /^block_on_scan_status\(\) \{/ { print "  jq -n null >/dev/null" }'
-git -C "$repo" checkout -q "$base_rev" -- . || exit 1
-got=$(cd "$repo" && sh "$sites_script" "$base_rev" HEAD) && [ "$got" = scope=none ] || fail 'no change leaves the call sites untouched'
-# No function names the helper in either revision: the callers list is empty.
-mini="$sites_tmp/mini"
-git init -q "$mini" && mkdir -p "$mini/plugins/agent-guard/bin" && printf 'f() {\n  echo a\n}\n' >"$mini/$sites_cli" \
-  && git -C "$mini" add . && git -C "$mini" -c user.email=t@example.test -c user.name=t commit -qm base || exit 1
-mini_base=$(git -C "$mini" rev-parse HEAD) || exit 1
-printf 'f() {\n  . ./extra.sh\n  echo a\n}\n' >"$mini/$sites_cli" \
-  && git -C "$mini" -c user.email=t@example.test -c user.name=t commit -qam sourcing || exit 1
-got=$(cd "$mini" && sh "$sites_script" "$mini_base" HEAD 2>/dev/null) && [ "$got" = scope=full ] || fail 'sourcing is found when no function names the helper'
-if (cd "$repo" && sh "$sites_script" no-such-revision HEAD >/dev/null 2>&1); then fail 'a diff that cannot run is an error'; fi
-) || exit 1
-pass=$((pass + 17))
-rm -rf "$sites_tmp"
-trap - 0
 # Evidence wiring: a main push of a tested tree reuses the PR run's results; a
 # failed lookup runs everything.
 ci_yml="$ROOT/.github/workflows/ci.yml"
@@ -703,7 +569,7 @@ printf '%s\n' "$guard" | awk '/name: Scan for secrets/ { scan = NR } /name: Reco
 grep -Fq 'overwrite: true' "$ci_yml" || fail 'a re-run replaces the CI tree record'
 native_redaction="$ROOT/.github/workflows/native-redaction.yml"
 if grep -Eq 'tested-tree|reuse-tested-tree|continue-on-error' "$native_redaction"; then
-  fail 'the native redactor neither records nor reuses a tested tree'
+  fail 'the native program workflow neither records nor reuses a tested tree'
 fi
 # A failed evidence job reuses nothing.
 grep -Fq "if: \${{ !cancelled() && needs.secret-guard.result == 'success' && needs.release-evidence.outputs.reuse != 'true' }}" "$ci_yml" || fail 'shards run when evidence fails'
@@ -720,12 +586,9 @@ unguarded=$(awk '
 [ -z "$unguarded" ] || fail "jobs skipped on PRs with release-evidence: $unguarded"
 # Agent Guard must report even when the evidence job fails.
 printf '%s\n' "$guard" | grep -Fxq '    if: ${{ !cancelled() }}' || fail 'Agent Guard does not depend on evidence success'
-# Partition 4 runs as parts 1-3: part 1 in the contracts job, the others in the
-# scanner partition matrix, so no part is left out of the workflow.
+# The three parts of partition 4 that ci-scope.sh starts are all there are.
 run_parts=$(sed -n 's/^if in_part \([0-9]*\); then$/\1/p' "$ROOT/tests/run.sh" | sort -u | tr '\n' ' ')
 [ "$run_parts" = '1 2 3 ' ] || fail "run.sh parts: $run_parts"
-grep -Fxq "          AGENT_GUARD_TEST_PART: '1'" "$ROOT/.github/workflows/native-redaction.yml" || fail 'the contracts job runs part 1'
-grep -Fxq '        part: [2, 3]' "$ROOT/.github/workflows/native-redaction.yml" || fail 'the scanner partition matrix runs parts 2 and 3'
 # The macOS hook core comparison runs in parts: the merge expects as many as
 # the matrix has, a release requires each of them and the merge, and the gate
 # reads the result of every other job.
@@ -738,10 +601,6 @@ macos_parts_required() { # WORKFLOW CHECKS
     grep -Fxq "$(printf 'native-redaction.yml\tDeveloper tools (macos-latest, part %s)' "$part")" "$2" || return 1
   done
   grep -Fxq "$(printf 'native-redaction.yml\tNative hook core differential (macos-latest)')" "$2" || return 1
-  # A merge step that is skipped reads as a comparison that passed.
-  awk '$0 == "  hook-core-differential:" { on = 1; next } on && /^  [^ ]/ { exit } on' "$1" \
-    | sed -n '/^      - name: The parts compared every corpus case once$/{n;p;}' \
-    | grep -Fxq "        if: needs.developer-tools.outputs.built != 'false'" || return 1
   gate=$(awk '$0 == "  gate:" { on = 1; next } on && /^  [^ ]/ { exit } on' "$1")
   for job in $(awk '/^jobs:$/ { on = 1; next } on && /^  [a-z0-9-]+:$/ { sub(/:$/, ""); print $1 }' "$1"); do
     [ "$job" = gate ] || { printf '%s\n' "$gate" | sed -n 's/^    needs: //p' | tr -c 'a-z0-9-' '\n' | grep -Fxq -- "$job" \
@@ -754,8 +613,7 @@ macos_parts_required "$native_redaction" "$ROOT/.github/release-checks.tsv" \
 macos_parts_tmp=$(mktemp -d)
 trap 'rm -rf "$macos_parts_tmp"' 0
 for change in 's/part: \[1, 2\]/part: [1]/' 's/part: \[1, 2\]/part: [1, 2, 3]/' 's/ \${{ needs.hook-core-differential.result }}//' \
-  's/, developer-tools, hook-core-differential\]/, developer-tools]/' \
-  "s/built != 'false'\$/built == 'true'/"; do
+  's/, developer-tools, hook-core-differential\]/, developer-tools]/'; do
   sed "$change" "$native_redaction" >"$macos_parts_tmp/workflow"
   if macos_parts_required "$macos_parts_tmp/workflow" "$ROOT/.github/release-checks.tsv"; then fail "control: not seen: $change"; fi
 done
@@ -785,323 +643,6 @@ grep -Fq "name: Rule mutations fail a test (\${{ matrix.group }})" "$mutation_wo
 awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on' "$mutation_workflow" | grep -Fxq '  workflow_dispatch:' \
   || fail 'release verification can dispatch the mutation check'
 pass=$((pass + 4))
-# The suites that check gitleaks.toml against the real scanner run as a step
-# of the Linux Codex navigation job, whose check is required. A pull request
-# that changes the scanner config, one of those suites, a fixture of theirs or
-# the driver must run that job with its suites, and the step must fail the job.
-rules_driver="$ROOT/tests/real-gitleaks-rules.sh"
-rule_suites=$(sed -n "s/^run_suite '.*' \([a-z0-9-]*[.]sh\)\$/\1/p" "$rules_driver" | LC_ALL=C sort)
-expected_rule_suites=$(printf '%s\n' figma-file-key.sh force-with-lease-sha.sh \
-  gitleaks-contract.sh personal-exceptions-gitleaks.sh plain-address-allowlist.sh prefixed-uuid-key.sh prompt-issue-reference.sh prompt-prose-reference.sh prompt-route-reference.sh \
-  redaction-doc-prose.sh reference-id-allowlist.sh search-key-path-operand.sh secret-probes-contract.sh secret-probes.sh \
-  write-content-object-id.sh write-suggest-placeholder.sh)
-[ "$rule_suites" = "$expected_rule_suites" ] || fail "the rule suite driver runs exactly the real-gitleaks suites: $(printf '%s ' $rule_suites)"
-for rule_path in plugins/agent-guard/config/gitleaks.toml tests/real-gitleaks-rules.sh \
-    tests/fixtures/prompt-issue-reference.txt tests/fixtures/prompt-prose-reference.txt \
-    tests/fixtures/prompt-route-reference.txt tests/fixtures/secret-probe-shapes.tsv $(printf 'tests/%s ' $rule_suites); do
-  [ -f "$ROOT/$rule_path" ] || fail "a rule suite input exists: $rule_path"
-  rule_scope=$(printf '%s' "$rule_path" | sh "$ROOT/.github/scripts/ci-scope.sh" pull_request feature/rules)
-  printf '%s\n' "$rule_scope" | grep -Fxq 'tests=true' || fail "a change to $rule_path runs the suites"
-  printf '%s\n' "$rule_scope" | grep -Fxq 'gitleaks_rules=true' || fail "a change to $rule_path runs the rule suite step"
-  printf '%s\n' "$rule_scope" | sed -n 's/^include=//p' \
-    | jq -e '[.[] | select(.bundle == "navigation-codex" and .suite == "Shell navigation (Codex)" and (has("os") | not))] | length == 1' >/dev/null \
-    || fail "a change to $rule_path runs the Linux Codex navigation job"
-done
 shards_job=$(awk '/^  test-shard:$/ { on = 1; next } on && /^  [a-z-]+:$/ { exit } on' "$ci_yml")
 if printf '%s\n' "$shards_job" | grep -Fq 'continue-on-error'; then fail 'no step of a test job may fail without failing the job'; fi
-rules_step=$(printf '%s\n' "$shards_job" | awk '/^      - name: Real gitleaks rule suites \(Linux\)$/ { on = 1; next } on && /^      - name:/ { exit } on')
-printf '%s\n' "$rules_step" | grep -Fxq "        if: runner.os == 'Linux' && matrix.bundle == 'navigation-codex' && needs.secret-guard.outputs.tests == 'true' && needs.secret-guard.outputs.gitleaks_rules != 'false'" \
-  || fail 'the rule suites run in the Linux Codex navigation job whenever the suites run, unless the scope says false'
-skip_step=$(printf '%s\n' "$shards_job" | awk '/^      - name: Real gitleaks rule suites skipped \(Linux\)$/ { on = 1; next } on && /^      - name:/ { exit } on')
-printf '%s\n' "$skip_step" | grep -Fxq "        if: runner.os == 'Linux' && matrix.bundle == 'navigation-codex' && needs.secret-guard.outputs.tests == 'true' && needs.secret-guard.outputs.gitleaks_rules == 'false'" \
-  && printf '%s\n' "$skip_step" | grep -Fq 'GITHUB_STEP_SUMMARY' \
-  || fail 'a skipped rule suite step says so in the job summary'
-grep -Fxq '      gitleaks_rules: ${{ steps.scope.outputs.gitleaks_rules }}' "$ci_yml" || fail 'the scope job passes gitleaks_rules on'
-# A pull request that changes none of the files the suites read skips them;
-# an empty or unreadable list, a quoted path, a release pull request, main and
-# manual runs do not.
-for rule_off in tests/run.sh plugins/agent-guard/bin/agent-guard plugins/agent-guard/bin/lib/setup.sh docs/configuration.md; do
-  printf '%s\n' "$rule_off" | sh "$ROOT/.github/scripts/ci-scope.sh" pull_request feature/rules | grep -Fxq 'gitleaks_rules=false' \
-    || fail "a change to only $rule_off skips the rule suite step"
-done
-for rule_on in '' '"quoted\tname"'; do
-  printf '%s\n' "$rule_on" | sh "$ROOT/.github/scripts/ci-scope.sh" pull_request feature/rules | grep -Fxq 'gitleaks_rules=true' \
-    || fail "a pull request change list [$rule_on] runs the rule suite step"
-done
-for rule_run in 'pull_request release/v1.2.3' 'push main' 'push main true' 'workflow_dispatch main'; do
-  # shellcheck disable=SC2086
-  printf 'tests/run.sh\n' | sh "$ROOT/.github/scripts/ci-scope.sh" $rule_run | grep -Fxq 'gitleaks_rules=true' \
-    || fail "every $rule_run run keeps the rule suite step"
-done
-printf '%s\n' "$rules_step" | grep -Fxq '        run: sh tests/real-gitleaks-rules.sh' || fail 'the step runs the rule suite driver and nothing else'
-printf '%s\n' "$shards_job" | grep -Fxq "        if: runner.os == 'Linux' && (matrix.part != '' || matrix.bundle == 'navigation-codex') && needs.secret-guard.outputs.tests == 'true'" \
-  || fail 'the Codex navigation job installs the same pinned gitleaks as the scanner job'
-# Without that step tests/run.sh still starts the suites, through the
-# probe-cache suite: three of them check prompt blocking and output masking on
-# the mock when there is no real gitleaks, which is every macOS job. Only the
-# workflow with the step may turn that off, on Linux, and every run of it has
-# the job with the step.
-grep -Fxq 'if [ -n "${AGENT_GUARD_TEST_RULE_SUITES_STEP:-}" ]; then' "$ROOT/tests/gitleaks-probe-cache.sh" \
-  || fail 'the probe-cache suite leaves the rule suites out only when a workflow step runs them'
-grep -Fxq '    sh "$ROOT/tests/real-gitleaks-rules.sh"' "$ROOT/tests/gitleaks-probe-cache.sh" \
-  || fail 'without a workflow step the probe-cache suite starts the rule suites'
-[ "$(grep -rl AGENT_GUARD_TEST_RULE_SUITES_STEP "$ROOT/.github")" = "$ci_yml" ] || fail 'only ci.yml moves the rule suites to a step'
-printf '%s\n' "$shards_job" | grep -Fxq "          AGENT_GUARD_TEST_RULE_SUITES_STEP: \${{ runner.os == 'Linux' && '1' || '' }}" \
-  || fail 'ci.yml moves the rule suites to a step on Linux only'
-for rule_run in 'pull_request release/v1.2.3' 'push main' 'push main true' 'workflow_dispatch main'; do
-  # shellcheck disable=SC2086
-  sh "$ROOT/.github/scripts/ci-scope.sh" $rule_run </dev/null | sed -n 's/^include=//p' \
-    | jq -e 'any(.[]; .bundle == "navigation-codex" and (has("os") | not))' >/dev/null \
-    || fail "every run has the Linux Codex navigation job: $rule_run"
-done
-# The driver's own contract, on a copy with stand-in suites. A failing suite
-# fails it everywhere. On Linux CI a skipped suite and a missing gitleaks fail
-# it too; elsewhere the suites still start without one.
-rules_tmp=$(mktemp -d)
-trap 'rm -rf "$rules_tmp"' 0
-mkdir -p "$rules_tmp/tree/tests" "$rules_tmp/bin" "$rules_tmp/linux"
-cp "$rules_driver" "$rules_tmp/tree/tests/"
-for rule_suite in $rule_suites; do printf 'echo "ok - stand-in"\n' >"$rules_tmp/tree/tests/$rule_suite"; done
-# One stand-in changes directory, as a suite with a fixture repository does.
-# shellcheck disable=SC2016
-printf '%s\n' 'cd / || exit 1' \
-  '[ -z "${AGENT_GUARD_TEST_REAL_GITLEAKS:-}" ] || [ -x "$AGENT_GUARD_TEST_REAL_GITLEAKS" ] || { echo "not ok - scanner path"; exit 1; }' \
-  'echo "ok - stand-in"' >"$rules_tmp/tree/tests/figma-file-key.sh"
-cp "$ROOT/tests/fixtures/mock-gitleaks" "$rules_tmp/bin/gitleaks"
-printf '#!/bin/sh\necho Linux\n' >"$rules_tmp/linux/uname"
-cp "$rules_tmp/bin/gitleaks" "$rules_tmp/bin/gitleaks-other"
-chmod +x "$rules_tmp/bin/gitleaks" "$rules_tmp/bin/gitleaks-other" "$rules_tmp/linux/uname"
-rules_run() { # arguments: environment assignments for the driver
-  env "$@" sh "$rules_tmp/tree/tests/real-gitleaks-rules.sh" >"$rules_tmp/out" 2>&1
-}
-rules_run CI= AGENT_GUARD_TEST_REAL_GITLEAKS="$rules_tmp/bin/gitleaks" || fail 'the rule suite driver passes when every suite passes'
-[ "$(grep -c '^ok - ' "$rules_tmp/out")" -eq 16 ] || fail 'the rule suite driver reports each suite'
-printf 'echo "not ok - stand-in"\nexit 1\n' >"$rules_tmp/tree/tests/prefixed-uuid-key.sh"
-if rules_run CI= AGENT_GUARD_TEST_REAL_GITLEAKS="$rules_tmp/bin/gitleaks"; then fail 'a failing rule suite fails the driver'; fi
-grep -q '^not ok - .*(prefixed-uuid-key[.]sh, exit 1' "$rules_tmp/out" || fail 'the driver names the failing rule suite'
-grep -Fxq '  not ok - stand-in' "$rules_tmp/out" || fail "the driver shows a failing rule suite's output"
-printf 'echo "skip - real gitleaks is not installed"\n' >"$rules_tmp/tree/tests/prefixed-uuid-key.sh"
-printf 'echo "skip - could not run"\nexit 3\n' >"$rules_tmp/tree/tests/secret-probes.sh"
-rules_run CI= AGENT_GUARD_TEST_REAL_GITLEAKS= || fail 'outside Linux CI a suite may skip without a real gitleaks'
-[ "$(grep -c '^ok - ' "$rules_tmp/out")" -eq 14 ] || fail 'without a real gitleaks the other suites still run'
-grep -q '^skip - .*(prefixed-uuid-key[.]sh)$' "$rules_tmp/out" || fail 'the driver reports the skipped rule suite'
-if rules_run CI=true PATH="$rules_tmp/linux:$PATH" AGENT_GUARD_TEST_REAL_GITLEAKS="$rules_tmp/bin/gitleaks"; then
-  fail 'on Linux CI a skipped rule suite fails the driver'
-fi
-printf 'echo "ok - stand-in"\n' >"$rules_tmp/tree/tests/prefixed-uuid-key.sh"
-printf 'echo "ok - stand-in"\n' >"$rules_tmp/tree/tests/secret-probes.sh"
-rules_run CI=true PATH="$rules_tmp/linux:$PATH" AGENT_GUARD_TEST_REAL_GITLEAKS="$rules_tmp/bin/gitleaks" \
-  || fail 'on Linux CI the driver passes when every suite ran'
-if rules_run CI=true PATH="$rules_tmp/linux:$PATH" AGENT_GUARD_TEST_REAL_GITLEAKS=; then fail 'Linux CI without gitleaks fails the driver'; fi
-(cd "$rules_tmp/bin" && rules_run CI= AGENT_GUARD_TEST_REAL_GITLEAKS=./gitleaks) \
-  || fail 'a relative scanner path still names the same file after a suite changes directory'
-if rules_run CI= AGENT_GUARD_TEST_REAL_GITLEAKS="$rules_tmp/bin/gitleaks-other"; then
-  fail 'a scanner the suites would not run by name is refused'
-fi
-mkdir -p "$rules_tmp/dir/gitleaks"
-if rules_run CI= AGENT_GUARD_TEST_REAL_GITLEAKS="$rules_tmp/dir/gitleaks"; then fail 'a scanner that is not a file is refused'; fi
-chmod -x "$rules_tmp/bin/gitleaks"
-if rules_run CI= AGENT_GUARD_TEST_REAL_GITLEAKS="$rules_tmp/bin/gitleaks"; then fail 'a scanner that is not executable is refused'; fi
-# A signal still removes the driver's workspace, also under dash.
-# shellcheck disable=SC2016
-printf '%s\n' ': >"$RULES_STARTED"' 'sleep 2' >"$rules_tmp/tree/tests/reference-id-allowlist.sh"
-chmod +x "$rules_tmp/bin/gitleaks"
-mkdir "$rules_tmp/tmp"
-env CI= RULES_STARTED="$rules_tmp/started" TMPDIR="$rules_tmp/tmp" \
-  AGENT_GUARD_TEST_REAL_GITLEAKS="$rules_tmp/bin/gitleaks" \
-  sh "$rules_tmp/tree/tests/real-gitleaks-rules.sh" >"$rules_tmp/out" 2>&1 &
-rules_pid=$!
-rules_tries=0
-until [ -e "$rules_tmp/started" ] || [ "$rules_tries" -ge 100 ]; do
-  sleep 0.1
-  rules_tries=$((rules_tries + 1))
-done
-[ -n "$(ls -A "$rules_tmp/tmp")" ] || fail 'the rule suite driver keeps its workspace under TMPDIR'
-kill -TERM "$rules_pid"
-rules_status=0
-wait "$rules_pid" || rules_status=$?
-[ "$rules_status" -eq 143 ] || fail "a terminated rule suite driver stops with status 143: $rules_status"
-[ -z "$(ls -A "$rules_tmp/tmp")" ] || fail 'a terminated rule suite driver removes its workspace'
-rm -rf "$rules_tmp"
-trap - 0
-pass=$((pass + 26))
-# The off-state comparison itself, on stub CLIs under a stand-in strace that
-# records the programs and forks each stub reports: against the base, fewer
-# programs or forks pass and are listed, more fail, and a run that gains one
-# fails even when another run loses as many; the same-tree comparison stays
-# exact, so a decrease there fails too. Four fixtures (a PreToolUse, a
-# PostToolUse, SessionStart and Stop) keep the stub runs short.
-off_tmp=$(mktemp -d)
-trap 'rm -rf "$off_tmp"' 0
-mkdir -p "$off_tmp/bin"
-cat >"$off_tmp/bin/strace" <<'EOF'
-#!/bin/sh
-while [ "$#" -gt 0 ]; do
-  case $1 in
-    -o) trace=$2; shift 2 ;;
-    -e) shift 2 ;;
-    -*) shift ;;
-    *) break ;;
-  esac
-done
-: >"$trace" || exit 1
-STUB_TRACE=$trace exec "$@"
-EOF
-cat >"$off_tmp/stub" <<'EOF'
-#!/bin/sh
-# counts: "<command> <programs> <forks>" lines, first match wins, * matches any.
-cat >/dev/null
-dir=$(dirname -- "$0")
-set -- $(awk -v c="$1" '$1 == c || $1 == "*" { print $2, $3; exit }' "$dir/counts")
-execs=$1 forks=$2
-if [ -n "${AGENT_GUARD_GITLEAKS_HELPER-}" ] && [ -f "$dir/helper-delta" ]; then
-  execs=$((execs + $(cat "$dir/helper-delta")))
-fi
-n=0
-while [ "$n" -lt "$execs" ]; do
-  printf '1 execve("/usr/bin/true", ["true"], 0x1 /* 1 var */) = 0\n' >>"$STUB_TRACE"
-  n=$((n + 1))
-done
-n=0
-while [ "$n" -lt "$forks" ]; do
-  printf '1 clone(child_stack=NULL, flags=CLONE_CHILD_CLEARTID|SIGCHLD) = 2\n' >>"$STUB_TRACE"
-  n=$((n + 1))
-done
-printf 'ok\n'
-EOF
-chmod +x "$off_tmp/bin/strace" "$off_tmp/stub"
-# $1 expected status, $2 base counts (empty: no base), $3 this tree's counts,
-# $4 scope, $5 the helper's extra programs in this tree; output in out.
-off_case() {
-  for side in base head; do
-    rm -rf "$off_tmp/$side"
-    mkdir -p "$off_tmp/$side/plugins/agent-guard/bin" "$off_tmp/$side/bench/gitleaks-helper" || exit 1
-    cp "$off_tmp/stub" "$off_tmp/$side/plugins/agent-guard/bin/agent-guard" || exit 1
-  done
-  cp "$ROOT/bench/gitleaks-helper/compare-off.sh" "$off_tmp/head/bench/gitleaks-helper/" || exit 1
-  printf '%s\n' "$3" >"$off_tmp/head/plugins/agent-guard/bin/counts"
-  [ -z "$5" ] || printf '%s\n' "$5" >"$off_tmp/head/plugins/agent-guard/bin/helper-delta"
-  if [ -n "$2" ]; then
-    printf '%s\n' "$2" >"$off_tmp/base/plugins/agent-guard/bin/counts"
-    set -- "$1" "$off_tmp/base" "$4"
-  else
-    set -- "$1"
-  fi
-  off_want=$1
-  shift
-  off_status=0
-  PATH="$off_tmp/bin:$PATH" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 COMPARE_OFF_FIXTURES="${off_fixtures-1 8 13 14}" sh "$off_tmp/head/bench/gitleaks-helper/compare-off.sh" "$off_tmp/bin/strace" "$@" \
-    >"$off_tmp/out" 2>&1 || off_status=$?
-  [ "$off_status" = "$off_want" ] || { sed 's/^/  /' "$off_tmp/out" >&2; return 1; }
-}
-off_has() { grep -Fq -- "$1" "$off_tmp/out"; }
-off_none() { ! grep -Eq "$1" "$off_tmp/out"; }
-off_base_line() { grep -F 'base and this tree' "$off_tmp/out" | grep -v '^DECREASE\|^DIFFER'; }
-off_case 0 '* 5 3' '* 5 3' full '' \
-  && off_has 'base and this tree, helper unset: decreases: 0' && off_none '^(DECREASE|DIFFER)' \
-  || fail 'the off-state comparison passes a base with equal programs and forks'
-off_case 0 '* 5 3' 'hook-post-tool 4 2
-* 5 3' full '' \
-  && off_has 'DECREASE execs fixture 8 host claude log on (base / this tree): 5 / 4' \
-  && off_has 'DECREASE forks fixture 8 host codex log off (base / this tree): 3 / 2' \
-  && off_has 'base and this tree, helper unset: decreases: 8' && off_none '^DIFFER' \
-  && off_base_line | grep -Fq 'differences: 0' \
-  || fail 'the off-state comparison passes and lists fewer programs and forks than the base'
-off_case 0 '* 5 3' 'hook-post-tool 4 3
-* 5 3' cost '' \
-  && off_has 'base and this tree, helper unset, programs and forks only: decreases: 4' \
-  || fail 'the cost-only off-state comparison passes and lists fewer programs than the base'
-off_case 1 '* 5 3' '* 6 3' full '' \
-  && off_has 'DIFFER execs fixture 1 host claude log on (base / this tree): 5 / 6' && off_none '^DECREASE' \
-  || fail 'the off-state comparison fails more programs than the base'
-off_case 1 '* 5 3' 'hook-stop 5 4
-* 5 3' cost '' \
-  && off_has 'DIFFER forks fixture 14 host claude log on (base / this tree): 3 / 4' \
-  || fail 'the cost-only off-state comparison fails more forks than the base'
-off_case 1 '* 5 3' 'hook-stop 6 3
-hook-session-start 4 3
-* 5 3' full '' \
-  && off_has 'DIFFER execs fixture 14 host claude log on' && off_has 'DECREASE execs fixture 13 host claude log on' \
-  && off_base_line | grep -Fq 'programs executed: base 80, this tree 80' \
-  || fail 'the off-state comparison fails a run with more programs even when another run has fewer'
-off_case 1 '* 5 3' '* 4 4' full '' \
-  && off_has 'DIFFER forks fixture 1 host claude log on (base / this tree): 3 / 4' \
-  || fail 'the off-state comparison fails more forks even with fewer programs'
-off_case 0 '' '* 5 3' '' '' && off_none 'decreases|^(DECREASE|DIFFER)' \
-  || fail 'the same-tree off-state comparison passes equal states and lists no decreases'
-off_fixtures=99 off_case 1 '' '* 5 3' '' '' && off_has 'same tree: no fixture selected' \
-  || fail 'the off-state comparison fails when its fixture list selects none'
-unset off_fixtures
-off_case 1 '' '* 5 3' '' -1 \
-  && off_has 'DIFFER execs fixture 1 host claude log on (unset / unusable): 5 / 4' && off_none '^DECREASE' \
-  || fail 'the same-tree off-state comparison stays exact: fewer programs with an unusable helper fail'
-rm -rf "$off_tmp"
-trap - 0
-pass=$((pass + 10))
-
-# A stale native CLI pin may skip only events outside the expected core scope.
-pin_tmp=$(mktemp -d /tmp/ag-bash-pin.XXXXXX)
-trap 'rm -rf "$pin_tmp"' 0
-pin_build=$ROOT/.github/scripts/bash-parity-build-status.sh
-(
-  cd "$pin_tmp"
-  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1
-  git init -q
-  pin_commit() { git -c user.name=Fixture -c user.email=53788601+JeongJaeSoon@users.noreply.github.com commit -qm fixture; }
-  : >README.md
-  git add README.md
-  pin_commit
-  printf 'unrelated change\n' >> README.md
-  git add README.md
-  pin_commit
-  [ "$(sh "$pin_build" pull_request 3 2>/dev/null)" = 'built=false' ] || fail 'an unrelated PR can skip a stale pin'
-
-  for path in native/hook-core/example.rs plugins/agent-guard/bin/agent-guard plugins/agent-guard/bin/lib/example.sh; do
-    mkdir -p "$(dirname "$path")"
-    printf 'changed\n' >"$path"
-    git add "$path"
-    pin_commit
-    for event in pull_request push; do
-      pin_status=0
-      sh "$pin_build" "$event" 3 >out 2>err || pin_status=$?
-      [ "$pin_status" = 3 ] && [ ! -s out ] || fail "$event must fail a stale pin after changing $path"
-    done
-  done
-  for event in schedule workflow_dispatch; do
-    [ "$(sh "$pin_build" "$event" 3 2>/dev/null)" = 'built=false' ] || fail "$event can skip a stale pin"
-  done
-  [ "$(sh "$pin_build" pull_request 0)" = 'built=true' ] || fail 'a built core runs the differential'
-
-  # native-platforms.yml hands its build status to the same script. Run its own
-  # steps: here HEAD changed the pinned shell, and "-" is a lost built output.
-  native_step() {
-    awk -v name="      - name: $1" '$0 == name { on = 1; next } on && /^      - / { exit }
-      on && /^        run: \|$/ { run = 1; next } run && /^          / { print substr($0, 11) }' "$native"
-  }
-  mkdir -p bin scripts .github/scripts plugins/agent-guard/libexec
-  cp "$pin_build" .github/scripts/
-  for tool in rustc cargo file otool vtool; do printf '#!/bin/sh\n' >"bin/$tool"; done
-  chmod +x bin/*
-  printf 'cd plugins/agent-guard/libexec; : >agent-guard-hook; : >agent-guard-hook.sha256; exit "$STUB"\n' >scripts/build-hook-core.sh
-  native_step 'Build the hook core' >build-step
-  native_step 'Require the build and every part' >parts-step
-  for row in 'pull_request 0 0 built=true' 'pull_request 1 1' 'pull_request 3 3' 'schedule 3 0 built=false'; do
-    # shellcheck disable=SC2086
-    set -- $row
-    : >out; got=0
-    PATH="$PWD/bin:$PATH" STUB=$2 GITHUB_EVENT_NAME=$1 RUNNER_TEMP=$PWD GITHUB_OUTPUT=out bash -e build-step >/dev/null 2>&1 || got=$?
-    [ "$got" = "$3" ] && [ "$(cat out)" = "${4-}" ] || fail "native hook core build on $1 with status $2 exits $got with [$(cat out)], want $3 [${4-}]"
-  done
-  for row in 'success true success 0 merge=true' 'success false skipped 0 merge=false' 'success - skipped 1' \
-    'success true failure 1' 'success true cancelled 1' 'success true skipped 1' \
-    'failure true success 1' 'cancelled false skipped 1' 'skipped - skipped 1'; do
-    # shellcheck disable=SC2086
-    set -- $row
-    : >out; got=0
-    BUILD=$1 BUILT=$2 PARTS=$3 GITHUB_OUTPUT=out bash -e parts-step >/dev/null 2>&1 || got=$?
-    [ "$got" = "$4" ] && [ "$(cat out)" = "${5-}" ] || fail "native hook core with build=$1 built=$2 parts=$3 exits $got with [$(cat out)], want $4 [${5-}]"
-  done
-)
-printf 'ok - a stale pin fails Bash parity for PR and push changes to the core or pinned shell\n'
-printf 'ok - the native hook core job needs the build and every part, or a build that said it has no core\n'
 printf 'CI scope fixtures passed: %s; matrix, aggregate and performance schedule wiring verified\n' "$pass"

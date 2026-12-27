@@ -5,6 +5,8 @@
 # the marketplace entry names that tag, so a marketplace install carries the
 # program the CLI and the launcher look for in $plugin_root/libexec.
 set -eu
+# The shell lists the programs in the order git does.
+export LC_ALL=C
 from=${1:?directory with agent-guard-hook-PLATFORM and its .sha256 required}
 CDPATH= cd -- "$(dirname -- "$0")/.."
 dest=plugins/agent-guard/libexec

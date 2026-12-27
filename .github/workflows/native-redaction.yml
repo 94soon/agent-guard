@@ -1,8 +1,8 @@
-name: Experimental native redactor
+name: Native program
 # Run the same native contracts nightly, at the release verification SHA, on
 # main after a merge, and on a pull request that changes what they cover (see
 # .github/scripts/heavy-scope.sh). The workflow starts on every pull request, so
-# the required gate always reports; the jobs skip when nothing they cover changed.
+# the gate always reports; the jobs skip when nothing they cover changed.
 on:
   schedule:
     - cron: '39 17 * * *'
@@ -20,7 +20,7 @@ permissions:
 
 jobs:
   scope:
-    name: Native redactor scope
+    name: Native program scope
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -40,11 +40,11 @@ jobs:
           fi
           sh .github/scripts/heavy-scope.sh native-redaction "$GITHUB_EVENT_NAME" < "$RUNNER_TEMP/changed" >> "$GITHUB_OUTPUT"
   gate:
-    # Branch protection requires this name. It passes when the jobs ran and
-    # passed, or when the scope skipped them all; a skipped job alone looks
-    # the same as one skipped by a failure before it.
-    name: Native redactor gate
-    needs: [scope, contracts, scanner-partitions, hook-core-linux-arm, developer-tools, hook-core-differential]
+    # It passes when the jobs ran and passed, or when the scope skipped them
+    # all; a skipped job alone looks the same as one skipped by a failure
+    # before it.
+    name: Native program gate
+    needs: [scope, contracts, hook-core-linux-arm, developer-tools, hook-core-differential]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -57,11 +57,11 @@ jobs:
           SCOPE_RESULT: ${{ needs.scope.result }}
           RUN: ${{ needs.scope.outputs.run }}
           RESULTS: >-
-            ${{ needs.contracts.result }} ${{ needs.scanner-partitions.result }} ${{ needs.hook-core-linux-arm.result }}
+            ${{ needs.contracts.result }} ${{ needs.hook-core-linux-arm.result }}
             ${{ needs.developer-tools.result }} ${{ needs.hook-core-differential.result }}
         run: sh .github/scripts/heavy-gate.sh
   contracts:
-    name: Native redactor contracts
+    name: Native program contracts
     needs: scope
     if: needs.scope.outputs.run == 'true'
     runs-on: ubuntu-latest
@@ -70,119 +70,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Build and check pinned compiler
+      - uses: ./.github/actions/build-program
+      - name: Pin reference jq
+        run: |
+          sh scripts/install-native-test-tools.sh "$RUNNER_TEMP/native-bin"
+          echo "$RUNNER_TEMP/native-bin" >> "$GITHUB_PATH"
+      - name: Format, lints and unit tests
         run: |
           sudo localedef -i ko_KR -f UTF-8 ko_KR.UTF-8
           LC_ALL=ko_KR.UTF-8 locale charmap | grep -qx UTF-8
-          rustup toolchain install 1.85.1 --profile minimal --component rustfmt --component clippy
-          cargo +1.85.1 fmt --manifest-path native/redaction-core/Cargo.toml --check
-          cargo +1.85.1 clippy --manifest-path native/redaction-core/Cargo.toml --locked -- -D warnings
-          cargo +1.85.1 build --release --locked --manifest-path native/redaction-core/Cargo.toml
-          cargo +1.85.1 fmt --manifest-path native/devtools/Cargo.toml --check
-          cargo +1.85.1 clippy --manifest-path native/devtools/Cargo.toml --locked --all-targets -- -D warnings
-          cargo +1.85.1 test --manifest-path native/devtools/Cargo.toml --locked
+          rustup component add --toolchain 1.85.1 rustfmt clippy
+          for crate in devtools hook-core; do
+            cargo +1.85.1 fmt --manifest-path "native/$crate/Cargo.toml" --check
+            cargo +1.85.1 clippy --manifest-path "native/$crate/Cargo.toml" --locked --all-targets -- -D warnings
+            cargo +1.85.1 test --manifest-path "native/$crate/Cargo.toml" --locked
+          done
+      - name: Developer tool contracts
+        run: |
           cargo +1.85.1 build --release --locked --manifest-path native/devtools/Cargo.toml
-          cargo +1.85.1 fmt --manifest-path native/hook-core/Cargo.toml --check
-          cargo +1.85.1 clippy --manifest-path native/hook-core/Cargo.toml --locked --all-targets -- -D warnings
-          cargo +1.85.1 test --manifest-path native/hook-core/Cargo.toml --locked
-      - name: Pin reference jq
-        run: |
-          curl -fL https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-amd64 -o "$RUNNER_TEMP/jq"
-          echo "5942c9b0934e510ee61eb3e30273f1b3fe2590df93933a93d7c58b81d19c8ff5  $RUNNER_TEMP/jq" | sha256sum -c -
-          chmod +x "$RUNNER_TEMP/jq"
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-      - name: Differential and independent golden contracts
-        env:
-          AGENT_GUARD_EXPERIMENTAL_REDACTOR: rust
-        run: |
-          export AGENT_GUARD_RUST_CORE_BIN="$PWD/native/redaction-core/target/release/agent-guard-redact"
-          native/devtools/target/release/agent-guard-devtools native-redaction --core "$AGENT_GUARD_RUST_CORE_BIN"
-          sh tests/redaction-plan.sh
-      - name: Install pinned real scanner
-        run: |
-          scanner_version=$(sed -n 's/^  GITLEAKS_VERSION: "\([^"]*\)"/\1/p' .github/workflows/ci.yml)
-          scanner_checksum=$(sed -n 's/^  GITLEAKS_CHECKSUM_LINUX_X64: "\([^"]*\)"/\1/p' .github/workflows/ci.yml)
-          test -n "$scanner_version" && test -n "$scanner_checksum"
-          archive="gitleaks_${scanner_version}_linux_x64.tar.gz"
-          scanner_tmp=$(mktemp -d)
-          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${scanner_version}/${archive}" -o "$scanner_tmp/$archive"
-          echo "$scanner_checksum  $scanner_tmp/$archive" | sha256sum -c -
-          tar -xzf "$scanner_tmp/$archive" -C "$scanner_tmp" gitleaks
-          install -m 755 "$scanner_tmp/gitleaks" "$RUNNER_TEMP/gitleaks"
-          rm -rf "$scanner_tmp"
-      - name: Real host and fallback contracts
-        run: |
-          native/devtools/target/release/agent-guard-devtools native-integration --core "$PWD/native/redaction-core/target/release/agent-guard-redact" --scanner "$RUNNER_TEMP/gitleaks"
-      - name: Developer tool compatibility contracts
-        run: sh tests/devtools.sh "$PWD/native/devtools/target/release/agent-guard-devtools" "$RUNNER_TEMP/gitleaks"
-      - name: Install zsh for the shell integration suites
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends zsh
-      # Partition 4 of tests/run.sh is split into three parts (the other two run in
-      # scanner-partitions); the job ran 18 to 22 minutes of one 25-minute limit.
-      - name: Native scanner and output regression partition (part 1)
-        env:
-          AGENT_GUARD_TEST_SHARD: '4'
-          AGENT_GUARD_TEST_PART: '1'
-        run: |
-          export AGENT_GUARD_RUST_CORE_BIN="$PWD/native/redaction-core/target/release/agent-guard-redact"
-          sh tests/native-suite.sh
-          sh tests/native-suite.sh audit
-
-  scanner-partitions:
-    # Parts 2 and 3 of partition 4: the gitleaks-heavy suites (readiness cache,
-    # killed hook processes, .gitleaksignore) that ran inside the contracts job.
-    name: Native scanner partition (part ${{ matrix.part }})
-    needs: scope
-    if: needs.scope.outputs.run == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [2, 3]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Build the pinned native core
-        run: |
-          rustup toolchain install 1.85.1 --profile minimal
-          cargo +1.85.1 build --release --locked --manifest-path native/redaction-core/Cargo.toml
-      - name: Pin reference jq
-        run: |
-          curl -fL https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-linux-amd64 -o "$RUNNER_TEMP/jq"
-          echo "5942c9b0934e510ee61eb3e30273f1b3fe2590df93933a93d7c58b81d19c8ff5  $RUNNER_TEMP/jq" | sha256sum -c -
-          chmod +x "$RUNNER_TEMP/jq"
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-      - name: Install pinned real scanner
-        run: |
-          scanner_version=$(sed -n 's/^  GITLEAKS_VERSION: "\([^"]*\)"/\1/p' .github/workflows/ci.yml)
-          scanner_checksum=$(sed -n 's/^  GITLEAKS_CHECKSUM_LINUX_X64: "\([^"]*\)"/\1/p' .github/workflows/ci.yml)
-          test -n "$scanner_version" && test -n "$scanner_checksum"
-          archive="gitleaks_${scanner_version}_linux_x64.tar.gz"
-          scanner_tmp=$(mktemp -d)
-          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${scanner_version}/${archive}" -o "$scanner_tmp/$archive"
-          echo "$scanner_checksum  $scanner_tmp/$archive" | sha256sum -c -
-          tar -xzf "$scanner_tmp/$archive" -C "$scanner_tmp" gitleaks
-          install -m 755 "$scanner_tmp/gitleaks" "$RUNNER_TEMP/gitleaks"
-          rm -rf "$scanner_tmp"
-      - name: Native scanner regression partition (part ${{ matrix.part }})
-        env:
-          AGENT_GUARD_TEST_SHARD: '4'
-          AGENT_GUARD_TEST_PART: ${{ matrix.part }}
-        run: |
-          export AGENT_GUARD_RUST_CORE_BIN="$PWD/native/redaction-core/target/release/agent-guard-redact"
-          sh tests/native-suite.sh
-      # The only run of the shape probes with the Rust redactor on. It has no
-      # --base: a base work tree would run this same binary, so a comparison
-      # could not show what a change under native/ stopped masking.
-      - name: Secret shapes stay masked with the Rust redactor
-        if: matrix.part == 3
-        run: |
-          AGENT_GUARD_RUST_CORE_BIN="$PWD/native/redaction-core/target/release/agent-guard-redact" \
-            AGENT_GUARD_TEST_REAL_GITLEAKS="$RUNNER_TEMP/gitleaks" sh tests/secret-probes.sh
+          sh tests/devtools.sh "$PWD/native/devtools/target/release/agent-guard-devtools"
 
   hook-core-linux-arm:
     # The core's open flags differ by kernel and architecture; ubuntu-latest
@@ -196,8 +102,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Pinned compiler
-        run: rustup toolchain install 1.85.1 --profile minimal
+      - uses: ./.github/actions/build-program
       - name: Unit tests
         run: |
           sudo localedef -i ko_KR -f UTF-8 ko_KR.UTF-8
@@ -223,9 +128,6 @@ jobs:
     # native-platforms.yml compares on macos-15 and for other changes, so
     # neither workflow stands in for the other.
     timeout-minutes: 60
-    outputs:
-      # Every part builds the same commit, so they agree.
-      built: ${{ steps.differential.outputs.built }}
     strategy:
       fail-fast: false
       matrix:
@@ -236,77 +138,34 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Build developer tools
+      - uses: ./.github/actions/build-program
+      - name: Build developer tools and pin reference jq
         run: |
-          rustup toolchain install 1.85.1 --profile minimal --component rustfmt --component clippy
           cargo +1.85.1 build --manifest-path native/devtools/Cargo.toml --release --locked
+          sh scripts/install-native-test-tools.sh "$RUNNER_TEMP/native-bin"
+          echo "$RUNNER_TEMP/native-bin" >> "$GITHUB_PATH"
       - name: Verify developer tools
         if: matrix.part == 1
         run: |
+          rustup component add --toolchain 1.85.1 rustfmt clippy
           cargo +1.85.1 fmt --manifest-path native/devtools/Cargo.toml --check
           cargo +1.85.1 clippy --manifest-path native/devtools/Cargo.toml --locked --all-targets -- -D warnings
           cargo +1.85.1 test --manifest-path native/devtools/Cargo.toml --locked
           sh tests/devtools.sh "$PWD/native/devtools/target/release/agent-guard-devtools"
-      - name: Pin real scanner and reference jq for macOS core contracts
-        if: runner.os == 'macOS'
-        run: |
-          set -euo pipefail
-          scanner_version=$(sed -n 's/^  GITLEAKS_VERSION: "\([^"]*\)"/\1/p' .github/workflows/ci.yml)
-          case "$scanner_version:$(uname -m)" in
-            8.30.1:arm64)
-              scanner_arch=arm64
-              scanner_sha=b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5
-              jq_arch=arm64
-              jq_sha=0bbe619e663e0de2c550be2fe0d240d076799d6f8a652b70fa04aea8a8362e8a
-              ;;
-            *) echo 'unsupported macOS scanner pin or architecture' >&2; exit 1 ;;
-          esac
-          mkdir -p "$RUNNER_TEMP/native-bin"
-          archive="gitleaks_${scanner_version}_darwin_${scanner_arch}.tar.gz"
-          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v${scanner_version}/${archive}" -o "$RUNNER_TEMP/$archive"
-          echo "$scanner_sha  $RUNNER_TEMP/$archive" | shasum -a 256 -c -
-          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/native-bin" gitleaks
-          curl -fsSL "https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-macos-${jq_arch}" -o "$RUNNER_TEMP/native-bin/jq"
-          echo "$jq_sha  $RUNNER_TEMP/native-bin/jq" | shasum -a 256 -c -
-          chmod +x "$RUNNER_TEMP/native-bin/jq" "$RUNNER_TEMP/native-bin/gitleaks"
-          echo "$RUNNER_TEMP/native-bin" >> "$GITHUB_PATH"
-      - name: macOS Rust core differential, real host and fallback contracts
-        if: runner.os == 'macOS' && matrix.part == 1
-        run: |
-          cargo +1.85.1 build --manifest-path native/redaction-core/Cargo.toml --release --locked
-          export AGENT_GUARD_RUST_CORE_BIN="$PWD/native/redaction-core/target/release/agent-guard-redact"
-          native/devtools/target/release/agent-guard-devtools native-redaction --core "$AGENT_GUARD_RUST_CORE_BIN"
-          native/devtools/target/release/agent-guard-devtools native-integration --core "$AGENT_GUARD_RUST_CORE_BIN" --scanner "$RUNNER_TEMP/native-bin/gitleaks"
-          sh tests/native-suite.sh audit
       - name: macOS native hook core differential (AGENT_GUARD_NATIVE_HOOKS)
-        id: differential
-        if: runner.os == 'macOS'
         env:
           AGENT_GUARD_DIFFERENTIAL_SHARD: ${{ matrix.part }}/${{ strategy.job-total }}
         run: |
-          # A CLI change not yet reviewed for the core (exit 3) builds no core,
-          # so there is nothing to compare; any other failure fails the job.
-          status=0
-          sh scripts/build-hook-core.sh aarch64-apple-darwin plugins/agent-guard/libexec || status=$?
-          if [ "$status" -eq 3 ]; then
-            echo '::warning::bin/agent-guard or bin/lib changed since the native hook core was reviewed; no core built, differential skipped'
-            echo 'built=false' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          [ "$status" -eq 0 ]
-          echo 'built=true' >> "$GITHUB_OUTPUT"
           sh tests/native-hook-differential.sh "$PWD/native/devtools/target/release/agent-guard-devtools" \
-            "$RUNNER_TEMP/native-bin/gitleaks" "$RUNNER_TEMP/native-bin/jq" "$RUNNER_TEMP"
+            "$RUNNER_TEMP/native-bin/jq" "$RUNNER_TEMP"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: steps.differential.outputs.built == 'true'
         with:
           name: hook-core-part-${{ matrix.part }}
           path: ${{ runner.temp }}/native-hook-*.json
           if-no-files-found: error
 
   hook-core-differential:
-    # Runs only when every part passed; no core built is the one case with
-    # nothing to merge. A lost output downloads nothing, and the merge fails.
+    # Runs only when every part passed.
     name: Native hook core differential (macos-latest)
     needs: [scope, developer-tools]
     if: needs.scope.outputs.run == 'true'
@@ -317,12 +176,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        if: needs.developer-tools.outputs.built == 'true'
         with:
           pattern: hook-core-part-*
           path: ${{ runner.temp }}/parts
       - name: The parts compared every corpus case once
-        if: needs.developer-tools.outputs.built != 'false'
         run: |
           mkdir "$RUNNER_TEMP/merged"
           sh .github/scripts/merge-hook-core-parts.sh tests/fixtures/native-hook-differential.json 2 "$RUNNER_TEMP/parts" "$RUNNER_TEMP/merged"

@@ -38,19 +38,14 @@ fi
 # 18 minutes on macOS, over the 15 a heavy job may take.
 core='{"os":"macos-latest","bundle":"core","timeout_minutes":25,"suite":"Core, host adapters and Git","shards":"1"}'
 scanner='{"os":"macos-latest","bundle":"scanner","timeout_minutes":25,"suite":"CLI, scanner and output (part 1)","shards":"4","part":"1"},{"os":"macos-latest","bundle":"scanner-cache","timeout_minutes":25,"suite":"CLI, scanner and output (part 2)","shards":"4","part":"2"},{"os":"macos-latest","bundle":"scanner-failure","timeout_minutes":25,"suite":"CLI, scanner and output (part 3)","shards":"4","part":"3"}'
-mac_paths='install\.sh|bootstrap\.sh|plugins/agent-guard/hooks/launch\.sh|native/gitleaks-helper/internal/local/[^/]*_darwin\.go|scripts/build-[^/]*\.sh|scripts/install-native-test-tools\.sh|tests/fixtures/fork-crash\.c|\.github/scripts/ci-scope\.sh|\.github/workflows/ci\.yml'
+mac_paths='install\.sh|bootstrap\.sh|plugins/agent-guard/hooks/launch\.sh|\.github/actions/build-program/action\.yml|scripts/build-[^/]*\.sh|scripts/install-native-test-tools\.sh|tests/fixtures/fork-crash\.c|\.github/scripts/ci-scope\.sh|\.github/workflows/ci\.yml'
 
 tests=true
 pr_macos=
-# The real-gitleaks rule suites (a step of the Linux Codex navigation job) run
-# on a pull request only when it changes a file heavy-scope.sh lists for them.
-gitleaks_rules=true
 if [ "$release_pr" = true ]; then
   tests=false
 elif [ "$docs_skip" = true ]; then
   changed=$(cat)
-  gitleaks_rules=$(printf '%s\n' "$changed" | sh "$(dirname -- "$0")/heavy-scope.sh" gitleaks-rules pull_request)
-  gitleaks_rules=${gitleaks_rules#run=}
   # A path git still quotes starts with a quote and never matches.
   if [ -n "$changed" ] && ! printf '%s\n' "$changed" \
       | grep -Ev '^(docs/[^"]+|README([.][a-z]+)?[.]md|CONTRIBUTING[.]md|AGENTS[.]md)$' > /dev/null; then
@@ -86,4 +81,3 @@ printf 'tests=%s\n' "$tests"
 # The fork crash suites (tests/helpers/fork-sweep.sh) kill a sample of the
 # forks a hook call makes on a pull request, and every one elsewhere.
 [ "$scope" = subset ] && printf 'fork_sweep=sample\n' || printf 'fork_sweep=all\n'
-printf 'gitleaks_rules=%s\n' "$gitleaks_rules"

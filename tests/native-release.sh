@@ -7,6 +7,7 @@ trap 'rm -rf "$case_dir"' 0
 mkdir -p "$case_dir/bin" "$case_dir/artifacts"
 export NATIVE_RELEASE_TEST_DIR="$case_dir"
 sha=0123456789012345678901234567890123456789
+platforms='Darwin-arm64 Darwin-x86_64 Linux-x86_64 Linux-aarch64 Linux-armv7l Linux-armv6l Linux-i686'
 cat > "$case_dir/bin/gh" <<'GH'
 #!/bin/sh
 case "$1" in
@@ -28,6 +29,7 @@ esac
 GH
 chmod 755 "$case_dir/bin/gh"
 export PATH="$case_dir/bin:$PATH"
+prepare="$ROOT/scripts/prepare-native-release.sh"
 # Every run below is the first run of the recorded API response with the
 # named fields replaced.
 runs_fixture="$ROOT/tests/fixtures/github-api/actions-runs.json"
@@ -36,84 +38,34 @@ write_run() { # $1 head sha, $2 conclusion
     '{workflow_runs:[.workflow_runs[0] | .id=1 | .head_sha=$sha | .conclusion=$conclusion]}' "$runs_fixture" > "$case_dir/runs.json"
 }
 write_run "$sha" success
-# The script reads the helper pins of its own tree; run a copy beside pins
-# that name the stand-in helper binaries below.
-mkdir -p "$case_dir/tree/scripts" "$case_dir/tree/plugins/agent-guard/config" "$case_dir/tree/native/gitleaks-helper" "$case_dir/helper"
-cp "$ROOT/scripts/prepare-native-release.sh" "$case_dir/tree/scripts/"
-# It also reads the license table of its own tree: a helper archive must carry
-# a notice for every module that table names.
-licenses="$case_dir/tree/native/gitleaks-helper/module-licenses.txt"
-cp "$ROOT/native/gitleaks-helper/module-licenses.txt" "$licenses"
-notices="$case_dir/helper/THIRD_PARTY_LICENSES.txt"
-write_notices() { awk '!/^#/ && NF { print "## " $1 " " $2 }' "$licenses" > "$notices"; }
-write_notices
-[ "$(grep -c . "$notices")" -gt 60 ]
-printf 'stand-in license\n' > "$case_dir/helper/LICENSE"
-prepare="$case_dir/tree/scripts/prepare-native-release.sh"
-pins="$case_dir/tree/plugins/agent-guard/config/gitleaks-helper.sha256"
-printf '#!/bin/sh\nexit 0\n' > "$case_dir/helper/agent-guard-gitleaks-helper"
-printf '#!/bin/sh\nexit 1\n' > "$case_dir/helper/agent-guard-scan"
-# $1 target: its stand-in helper archive, checksum, source record and test logs.
-write_helper() {
-  helper="agent-guard-gitleaks-helper-$1"
-  tar -C "$case_dir/helper" -czf "$case_dir/artifacts/native-$1/$helper.tar.gz" agent-guard-gitleaks-helper agent-guard-scan THIRD_PARTY_LICENSES.txt LICENSE
-  (cd "$case_dir/artifacts/native-$1" && shasum -a 256 "$helper.tar.gz" > "$helper.tar.gz.sha256")
-  printf '%s\n' "$sha" > "$case_dir/artifacts/native-$1/$helper.build.txt"
-  printf 'passed: 9\nfailed: 0\n' > "$case_dir/artifacts/native-$1/gitleaks-helper.log"
-  # The corpus suite's own result lines, not the other suite's.
-  corpus_log 9 9 9 0 9 > "$case_dir/artifacts/native-$1/gitleaks-helper-corpus.log"
-}
-# $1 inputs compared, $2 inputs, $3 warm answers, $4 differences, $5 eligible.
-corpus_log() {
-  printf 'comparing %s unique inputs (upstream testdata: 0) with 4 jobs\n' "$2"
-  printf 'inputs: %s of %s; with findings: 1; findings: 2; warm answers: %s; differences: %s\n' "$1" "$2" "$3" "$4"
-  printf 'eligible for the helper: %s\n' "$5"
-}
-# The stand-in logs above are only worth something while the suites print
-# these lines: pin the two producers' formats.
-grep -Fq 'echo "inputs: $(wc -l <"$CASE/results.txt" | tr -d '"' '"') of $total; with findings: $with_findings; findings: $findings; warm answers: $answered; differences: $differ"' \
-  "$ROOT/tests/gitleaks-helper-corpus.sh"
-grep -Fq 'echo "eligible for the helper: $eligible"' "$ROOT/tests/gitleaks-helper-corpus.sh"
-grep -Fq "printf '\\npassed: %s\\nfailed: %s\\n' \"\$pass\" \"\$fail\"" "$ROOT/tests/gitleaks-helper.sh"
-for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl aarch64-apple-darwin; do
-  (cd "$case_dir/helper" && shasum -a 256 agent-guard-gitleaks-helper agent-guard-scan) \
-    | awk -v target="$target" '{ print $1 "  " target "/" $2 }' >> "$pins"
-  dir="$case_dir/artifacts/native-$target"
-  name="agent-guard-redact-$target"
-  mkdir "$dir"
-  write_helper "$target"
-  printf '#!/bin/sh\nexit 0\n' > "$dir/$name"
-  printf '%s\n' "$sha" > "$dir/$name.build.txt"
+# $1 platform: the artifact of its build job, with a stand-in program.
+write_program() {
+  dir="$case_dir/artifacts/program-$1"
+  name="agent-guard-hook-$1"
+  mkdir -p "$dir"
+  printf '#!/bin/sh\nexit 3\n' > "$dir/$name"
   (cd "$dir" && shasum -a 256 "$name" > "$name.sha256")
-  printf '{"passed":1024,"failed":0}\n' > "$dir/differential.json"
-  printf '{"passed":90,"failed":0,"native_invocation_verified":true}\n' > "$dir/integration.json"
-done
-# The darwin hook core job's artifact: the core, its checksum, its source
-# record and the differential reports the job wrote beside it.
-core_dir="$case_dir/artifacts/native-hook-core-aarch64-apple-darwin"
-mkdir "$core_dir"
-write_core() {
-  printf '#!/bin/sh\nexit 3\n' > "$core_dir/agent-guard-hook"
-  (cd "$core_dir" && shasum -a 256 agent-guard-hook > agent-guard-hook.sha256)
-  printf '%s\nDarwin 24.6.0 arm64\n' "$sha" > "$core_dir/agent-guard-hook.build.txt"
-  for report in native-hook-differential native-hook-policy-pack native-hook-helper-control; do
-    printf '{"complete":true,"differences":0,"case_count":3}\n' > "$core_dir/$report.json"
+  printf '%s\nstand-in system\n' "$sha" > "$dir/$name.build.txt"
+}
+reports="$case_dir/artifacts/hook-differential"
+mkdir "$reports"
+write_reports() {
+  for report in native-hook-differential native-hook-policy-pack; do
+    printf '{"complete":true,"differences":0,"case_count":3}\n' > "$reports/$report.json"
   done
 }
-write_core
+for platform in $platforms; do write_program "$platform"; done
+write_reports
+
 sh "$prepare" "$sha" "$case_dir/good"
 test "$(find "$case_dir/good" -type f | wc -l | tr -d ' ')" = 15
-(cd "$case_dir/good/hook-core" && shasum -a 256 -c agent-guard-hook.sha256 >/dev/null)
-test -x "$case_dir/good/hook-core/agent-guard-hook"
-jq -e --arg core "$(awk '{ print $1 }' "$core_dir/agent-guard-hook.sha256")" \
-  '.hook_core == {target: "aarch64-apple-darwin", sha256: $core}' "$case_dir/good/native-validation.json" >/dev/null
-printf 'ok - the hook core of the same run is selected with its checksum\n'
-for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl aarch64-apple-darwin; do
-  (cd "$case_dir/good" && shasum -a 256 -c "agent-guard-gitleaks-helper-$target.tar.gz.sha256" >/dev/null)
+for platform in $platforms; do
+  (cd "$case_dir/good" && shasum -a 256 -c "agent-guard-hook-$platform.sha256" >/dev/null)
+  test -x "$case_dir/good/agent-guard-hook-$platform"
+  jq -e --arg name "agent-guard-hook-$platform" --arg sum "$(awk '{ print $1 }' "$case_dir/good/agent-guard-hook-$platform.sha256")" \
+    '.programs[$name] == $sum and (.programs | length) == 7' "$case_dir/good/native-validation.json" >/dev/null
 done
-jq -e '.targets == ["x86_64-unknown-linux-musl","aarch64-unknown-linux-musl","aarch64-apple-darwin"]' \
-  "$case_dir/good/native-validation.json" >/dev/null
-printf 'ok - exact successful main artifacts are selected\n'
+printf 'ok - the programs of one successful run are selected with their checksums\n'
 run_row() { jq -c --arg sha "$sha" --argjson id "$1" --arg status "$2" --arg conclusion "$3" \
   '.workflow_runs[0] | .id=$id | .head_sha=$sha | .status=$status | .conclusion=(if $conclusion == "" then null else $conclusion end)' "$runs_fixture"; }
 { run_row 1 completed success; run_row 2 queued ''; } | jq -s '{workflow_runs:.}' > "$case_dir/runs.json"
@@ -153,101 +105,40 @@ reject failed-newest-run
 write_run 1123456789012345678901234567890123456789 success
 reject wrong-workflow-commit
 write_run "$sha" success
-target=x86_64-unknown-linux-musl
-dir="$case_dir/artifacts/native-$target"
-name="agent-guard-redact-$target"
-printf 'wrong\n' > "$dir/$name.build.txt"
+
+target="$case_dir/artifacts/program-Linux-x86_64"
+name=agent-guard-hook-Linux-x86_64
+printf 'wrong\n' > "$target/$name.build.txt"
 reject wrong-build-commit
-printf '%s\n' "$sha" > "$dir/$name.build.txt"
-printf '{"passed":1023,"failed":1}\n' > "$dir/differential.json"
-reject differential-failure
-printf '{"passed":1024,"failed":0}\n' > "$dir/differential.json"
-printf '{"passed":90,"failed":0,"native_invocation_verified":false}\n' > "$dir/integration.json"
-reject missing-execution-proof
-printf '{"passed":90,"failed":0,"native_invocation_verified":true}\n' > "$dir/integration.json"
-helper="agent-guard-gitleaks-helper-$target"
-printf 'wrong\n' > "$dir/$helper.build.txt"
-reject helper-wrong-build-commit
-write_helper "$target"
-printf 'passed: 8\nfailed: 1\n' > "$dir/gitleaks-helper.log"
-reject helper-test-failure
-write_helper "$target"
-printf 'passed: 0\nfailed: 0\n' > "$dir/gitleaks-helper.log"
-reject helper-tests-that-did-not-run
-write_helper "$target"
-corpus_log 0 0 0 0 0 > "$dir/gitleaks-helper-corpus.log"
-reject helper-corpus-that-compared-nothing
-corpus_log 9 9 9 1 9 > "$dir/gitleaks-helper-corpus.log"
-reject helper-corpus-difference
-corpus_log 8 9 8 0 8 > "$dir/gitleaks-helper-corpus.log"
-reject helper-corpus-that-skipped-an-input
-corpus_log 9 9 5 0 9 > "$dir/gitleaks-helper-corpus.log"
-reject helper-corpus-mostly-answered-by-the-real-gitleaks
-# The other suite's result lines are not a corpus result.
-printf 'passed: 9\nfailed: 0\n' > "$dir/gitleaks-helper-corpus.log"
-reject helper-corpus-log-without-its-result
-write_helper "$target"
-printf 'x' >> "$dir/$helper.tar.gz"
-reject helper-archive-checksum-mismatch
-# A sound archive whose client is not the one the release's CLI pins.
-printf '#!/bin/sh\nexit 3\n' > "$case_dir/helper/agent-guard-scan"
-write_helper "$target"
-reject helper-binaries-the-cli-does-not-pin
-printf '#!/bin/sh\nexit 1\n' > "$case_dir/helper/agent-guard-scan"
-# A sound archive whose notices lack one module the helper links.
-grep -Fxv '## golang.org/x/sys v0.30.0' "$notices" > "$notices.short"
-[ "$(grep -c . "$notices.short")" = "$(($(grep -c . "$notices") - 1))" ]
-mv "$notices.short" "$notices"
-write_helper "$target"
-reject helper-notices-without-a-linked-module
-grep -Fq 'lack golang.org/x/sys v0.30.0' "$case_dir/err"
-# One that lacks the Go standard library the binaries are built from.
-write_notices
-grep -v '^## std ' "$notices" > "$notices.short"
-[ "$(grep -c . "$notices.short")" = "$(($(grep -c . "$notices") - 1))" ]
-mv "$notices.short" "$notices"
-write_helper "$target"
-reject helper-notices-without-the-go-standard-library
-grep -Fq 'lack std go' "$case_dir/err"
-write_notices
-# A sound archive with no notices file at all.
-write_helper "$target"
-tar -C "$case_dir/helper" -czf "$dir/$helper.tar.gz" agent-guard-gitleaks-helper agent-guard-scan LICENSE
-(cd "$dir" && shasum -a 256 "$helper.tar.gz" > "$helper.tar.gz.sha256")
-reject helper-archive-without-license-notices
-grep -Fq 'carries no license notices' "$case_dir/err"
-write_helper "$target"
-# A run whose core job built nothing (bin/ changed since the core's review)
-# still succeeds; the release must stop instead of shipping without a core.
-mv "$core_dir" "$case_dir/core-aside"
-reject hook-core-not-built
-grep -Fq 'no native hook core artifact' "$case_dir/err"
-mv "$case_dir/core-aside" "$core_dir"
-printf 'wrong\n' > "$core_dir/agent-guard-hook.build.txt"
-reject hook-core-wrong-build-commit
-write_core
-printf 'x' >> "$core_dir/agent-guard-hook"
-reject hook-core-checksum-mismatch
-write_core
-(cd "$core_dir" && cp agent-guard-hook other && shasum -a 256 other > agent-guard-hook.sha256 && rm other)
-reject hook-core-checksum-of-another-name
-write_core
-printf '{"complete":true,"differences":1,"case_count":3}\n' > "$core_dir/native-hook-differential.json"
-reject hook-core-differential-difference
+write_program Linux-x86_64
+printf 'x' >> "$target/$name"
+reject checksum-mismatch
+write_program Linux-x86_64
+(cd "$target" && cp "$name" other && shasum -a 256 other > "$name.sha256" && rm other)
+reject checksum-of-another-name
+write_program Linux-x86_64
+mv "$target" "$case_dir/aside"
+reject missing-program
+grep -Fq 'no program for checked source SHA: Linux-x86_64' "$case_dir/err"
+mv "$case_dir/aside" "$target"
+
+# A run whose core was not reviewed against the CLI writes no reports.
+mv "$reports" "$case_dir/aside"
+reject hook-core-not-compared
+grep -Fq 'no hook differential' "$case_dir/err"
+mv "$case_dir/aside" "$reports"
+printf '{"complete":true,"differences":1,"case_count":3}\n' > "$reports/native-hook-differential.json"
+reject hook-differential-difference
 grep -Fq 'differential did not pass: native-hook-differential.json' "$case_dir/err"
-printf '{"complete":false,"differences":0,"case_count":3}\n' > "$core_dir/native-hook-differential.json"
-reject hook-core-differential-incomplete
-printf '{"complete":true,"differences":0,"case_count":0}\n' > "$core_dir/native-hook-differential.json"
-reject hook-core-differential-without-cases
-write_core
-rm "$core_dir/native-hook-policy-pack.json"
-reject hook-core-without-policy-pack-report
-printf '{"complete":true,"differences":2,"case_count":3}\n' > "$core_dir/native-hook-policy-pack.json"
-reject hook-core-policy-pack-difference
-write_core
+printf '{"complete":false,"differences":0,"case_count":3}\n' > "$reports/native-hook-differential.json"
+reject hook-differential-incomplete
+printf '{"complete":true,"differences":0,"case_count":0}\n' > "$reports/native-hook-differential.json"
+reject hook-differential-without-cases
+write_reports
+rm "$reports/native-hook-policy-pack.json"
+reject missing-policy-pack-report
+write_reports
 # Control: with every stand-in restored the same artifacts are accepted again,
 # so each rejection above came from its one change.
 sh "$prepare" "$sha" "$case_dir/good-again"
 printf 'ok - restored artifacts are selected again\n'
-printf 'corruption\n' >> "$dir/$name"
-reject checksum-mismatch

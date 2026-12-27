@@ -22,9 +22,9 @@ g init -q -b main
 commit() { printf '%s\n' "$1" >> "$repo/plugins/agent-guard/bin/agent-guard"; g add -A; g commit -q -m "$1"; g rev-parse HEAD; }
 core="$case_dir/core"
 mkdir "$core"
-printf '#!/bin/sh\nexit 3\n' > "$core/agent-guard-hook"
-(cd "$core" && shasum -a 256 agent-guard-hook > agent-guard-hook.sha256)
-core_line=$(cat "$core/agent-guard-hook.sha256")
+printf '#!/bin/sh\nexit 3\n' > "$core/agent-guard-hook-Darwin-arm64"
+(cd "$core" && shasum -a 256 agent-guard-hook-Darwin-arm64 > agent-guard-hook-Darwin-arm64.sha256)
+core_line=$(cat "$core/agent-guard-hook-Darwin-arm64.sha256")
 lib=plugins/agent-guard/libexec
 
 c1=$(commit one)
@@ -34,11 +34,11 @@ g checkout -q --detach "$c2"
 tag_commit=$(sh "$repo/scripts/commit-release-core.sh" "$core")
 g tag v1.1.0 "$tag_commit"
 if [ "$(g rev-parse "$tag_commit^")" = "$c2" ] \
-    && [ "$(g diff --name-only "$c2" "$tag_commit")" = "$lib/agent-guard-hook
-$lib/agent-guard-hook.sha256" ] \
-    && [ "$(g ls-tree v1.1.0 "$lib/agent-guard-hook" | awk '{ print $1 }')" = 100755 ] \
-    && [ "$(g show "v1.1.0:$lib/agent-guard-hook.sha256")" = "$core_line" ] \
-    && g show "v1.1.0:$lib/agent-guard-hook" | cmp -s - "$core/agent-guard-hook"; then
+    && [ "$(g diff --name-only "$c2" "$tag_commit")" = "$lib/agent-guard-hook-Darwin-arm64
+$lib/agent-guard-hook-Darwin-arm64.sha256" ] \
+    && [ "$(g ls-tree v1.1.0 "$lib/agent-guard-hook-Darwin-arm64" | awk '{ print $1 }')" = 100755 ] \
+    && [ "$(g show "v1.1.0:$lib/agent-guard-hook-Darwin-arm64.sha256")" = "$core_line" ] \
+    && g show "v1.1.0:$lib/agent-guard-hook-Darwin-arm64" | cmp -s - "$core/agent-guard-hook-Darwin-arm64"; then
   ok 'the tag commit adds the executable core and its checksum to the release commit alone'
 else
   bad 'the tag commit adds the executable core and its checksum to the release commit alone'
@@ -46,9 +46,9 @@ fi
 # The launcher's own acceptance: the checksum line of the core as it lands.
 checkout="$case_dir/tag-tree"
 g worktree add -q --detach "$checkout" v1.1.0
-if grep -Fq 'nb="$nr/libexec/agent-guard-hook"' "$ROOT/plugins/agent-guard/hooks/launch.sh" \
-    && [ "$(cd "$checkout/$lib" && shasum -a 256 agent-guard-hook)" = "$(head -n 1 "$checkout/$lib/agent-guard-hook.sha256")" ] \
-    && [ -x "$checkout/$lib/agent-guard-hook" ]; then
+if grep -Fq 'nb="$nr/libexec/$nn"' "$ROOT/plugins/agent-guard/hooks/launch.sh" \
+    && [ "$(cd "$checkout/$lib" && shasum -a 256 agent-guard-hook-Darwin-arm64)" = "$(head -n 1 "$checkout/$lib/agent-guard-hook-Darwin-arm64.sha256")" ] \
+    && [ -x "$checkout/$lib/agent-guard-hook-Darwin-arm64" ]; then
   ok 'a checkout of the tag holds the core where the launcher looks, matching its checksum'
 else
   bad 'a checkout of the tag holds the core where the launcher looks, matching its checksum'
@@ -63,16 +63,16 @@ fi
 
 # A core whose checksum does not match is never committed.
 g checkout -q --detach "$c2"
-printf 'x' >> "$core/agent-guard-hook"
+printf 'x' >> "$core/agent-guard-hook-Darwin-arm64"
 if sh "$repo/scripts/commit-release-core.sh" "$core" > /dev/null 2> "$case_dir/err"; then
   bad 'a core that differs from its checksum is refused'
 elif [ "$(g rev-parse HEAD)" = "$c2" ] && [ -z "$(g diff --cached --name-only)" ] \
-    && grep -Fq 'hook core checksum mismatch' "$case_dir/err"; then
+    && grep -Fq 'program checksum mismatch' "$case_dir/err"; then
   ok 'a core that differs from its checksum is refused'
 else
   bad 'a core that differs from its checksum is refused'
 fi
-printf '#!/bin/sh\nexit 3\n' > "$core/agent-guard-hook"
+printf '#!/bin/sh\nexit 3\n' > "$core/agent-guard-hook-Darwin-arm64"
 # Any other staged change would ride along in the tag commit.
 printf 'stray\n' > "$repo/stray"
 g add stray
@@ -84,7 +84,7 @@ else
   bad 'a staged change is refused before the core is committed'
 fi
 g rm -q --cached stray
-rm "$repo/stray" "$repo/$lib/agent-guard-hook" "$repo/$lib/agent-guard-hook.sha256"
+rm "$repo/stray" "$repo/$lib/agent-guard-hook-Darwin-arm64" "$repo/$lib/agent-guard-hook-Darwin-arm64.sha256"
 g checkout -q main
 
 # release.yml's tag step: run it as written, with the push left out.

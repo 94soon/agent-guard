@@ -4,7 +4,7 @@
 # Runs a fixed set of synthetic hook events once per tree under callgrind and
 # records the instructions executed by the shell itself: the top-level shell
 # and the subshells it forks (--dump-before=fork), but not programs it execs
-# (--trace-children=no), so jq, awk, git and gitleaks are not counted; a
+# (--trace-children=no), so agent-guard-hook, jq, awk and git are not counted; a
 # forked child that then execs may lose its few instructions before the exec.
 # Measured run to run on one tree: `version` within a dozen instructions,
 # hook events within a few thousand (timing-dependent waits), far below
@@ -20,9 +20,9 @@
 # missing or a run produced no count, so "could not measure" is never
 # reported as "no change".
 #
-# Requirements: valgrind, jq, git, awk, cc (for the process-free gitleaks
-# stand-in, else the shell mock). /bin/sh should be dash, as on Ubuntu, so
-# the counts describe the shell hooks run under there.
+# Requirements: valgrind, jq, git, awk, and the program that
+# scripts/build-hook-core.sh puts in the head's libexec. /bin/sh should be dash,
+# as on Ubuntu, so the counts describe the shell hooks run under there.
 #
 # Usage: sh bench/instruction-count/run.sh BASE_ROOT HEAD_ROOT OUT_TSV
 #        sh bench/instruction-count/run.sh --render TSV
@@ -34,8 +34,6 @@
 # when none does, and 3 when the TSV is not a complete measurement (missing
 # reference, non-numeric counts, or an event that exits differently on head).
 set -u
-
-ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd -P)
 
 # TSV columns: event, command, base count, head count, base status, head
 # status, output (same|different). The row named `version` is the
@@ -146,12 +144,21 @@ mkdir -p "$WORK/bin" "$WORK/in" "$WORK/repo" "$WORK/t" || exit 3
 cp -R "$1/plugins/agent-guard" "$WORK/t/base" || exit 3
 cp -R "$2/plugins/agent-guard" "$WORK/t/head" || exit 3
 
-if command -v cc >/dev/null 2>&1 \
-    && cc -O2 -o "$WORK/bin/gitleaks" "$ROOT/bench/process-count/fake-gitleaks.c" 2>/dev/null; then
-  :
-else
-  cp "$ROOT/tests/fixtures/mock-gitleaks" "$WORK/bin/gitleaks" && chmod 755 "$WORK/bin/gitleaks" || exit 3
-fi
+# Only the shell is counted, so the base may use the program of the head.
+program=libexec/agent-guard-hook-$(uname -s)-$(uname -m)
+[ -x "$WORK/t/head/$program" ] || { echo "bench: build the head's program first: scripts/build-hook-core.sh" >&2; exit 3; }
+mkdir -p "$WORK/t/base/libexec" || exit 3
+cp "$WORK/t/head/$program" "$WORK/t/head/$program.sha256" "$WORK/t/base/libexec/" || exit 3
+# Releases up to v3.23 ask gitleaks instead: this one never finds anything.
+cat >"$WORK/bin/gitleaks" <<'EOF' || exit 3
+#!/bin/sh
+[ "$1" != version ] || { echo 8.30.1; exit 0; }
+while [ "$#" -gt 0 ]; do
+  [ "$1" != --report-path ] || echo '[]' >"$2"
+  shift
+done
+EOF
+chmod 755 "$WORK/bin/gitleaks" || exit 3
 
 (
   cd "$WORK/repo" || exit 3
@@ -199,8 +206,6 @@ measure() {
     env -i PATH="$WORK/bin:/usr/local/bin:/usr/bin:/bin" HOME="$run/home" TMPDIR="$run/tmp" \
       LANG=C LC_ALL=C GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
       AGENT_GUARD_LOG_MODE=off AGENT_GUARD_RELEASE_CHECK=off AGENT_GUARD_HOOK_HOST=claude \
-      AGENT_GUARD_GITLEAKS_BIN="$WORK/bin/gitleaks" \
-      AGENT_GUARD_GITLEAKS_CONFIG="$WORK/t/$1/config/gitleaks.toml" \
       valgrind --tool=callgrind --trace-children=no --dump-before=fork --dump-before=_Fork \
         --callgrind-out-file="$run/cg/out.%p" --log-file="$run/valgrind.log" \
         /bin/sh "$WORK/t/$1/bin/agent-guard" "$2" <"$WORK/in/$3" >"$run/stdout" 2>"$run/stderr"

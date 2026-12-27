@@ -29,19 +29,12 @@
         env:
           SHARDS_RESULT: ${{ needs.test-shard.result }}
         run: test "$SHARDS_RESULT" = success
-.github/workflows/gitleaks-helper.yml
-      - name: Require the jobs the scope selected
-        env:
-          SCOPE_RESULT: ${{ needs.scope.result }}
-          RUN: ${{ needs.scope.outputs.run }}
-          RESULTS: ${{ needs.helper.result }} ${{ needs.off-state.result }}
-        run: sh .github/scripts/heavy-gate.sh
 .github/workflows/legacy-tools.yml
       - name: Require the jobs the scope selected
         env:
           SCOPE_RESULT: ${{ needs.scope.result }}
           RUN: ${{ needs.scope.outputs.run }}
-          RESULTS: ${{ needs.contracts.result }} ${{ needs.awk-implementations.result }} ${{ needs.key-name-hooks.result }}
+          RESULTS: ${{ needs.contracts.result }}
         run: sh .github/scripts/heavy-gate.sh
 .github/workflows/mutation-check.yml
       - name: Require the jobs the selection chose
@@ -55,49 +48,35 @@
         env:
           SCOPE_RESULT: ${{ needs.scope.result }}
           RUN: ${{ needs.scope.outputs.run }}
-          RESULTS: >-
-            ${{ needs.platform.result }} ${{ needs.installation.result }}
-            ${{ needs.hook-core-build.result }} ${{ needs.hook-core.result }}
+          RESULTS: ${{ needs.program.result }} ${{ needs.installation.result }} ${{ needs.hook-core.result }}
         run: sh .github/scripts/heavy-gate.sh
 .github/workflows/native-platforms.yml
-      - name: Require the build and every part
-        id: parts
+      - name: Require every part
         env:
-          BUILD: ${{ needs.hook-core-build.result }}
-          BUILT: ${{ needs.hook-core-build.outputs.built }}
           PARTS: ${{ needs.hook-core-part.result }}
-        run: |
-          test "$BUILD" = success
-          if [ "$BUILT" = false ]; then
-            echo '::warning::bin/agent-guard or bin/lib changed since the native hook core was reviewed; no core built for this SHA'
-            echo 'merge=false' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          test "$PARTS" = success
-          echo 'merge=true' >> "$GITHUB_OUTPUT"
+        run: test "$PARTS" = success
 .github/workflows/native-platforms.yml
-      - name: Require all three native executions
+      - name: Require every job
         env:
           SCOPE: ${{ needs.scope.result }}
           GATE: ${{ needs.gate.result }}
-          RESULT: ${{ needs.platform.result }}
+          PROGRAM: ${{ needs.program.result }}
           INSTALL: ${{ needs.installation.result }}
-          HOOK_CORE: ${{ needs.hook-core.result }}
-          HOOK_CORE_BUILD: ${{ needs.hook-core-build.result }}
           HOOK_CORE_PART: ${{ needs.hook-core-part.result }}
+          HOOK_CORE: ${{ needs.hook-core.result }}
         run: |
           test "$SCOPE" = success
           test "$GATE" = success
+          test "$PROGRAM" = success
+          test "$INSTALL" = success
+          test "$HOOK_CORE_PART" = success
           test "$HOOK_CORE" = success
-          test "$HOOK_CORE_BUILD" = success
-          case "$HOOK_CORE_PART" in success|skipped) ;; *) exit 1 ;; esac
-          test "$RESULT" = success && test "$INSTALL" = success
 .github/workflows/native-redaction.yml
       - name: Require the jobs the scope selected
         env:
           SCOPE_RESULT: ${{ needs.scope.result }}
           RUN: ${{ needs.scope.outputs.run }}
           RESULTS: >-
-            ${{ needs.contracts.result }} ${{ needs.scanner-partitions.result }} ${{ needs.hook-core-linux-arm.result }}
+            ${{ needs.contracts.result }} ${{ needs.hook-core-linux-arm.result }}
             ${{ needs.developer-tools.result }} ${{ needs.hook-core-differential.result }}
         run: sh .github/scripts/heavy-gate.sh

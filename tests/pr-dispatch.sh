@@ -49,7 +49,7 @@ expect_plan ci.yml tests/rundir-cleanup.sh
 expect_plan mutation-check.yml tests/mutation-check.sh
 # Two rules select native-platforms.yml: its script, and the native-redaction
 # paths. The second selection is a no-op, not a failure.
-expect_plan 'gitleaks-helper.yml legacy-tools.yml native-platforms.yml native-redaction.yml' .github/scripts/heavy-scope.sh
+expect_plan 'legacy-tools.yml native-platforms.yml native-redaction.yml' .github/scripts/heavy-scope.sh
 
 # A file moved out of a selected path still counts. Must fail: the same plan
 # with rename detection sees only the new path.

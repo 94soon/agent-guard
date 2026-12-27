@@ -26,35 +26,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Install pinned Rust toolchain
-        timeout-minutes: 5
-        run: |
-          rustup toolchain install 1.85.1 --profile minimal --target x86_64-unknown-linux-musl
-      - name: Refresh Linux package metadata
-        timeout-minutes: 4
-        run: |
-          sudo apt-get -o Acquire::Retries=0 \
-            -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 \
-            -o DPkg::Lock::Timeout=30 update --error-on=any
-      - name: Install Linux musl tools
-        timeout-minutes: 4
-        run: |
-          sudo apt-get -o Acquire::Retries=0 \
-            -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 \
-            -o DPkg::Lock::Timeout=30 install -y musl-tools
-      - name: Build and execute the packaged core
-        run: |
-          sh scripts/build-native-artifact.sh x86_64-unknown-linux-musl "$RUNNER_TEMP/artifacts"
+      - uses: ./.github/actions/build-program
+        with:
+          folder: ${{ runner.temp }}/program
+          test-values: "false"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: native-x86_64-unknown-linux-musl
-          path: ${{ runner.temp }}/artifacts/
+          name: program-Linux-x86_64
+          path: ${{ runner.temp }}/program/
           if-no-files-found: error
 
   # Runs on every event, so it can be a required check. A pull request whose
   # changes cannot reach the measured path passes at once and says so; every
   # other run measures. Wall-clock jobs dilute a shell
-  # regression with gitleaks and jq time (#505
+  # regression with the time of the programs it runs (#505
   # added 21% shell work to dense-controls but about +3% latency), so this job
   # counts the shell's own instructions against the latest release tag. It
   # fails when an event's change beyond the script-size share exceeds 5% of
@@ -185,6 +170,11 @@ jobs:
         timeout-minutes: 4
         run: |
           sudo apt-get -o DPkg::Lock::Timeout=30 install -y --no-install-recommends --no-download valgrind
+      - name: Build the program
+        if: steps.scope.outputs.instruction_count == 'true'
+        run: |
+          rustup toolchain install 1.85.1 --profile minimal
+          sh head/scripts/build-hook-core.sh
       - name: Count and gate the release and head shell instructions
         id: count
         if: steps.scope.outputs.instruction_count == 'true'
@@ -230,7 +220,7 @@ jobs:
                  sed 's/^/- /' "$out/over-limit.txt" ;;
               *) printf '판정: 측정이 완전하지 않습니다(종료 코드 %s: 빠진 값, 또는 base와 head에서 hook 종료 코드가 다름. job 로그 참고). 변화 없음이라는 뜻이 아닙니다.\n' "$gate" ;;
             esac
-            printf '\n- 셸(dash)이 실행한 명령어 수입니다. native 출력 redactor 없이 셸 경로만 재고, gitleaks·jq 시간은 세지 않습니다.\n'
+            printf '\n- 셸(dash)이 실행한 명령어 수입니다. 셸이 부르는 프로그램(agent-guard-hook·jq·awk·git)의 시간은 세지 않습니다.\n'
             printf -- '- 릴리스 사이에 +5%% 미만으로 쌓이는 증가는 잡지 못합니다. 기능 추가로 일이 실제로 늘어도 실패하며, 그때는 유지관리자가 판단합니다.\n'
           } >> "$out/summary.md"
           cat "$out/summary.md" >> "$GITHUB_STEP_SUMMARY"
@@ -247,7 +237,7 @@ jobs:
           if [ -f head/.github/scripts/write-performance-source.sh ]; then
             sh head/.github/scripts/write-performance-source.sh "$RUNNER_TEMP/instruction-count" 2>> "$RUNNER_TEMP/instruction-count/errors.txt"
           fi
-          printf '### Shell instruction count against the latest release\n\n측정하지 못했습니다: 측정 전 단계(checkout·릴리스 태그·valgrind 설치)가 실패했습니다. 이 job의 로그를 확인하세요. 변화 없음이라는 뜻이 아닙니다.\n' \
+          printf '### Shell instruction count against the latest release\n\n측정하지 못했습니다: 측정 전 단계(checkout·릴리스 태그·valgrind 설치·프로그램 빌드)가 실패했습니다. 이 job의 로그를 확인하세요. 변화 없음이라는 뜻이 아닙니다.\n' \
             | tee -a "$GITHUB_STEP_SUMMARY" > "$RUNNER_TEMP/instruction-count/summary.md"
       # Every run except a pull request that was found not to need one.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -268,11 +258,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: native-x86_64-unknown-linux-musl
-          path: ${{ runner.temp }}/native-performance
+          name: program-Linux-x86_64
+          path: plugins/agent-guard/libexec
       - name: Measure the packaged binary under enforced cgroup limits
         env:
           EVIDENCE_JOB_CONTEXT: ${{ toJSON(job) }}
@@ -280,16 +269,9 @@ jobs:
           set -uo pipefail
           errors="$RUNNER_TEMP/packaged-errors.txt"
           status=0
-          measure() {
-          mkdir -p plugins/agent-guard/libexec
-          cp "$RUNNER_TEMP/native-performance/agent-guard-redact-x86_64-unknown-linux-musl"* plugins/agent-guard/libexec/
-          chmod 755 plugins/agent-guard/libexec/agent-guard-redact-x86_64-unknown-linux-musl
-          sh scripts/install-native-test-tools.sh "$RUNNER_TEMP/test-bin"
-          sh bench/native/run-packaged.sh "$RUNNER_TEMP/test-bin/gitleaks" 9a0ee9eb2eed1e60b78d4404f985b077149c675d "$RUNNER_TEMP/performance"
-          }
-          # Run in a fresh errexit shell so a failed setup cannot fall through.
-          export -f measure
-          bash -e -c measure 2> "$errors" || status=$?
+          # An artifact does not keep the executable bit.
+          chmod 755 plugins/agent-guard/libexec/agent-guard-hook-Linux-x86_64
+          sh bench/native/run-packaged.sh "$RUNNER_TEMP/performance" 2> "$errors" || status=$?
           mkdir -p "$RUNNER_TEMP/performance"
           [ -f "$RUNNER_TEMP/performance/verdict.txt" ] || printf 'measurement_error\n' > "$RUNNER_TEMP/performance/verdict.txt"
           if ! sh .github/scripts/write-performance-source.sh "$RUNNER_TEMP/performance" 2>> "$errors"; then
@@ -368,7 +350,7 @@ jobs:
             cutoff=$(date -u -d '7 days ago' '+%Y-%m-%dT%H:%M:%SZ')
             gh api --method GET --paginate --slurp "repos/$REPO/issues" \
               -f state=all -f since="$cutoff" -f per_page=100 > "$RUNNER_TEMP/recent-issues.json"
-            for file in mutation-check.yml native-redaction.yml gitleaks-helper.yml legacy-tools.yml native-platforms.yml performance.yml; do
+            for file in mutation-check.yml native-redaction.yml legacy-tools.yml native-platforms.yml performance.yml; do
               gh api --method GET --paginate --slurp "repos/$REPO/actions/workflows/$file/runs" \
                 -f status=completed -f created=">=$cutoff" -f per_page=100 > "$RUNNER_TEMP/workflow-runs.json"
               jq -r --arg repo "$REPO" --arg file "$file" '

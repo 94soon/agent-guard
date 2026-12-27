@@ -31,9 +31,6 @@ permissions:
   checks: read
   contents: read
   pull-requests: read
-env:
-  GITLEAKS_VERSION: "8.30.1"
-  GITLEAKS_CHECKSUM_LINUX_X64: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
 concurrency:
   group: release
   cancel-in-progress: false
@@ -216,19 +213,10 @@ jobs:
           } > CHANGELOG.new
           mv CHANGELOG.new CHANGELOG.md
 
-      - name: Install pinned gitleaks for release validation
-        run: |
-          set -euo pipefail
-          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
-          url="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${archive}"
-          tmp=$(mktemp -d)
-          curl -fsSL "$url" -o "${tmp}/${archive}"
-          echo "${GITLEAKS_CHECKSUM_LINUX_X64}  ${tmp}/${archive}" | sha256sum -c -
-          tar -xzf "${tmp}/${archive}" -C "$tmp" gitleaks
-          mkdir -p "${RUNNER_TEMP}/agent-guard-bin"
-          mv "${tmp}/gitleaks" "${RUNNER_TEMP}/agent-guard-bin/gitleaks"
-          chmod +x "${RUNNER_TEMP}/agent-guard-bin/gitleaks"
-          echo "${RUNNER_TEMP}/agent-guard-bin" >> "$GITHUB_PATH"
+      - name: Build the program for release validation
+        uses: ./.github/actions/build-program
+        with:
+          test-values: "false"
 
       - name: Validate release candidate before opening PR
         run: |
@@ -466,8 +454,8 @@ jobs:
           ' CHANGELOG.md > "$release_notes"
 
           # Qualify and assemble everything before creating any version tag.
-          # These artifacts were executed on all three native platforms at this
-          # checked source SHA; reuse requires an identical release tree.
+          # Each program was run on its own platform at this checked source SHA;
+          # reuse requires an identical release tree.
           native_release_dir="$RUNNER_TEMP/qualified-native"
           sh scripts/prepare-native-release.sh "$SOURCE_SHA" "$native_release_dir" "$head_sha"
           tarball_tmp=$(mktemp -d)/agent-guard-${v}.tar.gz
@@ -479,15 +467,16 @@ jobs:
           scripts/render-homebrew-formula.sh "$v" "$tarball_sha" > agent-guard.rb
 
           # Only after the tarball has copied the plugin tree does it gain the
-          # core: the tag commit beside main adds libexec/agent-guard-hook and
+          # programs: the tag commit beside main adds them to libexec and changes
           # nothing else, and a dry run builds it without pushing.
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          core_sha=$(sh scripts/commit-release-core.sh "$native_release_dir/hook-core")
+          core_sha=$(sh scripts/commit-release-core.sh "$native_release_dir")
           {
             printf 'Tag commit for v%s: %s beside main at %s\n\n' "$v" "$core_sha" "$head_sha"
             git diff --stat "$head_sha" "$core_sha" | sed 's/^/    /'
-            printf '\n    %s\n' "$(cat plugins/agent-guard/libexec/agent-guard-hook.sha256)"
+            printf '\n'
+            sed 's/^/    /' "$native_release_dir"/agent-guard-hook-*.sha256
           } >> "$GITHUB_STEP_SUMMARY"
 
           if [ "$DRY_RUN" = true ]; then
@@ -557,8 +546,7 @@ jobs:
             "agent-guard-${v}.tar.gz" \
             "agent-guard-${v}.tar.gz.sha256" \
             agent-guard.rb install.sh bootstrap.sh THIRD_PARTY_NOTICES.md \
-            "$native_release_dir"/agent-guard-redact-* \
-            "$native_release_dir"/agent-guard-gitleaks-helper-* \
+            "$native_release_dir"/agent-guard-hook-* \
             "$native_release_dir/native-validation.json"
 
       # The tap lives in another repository, so GITHUB_TOKEN cannot write to

@@ -1,0 +1,38 @@
+name: Build the program
+description: >-
+  Builds the program that finds secrets. A checkout has none: only a release tag
+  holds the built programs.
+
+inputs:
+  platform:
+    description: The platform to build for, as scripts/build-hook-core.sh names it. The runner's own when empty.
+    default: ""
+  folder:
+    description: The folder that gets the program. The plugin's libexec, where the CLI looks, when empty.
+    default: ""
+  test-values:
+    description: Whether to put secret-filter-fake on PATH, with which the tests make their secret-looking values.
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - name: Build the program
+      shell: bash
+      env:
+        PLATFORM: ${{ inputs.platform }}
+        FOLDER: ${{ inputs.folder }}
+      run: |
+        rustup toolchain install 1.85.1 --profile minimal
+        sh scripts/build-hook-core.sh ${PLATFORM:+"$PLATFORM"} ${FOLDER:+"$FOLDER"}
+    - name: Install secret-filter-fake
+      if: inputs.test-values == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        # The commit that native/devtools uses.
+        rev=$(sed -n 's/^secret-filter-fake = .* rev = "\([0-9a-f]*\)".*/\1/p' native/devtools/Cargo.toml)
+        [ -n "$rev" ]
+        cargo +1.85.1 install --locked --git https://github.com/94soon/secret-filter --rev "$rev" \
+          --root "$RUNNER_TEMP/test-values" secret-filter-fake
+        echo "$RUNNER_TEMP/test-values/bin" >> "$GITHUB_PATH"

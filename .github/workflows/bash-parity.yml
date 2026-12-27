@@ -17,7 +17,7 @@ on:
     branches: [main]
     paths:
       - .github/workflows/bash-parity.yml
-      - .github/scripts/bash-parity-build-status.sh
+      - .github/actions/build-program/action.yml
       - native/hook-core/**
       - native/devtools/**
       - plugins/agent-guard/bin/**
@@ -126,59 +126,50 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
-      - name: Install the pinned compiler, scanner and jq
+      - uses: ./.github/actions/build-program
+      - name: Install the pinned jq
         timeout-minutes: 5
         run: |
-          rustup toolchain install 1.85.1 --profile minimal --target aarch64-apple-darwin
           sh scripts/install-native-test-tools.sh "$RUNNER_TEMP/native-bin"
           echo "$RUNNER_TEMP/native-bin" >> "$GITHUB_PATH"
       - name: The golden table reader, the line filter only macOS uses, and cd past what macOS realpath takes
         if: matrix.shard == 0
         run: cargo +1.85.1 test --manifest-path native/hook-core/Cargo.toml --locked -- golden bash::lines enter_goes_only_where_cd_goes
-      - name: Build the hook core
-        id: build
-        run: |
-          set -euo pipefail
-          status=0
-          sh scripts/build-hook-core.sh aarch64-apple-darwin plugins/agent-guard/libexec || status=$?
-          sh .github/scripts/bash-parity-build-status.sh "$GITHUB_EVENT_NAME" "$status" >> "$GITHUB_OUTPUT"
       - name: Additional oracle commands
-        if: matrix.shard != 0 && steps.build.outputs.built == 'true'
+        if: matrix.shard != 0
         run: |
           set -euo pipefail
           mkdir "$RUNNER_TEMP/evidence"
           bin=$RUNNER_TEMP/native-bin
-          python3 -I native/hook-core/bash_oracle.py "$PWD/plugins/agent-guard" "$bin/gitleaks" "$bin/jq" \
+          python3 -I native/hook-core/bash_oracle.py "$PWD/plugins/agent-guard" "$bin/jq" \
             "$ORACLE" "$ORACLE_INDEX" "$ORACLE_PARTS" >"$RUNNER_TEMP/evidence/bash-oracle.json"
           "$bin/jq" -c 'del(.violations)' "$RUNNER_TEMP/evidence/bash-oracle.json"
       - name: Build the differential runner
-        if: matrix.shard == 0 && steps.build.outputs.built == 'true'
+        if: matrix.shard == 0
         run: cargo +1.85.1 build --manifest-path native/devtools/Cargo.toml --release --locked
       - name: Bash calls end as the CLI alone ends them
-        if: matrix.shard == 0 && steps.build.outputs.built == 'true'
+        if: matrix.shard == 0
         run: |
           set -euo pipefail
           mkdir "$RUNNER_TEMP/evidence"
           date -u
           sh tests/bash-differential.sh "$PWD/native/devtools/target/release/agent-guard-devtools" \
-            "$RUNNER_TEMP/native-bin/gitleaks" "$RUNNER_TEMP/native-bin/jq" "$RUNNER_TEMP/evidence" \
-            "$STRIDE" "$GENERATED" "$ORACLE"
+            "$RUNNER_TEMP/native-bin/jq" "$RUNNER_TEMP/evidence" "$STRIDE" "$GENERATED" "$ORACLE"
           date -u
       # By default an unresolved word is only a notice; closed blocks it. This run
       # always starts with such words (bash_parity.UNRESOLVED), which the
       # generated commands above can lack.
       - name: The oracle where what a check cannot resolve is a block
-        if: steps.build.outputs.built == 'true'
         env:
           AGENT_GUARD_INFRA_FAILURE_MODE: closed
         run: |
           set -euo pipefail
           bin=$RUNNER_TEMP/native-bin
-          python3 -I native/hook-core/bash_oracle.py "$PWD/plugins/agent-guard" "$bin/gitleaks" "$bin/jq" \
+          python3 -I native/hook-core/bash_oracle.py "$PWD/plugins/agent-guard" "$bin/jq" \
             "$((ORACLE / 4))" "$ORACLE_INDEX" "$ORACLE_PARTS" >"$RUNNER_TEMP/evidence/bash-oracle-closed.json"
           "$bin/jq" -c 'del(.violations)' "$RUNNER_TEMP/evidence/bash-oracle-closed.json"
       - name: The replay of recorded calls, and a kill it must find
-        if: matrix.shard == 0 && steps.build.outputs.built == 'true'
+        if: matrix.shard == 0
         run: |
           set -euo pipefail
           work=$(mktemp -d /tmp/agr.XXXX)
@@ -186,23 +177,21 @@ jobs:
           mkdir -p "$work/state/agent-guard" "$work/wrap"
           export XDG_STATE_HOME="$work/state"
           printf '%s\n' '{"tool_input":{"command":"ls"}}' '{"tool_input":{"command":"git status"}}' >"$work/inputs"
-          sh tests/helpers/bash-replay.sh "$bin/gitleaks" "$bin/jq" "$work/inputs" "$work/out"
-          # Without the scanner or a core that answers, both sides end alike.
+          sh tests/helpers/bash-replay.sh "$bin/jq" "$work/inputs" "$work/out"
+          # Without a core that answers, both sides end alike.
           "$bin/jq" -e '.core_answered > 0' "$work/out/summary.json" >/dev/null
           # The control: a jq that writes into the guarded state directory, in a
-          # command substitution that hides the kill. The scanner sits beside it
-          # because the scanner's directory is first on the replay's PATH.
+          # command substitution that hides the kill.
           printf '#!/bin/sh\nx=$(: >"%s")\nexec "%s" "$@"\n' "$work/state/agent-guard/touched" "$bin/jq" >"$work/wrap/jq"
           chmod 755 "$work/wrap/jq"
-          cp "$bin/gitleaks" "$work/wrap/gitleaks"
           status=0
-          sh tests/helpers/bash-replay.sh "$work/wrap/gitleaks" "$work/wrap/jq" "$work/inputs" "$work/control" \
+          sh tests/helpers/bash-replay.sh "$work/wrap/jq" "$work/inputs" "$work/control" \
             2>"$work/control.err" || status=$?
           cat "$work/control.err"
           [ "$status" -eq 1 ]
           grep -q 'the Sandbox log shows a denial of' "$work/control.err"
       - name: The verdict cases have the sandbox's answers, and the shell and the core agree on them
-        if: matrix.shard == 0 && steps.build.outputs.built == 'true'
+        if: matrix.shard == 0
         run: |
           set -euo pipefail
           # The cases that need rg; in CI a case without its tool is a failure.
@@ -214,7 +203,7 @@ jobs:
           sh tests/verdict-runner.sh sandbox
           python3 -I tests/verdict/verdict.py compare shell core
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always() && steps.build.outputs.built == 'true'
+        if: always()
         with:
           name: bash-parity-evidence-${{ matrix.shard }}
           path: |

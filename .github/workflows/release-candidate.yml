@@ -81,28 +81,28 @@ jobs:
             echo "$tag already exists; a candidate is never replaced, use the next number" >&2
             exit 1
           fi
-      - name: Install the pinned compiler, scanner and jq
+      - name: Install the pinned compiler and jq
         run: |
-          rustup toolchain install 1.85.1 --profile minimal --target aarch64-apple-darwin
+          rustup toolchain install 1.85.1 --profile minimal
           sh scripts/install-native-test-tools.sh "$RUNNER_TEMP/native-bin"
           echo "$RUNNER_TEMP/native-bin" >> "$GITHUB_PATH"
-      - name: Prepare the candidate tree and build its native hook core
+      - name: Prepare the candidate tree and build its programs
         run: |
           set -euo pipefail
           sh scripts/prepare-release-candidate.sh "$RELEASE_VERSION" "$CANDIDATE"
           [ "$(plugins/agent-guard/bin/agent-guard version)" = "agent-guard $RELEASE_VERSION" ]
-          # Exit 3 here: bin/agent-guard or bin/lib changed since the core was
-          # reviewed against them, and a candidate without a core has no use.
-          sh scripts/build-hook-core.sh aarch64-apple-darwin plugins/agent-guard/libexec
+          sh scripts/build-hook-core.sh --check-reviewed-cli
+          for platform in Darwin-arm64 Darwin-x86_64 Linux-x86_64 Linux-aarch64 Linux-armv7l Linux-armv6l Linux-i686; do
+            sh scripts/build-hook-core.sh "$platform"
+          done
       - name: The candidate ends every corpus call as its CLI alone does
         run: |
           set -euo pipefail
           cargo +1.85.1 build --manifest-path native/devtools/Cargo.toml --release --locked
           mkdir "$RUNNER_TEMP/evidence"
           sh tests/native-hook-differential.sh "$PWD/native/devtools/target/release/agent-guard-devtools" \
-            "$RUNNER_TEMP/native-bin/gitleaks" "$RUNNER_TEMP/native-bin/jq" "$RUNNER_TEMP/evidence"
-          cp plugins/agent-guard/libexec/agent-guard-hook plugins/agent-guard/libexec/agent-guard-hook.sha256 \
-            "$RUNNER_TEMP/evidence/"
+            "$RUNNER_TEMP/native-bin/jq" "$RUNNER_TEMP/evidence"
+          cp plugins/agent-guard/libexec/agent-guard-hook-* "$RUNNER_TEMP/evidence/"
       - name: Tag the candidate beside main and publish the prerelease
         env:
           GH_TOKEN: ${{ github.token }}
@@ -115,7 +115,7 @@ jobs:
           git add -u
           # libexec is ignored so that no branch holds a binary; this commit is
           # reachable from its tag alone.
-          git add -f plugins/agent-guard/libexec/agent-guard-hook plugins/agent-guard/libexec/agent-guard-hook.sha256
+          git add -f plugins/agent-guard/libexec
           git commit -m "chore(release): $tag"
           git tag "$tag"
           {
@@ -132,8 +132,7 @@ jobs:
             printf 'It is not a release: Homebrew, agent-guard update and the default marketplace catalog do not offer it.\n\n'
             printf -- '- Built from main at %s; the tag is a commit beside main.\n' "$base"
             printf -- '- The CLI reports %s and the plugin version is %s-rc.%s.\n' "$RELEASE_VERSION" "$RELEASE_VERSION" "$CANDIDATE"
-            printf -- '- libexec/agent-guard-hook in the plugin is the attached core; native-hook-differential.json is its comparison with the CLI alone.\n'
-            printf -- '- setup --install-gitleaks-helper downloads from v%s, which is not published; an installed helper keeps working.\n\n' "$RELEASE_VERSION"
+            printf -- '- libexec in the plugin holds the attached programs; native-hook-differential.json is the comparison of the macOS arm64 one with the CLI alone. The others were not run.\n\n'
             printf 'Claude Code:\n\n'
             printf '    claude plugin marketplace remove agent-guard\n'
             printf '    claude plugin marketplace add 94soon/agent-guard@%s\n' "$tag"
@@ -143,7 +142,7 @@ jobs:
           git push origin "refs/tags/$tag"
           gh release create "$tag" --verify-tag --prerelease --latest=false \
             --title "Agent Guard $tag" --notes-file "$notes" \
-            "$RUNNER_TEMP/evidence/agent-guard-hook" "$RUNNER_TEMP/evidence/agent-guard-hook.sha256" \
+            "$RUNNER_TEMP"/evidence/agent-guard-hook-* \
             "$RUNNER_TEMP/evidence/native-hook-differential.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()

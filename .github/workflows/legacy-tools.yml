@@ -38,7 +38,7 @@ jobs:
     # passed, or when the scope skipped them all; a skipped job alone looks
     # the same as one skipped by a failure before it.
     name: Legacy tools gate
-    needs: [scope, contracts, awk-implementations, key-name-hooks]
+    needs: [scope, contracts]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -50,24 +50,24 @@ jobs:
         env:
           SCOPE_RESULT: ${{ needs.scope.result }}
           RUN: ${{ needs.scope.outputs.run }}
-          RESULTS: ${{ needs.contracts.result }} ${{ needs.awk-implementations.result }} ${{ needs.key-name-hooks.result }}
+          RESULTS: ${{ needs.contracts.result }}
         run: sh .github/scripts/heavy-gate.sh
   contracts:
     name: Legacy jq and awk contracts
     needs: scope
     if: needs.scope.outputs.run == 'true'
     runs-on: ubuntu-22.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/build-program
       - name: Verify legacy tool contracts
         run: |
           jq --version
           test "$(jq --version)" = jq-1.6
           /usr/bin/mawk -W version
-          sh tests/unit-nul-redaction.sh
           sh tests/printenv-argument-contract.sh
           # The policy pack engine is one jq program; prove it on jq 1.6.
           sh tests/policy-packs.sh
@@ -75,10 +75,6 @@ jobs:
           sh tests/policy-pack-mask.sh
           AGENT_GUARD_TEST_AWK=/usr/bin/mawk sh tests/unit-audit-retention.sh
           sh tests/post-tool-serialization-recovery.sh
-          # The detector calls `awk` from PATH; pin it to mawk for this contract.
-          mkdir -p "$RUNNER_TEMP/mawk-bin"
-          ln -sf /usr/bin/mawk "$RUNNER_TEMP/mawk-bin/awk"
-          PATH="$RUNNER_TEMP/mawk-bin:$PATH" sh tests/redaction-wrapped-values.sh
       - name: Verify jq 1.8.1 successful truncation recovery
         run: |
           set -eu
@@ -87,57 +83,3 @@ jobs:
           printf '%s  %s\n' 020468de7539ce70ef1bceaf7cde2e8c4f2ca6c3afb84642aabc5c97d9fc2a0d "$RUNNER_TEMP/jq-1.8.1/jq" | sha256sum -c -
           chmod +x "$RUNNER_TEMP/jq-1.8.1/jq"
           AGENT_GUARD_TEST_JQ="$RUNNER_TEMP/jq-1.8.1/jq" sh tests/post-tool-serialization-recovery.sh
-  awk-implementations:
-    # Separate job: installing gawk repoints the awk alternative, which would
-    # change the awk the contracts job above runs on.
-    name: Same assignments on mawk, gawk and busybox awk
-    needs: scope
-    if: needs.scope.outputs.run == 'true'
-    runs-on: ubuntu-22.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Install gawk and busybox
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gawk busybox
-      - name: Compare assignment candidates across awk implementations
-        run: |
-          mawk -W version 2>&1 | sed -n 1p
-          gawk --version | sed -n 1p
-          busybox | sed -n 1p
-          AGENT_GUARD_TEST_REQUIRE_AWKS='mawk gawk busybox' sh tests/assignment-leftmost.sh
-      - name: Compare key-name records across awk implementations
-        run: |
-          # The detector calls `awk` from PATH; start from mawk, and the test
-          # repeats itself under gawk and busybox awk. Only the records half
-          # runs here: the hook half has its own job below, so that neither
-          # has to fit beside the other in this job's limit.
-          mkdir -p "$RUNNER_TEMP/mawk-bin"
-          ln -sf /usr/bin/mawk "$RUNNER_TEMP/mawk-bin/awk"
-          AGENT_GUARD_TEST_REQUIRE_AWK_VARIANTS=1 \
-            AGENT_GUARD_TEST_KEY_NAME_PART=records \
-            PATH="$RUNNER_TEMP/mawk-bin:$PATH" sh tests/key-name-masking.sh
-  key-name-hooks:
-    # The hook half of the key-name suite under this runner's mawk. It ran in
-    # the job above until the two halves together ran into that job's five
-    # minutes on a slow runner and the job was cancelled. Same limit, one
-    # runner each.
-    name: Key-name masking hooks on mawk
-    needs: scope
-    if: needs.scope.outputs.run == 'true'
-    runs-on: ubuntu-22.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Run the key-name hook cases under mawk
-        run: |
-          mawk -W version 2>&1 | sed -n 1p
-          mkdir -p "$RUNNER_TEMP/mawk-bin"
-          ln -sf /usr/bin/mawk "$RUNNER_TEMP/mawk-bin/awk"
-          AGENT_GUARD_TEST_KEY_NAME_PART=hooks \
-            PATH="$RUNNER_TEMP/mawk-bin:$PATH" sh tests/key-name-masking.sh

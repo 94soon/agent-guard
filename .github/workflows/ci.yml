@@ -23,17 +23,6 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  # Single source of truth for the pinned gitleaks scanner, shared by the
-  # secret-guard action invocation and the Test job's real-gitleaks install.
-  # Keep in lock-step with release.yml and the defaults in action.yml,
-  # bin/agent-guard, and plugins/agent-guard/scripts/gitleaks-checksum.sh
-  # (tests/run.sh enforces that version sync).
-  GITLEAKS_VERSION: "8.30.1"
-  # sha256 of gitleaks_8.30.1_linux_x64.tar.gz. Linux/x64 runners only; a
-  # different OS/arch archive has a different digest.
-  GITLEAKS_CHECKSUM_LINUX_X64: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
-
 jobs:
   release-evidence:
     # Only a main push can reuse evidence; pull requests and manual runs skip
@@ -81,7 +70,6 @@ jobs:
       macos: ${{ steps.scope.outputs.macos }}
       tests: ${{ steps.scope.outputs.tests }}
       fork_sweep: ${{ steps.scope.outputs.fork_sweep }}
-      gitleaks_rules: ${{ steps.scope.outputs.gitleaks_rules }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -104,13 +92,17 @@ jobs:
           fi
           sh .github/scripts/ci-scope.sh "$EVENT_NAME" "$HEAD_REF" "$ORDINARY" < "$RUNNER_TEMP/changed" >> "$GITHUB_OUTPUT"
 
+      - name: Build the program
+        if: needs.release-evidence.outputs.reuse != 'true'
+        uses: ./.github/actions/build-program
+        with:
+          test-values: "false"
+
       - name: Scan for secrets
         if: needs.release-evidence.outputs.reuse != 'true'
         uses: ./
         with:
           paths: "."
-          gitleaks-version: ${{ env.GITLEAKS_VERSION }}
-          gitleaks-checksum: ${{ env.GITLEAKS_CHECKSUM_LINUX_X64 }}
 
       # The tree this run tests (a PR run checks out its merge commit); the main
       # push of the same tree reuses this run only through this record. Without
@@ -163,31 +155,9 @@ jobs:
           # pushes, so do not leave the GITHUB_TOKEN in the git config.
           persist-credentials: false
 
-      - name: Install pinned gitleaks (Linux x64)
-        # Only shard 4 and the rule suites of the Codex navigation job consume
-        # real gitleaks. Other shards use the bundled mock; installing the
-        # same archive there adds unused downloads. The navigation partition
-        # itself keeps the mock, which tests/run.sh puts first on PATH.
-        # Real gitleaks is REQUIRED on Linux shard 4 so tests/run.sh exercises its
-        # real-detection block (the #124 anchored-placeholder scan-accuracy
-        # regressions) and so `make smoke-test` can run end-to-end. On macOS the
-        # suite self-skips the real-gitleaks block and uses the bundled mock,
-        # which gives full cross-OS coverage on main and release PRs. The
-        # macOS/darwin archive has a different checksum than the pin above, so
-        # the real-gitleaks + smoke steps are scoped to Linux only.
-        if: runner.os == 'Linux' && (matrix.part != '' || matrix.bundle == 'navigation-codex') && needs.secret-guard.outputs.tests == 'true'
-        run: |
-          set -euo pipefail
-          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
-          url="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${archive}"
-          tmp="$(mktemp -d)"
-          curl -fsSL "$url" -o "${tmp}/${archive}"
-          echo "${GITLEAKS_CHECKSUM_LINUX_X64}  ${tmp}/${archive}" | sha256sum -c -
-          tar -xzf "${tmp}/${archive}" -C "${tmp}"
-          mkdir -p "${RUNNER_TEMP}/agent-guard-bin"
-          mv "${tmp}/gitleaks" "${RUNNER_TEMP}/agent-guard-bin/gitleaks"
-          chmod +x "${RUNNER_TEMP}/agent-guard-bin/gitleaks"
-          echo "${RUNNER_TEMP}/agent-guard-bin" >> "${GITHUB_PATH}"
+      - name: Build the program
+        if: needs.secret-guard.outputs.tests == 'true'
+        uses: ./.github/actions/build-program
 
       - name: Install zsh for the shell integration suites
         if: matrix.part == '1' && needs.secret-guard.outputs.tests == 'true'
@@ -203,9 +173,6 @@ jobs:
           TEST_PARTITIONS: ${{ matrix.shards }}
           AGENT_GUARD_TEST_PART: ${{ matrix.part }}
           AGENT_GUARD_TEST_NAVIGATION_HOST: ${{ matrix.navigation_host }}
-          # On Linux the gitleaks rule suites are a step of the Codex navigation
-          # job (below), so partition 4 leaves them to it.
-          AGENT_GUARD_TEST_RULE_SUITES_STEP: ${{ runner.os == 'Linux' && '1' || '' }}
           # The fork crash suites (Linux only) try a sample of forks on a pull
           # request; an empty value runs them all.
           AGENT_GUARD_TEST_FORK_SWEEP: ${{ needs.secret-guard.outputs.fork_sweep }}
@@ -216,44 +183,8 @@ jobs:
           read -r -a partitions <<< "$TEST_PARTITIONS"
           bash .github/scripts/run-test-bundle.sh "${partitions[@]}"
 
-      - name: Real gitleaks rule suites (Linux)
-        # The suites that check the rules and allowlists of gitleaks.toml
-        # against the real scanner. They are a step of this job, not of the
-        # scanner job, because the scanner job is the longest of a pull request
-        # and this one the shortest, and not a job of their own because branch
-        # protection requires this job by name. The script fails on Linux CI
-        # when gitleaks is missing, and when a suite skips. A pull request runs
-        # it only when it changes a file the suites read (heavy-scope.sh
-        # gitleaks-rules); main and manual runs always do.
-        if: runner.os == 'Linux' && matrix.bundle == 'navigation-codex' && needs.secret-guard.outputs.tests == 'true' && needs.secret-guard.outputs.gitleaks_rules != 'false'
-        run: sh tests/real-gitleaks-rules.sh
-
-      - name: Real gitleaks rule suites skipped (Linux)
-        if: runner.os == 'Linux' && matrix.bundle == 'navigation-codex' && needs.secret-guard.outputs.tests == 'true' && needs.secret-guard.outputs.gitleaks_rules == 'false'
-        run: |
-          printf '%s\n' '### Real gitleaks rule suites' '' \
-            'Skipped: this pull request changes no file the rule suites read (heavy-scope.sh gitleaks-rules). They run on main after the merge.' \
-            >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Require real gitleaks integration ran (Linux)
-        # Fail closed if the real-detection block silently self-skipped: on a
-        # runner with no gitleaks, tests/run.sh drops the #124 regressions
-        # without failing, which is exactly the green-but-untested state #134 is
-        # about. On Linux gitleaks is installed above, so a skip here is a bug.
-        # The block lives in shard 4; moving it without updating this condition
-        # fails the grep below instead of passing silently.
-        if: runner.os == 'Linux' && matrix.bundle == 'scanner' && needs.secret-guard.outputs.tests == 'true'
-        run: |
-          set -eu
-          if grep -q 'real gitleaks not available; skipped real-gitleaks integration tests' "${RUNNER_TEMP}/test-output.txt"; then
-            echo "::error::real-gitleaks integration tests were skipped; gitleaks was not on PATH in CI" >&2
-            exit 1
-          fi
-          grep -q 'ok - real gitleaks detects an RSA private key through scan-path' "${RUNNER_TEMP}/test-output.txt" \
-            || { echo "::error::expected real-gitleaks detection assertions are missing from the test output" >&2; exit 1; }
-
-      - name: Smoke test (real git/jq/gitleaks E2E)
-        if: runner.os == 'Linux' && matrix.bundle == 'scanner' && needs.secret-guard.outputs.tests == 'true'
+      - name: Smoke test
+        if: matrix.bundle == 'scanner' && needs.secret-guard.outputs.tests == 'true'
         run: make smoke-test
 
       - name: Summarize suite timings and job time budget
@@ -289,9 +220,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Build the program
+        if: needs.secret-guard.outputs.tests == 'true'
+        uses: ./.github/actions/build-program
+
       - name: Run tests
-        # The suites use the bundled mock scanner here; the real-gitleaks
-        # blocks run in the Linux jobs.
         if: needs.secret-guard.outputs.tests == 'true'
         env:
           TEST_PARTITIONS: ${{ matrix.shards }}
@@ -367,7 +300,7 @@ jobs:
     needs: [secret-guard, release-evidence]
     if: ${{ !cancelled() && needs.secret-guard.result == 'success' && needs.release-evidence.outputs.reuse != 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -381,6 +314,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ${{ matrix.awk }}
+      - name: Build the program
+        if: needs.secret-guard.outputs.tests == 'true'
+        uses: ./.github/actions/build-program
       - name: Compare large inputs with controls
         if: needs.secret-guard.outputs.tests == 'true'
         env:
@@ -464,7 +400,7 @@ jobs:
           # file takes 0.3 GiB and 7 s. This step gates on error-severity
           # findings only, and on the other 114 scripts the two modes print
           # the same result (measured).
-          { git ls-files -z '*.sh'; printf '%s\0' plugins/agent-guard/bin/agent-guard githooks/pre-commit tests/fixtures/mock-gitleaks tests/fixtures/mock-plugin-manager tests/helpers/agent-guard-personal tests/helpers/fake-curl tests/helpers/fake-gh tests/helpers/golden-git/git tests/helpers/record-hook; } \
+          { git ls-files -z '*.sh'; printf '%s\0' plugins/agent-guard/bin/agent-guard githooks/pre-commit tests/fixtures/mock-plugin-manager tests/helpers/agent-guard-personal tests/helpers/fake-curl tests/helpers/fake-gh tests/helpers/golden-git/git tests/helpers/record-hook; } \
             | xargs -0 -n 1 shellcheck --severity=error --extended-analysis=false
 
       - name: actionlint workflows

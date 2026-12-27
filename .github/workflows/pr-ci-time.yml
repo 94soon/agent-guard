@@ -16,18 +16,17 @@ on:
     workflows:
       - Bash parity
       - CI
-      - Experimental native redactor
       - HOL Plugin Scanner
       - Hook instruction count
       - Legacy jq and awk contracts
       - Native platform artifacts
+      - Native program
       - Performance evidence
       - Plugin Validation
       - PR ticket
       - release
       - Rule mutation check
       - Secret scan
-      - Warm gitleaks helper
     types: [completed]
 
 permissions:

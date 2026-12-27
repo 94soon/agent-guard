@@ -204,7 +204,7 @@ while IFS= read -r path; do
     tests/*/*.py) ;;
     tests/*.py) everything "$path changed" ;;
     .github/scripts/mutation-select.sh|.github/workflows/mutation-check.yml|tests/mutation-check.sh \
-      |tests/helpers/*|tests/fixtures/mock-gitleaks|plugins/agent-guard/config/deny-bash-patterns.txt)
+      |tests/helpers/*|tests/fixtures/marker-rules.toml|plugins/agent-guard/config/deny-bash-patterns.txt)
       everything "$path changed" ;;
     tests/mutations.json)
       git -C "$root" show "$base:$path" >"$work/base-list" 2>/dev/null || everything "no mutation list at the base"

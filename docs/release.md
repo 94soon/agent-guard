@@ -60,9 +60,9 @@ the checkout first. `--preflight` says which release would be continued.
    results of other jobs. The script finds those steps in the workflows:
 
    - Require all Linux test shards to pass
-   - Require all three native executions
+   - Require every job
+   - Require every part
    - Require every test shard to pass
-   - Require the build and every part
    - Require the jobs the scope selected
    - Require the jobs the selection chose
 

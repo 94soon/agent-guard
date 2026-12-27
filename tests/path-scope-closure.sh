@@ -2,7 +2,8 @@
 # A heavy workflow must not skip a pull request that changes a file its jobs
 # read. For each workflow heavy-scope.sh knows, and each with its own
 # on.pull_request.paths, this collects the tracked files named by the run:
-# lines of the jobs the filter can skip, follows the .sh, .py, .rs and .toml
+# lines of the jobs the filter can skip, and the actions of this repository
+# those jobs use, follows the .sh, .py, .rs and .toml
 # files among them (a Cargo.toml brings its crate's .rs files), and requires
 # the filter to select every one. A `# unlisted: WORKFLOW REGEX reason` line in
 # heavy-scope.sh exempts the files the regex matches that the filter does not
@@ -12,7 +13,7 @@
 # Limit: only paths written out as text are seen. A path built at run time
 # ("$ROOT/tests/$name", a glob, Path::join of parts, a directory walk) is not
 # followed; list such files in heavy-scope.sh by hand. The content of the
-# extension-less bin/agent-guard is not followed either.
+# extension-less bin/agent-guard and of an action is not followed either.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 exec python3 -I - "$ROOT" <<'EOF'
@@ -54,27 +55,14 @@ def run_lines(workflow):
             jobs[job] = [job != 'scope', []]
         elif job and line == '    if: always()':
             jobs[job][0] = False  # the gate runs on every pull request
+        elif job and (match := re.match(r'[ -]*uses:\s*\./(\S+)', line)):
+            jobs[job][1].append((number, match[1] + '/action.yml'))
         elif job and (match := re.match(r'([ -]*)run:\s*(.*)', line)):
             if match[2].startswith(('|', '>')):
                 block = len(match[1])
             else:
                 jobs[job][1].append((number, match[2]))
     return [item for skippable, lines in jobs.values() if skippable for item in lines]
-
-
-# heavy-scope.sh names that select one step of a workflow, not a workflow.
-STEPS = {'gitleaks-rules': ('.github/workflows/ci.yml', 'Real gitleaks rule suites (Linux)')}
-
-
-def step_lines(workflow, step):
-    """(line number, text) of the one-line run: of one named step."""
-    lines, on = [], False
-    for number, line in enumerate(read(workflow), 1):
-        if re.match(r'\s*- name: ', line):
-            on = line.split('- name: ', 1)[1] == step
-        elif on and (match := re.match(r'\s*run: ([^|>].*)', line)):
-            lines.append((number, match[1]))
-    return lines
 
 
 def own_paths(workflow):
@@ -108,15 +96,8 @@ def check(script):
             workflows[posixpath.basename(path).removesuffix('.yml')] = re.compile(regex).fullmatch
 
     for name, selects in workflows.items():
-        if name in STEPS:
-            workflow = STEPS[name][0]
-            lines = step_lines(*STEPS[name])
-            if not lines:
-                errors.append(f'{name}: no run line in the step {STEPS[name][1]!r} of {workflow}')
-        else:
-            workflow = f'.github/workflows/{name}.yml'
-            lines = run_lines(workflow)
-        queue = [(p, workflow, n) for n, line in lines for p in named(line, [''])]
+        workflow = f'.github/workflows/{name}.yml'
+        queue = [(p, workflow, n) for n, line in run_lines(workflow) for p in named(line, [''])]
         seen, missing = set(), {}
         for path, reader, number in queue:  # grows while it is walked
             selected = selects(path)
@@ -153,11 +134,11 @@ if errors:
 with open(SCRIPT) as f:
     original = f.read()
 for old, new, expected in [
-    (r'|mock-gitleaks)|\.github/workflows/(native-redaction|ci)', r')|\.github/workflows/(native-redaction|ci)',
-     r'native-redaction does not run for tests/fixtures/mock-gitleaks, read by tests/\S+:\d+'),
+    (r'tests/fixtures/marker-rules\.toml|\.github/workflows/legacy', r'\.github/workflows/legacy',
+     r'legacy-tools does not run for tests/fixtures/marker-rules\.toml, read by tests/\S+:\d+'),
     ('(deny-read-paths|', '(', r'deny-read-paths\.txt, read by native/hook-core/src/main\.rs:\d+'),
-    ('secret-probe-shapes\\.tsv|mock-gitleaks)', 'secret-probe-shapes\\.tsv)',
-     r'gitleaks-rules does not run for tests/fixtures/mock-gitleaks, read by tests/\S+:\d+'),
+    (r'|\.github/actions/build-program/action\.yml', '',
+     r'legacy-tools does not run for \.github/actions/build-program/action\.yml, read by \S+:\d+'),
     ('\nset -eu\n', '\n# unlisted: legacy-tools no/such/file gone\nset -eu\n', r'no/such/file matches no tracked file'),
 ]:
     assert old in original, f'control no longer applies: {old}'

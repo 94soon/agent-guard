@@ -413,19 +413,16 @@ sed 's/\[ "\$workflow" != mutation-check\.yml \]/true/' "$case_dir/dispatch-step
   MODE=publish SOURCE_SHA="$current" RELEASE_SHA="$current" RELEASE_BRANCH=main bash "$case_dir/no-exception-step.sh" > /dev/null
 ) || fail 'the control dispatch step runs'
 if dispatched_as_required > /dev/null; then fail 'control: a skipped mutation dispatch is not seen'; fi
-# Both native workflows must be dispatched on the exact source SHA.
+# The native workflow must be dispatched on the exact source SHA.
 grep -Fxq 'workflow run native-platforms.yml --ref main' "$case_dir/dispatch.log" || fail 'fallback dispatches native platforms'
 requires() { # $1 manifest, $2 workflow, $3 check name
   grep -Fxq -- "$(printf '%s\t%s' "$2" "$3")" "$1"
 }
 requires "$ROOT/.github/release-checks.tsv" native-platforms.yml 'Native platform artifacts' || fail 'release requires the native platform artifacts check'
-requires "$ROOT/.github/release-checks.tsv" gitleaks-helper.yml 'Warm gitleaks helper (macos-15)' || fail 'release requires the helper macOS check'
-# Must fail: a manifest without either line does not require it.
+# Must fail: a manifest without the line does not require it.
 grep -Fv 'Native platform artifacts' "$ROOT/.github/release-checks.tsv" > "$case_dir/tsv-no-native"
-grep -Fv 'Warm gitleaks helper (macos-15)' "$ROOT/.github/release-checks.tsv" > "$case_dir/tsv-no-helper"
 if requires "$case_dir/tsv-no-native" native-platforms.yml 'Native platform artifacts'; then fail 'control: the manifest without native platforms still requires it'; fi
-if requires "$case_dir/tsv-no-helper" gitleaks-helper.yml 'Warm gitleaks helper (macos-15)'; then fail 'control: the manifest without the helper still requires it'; fi
-printf 'ok - release verification dispatches native platforms and the helper macOS check\n'
+printf 'ok - release verification dispatches native platforms\n'
 # A retried publication does not dispatch a workflow that already passed there.
 current=$(git -C "$pub" rev-parse HEAD)
 : > "$case_dir/check-rows"

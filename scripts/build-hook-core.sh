@@ -45,6 +45,8 @@ case $platform in
   Linux-*) [ "$platform" = "$here" ] || export RUSTFLAGS='-C linker=rust-lld' ;;
 esac
 
+rustup target add --toolchain 1.85.1 "$target"
+
 # The short commit the program names itself by in its trace lines.
 core_id=$(git -C "$ROOT" rev-parse --short=7 HEAD 2>/dev/null) || core_id=
 case "$core_id" in ''|*[!0-9a-f]*) core_id=unknown ;; esac

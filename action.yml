@@ -13,83 +13,25 @@ inputs:
     required: false
     default: "."
   gitleaks-version:
-    description: Gitleaks version to install if gitleaks is not already available.
+    description: Has no effect. Agent Guard finds secrets itself and installs no gitleaks.
     required: false
-    default: "8.30.1"
+    deprecationMessage: Agent Guard installs no gitleaks. Remove this input.
   gitleaks-checksum:
-    description: Sha256 checksum for the selected gitleaks archive. Required by default when gitleaks must be installed.
+    description: Has no effect. Agent Guard finds secrets itself and installs no gitleaks.
     required: false
-    default: ""
+    deprecationMessage: Agent Guard installs no gitleaks. Remove this input.
   require-checksum:
-    description: When true, fail if gitleaks-checksum is empty. Defaults to true so CI
-      cannot silently fall back to HTTPS-only integrity. Set to false only for local
-      experimentation. Accepts true or false only; any other value fails the step.
+    description: Has no effect. Agent Guard finds secrets itself and installs no gitleaks.
     required: false
-    default: "true"
+    deprecationMessage: Agent Guard installs no gitleaks. Remove this input.
   config-path:
-    description: Optional gitleaks config path. Defaults to the bundled Agent Guard config.
+    description: Optional rules file in the gitleaks format. Defaults to the bundled Agent Guard config.
     required: false
     default: ""
 
 runs:
   using: composite
   steps:
-    - name: Install gitleaks if missing
-      shell: bash
-      env:
-        AGENT_GUARD_GITLEAKS_VERSION: ${{ inputs.gitleaks-version }}
-        AGENT_GUARD_GITLEAKS_CHECKSUM: ${{ inputs.gitleaks-checksum }}
-        AGENT_GUARD_REQUIRE_CHECKSUM: ${{ inputs.require-checksum }}
-      run: |
-        set -euo pipefail
-        require_checksum="${AGENT_GUARD_REQUIRE_CHECKSUM:-true}"
-        case "$require_checksum" in
-          true|false) ;;
-          *)
-            echo 'agent-guard: require-checksum must be "true" or "false"; the value given is neither.' >&2
-            exit 2
-            ;;
-        esac
-        if command -v gitleaks >/dev/null; then
-          exit 0
-        fi
-
-        version="$AGENT_GUARD_GITLEAKS_VERSION"
-        os="$(uname -s | tr '[:upper:]' '[:lower:]')"
-        arch="$(uname -m)"
-        case "$arch" in
-          x86_64|amd64) arch="x64" ;;
-          arm64|aarch64) arch="arm64" ;;
-          *) echo "unsupported architecture for gitleaks install: $arch" >&2; exit 2 ;;
-        esac
-
-        checksum="$AGENT_GUARD_GITLEAKS_CHECKSUM"
-        if [ -z "$checksum" ] && [ "$require_checksum" = "true" ]; then
-          echo "agent-guard: gitleaks-checksum input is required when require-checksum=true" >&2
-          echo "  Provide a pinned sha256 for gitleaks ${version} or pass require-checksum=false explicitly." >&2
-          exit 2
-        fi
-
-        archive="gitleaks_${version}_${os}_${arch}.tar.gz"
-        url="https://github.com/gitleaks/gitleaks/releases/download/v${version}/${archive}"
-        tmp="$(mktemp -d)"
-        trap 'rm -rf -- "$tmp" || :' EXIT
-        trap 'exit 130' INT
-        trap 'exit 143' TERM
-        curl -fsSL "$url" -o "$tmp/$archive"
-
-        if [ -n "$checksum" ]; then
-          echo "$checksum  $tmp/$archive" | shasum -a 256 -c -
-        else
-          echo "agent-guard: no gitleaks-checksum provided; relying on HTTPS transport only." >&2
-        fi
-
-        tar -xzf "$tmp/$archive" -C "$tmp"
-        mkdir -p "$RUNNER_TEMP/agent-guard-bin"
-        mv "$tmp/gitleaks" "$RUNNER_TEMP/agent-guard-bin/gitleaks"
-        chmod +x "$RUNNER_TEMP/agent-guard-bin/gitleaks"
-        echo "$RUNNER_TEMP/agent-guard-bin" >> "$GITHUB_PATH"
-
     - name: Run Agent Guard
       shell: bash
       env:
