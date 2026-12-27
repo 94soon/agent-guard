@@ -11,6 +11,11 @@ that already happened, and a `closed` decision that misses the host timeout
 never reaches the host. A Claude `PreToolUse` or `UserPromptSubmit` hook that
 times out or crashes blocks in either mode (Claude Code 2.1.295 and later).
 
+> **Deprecated:** The next major version drops or replaces policy packs, the PII
+> settings, the container guard, `AGENT_GUARD_KEY_NAME_REDACT`,
+> `AGENT_GUARD_WRITE_SECRET_MODE=suggest` and the gitleaks settings. See
+> [Before the next major version](installation.md#before-the-next-major-version).
+
 ## Infrastructure policy
 
 `AGENT_GUARD_INFRA_FAILURE_MODE` controls an unavailable dependency, policy, or

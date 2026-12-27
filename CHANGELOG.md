@@ -1,5 +1,12 @@
 ## Unreleased
 
+- 폐기 예정: 다음 메이저 버전에서 아래 기능이 빠지거나 바뀝니다. 켜 둔 기능이 있으면 세션을 시작할 때 버전마다 한 번 알리고, 없으면 아무것도 나오지 않습니다. 이번 릴리스의 판정과 가리기는 그대로입니다. 옮기는 법은 [설치 안내](https://github.com/94soon/agent-guard/blob/main/docs/installation.ko.md#before-the-next-major-version)에 있습니다. (94S-4065)
+  - 정책 묶음(policy pack): agent-guard 설정 폴더의 규칙 파일 두 개, `secrets.toml`(무엇을 찾을지)과 `rules.toml`(무엇을 막거나 물을지)로 바뀝니다. 정책 묶음이 보던 호출은 옮기거나 그 파일을 지울 때까지 막힙니다.
+  - 개인정보 검사(`AGENT_GUARD_PII_*`): `secrets.toml`의 규칙이 되고, 외부 서비스 연결 두 개(`http`, `pleno`)는 끝납니다. 이 검사가 보던 호출은 옮기거나 끌 때까지 막힙니다.
+  - 컨테이너 보호(`AGENT_GUARD_SESSION_ROLE`, `protected-containers.txt`): 없어집니다. Claude Code나 Codex의 권한 규칙을 쓰세요.
+  - `AGENT_GUARD_KEY_NAME_REDACT`, `AGENT_GUARD_WRITE_SECRET_MODE=suggest`: 없어집니다. 설정을 지우세요. 차단 메시지가 항상 줄, 규칙, 고치는 법을 알려 줍니다.
+  - `agent-guard plugin install`, `update`, `uninstall`과 새 릴리스 확인: 없어집니다. Claude Code나 Codex의 플러그인 명령을 쓰세요. 이 명령들은 이제 실행할 때 표준 오류로도 알립니다.
+  - gitleaks 선택과 설치(`AGENT_GUARD_GITLEAKS_BIN`, `AGENT_GUARD_GITLEAKS_BIN_DIR`, `AGENT_GUARD_GITLEAKS_HELPER`로 시작하는 설정, `setup --install`, `setup --install-gitleaks-helper`, `checksum`, GitHub Action의 gitleaks 입력): 규칙이 agent-guard 안에 들어가므로 필요 없어집니다. 명령은 표준 오류로, Action 입력은 GitHub의 경고로도 알립니다. 업그레이드할 때까지는 지금처럼 두세요.
 - 바뀐 동작: 검사가 답하지 못한 호출은 통과하지 않습니다. 네이티브 core가 죽거나 제한 시간 안에 끝나지 않으면 `PreToolUse`와 프롬프트는 막고, 도구 출력은 core가 끝나기를 기다리지 않고 통째로 가립니다. Bash 검사가 쓰는 `awk`, `sed`, `grep`이 실패하거나 도구 입력의 필드를 읽지 못해도 막습니다. 훅 입력 자체를 읽지 못하면 실패한 검사로 보아, `PreToolUse`와 프롬프트는 막고 도구 출력은 통째로 가린 글로 바꿉니다. 도구 이름이나 파일 경로까지 읽지 못했다면 호스트가 바꾼 글을 받지 않을 수 있습니다. 폴더를 찾는 Grep은 폴더 안을 끝까지 훑지 못하면 보호 목록 전체를 빼고 검색합니다. (94S-3720, 94S-3626, 94S-3774)
 - 바뀐 동작: macOS arm64의 Claude Code에서 Bash 호출을 기본으로 네이티브 core가 판정합니다. 지금까지는 `AGENT_GUARD_NATIVE_HOOKS=ab`일 때만 그랬습니다. 다른 플랫폼과 Codex는 이전과 같이 셸 엔진이 판정합니다. 되돌리려면 Claude Code의 환경에 `AGENT_GUARD_NATIVE_HOOKS=off`를 설정하세요. 상태 폴더에 쓸 수 없으면 core는 보호 파일을 빼야 하는 폴더 검색을 셸 엔진에 넘기지 않고 막습니다. (94S-3320)
 - 개인 설정 파일(`~/.config/agent-guard/settings`)에 가리기 기록을 켜고 끄는 `AGENT_GUARD_MASK_MEASURE`만 있으면, 도구를 실행하기 전 검사(`PreToolUse`)를 네이티브 core가 판정합니다. 지금까지는 이 파일이 있으면 내용과 관계없이 셸 엔진이 판정했습니다. 다른 설정이 하나라도 있으면 이전과 같고, 도구 출력과 프롬프트 검사도 이전처럼 셸 엔진이 맡아 기록을 계속 남깁니다. (94S-4001)

@@ -1,4 +1,4 @@
-<!-- translated-from: README.md; source-blob: 9ae9a53a63e5d5ec7ec96d903a4589cca6f7647d -->
+<!-- translated-from: README.md; source-blob: f21fc7ddecac24f26288a72e20f6ec452c6f16e7 -->
 
 <p align="center">
   <a href="https://github.com/94soon/agent-guard/releases"><img src="docs/assets/icon.png" alt="Agent Guard icon" width="128" height="128"></a>
@@ -74,6 +74,7 @@ macOS arm64의 Claude Code에서는 기본으로 네이티브 코어가 이렇�
 | 필요한 작업 | 시작할 문서 |
 | --- | --- |
 | Claude Code·Codex 플러그인, CLI, Git hook 또는 Action 설치 | [설치](docs/installation.ko.md) |
+| 다음 메이저 버전에서 빠지는 것과 옮기는 법 확인 | [다음 메이저 버전에서 바뀌는 것](docs/installation.ko.md#before-the-next-major-version) |
 | host별 지원 범위와 연동 설정 이해 | [연동](docs/integrations.md) |
 | 출력 마스킹이 적용되는 도구 경로와 host별 차이 확인 | [출력 마스킹 범위](docs/integrations.md#output-masking-coverage) |
 | 설치 검증과 결과가 입증하는 범위 이해 | [검증](docs/verification.ko.md) |

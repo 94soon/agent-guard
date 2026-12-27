@@ -15,16 +15,19 @@ inputs:
   gitleaks-version:
     description: Gitleaks version to install if gitleaks is not already available.
     required: false
+    deprecationMessage: The next major version of agent-guard no longer installs gitleaks. Keep this input until you move to it, then delete it.
     default: "8.30.1"
   gitleaks-checksum:
     description: Sha256 checksum for the selected gitleaks archive. Required by default when gitleaks must be installed.
     required: false
+    deprecationMessage: The next major version of agent-guard no longer installs gitleaks. Keep this input until you move to it, then delete it.
     default: ""
   require-checksum:
     description: When true, fail if gitleaks-checksum is empty. Defaults to true so CI
       cannot silently fall back to HTTPS-only integrity. Set to false only for local
       experimentation. Accepts true or false only; any other value fails the step.
     required: false
+    deprecationMessage: The next major version of agent-guard no longer installs gitleaks. Keep this input until you move to it, then delete it.
     default: "true"
   config-path:
     description: Optional gitleaks config path. Defaults to the bundled Agent Guard config.
