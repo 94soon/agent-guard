@@ -12201,9 +12201,12 @@ EOF
 #     behave exactly as before there; masking only kicks in inside Claude Code.
 #   * `exec` buffers combined output (no streaming/paging) and adds a gitleaks
 #     scan per call, so wrap only cheap, interactive dump commands.
+#   * output redirected to a file runs the real command directly when the
+#     wrapper is certain of it (__agentguard_stdout_is_user_file); pipes and
+#     anything uncertain still go through `exec`.
 #   * `exec` captures output via shell substitution, so it is TEXT-ONLY: a
 #     binary / NUL-containing read loses embedded NULs and its trailing newline.
-#     For faithful binary output use `command cat` / `\cat` (or
+#     For faithful binary output into a pipe use `command cat` / `\cat` (or
 #     `shell-init --no-command-wrapping`). This targets text config/secret dumps,
 #     not blobs.
 shell_init_command_wrapping() {
@@ -12217,6 +12220,45 @@ shell_init_command_wrapping() {
 # NOTE: `agent-guard exec` buffers the whole output, so streaming/follow commands
 # would hang. `tail` is deliberately NOT wrapped for that reason; wrap only
 # terminating dump commands.
+#
+# True only when stdout is certainly a file the command redirected to, not the
+# transcript. Claude Code starts the shell with stdout and stderr on one file
+# of its own, .../claude-<uid>/.../tasks/<id>.output, and a redirection leaves
+# both on it: the shell keeps the old descriptor at 10 or above, or redirects
+# in a subshell only. So the shell ($1) must hold such a file in two of those
+# places while stdout is another file. Anything else counts as the transcript.
+# The child sh has the caller's stdout, also where the caller is a subshell.
+__agentguard_stdout_is_user_file() {
+  [ -f /dev/fd/1 ] || return 1
+  command sh -c '
+    if [ -d "/proc/$$/fd" ]; then
+      for pid in "$$" "$1"; do
+        printf "p%s\n" "$pid"
+        for link in "/proc/$pid/fd"/*; do
+          printf "f%s\nn%s\n" "${link##*/}" "$(readlink "$link")"
+        done
+      done
+    else
+      PATH=$PATH:/usr/sbin lsof -nPwb -a -p "$$,$1" -Ffn
+    fi 2>/dev/null | {
+      stdout= held= twice=
+      while IFS= read -r line; do
+        case $line in
+          p*) pid=${line#p}; continue ;;
+          f*) fd=${line#f}; continue ;;
+        esac
+        case $pid:$fd:$line in
+          "$$":1:n*/claude-*/tasks/*.output*) exit 1 ;;
+          "$$":1:n/*) stdout=file ;;
+          "$1":[12]:n*/claude-*/tasks/*.output*|"$1":[1-9][0-9]*:n*/claude-*/tasks/*.output*)
+            [ "$line" != "$held" ] || twice=1
+            held=$line
+            ;;
+        esac
+      done
+      [ -n "$stdout" ] && [ -n "$twice" ]
+    }' sh "$$"
+}
 __agentguard_wrap_command() {  # $1 = real command name, remaining args forwarded
   __ag_cmd=$1; shift
   if [ -n "${CLAUDECODE:-}" ]; then
@@ -12236,7 +12278,13 @@ __agentguard_wrap_command() {  # $1 = real command name, remaining args forwarde
     # no re-entry (no inner `command` needed).
     if __ag_exe=$(__agentguard_exe); then
       if __agentguard_check "$__ag_exe"; then
-        command "$__ag_exe" exec -- "$__ag_cmd" "$@"
+        # A file keeps the bytes of the real program; masking protects only the
+        # transcript.
+        if __agentguard_stdout_is_user_file; then
+          command "$__ag_cmd" "$@"
+        else
+          command "$__ag_exe" exec -- "$__ag_cmd" "$@"
+        fi
         return
       fi
       __agentguard_warn_infra_once 'command-wrapping dependencies are not ready'
