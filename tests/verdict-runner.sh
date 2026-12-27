@@ -67,7 +67,8 @@ if [ "${1:-}" = sandbox ]; then
   # First, because the rest runs the cases.
   python3 -I "$ROOT/tests/verdict/sandbox_test.py" || exit 1
   run 0 ".cases == $total and .wrong == 0" 'the sandbox gives every stored answer' answers
-  sed -n '$p' "$CASE/out"
+  # The cases that had to run again, then the counts.
+  sed -n '/^again: /p;$p' "$CASE/out"
   # Two swapped answers, a wrong exit status, and a here-document that only zsh
   # gets past before it opens the file.
   {
@@ -91,6 +92,14 @@ if [ "${1:-}" = sandbox ]; then
     echo 'not ok - a folder search reads no protected file and finds every other one'
   fi
   exit "$failed"
+fi
+
+if python3 -I "$ROOT/tests/verdict/verdict_test.py" >"$CASE/out" 2>&1; then
+  echo 'ok - a case stored as opened runs again, and a denial for any other stored answer fails'
+else
+  failed=1
+  echo 'not ok - a case stored as opened runs again, and a denial for any other stored answer fails'
+  sed 's/^/  /' "$CASE/out"
 fi
 
 # Nothing that runs commands starts outside such a runner. The sandbox-exec and
