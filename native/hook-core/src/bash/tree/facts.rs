@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use super::dirs::{climbs, Cwd, Made};
+use super::dirs::{climbs, Cwd, Looks, Made};
 use super::roles::{self, Arg, Role};
 use super::*;
 use crate::bash::allow::{glob, has_env_exception};
@@ -37,6 +37,11 @@ pub(crate) struct Around<'a> {
 /// Fills in the facts of `script`, which is read over `text`.
 pub(crate) fn add(script: &mut Script, text: &[u8], around: &Around<'_>) {
     let plain = quote::dequote(text, false);
+    let misread: Rc<[&str]> = READ_BY
+        .iter()
+        .filter(|(_, name)| (around.is_set)(name.as_bytes()) || has(&plain, name))
+        .map(|(names, _)| *names)
+        .collect();
     let mut state = State {
         around,
         vars: HashMap::new(),
@@ -54,18 +59,19 @@ pub(crate) fn add(script: &mut Script, text: &[u8], around: &Around<'_>) {
             .iter()
             .any(|n| matches!(n.kind, Kind::Unread(_))),
         written: Rc::default(),
+        linked: Rc::default(),
         depth: 0,
         looking: false,
-        misread: READ_BY
-            .iter()
-            .filter(|(_, name)| (around.is_set)(name.as_bytes()) || has(&plain, name))
-            .map(|(names, _)| *names)
-            .collect(),
+        all_misread: Rc::new(Cell::new(misread.contains(&""))),
+        misread,
+        fills: Rc::default(),
+        looks: Rc::default(),
     };
     if runs_at_once(text) {
         // A command can go to what a later one makes.
         let mut ahead = state.clone();
         (ahead.functions, ahead.written) = Default::default();
+        ahead.all_misread = Rc::new(Cell::new(ahead.all_misread.get()));
         ahead.looking = true;
         ahead.nodes(&mut script.nodes.to_vec(), text);
     }
@@ -124,17 +130,26 @@ struct State<'a> {
     trusted: bool,
     // The names of the files any command so far may have written.
     written: Rc<RefCell<HashSet<Vec<u8>>>>,
+    // The names in the paths `ln` got: folders that may not be there yet.
+    linked: Rc<RefCell<HashSet<Vec<u8>>>>,
     depth: usize,
     // This read of a loop body only finds what it changes.
     looking: bool,
-    // The programs whose options read another way here, as in READ_BY.
+    // The programs whose options read another way here, as in READ_BY, and
+    // whether from here on all do.
     misread: Rc<[&'static str]>,
+    all_misread: Rc<Cell<bool>>,
+    // What xargs puts its input in place of (`-I`).
+    fills: Rc<[Vec<u8>]>,
+    looks: Rc<Looks>,
 }
 
 // Variables that give programs options or change how they read them, with the
 // programs of the table that do so. No program stands for all.
-const READ_BY: [(&str, &str); 4] = [
+const READ_BY: [(&str, &str); 5] = [
     ("", "POSIXLY_CORRECT"),
+    // The posix mode of bash sets the one above.
+    ("", "SHELLOPTS"),
     ("grep egrep fgrep", "GREP_OPTIONS"),
     ("rg", "RIPGREP_CONFIG_PATH"),
     ("git", "GIT_CONFIG"),
@@ -429,6 +444,9 @@ impl State<'_> {
             .is_some_and(|w| &text[w.span.clone()] == b"read");
         command.trusted =
             self.trusted && (reads || !words[..at].iter().any(|w| finds_programs(w, text)));
+        // What xargs fills in: in place of these, or as more words at the end.
+        let mut fills = self.fills.to_vec();
+        let mut appends = false;
         // One pass for each program: a wrapper hands over to the next one.
         while at < words.len() {
             let name = words[at].value.clone();
@@ -451,8 +469,14 @@ impl State<'_> {
                     .any(|dir| full.strip_prefix(*dir) == Some(&name));
             let lower = name.to_ascii_lowercase();
             command.trusted &= !self.written.borrow().iter().any(|w| glob(w, &lower));
-            let mut misread = self.misread.iter();
-            command.trusted &= !misread.any(|names| names.is_empty() || is_one_of(&name, names));
+            let is_shell = is_one_of(&name, "sh bash dash zsh ksh ash");
+            let mode = |w: &[u8]| w.ends_with(b"posix") || is_shell && w == b"allexport";
+            let mut options = words[at + 1..].iter().filter_map(|w| literal(w));
+            if (is_shell || name == b"set") && options.any(mode) {
+                self.all_misread.set(true);
+            }
+            let misread =
+                self.all_misread.get() || self.misread.iter().any(|names| is_one_of(&name, names));
             command.name = Fact::Known(name.clone());
             // zsh: `repeat 2 cd x`, and `- cd x`.
             let hands_over = matches!(name.as_slice(), b"repeat" | b"-") && at + 1 < words.len();
@@ -461,13 +485,20 @@ impl State<'_> {
                 command.cwd = self.here();
             }
             let args: Vec<Arg<'_>> = words[at + 1..].iter().map(|w| arg(w, text)).collect();
-            let assigned = roles::assign(if command.trusted { &name } else { b"" }, &args);
-            let stdin = roles::stdin(&name, &args).filter(|_| command.trusted);
+            let mut assigned = roles::assign(if command.trusted { &name } else { b"" }, &args);
+            let mut stdin = roles::stdin(&name, &args).filter(|_| command.trusted);
+            // What a shell or a wrapper runs is still read.
+            let runs = |role: Role| matches!(role, Role::Command | Role::Program("sh"));
+            if misread && !assigned.iter().any(|a| runs(a.0)) && !stdin.is_some_and(runs) {
+                command.trusted = false;
+                (assigned, stdin) = (roles::assign(b"", &args), None);
+            }
             reader = stdin;
             for word in &mut strings {
                 word.role = stdin.unwrap_or(Role::Unknown);
             }
             let mut next = words.len();
+            let start = command.cwd.clone();
             for (i, (role, from)) in assigned.into_iter().enumerate() {
                 if role == Role::Command {
                     next = at + 1 + i;
@@ -476,11 +507,26 @@ impl State<'_> {
                 let word = &mut words[at + 1 + i];
                 (word.role, word.from) = (role, from);
                 if role == Role::Chdir {
-                    let to = literal(word).map(|to| command.cwd.entered(&to[from..]));
-                    let cwd = to.unwrap_or_else(Cwd::unknown);
-                    let made = self.made.get();
-                    command.cwd = Rc::new(Cwd { made, ..cwd });
+                    // Each `-C` of git goes on from the one before. Of env and
+                    // sudo only the last one counts.
+                    let base = if name == b"git" { &command.cwd } else { &start };
+                    let to = literal(word).filter(|_| !is_filled(word, &fills));
+                    let to = to.map(|to| base.entered(&to[from..]));
+                    let mut cwd = to.unwrap_or_else(Cwd::unknown);
+                    cwd.made = self.made.get();
+                    command.cwd = Rc::new(cwd);
                 }
+            }
+            // The options in the text of `env -S` count like those before it.
+            if name == b"env" && words[at + 1..].iter().any(|w| starts_with_option(w)) {
+                let mut cwd = Cwd::clone(&command.cwd);
+                cwd.join(Cwd::clone(&start));
+                command.cwd = Rc::new(cwd);
+            }
+            if name == b"xargs" {
+                let more = replaced(&words[at + 1..next]);
+                appends |= more.is_empty();
+                fills.extend(more);
             }
             if next == words.len() {
                 break;
@@ -497,21 +543,38 @@ impl State<'_> {
         // A program that is not in the table, or gets an option that is not, may
         // work in any folder its words name. Only a template name needs this: a
         // protected one blocks in any folder.
-        let args = words.get(at + 1..).unwrap_or_default();
-        let is_template = |w: &&mut Word| names_in(w).any(has_env_exception);
-        if args.iter().any(|w| w.role == Role::Unknown) && args.iter().any(is_template) {
-            let mut cwd = Cwd::clone(&command.cwd);
-            for word in args {
-                if !matches!(word.value, Fact::Known(_))
-                    || matches!(literal(word), Some(b"-execdir" | b"-okdir"))
-                {
-                    cwd.join(Cwd::unknown());
-                }
-                for name in names_in(word) {
-                    cwd.join(command.cwd.folder(name));
+        let args = words.get_mut(at + 1..).unwrap_or_default();
+        if args.iter().any(|w| is_template(w)) {
+            // The command that find runs is among its words, and that of xargs
+            // where the table lacks one of its options.
+            let is_exec = |w: &Word| literal(w).is_some_and(|w| is_one_of(w, EXEC));
+            let is = |known: &[u8]| matches!(&command.name, Fact::Known(name) if name == known);
+            let runs = match args.iter().position(|w| is_exec(w)) {
+                Some(at) if is(b"find") => at,
+                _ if is(b"xargs") => 0,
+                _ => args.len(),
+            };
+            let braces = [b"{}".to_vec()];
+            let run = &args[runs..];
+            let fills_folder = appends
+                || is(b"xargs")
+                || args.iter().any(|w| is_filled(w, &fills))
+                || run.iter().any(|w| is_template(w)) && run.iter().any(|w| is_filled(w, &braces));
+            if args.iter().any(|w| w.role == Role::Unknown) {
+                let cwd = match fills_folder {
+                    true => Cwd::unknown(),
+                    false => self.named_folders(&command.cwd, args),
+                };
+                command.cwd = Rc::new(cwd);
+            }
+            // The name of a file that is not there as it is written.
+            for (i, word) in args.iter_mut().enumerate() {
+                let filled = is_filled(word, &fills)
+                    || i >= runs && (is_filled(word, &braces) || moves_first(word));
+                if filled && is_template(word) && !matches!(word.role, Role::Program(_)) {
+                    word.value = Fact::Runtime;
                 }
             }
-            command.cwd = Rc::new(cwd);
         }
         if !command.trusted && enters(words.iter().map(|w| &**w)) {
             self.cwd.join(Cwd::unknown());
@@ -527,10 +590,60 @@ impl State<'_> {
                 .map(|id| (*id, (reader, command.cwd.clone(), self.physical))),
         );
         let cwd = Cwd::clone(&command.cwd);
+        let around = std::mem::replace(&mut self.fills, fills.into());
         self.scripts(&mut words[at..], &command.name, &cwd);
         self.scripts(&mut strings, &Fact::Unread, &cwd);
+        self.fills = around;
         self.physical = physical;
         self.effects(command, text);
+    }
+
+    // Where a program that starts in `from` may work with these words: in a
+    // folder one of them names, or a later one from there.
+    fn named_folders(&self, from: &Cwd, args: &[&mut Word]) -> Cwd {
+        let mut cwd = from.clone();
+        let mut seen = HashSet::new();
+        for word in args {
+            let globs = match &word.value {
+                Fact::Known(values) => values.iter().any(|v| !v.globs.is_empty()),
+                _ => return Cwd::unknown(),
+            };
+            let moves = matches!(literal(word), Some(b"-execdir" | b"-okdir"));
+            if moves || starts_with_option(word) || globs && self.cwd.unsure {
+                return Cwd::unknown();
+            }
+            let mut names: Vec<Vec<u8>> = names_in(word).map(<[u8]>::to_vec).collect();
+            for name in names.clone().iter().filter(|_| globs) {
+                names.extend(self.cwd.folders(name, &self.looks));
+            }
+            for name in names {
+                if seen.contains(&name) {
+                    continue;
+                }
+                let to = cwd.folder(&name, &self.looks);
+                let known = cwd.dirs.len();
+                if to == Cwd::default() && self.links_folder(&name) {
+                    return Cwd::unknown();
+                }
+                cwd.join(to);
+                if cwd.unsure || self.looks.are_over() {
+                    return Cwd::unknown();
+                }
+                if cwd.dirs.len() > known {
+                    seen.clear();
+                }
+                seen.insert(name);
+            }
+        }
+        cwd
+    }
+
+    // Whether `ln` may make the folder `path`, or one above it.
+    fn links_folder(&self, path: &[u8]) -> bool {
+        let linked = self.linked.borrow();
+        !linked.is_empty()
+            && (linked.contains(&b"*"[..])
+                || path.split(|b| *b == b'/').any(|n| linked.contains(n)))
     }
 
     // The words a shell runs in `cwd`. `eval` and ssh join theirs with blanks,
@@ -661,6 +774,19 @@ impl State<'_> {
         let mut names = words.iter().copied().filter(is_name).map(literal);
         match name.as_slice() {
             b"set" if words[1..].iter().any(|w| turns_physical(w)) => self.physical = true,
+            b"ln" => {
+                for word in args {
+                    let mut linked = self.linked.borrow_mut();
+                    match literal(word) {
+                        Some(path) => {
+                            let names = path.split(|b| *b == b'/');
+                            let names = names.filter(|n| !matches!(*n, b"" | b"." | b".."));
+                            linked.extend(names.map(<[u8]>::to_vec));
+                        }
+                        None => _ = linked.insert(b"*".to_vec()),
+                    }
+                }
+            }
             b"cd" | b"pushd" | b"popd" => {
                 // Behind any other name, or by its path, it moves a process of
                 // its own. In some shells `time` is a program, and `command`
@@ -717,6 +843,13 @@ impl State<'_> {
                     Some([b'-', letters @ ..]) => letters.iter().all(|b| b"rxg".contains(b)),
                     _ => true,
                 });
+                let exports = name == b"export"
+                    || words[1..].iter().any(|w| {
+                        literal(w).is_some_and(|w| w.starts_with(b"-") && w.contains(&b'x'))
+                    });
+                if exports && words[1..].iter().any(|w| may_misread(w, text)) {
+                    self.all_misread.set(true);
+                }
                 for word in &words[1..] {
                     if !as_given {
                         self.forget_all();
@@ -787,6 +920,7 @@ impl State<'_> {
                 Some(b"-L" | b"--") => {}
                 // `cd -`, `pushd +1`, and `cd old new` of zsh.
                 Some([b'-' | b'+', ..]) | None => return Cwd::unknown(),
+                Some(_) if is_filled(word, &self.fills) => return Cwd::unknown(),
                 Some(path) if to.is_none() => to = Some(path.to_vec()),
                 Some(_) => return Cwd::unknown(),
             }
@@ -834,6 +968,9 @@ impl State<'_> {
         } else {
             self.value(&word.pieces, text)
         };
+        if is_filled(word, &self.fills) && is_template(word) {
+            word.value = Fact::Runtime;
+        }
     }
 
     fn pieces(&mut self, pieces: &mut [Piece], text: &[u8]) {
@@ -996,6 +1133,62 @@ impl Value {
         let at = self.bytes.len();
         self.globs.extend(more.globs.iter().map(|glob| glob + at));
         self.bytes.extend_from_slice(&more.bytes);
+    }
+}
+
+const EXEC: &str = "-exec -execdir -ok -okdir";
+
+fn is_template(word: &Word) -> bool {
+    names_in(word).any(has_env_exception)
+}
+
+// Whether xargs or find puts something else in place of a part of the word.
+fn is_filled(word: &Word, fills: &[Vec<u8>]) -> bool {
+    let Fact::Known(values) = &word.value else {
+        return false;
+    };
+    let mut fills = fills.iter();
+    fills.any(|fill| values.iter().any(|v| crate::holds(&v.bytes, fill)))
+}
+
+// Whether the word is a script that goes to another folder.
+fn moves_first(word: &Word) -> bool {
+    literal(word).is_some_and(|w| w.contains(&b' ') && names_cd(w))
+}
+
+// What xargs with these options replaces: an empty name stands for any.
+fn replaced(options: &[&mut Word]) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    for (i, word) in options.iter().enumerate() {
+        let letters = literal(word).and_then(|w| w.strip_prefix(b"-"));
+        let Some((letters, at)) =
+            letters.and_then(|w| Some((w, w.iter().position(|b| *b == b'I')?)))
+        else {
+            continue;
+        };
+        let next = options.get(i + 1).and_then(|w| literal(w));
+        out.push(match &letters[at + 1..] {
+            b"" => next.unwrap_or_default().to_vec(),
+            glued => glued.to_vec(),
+        });
+    }
+    out
+}
+
+// Whether the text `env -S` gets starts with more options.
+fn starts_with_option(word: &Word) -> bool {
+    word.role == Role::Program("sh")
+        && literal(word).is_some_and(|w| w[word.from..].trim_ascii_start().starts_with(b"-"))
+}
+
+// Whether this word of `export` may be one of READ_BY, put together from parts.
+fn may_misread(word: &Word, text: &[u8]) -> bool {
+    match literal(word) {
+        Some(value) => {
+            let name = &value[..name_len(value)];
+            READ_BY.iter().any(|(_, known)| known.as_bytes() == name)
+        }
+        None => !assigns(word, text),
     }
 }
 

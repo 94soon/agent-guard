@@ -13,7 +13,7 @@ use std::rc::Rc;
 
 use indexmap::IndexSet;
 
-use super::dirs::{clean, Cwd, Dirs};
+use super::dirs::{self, clean, Cwd, Dirs};
 use super::facts::{self, words_of, Around, Value};
 use super::files::{may_open, names_git, Copied, Files, Moment, Rest, Source};
 use super::kept::{self, Runs};
@@ -1659,28 +1659,8 @@ pub(super) fn meets(word: &[u8], name: &[u8]) -> bool {
 
 // Whether `glob`, a path below `dir`, stands for a protected file that is there.
 fn opens(dir: &Path, glob: &[u8]) -> bool {
-    let glob = &glob[glob.iter().take_while(|b| **b == b'/').count()..];
-    let end = glob.iter().position(|b| *b == b'/').unwrap_or(glob.len());
-    let (first, rest) = glob.split_at(end);
-    if !first.iter().any(|b| b"*?[".contains(b)) {
-        let path = dir.join(OsStr::from_bytes(first));
-        return if rest.is_empty() {
-            path.exists() && allow::matches_deny(path.as_os_str().as_bytes())
-        } else {
-            opens(&path, rest)
-        };
-    }
-    let Ok(names) = std::fs::read_dir(dir) else {
-        return false;
-    };
-    names.flatten().any(|entry| {
-        let name = entry.file_name();
-        let hidden = name.as_bytes().starts_with(b".") && !first.starts_with(b".");
-        !hidden && meets(first, name.as_bytes()) && {
-            let path = entry.path();
-            allow::matches_deny(path.as_os_str().as_bytes())
-                || !rest.is_empty() && opens(&path, rest)
-        }
+    dirs::walk(dir, glob, &mut |path, _| {
+        allow::matches_deny(path.as_os_str().as_bytes())
     })
 }
 

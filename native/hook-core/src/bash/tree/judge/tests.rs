@@ -1099,12 +1099,94 @@ fn a_file_is_looked_for_in_every_folder_a_series_of_cd_may_end_in() {
             assert_eq!(hit.is_some(), blocked, "{text}");
         }
     }
+    // `@` stands for a program that is not in the table, and what it gets.
+    std::fs::create_dir(folder.join("plain/src")).unwrap();
+    for (text, blocked) in [
+        // A glob stands for the folders that are there.
+        ("make -C he* @", true),
+        ("make -C ./h?l[a-e]/ @", true),
+        ("cd plain && make -C ../he* @", true),
+        ("for d in he*; do make -C \"$d\" @; done", true),
+        ("for d in he*; do make --directory=\"$d\" @; done", true),
+        ("make -C pl* @", false),
+        ("make plain/*.txt @", false),
+        ("make -C none* @", false),
+        // Each folder can go on from the one before.
+        ("make -C plain -C ../held @", true),
+        ("make -C plain -C src -C ../../held @", true),
+        ("make -C plain -C link/.. @", true),
+        ("make -C plain -C src @", false),
+        ("make plain src plain @", false),
+        // Only git does so with its own option.
+        ("env -C plain -C held cat .env.example", true),
+        ("env -C held --chdir=plain cat .env.example", false),
+        ("env -C plain env -C link/.. cat .env.example", true),
+        ("env -S '-C plain -C held cat .env.example'", true),
+        ("env -C plain -S '-C held cat .env.example'", true),
+        ("env -C plain -S 'cat .env.example'", false),
+        ("env -S '-C held' cat .env.example", true),
+        ("sudo -D plain -D held cat .env.example", true),
+        ("git -C plain -C src show .env.example", false),
+        // What xargs and find fill in can be any folder.
+        ("ls | xargs -I{} make -C {} @", true),
+        ("ls | xargs -I % make -C % @", true),
+        ("ls | xargs -0I% env -C % cat .env.example", true),
+        ("ls | xargs -I \"$R\" env -C x cat .env.example", true),
+        ("ls | xargs -I{} cat {}/.env.example", true),
+        ("ls | xargs -J % make -C % @", true),
+        ("ls | xargs make @ -C", true),
+        ("ls | xargs -I{} sh -c 'cd {} && cat .env.example'", true),
+        ("ls | xargs -I{} sh -c 'cat {}/.env.example | wc'", true),
+        ("ls | xargs -I{} sh -c 'make -C {} @'", true),
+        ("ls | xargs -I{} grep {} .env.example", false),
+        ("ls | xargs grep a .env.example", false),
+        ("ls | xargs -I{} sh -c 'grep {} .env.example'", false),
+        ("find . -exec make -C {} @ \\;", true),
+        ("find . -exec cat {}/.env.example \\;", true),
+        ("find . -exec sh -c 'cd {} && cat .env.example' \\;", true),
+        (
+            "find . -exec sh -c 'cd \"$1\" && cat .env.example' x {} \\;",
+            true,
+        ),
+        ("find plain -name .env.example -exec cat {} \\;", false),
+        // A folder the command links first.
+        ("mkdir n; ln -s ../held n/x; make -C n/x @", true),
+        ("ln -s held \"$N\"; make -C n @", true),
+        ("ln -s held n; make -C plain @", false),
+        ("mkdir -p n; make -C n @", false),
+    ] {
+        let text = text.replace('@', "show F=.env.example");
+        let hit = judge(text.as_bytes(), &world, &mut Names::default());
+        assert_eq!(hit.is_some(), blocked, "{text}");
+    }
+    // Where there are too many names to look for, any folder is possible.
+    let list = |most: u32, before: &str| -> String {
+        let names = (0..most).map(|n| n.to_string());
+        names.flat_map(|n| [before.to_string(), n]).collect()
+    };
+    let (cds, names) = (list(60, "; cd no"), list(30_000, " a"));
+    let text = format!("ls{cds}; x .env.example{names}");
+    assert!(judge(text.as_bytes(), &world, &mut Names::default()).is_some());
+    let text = format!("x .env.example{names}");
+    assert!(judge(text.as_bytes(), &world, &mut Names::default()).is_none());
     std::fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]
 fn a_variable_that_changes_how_options_read_leaves_the_words_open() {
     for (text, blocked) in [
+        ("POSIXLY_CORRECT=1 sh -c 'cat .env.example; cat .env'", true),
+        ("set -a; set -o posix; grep a -e .env", true),
+        ("(set -ao posix); grep a -e .env", true),
+        ("SHELLOPTS=allexport:posix bash -c 'grep a -e .env'", true),
+        ("bash -o allexport -o posix -c 'grep a -e .env'", true),
+        ("A=POSIXLY; export ${A}_CORRECT=1; grep a -e .env", true),
+        ("export \"$X\"; grep a -e .env", true),
+        ("declare -x \"$X\"; grep a -e .env", true),
+        ("export A=\"$X\"; grep a -e .env", false),
+        ("export \"A=b\"; grep a -e .env", false),
+        ("declare \"$X\"; grep a -e b", false),
+        ("set -eo pipefail; grep a -e .env", false),
         ("POSIXLY_CORRECT=1 grep a -e .env", true),
         ("export POSIXLY_CORRECT=1; grep a -e .env", true),
         ("POSIXLY_CORRECT=1 sh -c 'grep a -e .env'", true),
