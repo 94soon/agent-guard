@@ -12,6 +12,7 @@ const UNSTABLE: &[&str] = &[
     "audit events: run_id, time and duration_seconds, and the event file's name",
     "the CLI's cache files in the state directory (gitleaks-probe, gitleaks-clean, deny-path-regex): content, and in their names every run of digits and every run of 8 or more hexadecimal characters (times, file identities, hashes)",
     "the gitleaks helper's own state, which a call the native core defers after a scan may change too: the directory gitleaks-helper in the state directory and the <key>.sock, <key>.lock, <key>.spawn and <key>.unsupported entries in it (key: 20 lowercase hexadecimal characters); any other entry there is compared",
+    "the directory compare in the state directory, where the launcher keeps the answers of the program of 4.0",
     "inside the repository's .git: content of the logs and the objects (the logs hold times; an object is named by its content), and the index beyond what git ls-files --stage -v lists (file times and sizes)",
     "the warning directory: the user number in its name, and a line of digits only in a marker (the time it was written)",
     "the scanner's hard link in the private gitleaks directory (home/.agent-guard/bin/gitleaks), checked instead to stay the scanner both sides share",
@@ -129,7 +130,7 @@ fn tree(base: &Path) -> Result<BTreeMap<String, Entry>> {
             } else {
                 format!("{prefix}/{file_name}")
             };
-            if name == PRIVATE_SCANNER {
+            if name == PRIVATE_SCANNER || name == SECOND_ANSWERS {
                 continue;
             }
             let Some(meta) = gone(std::fs::symlink_metadata(entry.path()))? else {
@@ -351,6 +352,7 @@ fn clear(base: &Path) -> Result<()> {
 const PRIVATE_DIRECTORY: &str = "home/.agent-guard/bin";
 /// The scanner there: a hard link to the one both sides share.
 const PRIVATE_SCANNER: &str = "home/.agent-guard/bin/gitleaks";
+const SECOND_ANSWERS: &str = "s/agent-guard/compare";
 /// What a case's helper field installs in PRIVATE_DIRECTORY/gitleaks-helper:
 /// the helper stand-in it names, or with sums-only no client.
 const HELPER_KINDS: [(&str, Option<usize>); 4] = [
