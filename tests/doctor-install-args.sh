@@ -1,8 +1,7 @@
 #!/bin/sh
-# O-3: doctor is a diagnosis command. It passes its arguments to setup, so
-# install arguments made it install. They are deprecated: during the period
-# doctor still passes them on, with a warning that points to setup and never
-# repeats an argument's value; --help and a bare doctor are unchanged.
+# doctor only diagnoses: it refuses setup's install arguments, changes nothing
+# and names the setup command, without repeating an argument's value. --help,
+# a bare doctor and setup itself are unchanged.
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 GUARD="$ROOT/plugins/agent-guard/bin/agent-guard"
@@ -23,42 +22,33 @@ exit 0
 STUB
 chmod +x "$CASE/gl/gitleaks"
 SUM=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
-doctor() {
-  env -u AGENT_GUARD_GITLEAKS_BIN_DIR -u AGENT_GUARD_BIN_DIR HOME="$CASE/home" XDG_STATE_HOME="$CASE/state" \
+run() { # $1 command, then its arguments
+  env -u AGENT_GUARD_GITLEAKS_BIN_DIR HOME="$CASE/home" XDG_STATE_HOME="$CASE/state" \
     AGENT_GUARD_GITLEAKS_BIN="$CASE/gl/gitleaks" AGENT_GUARD_GITLEAKS_HELPER=off AGENT_GUARD_LOG_MODE=off \
     AGENT_GUARD_RELEASE_CHECK=off AGENT_GUARD_CODEX_TRUST_CHECK=off \
-    "$GUARD" doctor "$@" >"$CASE/out" 2>"$CASE/err" </dev/null
+    "$GUARD" "$@" >"$CASE/out" 2>"$CASE/err" </dev/null
   echo "$?" >"$CASE/status"
 }
 status() { cat "$CASE/status"; }
-warned() { grep -F 'doctor' "$CASE/err" | grep -F 'deprecated' | grep -qF 'setup'; }
-warnings() { grep -F 'doctor' "$CASE/err" | grep -cF 'deprecated'; }
+refused() { grep -F 'doctor: install arguments are not accepted' "$CASE/err" | grep -qF ' setup with --install'; }
 
-doctor --install --gitleaks-checksum "$SUM"
-expect "deprecated: doctor --install still runs setup's install path, with a warning that points to setup" \
-  '[ "$(status)" = 0 ] && grep -qF "skipping --install" "$CASE/err" && warned'
-expect "the warning says this run still installs, once" '[ "$(warnings)" = 1 ] && grep -F deprecated "$CASE/err" | grep -qF "still passes them to setup"'
-expect "and the warning does not repeat the checksum" '! grep -F deprecated "$CASE/err" | grep -qF "$SUM"'
-for arg in --install-gitleaks-helper "--gitleaks-version=8.30.1" "--gitleaks-checksum=$SUM"; do
-  doctor "$arg" --help
-  expect "doctor $(printf '%s' "$arg" | cut -c1-24) warns too" 'warned'
+for args in --install "--install --gitleaks-checksum $SUM" --install-gitleaks-helper \
+    "--gitleaks-version 8.30.1" --gitleaks-version=8.30.1 "--gitleaks-checksum $SUM" "--gitleaks-checksum=$SUM"; do
+  run doctor $args
+  # One line of output: setup's checks and install path never start.
+  expect "doctor $(printf '%s' "$args" | cut -c1-30) is refused with status 2, names setup and repeats no value" \
+    '[ "$(status)" = 2 ] && refused && [ "$(wc -l <"$CASE/err")" -eq 1 ] && ! grep -qF -e "$SUM" -e 8.30.1 "$CASE/err"'
 done
-env -u AGENT_GUARD_GITLEAKS_BIN_DIR -u AGENT_GUARD_BIN_DIR HOME="$CASE/home" AGENT_GUARD_GITLEAKS_BIN="$CASE/gl/gitleaks" \
-  AGENT_GUARD_GITLEAKS_HELPER=off AGENT_GUARD_LOG_MODE=off "$GUARD" setup --install --gitleaks-checksum "$SUM" >"$CASE/out" 2>"$CASE/err" </dev/null
-expect "control: setup itself is not warned about" '! warned'
-doctor
-expect "control: a bare doctor has no warning" '[ "$(status)" = 0 ] && ! warned && grep -qF "setup ok" "$CASE/err"'
-doctor --help
-expect "control: doctor --help still prints usage, without a warning" \
-  '[ "$(status)" = 0 ] && grep -qF "Usage:" "$CASE/err" && ! warned'
-doctor --help --install
-expect "control: an install argument after --help, which setup never reads, is not warned about" \
-  '[ "$(status)" = 0 ] && grep -qF "Usage:" "$CASE/err" && ! warned'
-doctor --bogus --install
-expect "control: an install argument after an unknown one, which setup never reads, is not warned about" \
-  '[ "$(status)" = 2 ] && ! warned'
-doctor --bogus
-expect "control: an unknown argument is still refused with status 2" '[ "$(status)" = 2 ] && grep -qF "unknown argument" "$CASE/err"'
+run setup --install --gitleaks-checksum "$SUM"
+expect "setup --install still runs the install path" \
+  '[ "$(status)" = 0 ] && grep -qF "skipping --install" "$CASE/err" && ! refused'
+run doctor
+expect "a bare doctor still diagnoses" '[ "$(status)" = 0 ] && grep -qF "setup ok" "$CASE/err"'
+run doctor --help
+expect "doctor --help still prints usage" '[ "$(status)" = 0 ] && grep -qF "Usage:" "$CASE/err"'
+run doctor --bogus
+expect "an unknown argument is still refused with status 2" \
+  '[ "$(status)" = 2 ] && grep -qF "unknown argument" "$CASE/err" && ! refused'
 
 printf '\npassed: %s\nfailed: %s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

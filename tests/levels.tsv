@@ -46,7 +46,7 @@ gh-jq-option.sh	integration	35
 gh-program-segments.sh	integration	129
 git-hook-missing-cli.sh	e2e	2
 gitleaks-allow-scope.sh	integration	92
-gitleaks-bin-dir-deprecation.sh	integration	3
+gitleaks-bin-dir.sh	integration	3
 gitleaks-clean-cache.sh	integration	75
 gitleaks-contract.sh	integration	10
 gitleaks-helper-corpus.sh	e2e	300

@@ -407,37 +407,9 @@ policy_settings_init() {
     DENY_READ_PATHS="$ROOT_DIR/config/deny-read-paths.txt"
   fi
   DENY_BASH_PATTERNS=${AGENT_GUARD_DENY_BASH_PATTERNS:-"$ROOT_DIR/config/deny-bash-patterns.txt"}
-  # AGENT_GUARD_BIN_DIR is the installer's public link directory. Until a later
-  # release removes its CLI meaning, a gitleaks already in it is
-  # (or a helper installed there) still makes it the private one when
-  # AGENT_GUARD_GITLEAKS_BIN_DIR is unset (state 1);
-  # otherwise it no longer selects the directory (state 2: set but ignored).
-  GITLEAKS_BIN_DIR_LEGACY=0
-  if [ -n "${AGENT_GUARD_GITLEAKS_BIN_DIR:-}" ]; then
-    GITLEAKS_PRIVATE_BIN_DIR=$AGENT_GUARD_GITLEAKS_BIN_DIR
-  elif [ -n "${AGENT_GUARD_BIN_DIR:-}" ]; then
-    if [ -e "$AGENT_GUARD_BIN_DIR/gitleaks" ] || [ -L "$AGENT_GUARD_BIN_DIR/gitleaks" ] \
-        || { [ -f "$AGENT_GUARD_BIN_DIR/gitleaks-helper/agent-guard-scan" ] \
-             && [ -x "$AGENT_GUARD_BIN_DIR/gitleaks-helper/agent-guard-scan" ]; }; then
-      GITLEAKS_PRIVATE_BIN_DIR=$AGENT_GUARD_BIN_DIR
-      GITLEAKS_BIN_DIR_LEGACY=1
-    elif [ -n "${HOME:-}" ]; then
-      GITLEAKS_PRIVATE_BIN_DIR=$HOME/.agent-guard/bin
-      GITLEAKS_BIN_DIR_LEGACY=2
-    else
-      # No home directory to default to: lookups keep the old reading, which
-      # finds no gitleaks here and goes on to PATH; setup refuses to install.
-      GITLEAKS_PRIVATE_BIN_DIR=$AGENT_GUARD_BIN_DIR
-      GITLEAKS_BIN_DIR_LEGACY=3
-    fi
-  elif [ -n "${HOME:-}" ]; then
-    GITLEAKS_PRIVATE_BIN_DIR=$HOME/.agent-guard/bin
-  else
-    # Neither setting nor a home directory: lookups go on to PATH and setup
-    # refuses to install, as in state 3.
-    GITLEAKS_PRIVATE_BIN_DIR=
-    GITLEAKS_BIN_DIR_LEGACY=3
-  fi
+  # Empty without the setting and a home directory: lookups go on to PATH and
+  # setup refuses to install.
+  GITLEAKS_PRIVATE_BIN_DIR=${AGENT_GUARD_GITLEAKS_BIN_DIR:-${HOME:+$HOME/.agent-guard/bin}}
 }
 policy_settings_init
 
@@ -602,16 +574,6 @@ personal_settings_apply() {
       unset "AGENT_GUARD_$ps_name"
     fi
   done
-  # The installer's link directory still selects a gitleaks it holds
-  # (policy_settings_init): an executable the environment chooses.
-  if [ -n "${AGENT_GUARD_BIN_DIR:-}" ]; then
-    if [ -z "${AGENT_GUARD_GITLEAKS_BIN_DIR:-}" ] \
-        && { [ -e "$AGENT_GUARD_BIN_DIR/gitleaks" ] || [ -L "$AGENT_GUARD_BIN_DIR/gitleaks" ] \
-          || [ -e "$AGENT_GUARD_BIN_DIR/gitleaks-helper/agent-guard-scan" ]; }; then
-      AG_SETTINGS_IGNORED="${AG_SETTINGS_IGNORED:+$AG_SETTINGS_IGNORED }AGENT_GUARD_BIN_DIR"
-    fi
-    unset AGENT_GUARD_BIN_DIR
-  fi
   policy_settings_init
   SETUP_INSTALL_DIR=$GITLEAKS_PRIVATE_BIN_DIR
 }
@@ -624,11 +586,7 @@ personal_settings_notice() {
     AG_SETTINGS_NOTICE="agent-guard could not use the personal settings in ~/.config/agent-guard/settings: $AG_SETTINGS_UNUSABLE. Every tool call is refused until the user fixes or removes the file."
   fi
   if [ -n "$AG_SETTINGS_IGNORED" ]; then
-    ps_notice="agent-guard ignored $AG_SETTINGS_IGNORED from the environment, which a repository's project settings can set: there a setting may only make protection stricter. To keep a looser value, put the line AGENT_GUARD_NAME=value in ~/.config/agent-guard/settings."
-    case " $AG_SETTINGS_IGNORED " in
-      *" AGENT_GUARD_BIN_DIR "*) ps_notice="$ps_notice For the gitleaks in AGENT_GUARD_BIN_DIR, the line names AGENT_GUARD_GITLEAKS_BIN_DIR." ;;
-    esac
-    AG_SETTINGS_NOTICE="${AG_SETTINGS_NOTICE:+$AG_SETTINGS_NOTICE }$ps_notice"
+    AG_SETTINGS_NOTICE="${AG_SETTINGS_NOTICE:+$AG_SETTINGS_NOTICE }agent-guard ignored $AG_SETTINGS_IGNORED from the environment, which a repository's project settings can set: there a setting may only make protection stricter. To keep a looser value, put the line AGENT_GUARD_NAME=value in ~/.config/agent-guard/settings."
   fi
 }
 
@@ -3716,10 +3674,8 @@ pii_endpoint_adapter_filter() {
   esac
   [ "$timeout" -gt 0 ] 2>/dev/null \
     || die "pii-filter: AGENT_GUARD_PII_TIMEOUT_SECONDS must be a positive integer"
-  # A hook caps its request at 5 seconds. The environment flag is the
-  # deprecated outside form of the same cap (pii_filter warns about it).
-  if { [ "$pii_request_from" = hook ] || [ "${AGENT_GUARD_PII_HOOK_REQUEST:-}" = 1 ]; } \
-      && [ "$timeout" -gt 5 ]; then
+  # A hook caps its request at 5 seconds.
+  if [ "$pii_request_from" = hook ] && [ "$timeout" -gt 5 ]; then
     timeout=5
   fi
 
@@ -3814,9 +3770,6 @@ pii_filter() {
     shift
   done
 
-  if [ "${AGENT_GUARD_PII_HOOK_REQUEST:-}" = 1 ]; then
-    info "$PROGRAM: AGENT_GUARD_PII_HOOK_REQUEST is internal and deprecated: it still caps the provider request at 5 seconds now, but a later release ignores it. Set AGENT_GUARD_PII_TIMEOUT_SECONDS instead."
-  fi
   provider=${AGENT_GUARD_PII_PROVIDER:-regex}
   # Validate here, not only inside the adapter: --check never reaches the adapter
   # and would otherwise report "ok" for a skip set every real run refuses.
@@ -11726,9 +11679,6 @@ hook_session_start() {
     message=$(degraded_hook_message)
   fi
 
-  if [ "$GITLEAKS_BIN_DIR_LEGACY" = 1 ] && bin_dir_notice=$(gitleaks_bin_dir_notice); then
-    if [ -n "$message" ]; then message="$message $bin_dir_notice"; else message=$bin_dir_notice; fi
-  fi
   personal_settings_notice
   if [ -n "$AG_SETTINGS_NOTICE" ]; then
     if [ -n "$message" ]; then message="$message $AG_SETTINGS_NOTICE"; else message=$AG_SETTINGS_NOTICE; fi
@@ -12892,13 +12842,6 @@ doctor_settings_report() {
       esac
       case $ds_kind in
         path) ds_shown=set ;;
-        deprecated)
-          case $ds_accepted in
-            gitleaks-dir) ds_shown="set; deprecated as the gitleaks directory, still the installer link directory" ;;
-            outside-tests) ds_shown="set; deprecated outside tests" ;;
-            *) ds_shown="set; internal and deprecated" ;;
-          esac
-          ;;
         helper) case $ds_value in /*) ds_shown=set ;; *) ds_shown="off (not an absolute path)" ;; esac ;;
         *)
           if [ "$ds_ok" -eq 0 ]; then
@@ -13039,7 +12982,14 @@ doctor_personal_exceptions_report() {
 }
 
 do_doctor() {
-  SETUP_VIA_DOCTOR=1
+  # Only the first argument matters: do_setup stops at --help and at any
+  # argument it does not know. The message never repeats a value.
+  case ${1:-} in
+    --install|--install-gitleaks-helper|--gitleaks-version|--gitleaks-version=*|--gitleaks-checksum|--gitleaks-checksum=*)
+      cli_ref_init
+      die "doctor: install arguments are not accepted; to install, run $AG_CLI_REF setup with --install or --install-gitleaks-helper"
+      ;;
+  esac
   do_setup "$@"
   doctor_status=$?
   if [ -e .gitleaksignore ] || [ -L .gitleaksignore ]; then
@@ -13108,13 +13058,7 @@ do_update() {
     update_bin_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P) \
       || die "update: cannot resolve the invocation directory"
   fi
-  # The link directory is not the gitleaks directory: pass the one in use so the
-  # setup that the new bootstrap runs does not read the link directory as it.
-  gitleaks_bin_dir_notice >&2 || :
-  AGENT_GUARD_HOME="$ROOT_DIR" \
-    AGENT_GUARD_BIN_DIR="$update_bin_dir" \
-    AGENT_GUARD_GITLEAKS_BIN_DIR="$GITLEAKS_PRIVATE_BIN_DIR" \
-    sh "$update_script"
+  AGENT_GUARD_HOME="$ROOT_DIR" AGENT_GUARD_BIN_DIR="$update_bin_dir" sh "$update_script"
 }
 
 # Per-invocation temp workspace. Every scan temp file (gitleaks stdin captures,
@@ -13258,9 +13202,9 @@ case "$cmd" in
   shell-init) shift; shell_init "$@" ;;
   pii-filter) shift; pii_filter "$@" ;;
   mask-file) shift; do_mask_file "$@" ;;
-  scan-staged) shift; gitleaks_bin_dir_notice >&2 || :; scan_staged "$@" ;;
-  scan-working-tree) shift; gitleaks_bin_dir_notice >&2 || :; scan_working_tree "$@" ;;
-  scan-path) shift; gitleaks_bin_dir_notice >&2 || :; scan_path "$@" ;;
+  scan-staged) shift; scan_staged "$@" ;;
+  scan-working-tree) shift; scan_working_tree "$@" ;;
+  scan-path) shift; scan_path "$@" ;;
   filter-lockfile-hashes) shift; filter_lockfile_hashes "$@" ;;  # internal
   logs) shift; audit_logs "$@" ;;
   plugin) shift; do_plugin "$@" ;;
