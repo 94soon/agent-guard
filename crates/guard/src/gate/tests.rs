@@ -96,6 +96,9 @@ fn a_commit_is_judged_by_what_is_staged() {
         "cd sub && git commit -m x",
         "git -C sub commit",
         &format!("cd / && git -C {top} commit -m x"),
+        &format!("cd / && git -C {top} -C sub -c a.b=c commit -m x"),
+        &format!("cd / && git -c a.b=c -C {top} commit -m x"),
+        &format!("cd / && git -C {top} commit --fixup HEAD"),
         &format!("cd {top}/sub; git commit -m x"),
         "env A=1 git commit",
         "sh -c 'git commit -m x'",
@@ -350,6 +353,49 @@ fn a_commit_that_cannot_be_looked_through_blocks() {
     repo.folder.make("r/.git/MERGE_HEAD");
     let stop = repo.check("git commit -m x");
     assert!(matches!(stop, Err(Stop::Failed(_))), "{stop:?}");
+}
+
+#[test]
+fn a_command_that_may_commit_is_told_from_one_that_only_says_so() {
+    let repo = Repo::new();
+    repo.write("r/sub/a", "SECRET\n");
+    repo.git("r", "add .");
+    let top = repo.folder.path().join("r");
+    let top = top.display();
+    for command in [
+        "A=1 $GIT commit -m x",
+        &format!("cd / && git -C {top} -c alias.ci=commit ci -m x"),
+    ] {
+        repo.stops_at(command, "sub/a", 1);
+    }
+    for command in [
+        "f() { cat; }; ls git commit -m x",
+        "f() { cat; }; f; echo 'git commit -m x'",
+        "f() { cat; }; sh -c 'git status'",
+        "f() { cat; }; sh -c 'echo commit'",
+        "ssh host 'git -c alias.ci=commit ci -m x'",
+        "cd \"$DIR\"; git $VERB",
+    ] {
+        repo.passes(command);
+    }
+    let command = "git -c core.hooksPath=x -c alias.ci=commit ci -m x";
+    assert_eq!(repo.check(command), Err(Stop::ChecksOff));
+}
+
+#[test]
+fn a_search_that_does_not_finish_is_an_error_unless_it_found_a_secret() {
+    let repo = Repo::new();
+    let folder = repo.folder.path().join("r");
+    let mut scanner = Scanner::default();
+    let greedy = "version = 1\nrules = [{ id = 'a', regex = 'x' }]";
+    scanner.add_rules("greedy".to_owned(), greedy).unwrap();
+    let many = "x".repeat(secret_filter::MAX_FINDINGS + 1);
+    repo.write("r/clean", &many);
+    let error = in_changes(&folder, PATH, &scanner).unwrap_err();
+    assert!(error.contains("the rules of greedy"), "{error}");
+    repo.write("r/clean", &format!("{many}\nSECRET\n"));
+    let found = in_changes(&folder, PATH, &scanner).unwrap().unwrap();
+    assert_eq!(found[0].to_string(), "clean:jwt:2");
 }
 
 #[test]
