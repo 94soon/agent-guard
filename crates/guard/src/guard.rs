@@ -82,7 +82,7 @@ impl Guard {
 
     fn check_reading(&self, reading: &Reading<'_>) -> Result<(), Block> {
         let command = reading.text;
-        if guard_config::check(reading).is_some() {
+        if guard_config::check(reading) {
             return Err(settings_block());
         }
         if let Some(hit) = protected_file::check(reading) {

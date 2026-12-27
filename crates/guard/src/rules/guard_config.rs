@@ -8,17 +8,124 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
+use cmdfacts::glob::fits;
+use cmdfacts::output::after_name;
+use cmdfacts::{Command, Fact, Item, Kind, Value, Word, literal, visit};
+
 use crate::lists::normalize;
 use crate::names::Names;
 use crate::reading::Reading;
-use crate::rules::protected_file::{Hit, judge};
+use crate::rules::protected_file::judge;
 use crate::world::World;
 
 /// The folder with the settings, in the home folder.
 const FOLDER: &str = ".config/agent-guard";
 
-pub fn check(reading: &Reading<'_>) -> Option<Hit> {
-    judge(reading, Names::of_settings(reading.lists))
+/// Whether a command may write to a file of the folder, or put another folder in
+/// its place.
+pub fn check(reading: &Reading<'_>) -> bool {
+    judge(reading, Names::of_settings(reading.lists)).is_some() || replaces(reading)
+}
+
+// Whether a command moves, removes or links the folder or one above it, or
+// copies one onto it.
+fn replaces(reading: &Reading<'_>) -> bool {
+    let home = Path::new(OsStr::from_bytes(reading.world.home));
+    let settings = Paths {
+        home: reading.world.home,
+        folder: home.join(FOLDER),
+    };
+    let mut found = false;
+    visit(&reading.script, reading.text, &mut |item, _| {
+        let Item::Nodes(nodes) = item else { return };
+        for node in nodes {
+            if let Kind::Command(command) = &node.kind {
+                found = found || settings.are_replaced_by(command);
+            }
+        }
+    });
+    found
+}
+
+struct Paths<'a> {
+    home: &'a [u8],
+    folder: PathBuf,
+}
+
+impl Paths<'_> {
+    fn are_replaced_by(&self, command: &Command) -> bool {
+        let Fact::Known(name) = &command.name else {
+            return false;
+        };
+        let (takes, puts) = match name.as_slice() {
+            b"rm" | b"trash" => (true, false),
+            b"mv" | b"ln" => (true, true),
+            b"cp" | b"rsync" | b"ditto" => (false, true),
+            _ => return false,
+        };
+        let is_option = |word: &&Word| literal(word).is_some_and(|word| word.starts_with(b"-"));
+        let (options, names): (Vec<&Word>, Vec<&Word>) = after_name(command).partition(is_option);
+        let mut names: Vec<Vec<PathBuf>> = names.iter().map(|w| self.paths(w, command)).collect();
+        let into = puts.then(|| names.pop()).flatten().unwrap_or_default();
+        if takes && names.iter().flatten().any(|path| self.at(path).is_some()) {
+            return true;
+        }
+        // Without this option, `ln` and `mv` put a file into a folder.
+        let as_file = options.iter().filter_map(|word| literal(word)).any(|word| {
+            word == b"--no-target-directory"
+                || !word.starts_with(b"--") && word.iter().any(|b| b"nhT".contains(b))
+        });
+        into.iter().any(|into| {
+            let Some(below) = self.at(into) else {
+                return false;
+            };
+            if below.as_os_str().is_empty() {
+                return true;
+            }
+            let is_new = !into.is_dir() || takes && as_file;
+            is_new && takes
+                || names.iter().flatten().any(|from| {
+                    // `cp -r a/ b` puts what is in `a` there, and `cp -r a b` puts `a`.
+                    let named = below.strip_prefix(from.file_name().unwrap_or_default());
+                    let named =
+                        named.map(|rest| rest.as_os_str().is_empty() || from.join(rest).exists());
+                    named.unwrap_or(false) || from.join(&below).exists()
+                })
+        })
+    }
+
+    fn paths(&self, word: &Word, command: &Command) -> Vec<PathBuf> {
+        let Fact::Known(values) = &word.value else {
+            return Vec::new();
+        };
+        let path = |bytes: &[u8]| PathBuf::from(OsStr::from_bytes(bytes));
+        let dirs = command.cwd.dirs.iter();
+        dirs.flat_map(|dir| {
+            let join = |value: &Value| {
+                without_dots(&path(dir).join(path(&normalize(&value.bytes, self.home))))
+            };
+            values.iter().map(join)
+        })
+        .collect()
+    }
+
+    /// The way from this folder to the settings, if they are in it. Its name may
+    /// be a glob.
+    fn at(&self, path: &Path) -> Option<PathBuf> {
+        let mut rest = self.folder.components();
+        for part in path.components() {
+            let (part, name) = (
+                part.as_os_str().as_bytes(),
+                rest.next()?.as_os_str().as_bytes(),
+            );
+            let is_hidden = name.starts_with(b".") && !part.starts_with(b".");
+            let fits = fits(&part.to_ascii_lowercase(), &name.to_ascii_lowercase());
+            if is_hidden || !fits {
+                return None;
+            }
+        }
+        Some(rest.as_path().to_owned())
+    }
 }
 
 /// Whether a file that a tool writes is in the folder with the settings, by its
@@ -170,9 +277,56 @@ mod tests {
             ),
         ] {
             for row in rows {
-                let hit = check(&Reading::new(row.as_bytes(), &world, &lists));
-                assert_eq!(hit.is_some(), blocked, "{row}");
+                let writes = check(&Reading::new(row.as_bytes(), &world, &lists));
+                assert_eq!(writes, blocked, "{row}");
             }
+        }
+    }
+
+    #[test]
+    fn no_other_folder_takes_the_place_of_the_settings() {
+        let folder = Folder::new("settings-moved");
+        for name in [
+            "home/.config/agent-guard/settings",
+            "home/dots/.config/agent-guard/settings",
+            "home/plain/.config/fish/a",
+        ] {
+            folder.write(name);
+        }
+        let home = folder.path().join("home");
+        let lists = Lists::default();
+        for (command, blocked) in [
+            ("mv ~/.config old", true),
+            ("cd ~ && mv .config old", true),
+            ("cd ~/.config; mv agent-guard old", true),
+            ("rm -rf \"$HOME/.config\"", true),
+            ("rm -rf ~/.conf*", true),
+            ("rm -rf ~/.config/*", true),
+            ("sh -c 'rm -rf ~/.config/'", true),
+            ("ln -s ~/.config here", true),
+            ("ln -sfn /w/new ~/.config", true),
+            ("mv new/agent-guard ~/.config/", true),
+            ("cp -r new/agent-guard ~/.config", true),
+            ("cp -r dots/.config ~", true),
+            ("rsync -a dots/ ~/", true),
+            ("rm -rf ~/.config/fish", false),
+            ("rm -rf ~/.cache ~/*.tmp", false),
+            ("mv starship.toml ~/.config/", false),
+            ("ln -s ~/dots/starship.toml ~/.config/", false),
+            ("cp -r plain/.config ~", false),
+            ("cp a ~/", false),
+            ("echo mv ~/.config old", false),
+            ("ls ~/.config", false),
+            ("mv /tmp/h/.config /tmp/old", false),
+        ] {
+            let world = World {
+                home: home.as_os_str().as_bytes(),
+                cwd: home.as_os_str().as_bytes(),
+                path: b"/usr/bin:/bin",
+                is_set: &|_| false,
+            };
+            let reading = Reading::new(command.as_bytes(), &world, &lists);
+            assert_eq!(check(&reading), blocked, "{command}");
         }
     }
 }
