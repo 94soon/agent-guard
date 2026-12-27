@@ -374,6 +374,8 @@ mod tests {
             ("cat i?_rsa", true),
             ("cat id_[[:alpha:]]sa", true),
             ("cat .{env,x}", true),
+            ("cat {.en?,x}", true),
+            ("cat {.enx,x}", false),
             ("cat .aws/c*", true),
             ("a.* b", false),
             ("ls *", false),
@@ -392,6 +394,7 @@ mod tests {
             ("cat tls.key", Some("*.key")),
             ("cat i\"d\"_rsa", Some("id_rsa")),
             ("cat {tls.pem,b}", Some("*.pem")),
+            ("cat i?_rsa", Some("id_rsa")),
             ("ls", None),
         ] {
             assert_eq!(lists.entry_in(text.as_bytes()), entry, "{text}");
@@ -400,7 +403,7 @@ mod tests {
 
     #[test]
     fn an_entry_of_the_user_is_found_as_a_glob_too() {
-        let lists = Lists::new("vault-?.txt\n비밀.db\n");
+        let lists = Lists::new("vault-?.txt\n비밀.db\nq/z\n");
         let mut names = Names::new(&lists);
         for (text, held) in [
             ("cat vault-1.txt", true),
@@ -409,6 +412,8 @@ mod tests {
             ("cat vau*", true),
             ("cat 비밀.db", true),
             ("cat 비?.db", true),
+            ("cat q/z", true),
+            ("cat [q]/z", true),
             ("cat vault.txt", false),
         ] {
             assert_eq!(names.held(text.as_bytes()), held, "{text}");

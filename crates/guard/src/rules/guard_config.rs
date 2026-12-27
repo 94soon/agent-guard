@@ -257,6 +257,8 @@ mod tests {
                     "echo x > /tmp/$d/.config/agent-guard/settings",
                     "echo x > \"$d/.config/agent-guard/settings\"",
                     "d=/tmp/h; echo x > $d/.config/agent-guard/settings",
+                    "export d=$(mktemp -d); echo x > $d/.config/agent-guard/settings",
+                    "frob d=$(mktemp -d); echo x > $d/.config/agent-guard/settings",
                     "d=$(mktemp -d); d=~; echo x > $d/.config/agent-guard/settings",
                     "d=$(mktemp -d); read d; echo x > $d/.config/agent-guard/settings",
                     "echo x > $d/.config/agent-guard/settings; d=$(mktemp -d)",

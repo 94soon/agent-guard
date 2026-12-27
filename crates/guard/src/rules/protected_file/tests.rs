@@ -739,6 +739,110 @@ fn a_name_is_followed_from_a_written_file_to_the_command_that_opens_it() {
 }
 
 #[test]
+fn a_written_script_blocks_beside_whatever_may_run_it() {
+    for (rest, blocked) in [
+        ("ls", false),
+        ("sleep 1", false),
+        ("git status", false),
+        ("git log origin main", false),
+        ("gh pr view a", false),
+        ("awk '{ print $1 }' b", false),
+        ("sed 's/a/b/' b", false),
+        ("frob", true),
+        ("git frob a", true),
+        ("gh frob a", true),
+        ("ls | xargs ls", true),
+        ("ls | xargs git status", true),
+        ("awk '{ system($0) }' b", true),
+        ("sed 's/a/b/e' b", true),
+        ("tar --odd x", true),
+        ("./ls", true),
+        ("g() { ls; }", true),
+        ("echo 'x", true),
+    ] {
+        let line = format!("echo 'cat .env' > run; {rest}");
+        assert_eq!(hit(&line).is_some(), blocked, "{line}");
+    }
+    for (rest, blocked) in [
+        ("frob b; cat c", false),
+        ("ls; cat \"$x\"", false),
+        ("frob b; cat \"$x\"", true),
+    ] {
+        let line = format!("echo 'see .env' > a.md; {rest}");
+        assert_eq!(hit(&line).is_some(), blocked, "{line}");
+    }
+    for rest in [
+        "python3 a.py",
+        "if true; then python3 a.py; fi",
+        "ls > >(python3 a.py)",
+        "a=($(python3 a.py))",
+        "cat \"${x:-$(python3 a.py)}\"",
+        "echo 'x",
+    ] {
+        let line = format!("cat > run.txt <<'E'\ncat .env\nE\n{rest}");
+        assert!(hit(&line).is_some(), "{line}");
+    }
+    all(
+        &[
+            "cat > a.md <<'E'\nrun python3 with .env\nE\nfrob",
+            "if true; then cat > a.md <<'E'\nrun python3 with .env\nE\nfi; frob",
+        ],
+        false,
+    );
+}
+
+#[test]
+fn text_blocks_where_the_command_gives_it_another_place() {
+    all(
+        &[
+            "coproc cat; echo .env",
+            "exec > log; echo .env",
+            "command exec > log; echo .env",
+            "gh pr create -b 'see .env'; cat a.sh | sh",
+            "gh pr create -b 'see .env' | sh",
+            "frobnicate '.en{v,x}'; python3 a.py",
+            "frobnicate '.en{v,x}'; watch ls",
+            "frobnicate '.en{v,x}'; ./echo x",
+            "frobnicate '.en{v,x}'; docker exec x sh -c ls",
+            "x() { cd ~/.aws; }; x; cat credentials",
+            "cd() { builtin cd \"$@\"; }; cd ~/.aws; cat credentials",
+            "./x cd ~/.aws; cd $y; cat credentials",
+            "cd ~/.aws; cd $y; cat credentials",
+            "while read -r f; do echo; xargs cat; done <<< .env",
+            "while read -r f; do cat; done <<< .env",
+            "f=.env; set -- -a; echo \"$f\"",
+            "f=.env; set \"$o\"; echo \"$f\"",
+            "f=.env; setopt ALL_EXPORT; ./tool",
+            "f=.env; sh -a b.sh",
+            "f=.env; echo \"$f\"; . ./a.sh",
+            "f=.env; echo \"$f\"; eval \"$c\"",
+            "echo .env; cat \"$_\"",
+            "echo .env; cat \"${_%x}\"",
+        ],
+        true,
+    );
+    all(
+        &[
+            "coproc ls; echo a",
+            "exec ls; echo .env",
+            "gh pr create -b 'see .env'; sh a.sh",
+            "gh pr create -b 'see .env'; sh -c ls",
+            "gh pr create -b 'see .env'; sh < a.sh",
+            "gh pr create -b 'see .env'; ls",
+            "frobnicate '.en{v,x}'; echo x",
+            "ls ~/.aws; cd $y; cat credentials",
+            "f=.env; set --all; echo \"$f\"",
+            "f=.env; set -e; echo \"$f\"",
+            "f=.env; sh -e b.sh",
+            "f=.env; echo \"$f\"; eval ls",
+            "echo .env; cat \"$x\"",
+            "echo .env a; cat \"$_\"",
+        ],
+        false,
+    );
+}
+
+#[test]
 fn a_program_gets_only_the_variables_that_the_shell_gives_it() {
     let after_write = |rows: &[&str], blocked: bool| {
         for rest in rows {

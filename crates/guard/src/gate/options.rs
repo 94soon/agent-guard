@@ -496,6 +496,61 @@ mod tests {
     }
 
     #[test]
+    fn the_commits_a_branch_can_get_are_read_from_the_words() {
+        for (text, to, made, is_open) in [
+            ("am a.patch", "", "", true),
+            ("pull origin main", "", "", false),
+            ("pull . main", "", "", true),
+            ("checkout -b new old", "old", "new", false),
+            ("switch --create=new", "", "new", false),
+            ("merge -m note a b", "a b", "", false),
+            ("cherry-pick -m 1 a", "a", "", false),
+            ("revert -X ours a", "a", "", false),
+            ("rebase ?", "", "", true),
+            ("branch new old", "old", "new", false),
+            ("branch", "", "", false),
+            ("reset --hard a -- b", "a", "", false),
+            ("status a", "", "", false),
+        ] {
+            let args = args(text);
+            let mut moved = Moved::default();
+            note_moves(args[0].as_deref().unwrap(), &args[1..], &mut moved);
+            let names = |all: &str| all.split_whitespace().map(Into::into).collect();
+            let expected = Moved {
+                to: names(to),
+                made: names(made),
+                is_open,
+            };
+            assert_eq!(moved, expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn an_assignment_that_turns_off_the_hooks_is_known() {
+        for (text, skips) in [
+            ("HUSKY=0", true),
+            ("HUSKY=1", false),
+            ("LEFTHOOK=false", true),
+            ("HUSKY_SKIP_HOOKS=1", true),
+            ("OVERCOMMIT_DISABLE=1", true),
+            ("GIT_CONFIG_PARAMETERS='core.hooksPath=x'", true),
+            ("GIT_CONFIG_PARAMETERS='user.name=x'", false),
+            ("GIT_CONFIG_KEY_0=core.hooksPath", true),
+            ("GIT_CONFIG_KEY_0=user.name", false),
+            ("X=core.hooksPath", false),
+        ] {
+            assert_eq!(assignment_skips_checks(text.as_bytes()), skips, "{text}");
+        }
+    }
+
+    #[test]
+    fn words_that_xargs_adds_can_name_any_branch() {
+        let args = args("push origin");
+        let (act, _) = act(&args[0], &args[1..], true).unwrap();
+        assert!(matches!(act, Act::Push(push) if push.any_branch));
+    }
+
+    #[test]
     fn a_word_is_quoted_so_that_a_shell_reads_it_as_it_is() {
         assert_eq!(quoted(&Some(b"it's $x".to_vec())), br"'it'\''s $x'");
     }

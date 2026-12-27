@@ -82,6 +82,12 @@ mod tests {
             ("mail me@x.key", &[]),
             ("그 파일、@tls.key", &["/w/tls.key"]),
             ("@\"my files/a.key\" x", &["/w/\"my", "/w/my files/a.key"]),
+            ("see @\"b c.key\"", &["/w/\"b", "/w/b c.key"]),
+            ("、@\"b c.key\"", &["/w/\"b", "/w/b c.key"]),
+            ("a@\"b c.key\"", &[]),
+            ("\"x@\"b c.key\"", &[]),
+            ("@\"~\"", &["/h"]),
+            ("@~x/y.key", &["/w/~x/y.key"]),
             ("@a.key#L3-4", &["/w/a.key", "/w/a.key#L3-4"]),
             ("no names", &[]),
         ] {

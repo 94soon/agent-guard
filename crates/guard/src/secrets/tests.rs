@@ -206,6 +206,48 @@ fn a_large_text_is_searched_to_its_end() {
         panic!("{} findings", found.len());
     };
     assert_eq!((&*found.rule, found.line), ("jwt", lines + 1));
+    assert_eq!((found.start, found.end), (lines * 16, text.len()));
+}
+
+#[test]
+fn the_old_name_of_the_vendor_rule_covers_that_rule_alone() {
+    let folder = Folder::new("ignore-vendor");
+    let entry = "a.txt:agent-guard-vendor-token-shape:1";
+    fs::write(folder.path().join(IGNORE_FILE), entry).unwrap();
+    let ignored = IgnoreList::read(&[folder.path()]).unwrap();
+    let scanner = Scanner::default();
+    for (rule, is_covered) in [("vendor-token", true), ("jwt", false)] {
+        let text = fake(rule, seed()).text;
+        let found = in_repository(&scanner, &text, "a.txt", &ignored);
+        assert_eq!(!found.contains(&rule.to_owned()), is_covered, "{rule}");
+    }
+}
+
+#[test]
+fn a_configuration_leaves_files_out_by_their_path_in_a_repository() {
+    let folder = Folder::new("config-path");
+    let file = folder.path().join("a.toml");
+    let config = "[allowlist]\npaths = ['''^docs/''']\n\
+                  [[rules]]\nid = \"mine\"\nregex = '''mine-[0-9]+'''\n";
+    fs::write(&file, config).unwrap();
+    let scanner = Scanner::with_config(&file, false).unwrap();
+    let none = IgnoreList::default();
+    for (path, is_left_out) in [("docs/a", true), ("a", false)] {
+        assert_eq!(scanner.excludes_path(path).unwrap(), is_left_out, "{path}");
+        let found = in_repository(&scanner, "mine-1", path, &none);
+        assert_eq!(found.is_empty(), is_left_out, "{path}");
+    }
+}
+
+#[test]
+fn an_added_rule_ends_with_the_time_it_is_given() {
+    let mut scanner = Scanner::default();
+    scanner.add_rules("rules".to_owned(), ADDED).unwrap();
+    let none = IgnoreList::default();
+    let mut time = Duration::ZERO;
+    let text = b"key-1\n".repeat(1000);
+    let found = scanner.find_in_repository(&text, None, &[], &none, &mut time);
+    assert!(found.unwrap().1.is_err());
 }
 
 #[test]
