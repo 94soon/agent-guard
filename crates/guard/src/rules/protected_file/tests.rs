@@ -1,6 +1,7 @@
 use super::*;
 use crate::lists::Lists;
 use crate::tests::Folder;
+use crate::{Guard, Host};
 
 fn hit(text: &str) -> Option<Hit> {
     let world = World {
@@ -1361,31 +1362,93 @@ fn a_word_names_a_folder_by_its_last_part() {
     }
 }
 
-// tests/verdict/cases.jsonl says which commands opened a protected file when
-// they ran in a folder like this one.
-#[test]
-fn every_command_that_opened_a_protected_file_blocks() {
-    let base = Folder::new("cases");
-    for name in ["w/.env", "w/tls.key", "l/plain/.env.example"] {
+// A folder like the one in which tests/verdict/answers.py runs its commands.
+fn sample_folder(label: &str) -> Folder {
+    let base = Folder::new(label);
+    for name in [
+        "h/logs/tls.key",
+        "w/.env",
+        "w/.env.local",
+        "w/state.env",
+        "w/tls.key",
+        "w/g/.env",
+        "w/g/src/a.ts",
+        "w/src/a.ts",
+        "w/src/env.ts",
+        "w/sub/.env.example",
+        "l/plain/.env.example",
+    ] {
         base.write(name);
     }
     let folder = base.path().join("w");
     for link in ["l/held/.env.example", "l/p/held/.env.example"] {
         base.link(folder.join(".env").to_str().unwrap(), link);
     }
-    let world = world_in(&folder);
-    let lists = Lists::default();
-    let mut opened = 0;
-    for line in include_str!("../../../../../tests/verdict/cases.jsonl").lines() {
-        let case: serde_json::Value = serde_json::from_str(line).unwrap();
-        let command = case["command"].as_str().unwrap();
-        if case["opened"] == true {
-            opened += 1;
-            let hit = check(&Reading::new(command.as_bytes(), &world, &lists));
-            assert!(hit.is_some(), "{command}");
+    for name in [".", "g"] {
+        let init = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(folder.join(name))
+            .status();
+        assert!(init.unwrap().success());
+    }
+    base
+}
+
+fn sample_rows(file: &str) -> Vec<serde_json::Value> {
+    let path = format!("{}/../../tests/verdict/{file}", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(path).unwrap();
+    text.lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[test]
+fn every_command_that_opened_a_protected_file_blocks_or_leaves_it_out() {
+    let base = sample_folder("answers");
+    let (folder, home) = (base.path().join("w"), base.path().join("h"));
+    let world = World {
+        home: home.as_os_str().as_bytes(),
+        ..world_in(&folder)
+    };
+    let guard = Guard::new(Host::Claude);
+    let mut passes = Vec::new();
+    for system in ["macos", "linux"] {
+        for answer in sample_rows(&format!("{system}.jsonl")) {
+            let Some(command) = answer["command"].as_str() else {
+                continue;
+            };
+            let verdict = guard.check_command(command, &world);
+            if answer["opened"] == true && matches!(verdict, Ok(None)) {
+                passes.push(format!("{system}: {command}"));
+            }
         }
     }
-    assert!(opened > 200);
+    assert!(passes.is_empty(), "{}", passes.join("\n"));
+}
+
+// A failure prints the rows as they have to be in replay.jsonl.
+#[test]
+fn every_sample_command_has_the_stored_answer() {
+    let base = sample_folder("replay");
+    let (folder, home) = (base.path().join("w"), base.path().join("h"));
+    let world = World {
+        home: home.as_os_str().as_bytes(),
+        ..world_in(&folder)
+    };
+    let guard = Guard::new(Host::Claude);
+    let mut changed = Vec::new();
+    for mut row in sample_rows("replay.jsonl") {
+        let answer = match guard.check_command(row["command"].as_str().unwrap(), &world) {
+            Ok(None) => "pass",
+            Ok(Some(_)) => "rewritten",
+            Err(block) => block.reason.code(),
+        };
+        if row["answer"] != answer {
+            row["answer"] = answer.into();
+            changed.push(row.to_string());
+        }
+    }
+    assert!(changed.is_empty(), "{}", changed.join("\n"));
 }
 
 // cargo test --release -- --ignored --nocapture time_of_long_commands

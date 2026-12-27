@@ -416,6 +416,66 @@ mod tests {
         assert_eq!(masked, "seed [REDACTED] quiet-harbor");
     }
 
+    /// Fails unless only strings differ.
+    fn assert_same_shape(before: &Value, after: &Value, label: &str) {
+        match (before, after) {
+            (Value::String(_), Value::String(_)) => {}
+            (Value::Array(before), Value::Array(after)) => {
+                assert_eq!(before.len(), after.len(), "{label}");
+                for (before, after) in before.iter().zip(after) {
+                    assert_same_shape(before, after, label);
+                }
+            }
+            (Value::Object(before), Value::Object(after)) => {
+                assert!(before.keys().eq(after.keys()), "{label}");
+                for (before, after) in before.values().zip(after.values()) {
+                    assert_same_shape(before, after, label);
+                }
+            }
+            _ => assert_eq!(before, after, "{label}"),
+        }
+    }
+
+    #[test]
+    fn a_result_of_claude_code_keeps_what_the_host_checks() {
+        let token = fake("github-pat", seed());
+        let text = include_str!("claude-outputs.json").replace("{{SECRET}}", token.value());
+        let outputs: Value = serde_json::from_str(&text).unwrap();
+        for case in outputs["cases"].as_array().unwrap() {
+            let label = case["label"].as_str().unwrap();
+            let output = &case["output"];
+            let inputs = case["tool_input"].as_object().unwrap();
+            let paths: Vec<&str> = inputs.values().filter_map(Value::as_str).collect();
+            let known = Known {
+                paths: &paths,
+                ..Known::default()
+            };
+            let (_, masked) = mask(output, &known);
+            let mut withheld = output.clone();
+            withhold(&mut withheld);
+            for result in [&masked, &withheld] {
+                assert!(!result.to_string().contains(token.value()), "{label}");
+                assert_same_shape(output, result, label);
+                for word in case["words"].as_array().unwrap() {
+                    let mut pointer = String::new();
+                    for step in word.as_array().unwrap() {
+                        pointer.push('/');
+                        pointer += &step.as_str().map_or(step.to_string(), str::to_owned);
+                    }
+                    assert!(output.pointer(&pointer).is_some(), "{label} {pointer}");
+                    assert_eq!(
+                        output.pointer(&pointer),
+                        result.pointer(&pointer),
+                        "{label}"
+                    );
+                }
+            }
+            for path in ["/filePath", "/file/filePath"] {
+                assert_eq!(output.pointer(path), masked.pointer(path), "{label}");
+            }
+        }
+    }
+
     #[test]
     fn a_withheld_result_keeps_the_shape_that_the_host_checks() {
         let mut result = json!({

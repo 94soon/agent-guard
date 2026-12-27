@@ -94,15 +94,29 @@ pub struct Row {
     pub unless: &'static str,
 }
 
-pub fn rows() -> &'static [Row] {
+pub fn rows() -> impl Iterator<Item = &'static Row> {
     static ROWS: OnceLock<Vec<Row>> = OnceLock::new();
-    ROWS.get_or_init(|| {
+    let rows = ROWS.get_or_init(|| {
         TABLE
             .lines()
             .filter(|line| !line.is_empty() && !line.starts_with('#'))
             .filter_map(row)
             .collect()
-    })
+    });
+    #[cfg(test)]
+    let rows = rows
+        .iter()
+        .filter(|row| HIDDEN.get() != Some(std::ptr::from_ref(*row)));
+    #[cfg(not(test))]
+    let rows = rows.iter();
+    rows
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The table reads as if it did not have this row.
+    pub(crate) static HIDDEN: std::cell::Cell<Option<*const Row>> =
+        const { std::cell::Cell::new(None) };
 }
 
 fn row(line: &'static str) -> Option<Row> {
@@ -124,7 +138,7 @@ fn row(line: &'static str) -> Option<Row> {
 
 /// Whether the table has a program of this name.
 pub fn is_listed(name: &[u8]) -> bool {
-    rows().iter().any(|row| listed(row.commands, ',', name))
+    rows().any(|row| listed(row.commands, ',', name))
 }
 
 pub(crate) fn listed(list: &str, by: char, word: &[u8]) -> bool {
@@ -133,7 +147,6 @@ pub(crate) fn listed(list: &str, by: char, word: &[u8]) -> bool {
 
 fn of_command(name: &[u8], under: &[u8]) -> Vec<&'static Row> {
     rows()
-        .iter()
         .filter(|r| listed(r.commands, ',', name))
         .filter(|r| r.under == "-" || listed(r.under, ',', under))
         .collect()
@@ -247,7 +260,7 @@ fn option<'a>(rows: &[&'a Row], word: &[u8]) -> Opt<'a> {
 /// subcommands.
 pub fn takes_next(name: &[u8], word: &[u8]) -> bool {
     let of_name = |row: &&Row| listed(row.commands, ',', name);
-    let rows: Vec<&Row> = rows().iter().filter(of_name).collect();
+    let rows: Vec<&Row> = rows().filter(of_name).collect();
     word.starts_with(b"-") && matches!(option(&rows, word), Opt::Value(None, _))
 }
 
@@ -289,7 +302,6 @@ pub fn assign(name: &[u8], args: &[Arg<'_>]) -> Vec<(Role, usize)> {
             .collect()
     };
     let all: Vec<&Row> = rows()
-        .iter()
         .filter(|row| listed(row.commands, ',', name))
         .collect();
     let mut out: Vec<(Role, usize)> = Vec::new();
@@ -479,7 +491,7 @@ fn option_like(rows: &[&Row], word: &[u8]) -> bool {
 pub(crate) fn stdin(name: &[u8], args: &[Arg<'_>]) -> Option<Role> {
     let word = |at: usize| args.get(at).and_then(|arg| arg.known()).unwrap_or_default();
     let sub = [word(0), b" ", word(1)].concat();
-    let row = rows().iter().find(|row| {
+    let row = rows().find(|row| {
         row.place == "stdin"
             && listed(row.commands, ',', name)
             && (row.under == "-" || listed(row.under, ',', word(0)) || listed(row.under, ',', &sub))

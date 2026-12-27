@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "agent-guard"
-version = "0.0.0"
+version = "3.22.7"
 dependencies = [
  "guard",
  "libc",
@@ -23,9 +23,10 @@ dependencies = [
 
 [[package]]
 name = "cmdfacts"
-version = "0.0.0"
+version = "3.22.7"
 dependencies = [
  "memchr",
+ "serde_json",
 ]
 
 [[package]]
@@ -42,7 +43,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "guard"
-version = "0.0.0"
+version = "3.22.7"
 dependencies = [
  "aho-corasick",
  "cmdfacts",

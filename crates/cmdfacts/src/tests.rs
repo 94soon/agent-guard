@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::roles::{HIDDEN, rows};
 use crate::tree::{MAX_NODES, read};
 use crate::{Command, Disk, Fact, Kind, Node, Part, Piece, Quote, Role, Script, Span, Value, Why};
 use crate::{Word, World};
@@ -385,6 +386,59 @@ fn a_gap_in_the_tree_is_noticed() {
     };
     command.nodes.remove(1);
     assert!(std::panic::catch_unwind(|| covers(&tree.nodes, &(0..text.len()))).is_err());
+}
+
+// The programs that no run can tell about: they ask for a password, start on
+// another machine or talk to an app.
+const NEVER_RUN: [&str; 5] = ["sudo", "doas", "ssh", "osascript", "orca"];
+
+// tests/verdict/answers.py says what each command did when it ran. A row counts
+// for a command that reads differently without it.
+#[test]
+fn every_row_has_a_command_that_opened_a_file_and_one_that_did_not() {
+    let mut missing = Vec::new();
+    for system in ["macos", "linux"] {
+        let path = format!(
+            "{}/../../tests/verdict/{system}.jsonl",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let answers = std::fs::read_to_string(path).unwrap();
+        let answers: Vec<(String, bool)> = answers
+            .lines()
+            .filter_map(|line| {
+                let answer: serde_json::Value = serde_json::from_str(line).unwrap();
+                Some((
+                    answer["command"].as_str()?.to_owned(),
+                    answer["opened"].as_bool()?,
+                ))
+            })
+            .collect();
+        for row in rows() {
+            let names = row.commands.split(',');
+            if names.clone().all(|name| NEVER_RUN.contains(&name)) {
+                continue;
+            }
+            let counts = |command: &str| {
+                names.clone().any(|name| command.contains(name)) && {
+                    let with = full(command.as_bytes());
+                    HIDDEN.set(Some(row));
+                    let without = full(command.as_bytes());
+                    HIDDEN.set(None);
+                    with != without
+                }
+            };
+            for opened in [true, false] {
+                let mut answers = answers.iter().filter(|answer| answer.1 == opened);
+                if !answers.any(|(command, _)| counts(command)) {
+                    missing.push(format!(
+                        "{system} opened={opened}: {} {} {}",
+                        row.commands, row.under, row.place
+                    ));
+                }
+            }
+        }
+    }
+    assert!(missing.is_empty(), "{}", missing.join("\n"));
 }
 
 #[test]

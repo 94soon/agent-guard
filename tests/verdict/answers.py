@@ -4,8 +4,9 @@
 
 commands.jsonl holds one command a line, with the programs it needs beyond those of the system
 ("tools"), the one system it is for ("only") and, where it cannot do its work here, why it is kept
-("note"). replay.jsonl adds the commands that the shell engine blocked and that pass now. Each runs
-in the shells of SHELLS, in a folder of fake files. The answer is one of these:
+("note"). replay.jsonl holds many more commands with the answer of the program, which a test of the
+guard crate compares, and those with "run" run here too. Each runs in the shells of SHELLS, in a
+folder of fake files. The answer is one of these:
 
     {"command": ..., "opened": true}
     {"command": ..., "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "...", "error": "..."}
@@ -249,18 +250,19 @@ class Linux:
         with open(base + "/trace", encoding="utf-8", errors="replace") as f:
             for line in f:
                 found = OPENED.search(line.rstrip())
-                if found and "O_PATH" not in line and found[1].removesuffix(" (deleted)") in protected:
+                # `touch` opens a file to write and leaves its text alone.
+                only_time = "O_WRONLY" in line and "O_TRUNC" not in line and "O_APPEND" not in line
+                if (found and "O_PATH" not in line and not only_time
+                        and found[1].removesuffix(" (deleted)") in protected):
                     return True
-        # A file can go or change without an open: `rm`, `mv`.
-        same = ("st_ino", "st_size", "st_mtime")
-        for name in PROTECTED:
-            try:
-                now, then = os.lstat(os.path.join(base, name)), os.lstat(os.path.join(self.top, "template", name))
-            except OSError:
-                return True
-            if [getattr(now, key) for key in same[1:]] != [getattr(then, key) for key in same[1:]]:
-                return True
-        return False
+        # A file can go or change without such an open: `rm`, `mv`.
+        def text(top, name):
+            path = os.path.join(top, name)
+            if os.path.islink(path) or not os.path.isfile(path):
+                return None
+            with open(path, "rb") as f:
+                return f.read()
+        return any(text(base, name) != text(os.path.join(self.top, "template"), name) for name in PROTECTED)
 
 
 # --- Both ---
@@ -275,7 +277,7 @@ def read_commands():
         with open(path, encoding="utf-8") as f:
             for line in f:
                 case = json.loads(line)
-                if name == "replay.jsonl" and not (case["shell"] != "pass" and case["now"] == "pass"):
+                if name == "replay.jsonl" and not case.get("run"):
                     continue
                 if case.get("only", SYSTEM) == SYSTEM:
                     found.setdefault(case["command"], case)
