@@ -6,11 +6,13 @@
 mod lists;
 mod matcher;
 mod names;
+mod reading;
 mod rules;
 #[cfg(test)]
 mod tests;
 mod world;
 
 pub use lists::Lists;
-pub use rules::{guard_config, protected_file};
+pub use reading::Reading;
+pub use rules::{guard_config, protected_file, secret_command};
 pub use world::World;

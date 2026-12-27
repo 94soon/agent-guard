@@ -2,18 +2,19 @@
 //! where the name is text, where the command only reads the file, and where the
 //! path is sure to be in a temporary folder.
 
-use crate::lists::Lists;
 use crate::names::Names;
+use crate::reading::Reading;
 use crate::rules::protected_file::{Hit, judge};
-use crate::world::World;
 
-pub fn check(command: &[u8], world: &World<'_>, lists: &Lists) -> Option<Hit> {
-    judge(command, world, Names::of_settings(lists))
+pub fn check(reading: &Reading<'_>) -> Option<Hit> {
+    judge(reading, Names::of_settings(reading.lists))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lists::Lists;
+    use crate::world::World;
 
     #[test]
     fn only_a_write_to_the_settings_blocks() {
@@ -83,7 +84,7 @@ mod tests {
             ),
         ] {
             for row in rows {
-                let hit = check(row.as_bytes(), &world, &lists);
+                let hit = check(&Reading::new(row.as_bytes(), &world, &lists));
                 assert_eq!(hit.is_some(), blocked, "{row}");
             }
         }

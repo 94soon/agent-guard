@@ -2,3 +2,4 @@
 
 pub mod guard_config;
 pub mod protected_file;
+pub mod secret_command;

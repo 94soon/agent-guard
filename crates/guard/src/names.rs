@@ -202,36 +202,52 @@ fn glob_pattern(entry: &str, mode: Mode) -> String {
     format!("({full}{alternatives})")
 }
 
-/// Looks for the protected names, or for the folder with the user's settings.
-/// What it looks with is built when it is needed.
+/// Looks for what may not stand where a command opens or runs it: a protected
+/// name, the folder with the user's settings, or any other text. What it looks
+/// with is built when it is needed.
 pub(crate) struct Names<'a> {
     pub lists: &'a Lists,
-    pub settings: bool,
+    // Instead of the protected names.
+    other: Option<Look<'a>>,
     literal: Option<Matcher>,
     globs: Option<Matcher>,
 }
+
+/// Whether a text holds it.
+type Look<'a> = Box<dyn FnMut(&[u8]) -> bool + 'a>;
 
 impl<'a> Names<'a> {
     pub fn new(lists: &'a Lists) -> Self {
         Names {
             lists,
-            settings: false,
+            other: None,
             literal: None,
             globs: None,
         }
     }
 
     pub fn of_settings(lists: &'a Lists) -> Self {
+        Names::of_text(lists, |text| {
+            let text = text.to_ascii_lowercase();
+            SETTINGS.iter().any(|name| holds(&text, name))
+        })
+    }
+
+    pub fn of_text(lists: &'a Lists, look: impl FnMut(&[u8]) -> bool + 'a) -> Self {
         Names {
-            settings: true,
+            other: Some(Box::new(look)),
             ..Names::new(lists)
         }
     }
 
+    /// Whether these are the names of protected files.
+    pub fn are_protected(&self) -> bool {
+        self.other.is_none()
+    }
+
     pub fn literal(&mut self, text: &[u8]) -> bool {
-        if self.settings {
-            let text = text.to_ascii_lowercase();
-            return SETTINGS.iter().any(|name| holds(&text, name));
+        if let Some(look) = &mut self.other {
+            return look(text);
         }
         let lists = self.lists;
         let all = || Mode::Literal.matcher(lists.names());
@@ -239,7 +255,7 @@ impl<'a> Names<'a> {
     }
 
     pub fn globs(&mut self, text: &[u8]) -> bool {
-        if self.settings {
+        if self.other.is_some() {
             return self.literal(text);
         }
         let lists = self.lists;

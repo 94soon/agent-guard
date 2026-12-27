@@ -17,7 +17,9 @@ guard = { path = "crates/guard" }
 indexmap = "2"
 memchr = "2.7"
 secret-filter = { git = "https://github.com/94soon/secret-filter.git", tag = "v0.3.0" }
-serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
+# Makes the secrets of the tests while they run. No program holds it.
+secret-filter-fake = { git = "https://github.com/94soon/secret-filter.git", rev = "ddf84e79505c047673b1f10345950911793a1c4f" }
+serde_json ={ version = "1", features = ["preserve_order", "arbitrary_precision"] }
 
 [profile.release]
 lto = true

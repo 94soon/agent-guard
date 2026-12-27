@@ -1,4 +1,5 @@
 use super::*;
+use crate::lists::Lists;
 use crate::tests::Folder;
 
 fn hit(text: &str) -> Option<Hit> {
@@ -6,7 +7,7 @@ fn hit(text: &str) -> Option<Hit> {
         is_set: &|name| name == b"TOKEN_FILE",
         ..world_in(Path::new("/usr"))
     };
-    check(text.as_bytes(), &world, &Lists::default())
+    check(&Reading::new(text.as_bytes(), &world, &Lists::default()))
 }
 
 fn world_in(folder: &Path) -> World<'_> {
@@ -1060,7 +1061,7 @@ fn a_file_is_looked_for_in_every_folder_a_series_of_cd_may_end_in() {
         for (text, blocked) in blocked.chain(is_elsewhere.iter().map(|text| (text, false))) {
             let text = text.replace('@', command);
             let text = text.replace("/w", folder.path().to_str().unwrap());
-            let hit = check(text.as_bytes(), &world, &lists);
+            let hit = check(&Reading::new(text.as_bytes(), &world, &lists));
             assert_eq!(hit.is_some(), blocked, "{text}");
         }
     }
@@ -1075,7 +1076,7 @@ fn a_file_is_looked_for_in_every_folder_a_series_of_cd_may_end_in() {
     ] {
         for (dir, blocked) in [("held", true), ("$D", true), ("plain", false)] {
             let text = text.replace('@', dir);
-            let hit = check(text.as_bytes(), &world, &lists);
+            let hit = check(&Reading::new(text.as_bytes(), &world, &lists));
             assert_eq!(hit.is_some(), blocked, "{text}");
         }
     }
@@ -1184,7 +1185,7 @@ fn a_file_is_looked_for_in_every_folder_a_series_of_cd_may_end_in() {
         ("ls held/*.[[:alpha:]]ey", false),
     ] {
         let text = text.replace('@', "show F=.env.example");
-        let hit = check(text.as_bytes(), &world, &lists);
+        let hit = check(&Reading::new(text.as_bytes(), &world, &lists));
         assert_eq!(hit.is_some(), blocked, "{text}");
     }
     // Where there are too many names to look for, any folder is possible.
@@ -1199,7 +1200,7 @@ fn a_file_is_looked_for_in_every_folder_a_series_of_cd_may_end_in() {
     let cds = list(4, "; cd d");
     for (most, blocked) in [(6_100, false), (6_300, true)] {
         let text = format!("ls{cds}; x .env.example{}", list(most, " a"));
-        let hit = check(text.as_bytes(), &world, &lists);
+        let hit = check(&Reading::new(text.as_bytes(), &world, &lists));
         assert_eq!(hit.is_some(), blocked, "{most}");
     }
 }
@@ -1262,7 +1263,7 @@ fn every_command_that_opened_a_protected_file_blocks() {
         let command = case["command"].as_str().unwrap();
         if case["opened"] == true {
             opened += 1;
-            let hit = check(command.as_bytes(), &world, &lists);
+            let hit = check(&Reading::new(command.as_bytes(), &world, &lists));
             assert!(hit.is_some(), "{command}");
         }
     }

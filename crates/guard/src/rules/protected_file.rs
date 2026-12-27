@@ -28,8 +28,9 @@ use indexmap::IndexSet;
 
 use self::dirs::Dirs;
 use self::files::{Copied, Files, Moment, Rest, Source, may_open, names_git};
-use crate::lists::{Lists, is_exempt, normalize};
+use crate::lists::{is_exempt, normalize};
 use crate::names::{Names, unquoted};
+use crate::reading::Reading;
 use crate::world::{self, World};
 
 /// A protected name that blocks the command.
@@ -50,13 +51,13 @@ pub enum Advice {
     WriteTool,
 }
 
-/// The first protected name for which `command` blocks.
-pub fn check(command: &[u8], world: &World<'_>, lists: &Lists) -> Option<Hit> {
-    judge(command, world, Names::new(lists))
+/// The first protected name for which a command blocks.
+pub fn check(reading: &Reading<'_>) -> Option<Hit> {
+    judge(reading, Names::new(reading.lists))
 }
 
-pub(crate) fn judge(text: &[u8], world: &World<'_>, names: Names<'_>) -> Option<Hit> {
-    let tree = world.read(text);
+pub(crate) fn judge<'a>(reading: &'a Reading<'_>, names: Names<'a>) -> Option<Hit> {
+    let (text, tree, world) = (reading.text, &reading.script, reading.world);
     let mut outside = Vec::new();
     without_bodies(&tree.nodes, text, &mut outside);
     let mut uses = Uses::default();
@@ -475,7 +476,7 @@ struct Judge<'a> {
 
 impl Judge<'_> {
     fn answer(mut self) -> Option<Hit> {
-        if self.hit.is_none() && !self.names.settings {
+        if self.hit.is_none() && self.names.are_protected() {
             self.hit = self.named_in_parts();
         }
         if let Some(text) = self.glob.take() {
@@ -945,7 +946,7 @@ impl Judge<'_> {
         };
         let alone = command.name == Fact::Known(Vec::new());
         // It may be a file.
-        if matches!(word.role, Role::Unknown | Role::Option) && !self.names.settings {
+        if matches!(word.role, Role::Unknown | Role::Option) && self.names.are_protected() {
             if let Some(held) = self.names_file(word) {
                 self.found(&Out::Loose, held, None);
             }
@@ -991,7 +992,7 @@ impl Judge<'_> {
                 // Of the rest, `sed -i` changes a file and `mv` removes one.
                 let only_read = matches!(&command.name, Fact::Known(name)
                     if is_inert(name) || matches!(name.as_slice(), b"rg" | b"cp"));
-                if self.names.settings && only_read {
+                if !self.names.are_protected() && only_read {
                     return self.inside(word, text, read);
                 }
                 self.path(word, text, None, read);
@@ -1002,7 +1003,7 @@ impl Judge<'_> {
             }
             // What follows may write there by a relative name.
             Role::Folder | Role::Chdir
-                if self.names.settings
+                if !self.names.are_protected()
                     && (word.role == Role::Chdir
                         || matches!(&command.name, Fact::Known(name) if name == b"cd" || name == b"pushd")) =>
             {
@@ -1035,7 +1036,7 @@ impl Judge<'_> {
             && !self.uses.runs_text
             // What it prints may be the words of another command.
             && self.uses.by_xargs == usize::from(runs_by_xargs(command))
-            && !self.names.settings
+            && self.names.are_protected()
             && !is_listed(name)
             && !expands_braces(name)
             && !value
@@ -1055,7 +1056,7 @@ impl Judge<'_> {
             b"openssl" => self.is_new(word, command.cwd.one()),
             _ => false,
         };
-        if new_only && !self.names.settings && matches!(word.value, Fact::Known(_)) {
+        if new_only && self.names.are_protected() && matches!(word.value, Fact::Known(_)) {
             return self.inside(word, text, &Out::Loose);
         }
         let advice = (name == b"cp").then_some(Advice::CopyNew);
@@ -1087,7 +1088,7 @@ impl Judge<'_> {
             } else if op == b"<<<" {
                 self.any_opened |= word.role == Role::Program("sh");
                 self.text(word, text, input);
-            } else if self.names.settings && op == b"<" {
+            } else if !self.names.are_protected() && op == b"<" {
                 self.inside(word, text, input);
             } else {
                 let advice = op.contains(&b'>').then_some(Advice::WriteTool);
@@ -1131,7 +1132,7 @@ impl Judge<'_> {
     // A word that names a file. `read` is where the output of a command that
     // stands for the file goes.
     fn path(&mut self, word: &Word, text: &[u8], advice: Option<Advice>, read: &Out) {
-        if self.names.settings {
+        if !self.names.are_protected() {
             if !self.is_temporary(word, text) {
                 self.text(word, text, &Out::Loose);
             }

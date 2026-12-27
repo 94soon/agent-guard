@@ -13,4 +13,5 @@ indexmap.workspace = true
 memchr.workspace = true
 
 [dev-dependencies]
+secret-filter-fake.workspace = true
 serde_json.workspace = true
