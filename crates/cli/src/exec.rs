@@ -77,7 +77,7 @@ pub fn run(args: &[OsString]) -> Option<ExitCode> {
     let logs = !settings
         .as_ref()
         .is_ok_and(|s| s.is_off(settings::LOG_MODE));
-    let masker = settings.and_then(|settings| Masker::new(&settings, command));
+    let masker = settings.and_then(|settings| Masker::new(Path::new(&home), &settings, command));
     let (error_text, of_errors) = shown(&masker, output.stderr);
     let (text, of_text) = shown(&masker, output.stdout);
     // Nobody reads the rest once a pipe is closed.
@@ -156,8 +156,8 @@ struct Masker {
 }
 
 impl Masker {
-    fn new(settings: &Settings, command: &[OsString]) -> Result<Self, String> {
-        let guard = hook::guard(Host::Claude, settings)?;
+    fn new(home: &Path, settings: &Settings, command: &[OsString]) -> Result<Self, String> {
+        let guard = hook::guard(Host::Claude, home, settings)?;
         let folder = env::current_dir().map_err(|e| e.to_string())?;
         let mut known = hook::known_values(&guard, settings, &folder);
         known.extend(printed_values(command));

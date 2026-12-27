@@ -7,9 +7,10 @@ use std::process::{Command, ExitCode, Stdio};
 use guard::Host;
 
 use crate::codex::{self, Hooks};
+use crate::event::Event;
 use crate::settings::{self, Settings};
 use crate::shell::{self, State};
-use crate::{hook, view};
+use crate::{hook, rules, view};
 
 /// `check`: whether the settings and the lists can be used. The status tells.
 pub fn check() -> ExitCode {
@@ -31,8 +32,13 @@ fn home() -> PathBuf {
 }
 
 fn usable(settings: &Settings) -> Result<(), String> {
-    hook::guard(Host::Claude, settings)?;
-    let (_, unused) = view::rules(&home(), settings)?;
+    let home = home();
+    if let Some(why) = hook::left_behind(Event::PreTool, settings, &home) {
+        return Err(why);
+    }
+    hook::guard(Host::Claude, &home, settings)?;
+    rules::of_user(&home)?;
+    let (_, unused) = view::rules(&home, settings)?;
     unused.map_or(Ok(()), Err)
 }
 

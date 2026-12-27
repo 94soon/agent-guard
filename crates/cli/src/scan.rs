@@ -30,12 +30,13 @@ pub fn run(command: &'static str, paths: &[&Path]) -> Option<ExitCode> {
     }
     let start = SystemTime::now();
     let variable = |name| std::env::var_os(name).unwrap_or_default();
-    let settings = Settings::of_command(Path::new(&variable("HOME")));
+    let home = variable("HOME");
+    let settings = Settings::of_command(Path::new(&home));
     let logs = !settings
         .as_ref()
         .is_ok_and(|s| s.is_off(settings::LOG_MODE));
     let found = settings.and_then(|settings| {
-        let scanner = scanner(&settings, true)?;
+        let scanner = scanner(Path::new(&home), &settings, true)?;
         match command {
             "scan-path" => {
                 let config = settings.path(settings::GITLEAKS_CONFIG);

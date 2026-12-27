@@ -8,11 +8,15 @@ use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
+use std::time::Duration;
 
 use crate::secrets::{Error, IgnoreList, Scanner, Secret};
 
 /// How much of a file its type is read from.
 const HEAD_BYTES: usize = 100_000;
+
+/// How long the rules of the rule files may take for one file.
+const TIME_FOR_ADDED: Duration = Duration::from_secs(10);
 
 /// What a search through files found.
 #[derive(Debug, Default, PartialEq)]
@@ -111,7 +115,9 @@ fn in_file(
         return Ok(Ok(Vec::new()));
     }
     let path = file.to_string_lossy();
-    let found = scanner.find_in_repository(&text, Some(&path), &[], ignored);
+    let mut for_added = TIME_FOR_ADDED;
+    let found = scanner.find_in_repository(&text, Some(&path), &[], ignored, &mut for_added);
+    let found = found.and_then(|(found, added)| added.map(|()| found));
     let found = found.map_err(|e| Error::new(format!("{path}: {e}")))?;
     let secrets = found.iter().map(|found| Secret::new(&path, found));
     Ok(Ok(secrets.collect()))

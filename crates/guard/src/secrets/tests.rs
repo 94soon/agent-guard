@@ -10,6 +10,12 @@ fn rules(found: Result<Vec<Found>, Error>) -> Vec<String> {
     found.iter().map(|item| item.rule.to_string()).collect()
 }
 
+fn in_repository(scanner: &Scanner, text: &str, path: &str, ignored: &IgnoreList) -> Vec<String> {
+    let mut time = Duration::from_secs(10);
+    let found = scanner.find_in_repository(text.as_bytes(), Some(path), &[], ignored, &mut time);
+    rules(found.and_then(|(found, added)| added.map(|()| found)))
+}
+
 #[test]
 fn each_place_acts_on_its_own_findings() {
     let scanner = Scanner::default();
@@ -26,14 +32,72 @@ fn each_place_acts_on_its_own_findings() {
         ("generic-joined-reference-id", false, true),
         ("generic-joined-idempotency-key", false, true),
     ] {
-        let text = fake(rule, seed()).text;
-        let text = text.as_bytes();
+        let made = fake(rule, seed()).text;
+        let text = made.as_bytes();
         let held = |found| rules(found).iter().any(|found| found == rule);
         assert!(held(scanner.find_in_prompt(text)), "{rule}");
         assert_eq!(held(scanner.find_in_output(text, &[])), masks, "{rule}");
         assert_eq!(held(scanner.find_in_input(text, None)), blocks, "{rule}");
-        let in_repository = scanner.find_in_repository(text, Some("a.txt"), &[], &none);
-        assert_eq!(held(in_repository), blocks, "{rule}");
+        let found = in_repository(&scanner, &made, "a.txt", &none);
+        assert_eq!(found.iter().any(|found| found == rule), blocks, "{rule}");
+    }
+}
+
+const ADDED: &str = "
+version = 1
+rules = [
+  { id = 'jwt', regex = 'key-[0-9]' },
+  { id = 'number', regex = 'CUST-[0-9]+', class = 'personal' },
+]
+";
+
+#[test]
+fn a_rule_file_adds_to_each_place_by_the_class_of_a_rule() {
+    let mut scanner = Scanner::default();
+    scanner.add_rules("rules".to_owned(), ADDED).unwrap();
+    let none = IgnoreList::default();
+    for (text, masks, blocks) in [("key-1", true, true), ("CUST-1", true, false)] {
+        let is_found = |found| !rules(found).is_empty();
+        let bytes = text.as_bytes();
+        assert_eq!(is_found(scanner.find_in_output(bytes, &[])), masks);
+        assert_eq!(is_found(scanner.find_in_prompt(bytes)), blocks);
+        assert_eq!(is_found(scanner.find_in_input(bytes, None)), blocks);
+        let found = in_repository(&scanner, text, "a.txt", &none);
+        assert_eq!(!found.is_empty(), blocks);
+    }
+    // The built-in rule of the same name goes on.
+    let token = fake("jwt", seed()).text;
+    let both = format!("CUST-1 {token}");
+    let found = scanner.find_in_output(both.as_bytes(), &[]);
+    assert_eq!(rules(found), ["jwt", "number"]);
+}
+
+#[test]
+fn a_rule_file_that_finds_too_much_hides_no_other_finding() {
+    let mut scanner = Scanner::default();
+    let greedy = "version = 1\nrules = [{ id = 'a', regex = 'x' }]";
+    scanner.add_rules("greedy".to_owned(), greedy).unwrap();
+    scanner.add_rules("other".to_owned(), ADDED).unwrap();
+    let many = "x".repeat(secret_filter::MAX_FINDINGS + 1);
+    let unfinished = scanner.find_in_input(many.as_bytes(), None).unwrap_err();
+    let why = unfinished.to_string();
+    assert!(why.starts_with("the rules of greedy: "), "{why}");
+    assert!(scanner.find_in_prompt(many.as_bytes()).is_err());
+    assert!(scanner.find_in_output(many.as_bytes(), &[]).is_err());
+
+    // The first is found by the built-in rule of this name.
+    let token = fake("jwt", seed()).text;
+    for text in [&*token, "key-1"] {
+        let text = format!("{many}\n{text}\n");
+        let text = text.as_bytes();
+        assert_eq!(rules(scanner.find_in_input(text, None)), ["jwt"]);
+        assert_eq!(rules(scanner.find_in_prompt(text)), ["jwt"]);
+        let none = IgnoreList::default();
+        let mut time = Duration::from_secs(10);
+        let found = scanner.find_in_repository(text, None, &[], &none, &mut time);
+        let (found, added) = found.unwrap();
+        assert_eq!(rules(Ok(found)), ["jwt"]);
+        assert!(added.is_err());
     }
 }
 
@@ -42,8 +106,7 @@ fn an_allow_comment_counts_in_the_repository_alone() {
     let text = format!("{} # gitleaks:allow\n", fake("jwt", seed()).text);
     let scanner = Scanner::default();
     let none = IgnoreList::default();
-    let in_repository = scanner.find_in_repository(text.as_bytes(), Some("a"), &[], &none);
-    assert_eq!(rules(in_repository), [""; 0]);
+    assert_eq!(in_repository(&scanner, &text, "a", &none), [""; 0]);
     assert_eq!(
         rules(scanner.find_in_input(text.as_bytes(), Some("a"))),
         ["jwt"]
@@ -70,7 +133,7 @@ fn a_checksum_of_a_lockfile_is_no_secret() {
     let blocked = |path| {
         [
             rules(scanner.find_in_input(text.as_bytes(), Some(path))),
-            rules(scanner.find_in_repository(text.as_bytes(), Some(path), &[], &none)),
+            in_repository(&scanner, &text, path, &none),
         ]
     };
     assert_eq!(blocked("a/go.sum"), [["jwt"], ["jwt"]]);
@@ -103,8 +166,7 @@ fn an_ignore_file_covers_a_rule_at_a_line_of_a_file() {
     ] {
         fs::write(folder.path().join(IGNORE_FILE), entry).unwrap();
         let ignored = IgnoreList::read(&[&folder.path().join("missing"), folder.path()]).unwrap();
-        let found = scanner.find_in_repository(text.as_bytes(), Some("a.txt"), &[], &ignored);
-        let mut found = rules(found);
+        let mut found = in_repository(&scanner, &text, "a.txt", &ignored);
         found.dedup();
         assert_eq!(found, left, "{entry}");
     }

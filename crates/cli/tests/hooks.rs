@@ -451,6 +451,48 @@ fn an_added_rule_answers_in_the_form_of_the_host() {
 }
 
 #[test]
+fn an_added_class_decides_what_a_found_value_does() {
+    for host in HOSTS {
+        let session = Session::new("secrets", host);
+        session.set("");
+        let file = session
+            .folder
+            .path()
+            .join(".config/agent-guard/secrets.toml");
+        let rules = "version = 1\nrules = [\n\
+                     { id = 'key', regex = 'acme-[0-9]{4}' },\n\
+                     { id = 'customer', regex = 'CUST-[0-9]{4}', class = 'personal' },\n]\n";
+        fs::write(&file, rules).unwrap();
+        for (value, code) in [("acme-1234", 2), ("CUST-1234", 0)] {
+            let answer = session.hook("hook-pre-tool", bash(&format!("echo {value}")));
+            assert_eq!(answer.code, code, "{value}\n{}", answer.stderr);
+            let answer = session.hook("hook-user-prompt", json!({"prompt": value}));
+            assert_eq!(answer.code, code, "{value}\n{}", answer.stderr);
+            let mut input = bash("cat a");
+            input["tool_response"] = json!({"stdout": format!("a {value} b"), "stderr": ""});
+            let answer = session.hook("hook-post-tool", input);
+            let shown = answer.stdout.to_string();
+            assert!(
+                shown.contains("a [REDACTED] b") && !shown.contains(value),
+                "{shown}"
+            );
+        }
+
+        fs::write(&file, "version = 1\nallowlist = 1\n").unwrap();
+        let answer = session.hook("hook-pre-tool", bash("ls"));
+        assert_eq!(answer.code, 2);
+        assert!(
+            answer.stderr.contains("secrets.toml: line 2: "),
+            "{}",
+            answer.stderr
+        );
+        let start = session.hook("hook-session-start", json!({}));
+        let message = start.stdout["systemMessage"].as_str().unwrap();
+        assert!(message.contains("secrets.toml: line 2: "), "{message}");
+    }
+}
+
+#[test]
 fn what_an_older_release_checked_blocks_until_it_is_moved() {
     let session = Session::new("left-behind", "claude");
     let blocks = |events: [bool; 4]| {

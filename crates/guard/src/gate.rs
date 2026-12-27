@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use cmdfacts::text::{basename, is_one_of};
 use cmdfacts::{
@@ -21,6 +22,10 @@ use self::options::{Act, Arg, Files, Globals};
 use crate::reading::Reading;
 use crate::secrets::{IgnoreList, Scanner, Secret};
 use crate::world::World;
+
+/// How long the rules of the rule files may take for all that is new. A hook that
+/// runs out of time could not tell what the built-in rules found.
+const TIME_FOR_ADDED: Duration = Duration::from_secs(10);
 
 /// How many aliases one command may stand behind.
 const MOST_ALIASES: usize = 8;
@@ -102,14 +107,13 @@ pub fn in_changes(
     let Some(repository) = Repository::open(Git::new(programs, folder, &[])?)? else {
         return Ok(None);
     };
-    let mut found = scan(&repository, &Act::Commit(Files::None), folder, scanner)?;
     let all = Act::Add {
         files: Files::All,
         untracked: true,
         ignored: false,
     };
-    found.extend(scan(&repository, &all, folder, scanner)?);
-    Ok(Some(found))
+    let acts = [Act::Commit(Files::None), all];
+    scan(&repository, &acts, folder, scanner).map(Some)
 }
 
 /// Finds the secrets in what is staged in the repository around `folder`, or
@@ -120,8 +124,8 @@ pub fn in_index(
     scanner: &Scanner,
 ) -> Result<Option<Vec<Secret>>, Error> {
     let repository = Repository::open(Git::new(programs, folder, &[])?)?;
-    let act = Act::Commit(Files::None);
-    let found = repository.map(|repository| scan(&repository, &act, folder, scanner));
+    let acts = [Act::Commit(Files::None)];
+    let found = repository.map(|repository| scan(&repository, &acts, folder, scanner));
     found.transpose()
 }
 
@@ -324,7 +328,8 @@ impl Gate<'_> {
             };
             match repository {
                 Some(repository) => {
-                    let found = scan(&repository, &call.act, folder, scanner)?;
+                    let acts = std::slice::from_ref(&call.act);
+                    let found = scan(&repository, acts, folder, scanner)?;
                     if let Some(first) = found.into_iter().next() {
                         return Err(Stop::Secret(first));
                     }
@@ -340,10 +345,10 @@ impl Gate<'_> {
     }
 }
 
-// Looks through all that `act` would record.
+// Looks through all that `acts` would record.
 fn scan(
     repository: &Repository,
-    act: &Act,
+    acts: &[Act],
     folder: &Path,
     scanner: &Scanner,
 ) -> Result<Vec<Secret>, Error> {
@@ -351,45 +356,57 @@ fn scan(
     let ignored = ignored.map_err(|e| e.to_string())?;
     let mut secrets = Vec::new();
     let mut bytes = 0;
+    let mut for_added = TIME_FOR_ADDED;
+    let mut unfinished = None;
     let mut each = |file: Added| {
         bytes += file.text.len();
         if bytes > scanner.most_new_bytes {
             return Err(content::too_much(scanner.most_new_bytes));
         }
         let path = Some(&*file.path).filter(|path| !path.is_empty());
-        let found = scanner.find_in_repository(&file.text, path, &file.lines, &ignored);
-        for found in found.map_err(|e| e.to_string())? {
+        let found =
+            scanner.find_in_repository(&file.text, path, &file.lines, &ignored, &mut for_added);
+        let (found, added) = found.map_err(|e| e.to_string())?;
+        for found in found {
             secrets.push(Secret::new(&file.path, &found));
+        }
+        if let Err(e) = added {
+            unfinished.get_or_insert(e.to_string());
         }
         Ok(())
     };
-    if matches!(act, Act::Commit(_) | Act::Any) {
-        repository.staged(&mut each)?;
-    }
-    let (files, untracked) = match act {
-        Act::Push(push) => {
-            repository.outgoing(push, &mut each)?;
-            (&Files::None, None)
+    for act in acts {
+        if matches!(act, Act::Commit(_) | Act::Any) {
+            repository.staged(&mut each)?;
         }
-        Act::Commit(files) => (files, None),
-        Act::Add {
-            files,
-            untracked,
-            ignored,
-        } => (files, untracked.then_some(*ignored)),
-        Act::Any => (&Files::None, None),
-    };
-    let specs = match files {
-        Files::None => return Ok(secrets),
-        // The whole repository, also from a folder in it.
-        Files::All => &[OsString::from(":/")][..],
-        Files::Named(specs) => specs,
-    };
-    repository.changed(specs, &mut each)?;
-    if let Some(ignored) = untracked {
-        repository.untracked(specs, ignored, scanner.most_new_bytes, &mut each)?;
+        let (files, untracked) = match act {
+            Act::Push(push) => {
+                repository.outgoing(push, &mut each)?;
+                (&Files::None, None)
+            }
+            Act::Commit(files) => (files, None),
+            Act::Add {
+                files,
+                untracked,
+                ignored,
+            } => (files, untracked.then_some(*ignored)),
+            Act::Any => (&Files::None, None),
+        };
+        let specs = match files {
+            Files::None => continue,
+            // The whole repository, also from a folder in it.
+            Files::All => &[OsString::from(":/")][..],
+            Files::Named(specs) => specs,
+        };
+        repository.changed(specs, &mut each)?;
+        if let Some(ignored) = untracked {
+            repository.untracked(specs, ignored, scanner.most_new_bytes, &mut each)?;
+        }
     }
-    Ok(secrets)
+    match unfinished {
+        Some(why) if secrets.is_empty() => Err(why),
+        _ => Ok(secrets),
+    }
 }
 
 // Where a use of git may run.

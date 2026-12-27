@@ -5,6 +5,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use guard::added::{self, Rule};
+use guard::secrets::Scanner;
 
 use crate::owned;
 use crate::settings;
@@ -21,7 +22,10 @@ const PACKS: [&str; 2] = [
     "/etc/agent-guard",
 ];
 
+/// What calls to deny, to ask about and to count.
 const RULES: &str = "rules.toml";
+/// What values to find.
+const SECRETS: &str = "secrets.toml";
 
 /// Who may change the files of a folder.
 #[derive(Clone, Copy)]
@@ -30,36 +34,57 @@ enum Owner {
     User,
 }
 
-/// The rules of the company, then those of the user, or which file is wrong and
-/// why.
+/// The rules for calls of the company, then those of the user, or which file is
+/// wrong and why.
 pub fn of_user(home: &Path) -> Result<Vec<Rule>, String> {
-    let personal = home.join(settings::FOLDER);
-    let folders = [
-        (Path::new(COMPANY), Owner::Administrator),
-        (&personal, Owner::User),
-    ];
     let mut all = Vec::new();
-    for (folder, owner) in folders {
-        all.extend(read(&folder.join(RULES), owner)?);
-    }
+    each_file(home, RULES, |_, text| {
+        all.extend(added::read(text)?);
+        Ok(())
+    })?;
     Ok(all)
 }
 
-fn read(file: &Path, owner: Owner) -> Result<Vec<Rule>, String> {
+/// Adds the rules for values of the company and of the user, or tells which file
+/// is wrong and why.
+pub fn add_to(scanner: &mut Scanner, home: &Path) -> Result<(), String> {
+    each_file(home, SECRETS, |file, text| {
+        scanner.add_rules(file.display().to_string(), text)
+    })
+}
+
+/// Gives `read` the files `name` that are there.
+fn each_file(
+    home: &Path,
+    name: &str,
+    mut read: impl FnMut(&Path, &str) -> Result<(), String>,
+) -> Result<(), String> {
+    let company = (PathBuf::from(COMPANY), Owner::Administrator);
+    let personal = (home.join(settings::FOLDER), Owner::User);
+    for (folder, owner) in [company, personal] {
+        let file = folder.join(name);
+        text_of(&file, owner)
+            .and_then(|text| text.map_or(Ok(()), |text| read(&file, &text)))
+            .map_err(|why| format!("{}: {why}", file.display()))?;
+    }
+    Ok(())
+}
+
+/// What a file says, or None if it is not there.
+fn text_of(file: &Path, owner: Owner) -> Result<Option<String>, String> {
     match fs::symlink_metadata(file) {
         Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
-            return Ok(Vec::new());
+            return Ok(None);
         }
         _ => {}
     }
-    let owned = match owner {
-        Owner::Administrator => owned::check_in_place(file, 0),
-        Owner::User => owned::check(file).map(drop),
-    };
-    let text = owned
-        .and_then(|()| fs::read_to_string(file).map_err(|e| format!("it cannot be read: {e}")));
-    text.and_then(|text| added::read(&text))
-        .map_err(|why| format!("{}: {why}", file.display()))
+    match owner {
+        Owner::Administrator => owned::check_in_place(file, 0)?,
+        Owner::User => drop(owned::check(file)?),
+    }
+    let text = fs::read_to_string(file);
+    text.map(Some)
+        .map_err(|e| format!("it cannot be read: {e}"))
 }
 
 /// The first policy pack that an older release left behind. No check reads it
@@ -127,9 +152,30 @@ mod tests {
         let why = owned::check_in_place(&other, owned::user() + 1).unwrap_err();
         assert!(why.ends_with("belongs to another user"), "{why}");
         assert!(
-            read(&folder.path().join("none"), Owner::Administrator)
+            text_of(&folder.path().join("none"), Owner::Administrator)
                 .unwrap()
-                .is_empty()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn every_wrong_line_of_a_file_is_told() {
+        let home = Folder::new("rules-secrets");
+        let folder = home.path().join(settings::FOLDER);
+        fs::create_dir_all(&folder).unwrap();
+        let file = folder.join(SECRETS);
+        let add = || add_to(&mut Scanner::default(), home.path());
+        fs::write(
+            &file,
+            "version = 1\n[[rules]]\nid = \"a\"\nregex = 'a-[0-9]'\n",
+        )
+        .unwrap();
+        assert_eq!(add(), Ok(()));
+        fs::write(&file, "version = 1\nuseDefault = false\nallowlist = 1\n").unwrap();
+        let why = add().unwrap_err();
+        assert!(
+            why.starts_with(&format!("{}: line 2: ", file.display())) && why.contains("; line 3: "),
+            "{why}"
         );
     }
 

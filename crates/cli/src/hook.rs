@@ -74,7 +74,7 @@ impl Hook {
         if let Some(why) = left_behind(run.event, &settings, folder) {
             return Err(why);
         }
-        let mut guard = guard(run.host, &settings)?;
+        let mut guard = guard(run.host, folder, &settings)?;
         if run.event == Event::PreTool {
             guard.add(rules::of_user(folder)?);
         }
@@ -405,7 +405,7 @@ pub fn known_values(guard: &Guard, settings: &Settings, folder: &Path) -> Vec<St
 }
 
 /// What the settings say a call is judged by.
-pub fn guard(host: Host, settings: &Settings) -> Result<Guard, String> {
+pub fn guard(host: Host, home: &Path, settings: &Settings) -> Result<Guard, String> {
     let read = |name: &str| {
         let Some(path) = settings.path(name) else {
             return Ok(None);
@@ -424,19 +424,20 @@ pub fn guard(host: Host, settings: &Settings) -> Result<Guard, String> {
         patterns: Patterns::read(&patterns).map_err(|line| {
             format!("line {line} of the file in AGENT_GUARD_DENY_BASH_PATTERNS is no expression")
         })?,
-        scanner: scanner(settings, false)?,
+        scanner: scanner(home, settings, false)?,
         rules: Vec::new(),
     })
 }
 
 /// The rules for secret values. `trusted` tells whether the working folder may
 /// choose them.
-pub fn scanner(settings: &Settings, trusted: bool) -> Result<Scanner, String> {
+pub fn scanner(home: &Path, settings: &Settings, trusted: bool) -> Result<Scanner, String> {
     let mut scanner = match settings.path(settings::GITLEAKS_CONFIG) {
         Some(file) => Scanner::with_config(file, trusted).map_err(|e| e.to_string())?,
         None => Scanner::default(),
     };
     let most = settings.at_least(settings::SCAN_INPUT_MAX_BYTES, scanner.most_new_bytes);
     scanner.most_new_bytes = most;
+    rules::add_to(&mut scanner, home)?;
     Ok(scanner)
 }
