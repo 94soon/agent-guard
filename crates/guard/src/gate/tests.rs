@@ -206,6 +206,13 @@ fn a_push_is_judged_by_every_commit_the_remote_does_not_have() {
     // A message is sent too.
     repo.git("r", &format!("commit -q --allow-empty -m {}", repo.secret));
     repo.stops_at("git push", "", 1);
+    // The last one and the next one of those that are read together.
+    for later in 1..=100 {
+        repo.git("r", &format!("commit -q --allow-empty -m {later}"));
+        if [49, 50, 99, 100].contains(&later) {
+            repo.stops_at("git push", "", 1);
+        }
+    }
 }
 
 #[test]

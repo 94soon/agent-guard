@@ -57,6 +57,7 @@ pub fn too_much(most: usize) -> Error {
 }
 
 /// How to ask git about a folder.
+#[derive(Clone)]
 pub struct Git {
     program: PathBuf,
     /// The options that name the repository, from the command.
@@ -117,6 +118,91 @@ impl Git {
         git.args(args);
         Asked::start(git)
     }
+
+    /// The commits that a push sends.
+    pub fn sent_by(&self, push: &Push) -> Result<Sent, Error> {
+        let head = ["rev-parse", "--verify", "--quiet", "HEAD"];
+        let head = self.start(&head)?;
+        let settings = r"^(push\.default|remote\..*\.(push|mirror))$";
+        let settings = ["config", "-z", "--get-regexp", settings];
+        let settings = self.start(&settings)?;
+        let sources = push.sources.iter().flatten().chain(&push.moved.to);
+        let sources = sources.map(|source| {
+            let mut git = self.command();
+            git.args(["rev-parse", "--verify", "--quiet", "--end-of-options"]);
+            git.arg(OsString::from_vec(
+                [source.as_bytes(), b"^{commit}"].concat(),
+            ));
+            Ok((source, Asked::start(git)?))
+        });
+        let sources: Vec<_> = sources.collect::<Result<_, Error>>()?;
+        let known = self.known_to(push)?;
+        let mut revisions: Vec<OsString> = Vec::new();
+        let mut any_branch = push.any_branch || push.moved.is_open;
+        let mut from_head = push.sources.is_none();
+        for (source, asked) in sources {
+            match asked.answer()? {
+                Some(id) => revisions.push(OsString::from_vec(id.trim_ascii().to_vec())),
+                None if push.moved.made.contains(source) => from_head = true,
+                // The command may make it before it pushes.
+                None => any_branch = true,
+            }
+        }
+        let settings = settings.answer()?.unwrap_or_default();
+        any_branch |= push.sources.is_none() && push_more_than_head(&settings);
+        if head.answer()?.is_some() && (from_head || any_branch) {
+            revisions.push("HEAD".into());
+        }
+        if any_branch {
+            revisions.push("--branches".into());
+        }
+        if push.tags {
+            revisions.push("--tags".into());
+        }
+        Ok(Sent { revisions, known })
+    }
+
+    // The option for the commits that the remote has already, as far as this
+    // repository knows. A remote it knows nothing of may still be sent only
+    // what was not published before.
+    fn known_to(&self, push: &Push) -> Result<OsString, Error> {
+        let one_of = |remote: &str| {
+            let refs = format!("refs/remotes/{remote}/");
+            self.start(&["for-each-ref", "--count=1", &refs])
+        };
+        let origin = one_of("origin")?;
+        let remote = match &push.remote {
+            Some(remote) => remote.clone(),
+            None => {
+                let format = "--format=%(HEAD)%(push:remotename)";
+                let args = ["for-each-ref", format, "refs/heads"];
+                let answer = self.ask(&args)?.unwrap_or_default();
+                let mut lines = answer.split(|b| *b == b'\n');
+                let own = lines.find_map(|line| line.strip_prefix(b"*"));
+                String::from_utf8_lossy(own.unwrap_or_default()).into_owned()
+            }
+        };
+        let remote = if remote.is_empty() { "origin" } else { &remote };
+        let is_name = |b: u8| b.is_ascii_alphanumeric() || b"._-/".contains(&b);
+        let origin = origin.answer()?;
+        if remote.bytes().all(is_name) && !remote.starts_with(['.', '/', '-']) {
+            let found = match remote {
+                "origin" => origin,
+                _ => one_of(remote)?.answer()?,
+            };
+            if found.is_some_and(|found| !found.is_empty()) {
+                return Ok(format!("--remotes={remote}").into());
+            }
+        }
+        Ok("--remotes".into())
+    }
+}
+
+/// The commits that a push sends, as arguments of `git log`.
+pub struct Sent {
+    revisions: Vec<OsString>,
+    /// The option for those the remote has already.
+    known: OsString,
 }
 
 /// A git that runs and will answer.
@@ -137,6 +223,18 @@ impl Asked {
             Some(0) => Ok(Some(out.stdout)),
             Some(_) => Ok(None),
             None => Err("git was stopped".into()),
+        }
+    }
+
+    // Gives `each` the files of the patches it prints.
+    fn patch(mut self, each: Each<'_>) -> Result<(), Error> {
+        let out = self.0.stdout.take().expect("it is piped");
+        let read = read_patch(BufReader::new(out), each);
+        let status = self.0.wait().map_err(failed)?;
+        read?;
+        match status.success() {
+            true => Ok(()),
+            false => Err(format!("git ended with {status}")),
         }
     }
 }
@@ -256,98 +354,39 @@ impl Repository {
     }
 
     /// The lines that each commit adds that the remote does not have, and the
-    /// messages of these commits.
-    pub fn outgoing(&self, push: &Push, each: Each<'_>) -> Result<(), Error> {
-        let head = ["rev-parse", "--verify", "--quiet", "HEAD"];
-        let head = self.git.start(&head)?;
-        let settings = r"^(push\.default|remote\..*\.(push|mirror))$";
-        let settings = ["config", "-z", "--get-regexp", settings];
-        let settings = self.git.start(&settings)?;
-        let known = self.known_to(push)?;
-        let mut revisions: Vec<OsString> = Vec::new();
-        let mut any_branch = push.any_branch || push.moved.is_open;
-        let mut from_head = push.sources.is_none();
-        for source in push.sources.iter().flatten().chain(&push.moved.to) {
-            let mut git = self.git.command();
-            git.args(["rev-parse", "--verify", "--quiet", "--end-of-options"]);
-            git.arg(OsString::from_vec(
-                [source.as_bytes(), b"^{commit}"].concat(),
-            ));
-            match Asked::start(git)?.answer()? {
-                Some(id) => revisions.push(OsString::from_vec(id.trim_ascii().to_vec())),
-                None if push.moved.made.contains(source) => from_head = true,
-                // The command may make it before it pushes.
-                None => any_branch = true,
-            }
-        }
-        let settings = settings.answer()?.unwrap_or_default();
-        any_branch |= push.sources.is_none() && push_more_than_head(&settings);
-        if head.answer()?.is_some() && (from_head || any_branch) {
-            revisions.push("HEAD".into());
-        }
-        if any_branch {
-            revisions.push("--branches".into());
-        }
-        if push.tags {
-            revisions.push("--tags".into());
-        }
+    /// messages of these commits. `sent` is what `Git::sent_by` says of the push,
+    /// where it was asked already.
+    pub fn outgoing(&self, push: &Push, sent: Option<Sent>, each: Each<'_>) -> Result<(), Error> {
+        let Sent { revisions, known } = match sent {
+            Some(sent) => sent,
+            None => self.git.sent_by(push)?,
+        };
         if revisions.is_empty() {
             return Ok(());
         }
-        let mut git = self.git.command();
-        // `-c` shows for a merge what none of its parents has.
-        git.args([
-            "-c",
-            "log.showRoot=true",
-            "log",
-            "-c",
-            "--no-show-signature",
-        ]);
-        git.args(["--no-notes", "--no-decorate", "--format=%x00%n%B%x00"]);
-        git.args(DIFF_OPTIONS).args(revisions);
-        git.arg("--not").arg(known).arg("--");
-        stream(git, each)
-    }
-
-    // The option for the commits that the remote has already, as far as this
-    // repository knows. A remote it knows nothing of may still be sent only
-    // what was not published before.
-    fn known_to(&self, push: &Push) -> Result<OsString, Error> {
-        let one_of = |remote: &str| {
-            let refs = format!("refs/remotes/{remote}/");
-            self.git.start(&["for-each-ref", "--count=1", &refs])
+        let log = |part: &[&str]| {
+            let mut git = self.git.command();
+            // `-c` shows for a merge what none of its parents has.
+            git.args(["-c", "log.showRoot=true", "log", "-c"]);
+            git.args(part);
+            git.args(["--no-show-signature", "--no-notes", "--no-decorate"]);
+            git.arg("--format=%x00%n%B%x00").args(DIFF_OPTIONS);
+            git.args(&revisions).arg("--not").arg(&known).arg("--");
+            Asked::start(git)
         };
-        let origin = one_of("origin")?;
-        let remote = match &push.remote {
-            Some(remote) => remote.clone(),
-            None => {
-                let format = "--format=%(HEAD)%(push:remotename)";
-                let args = ["for-each-ref", format, "refs/heads"];
-                let answer = self.git.ask(&args)?.unwrap_or_default();
-                let mut lines = answer.split(|b| *b == b'\n');
-                let own = lines.find_map(|line| line.strip_prefix(b"*"));
-                String::from_utf8_lossy(own.unwrap_or_default()).into_owned()
-            }
-        };
-        let remote = if remote.is_empty() { "origin" } else { &remote };
-        let is_name = |b: u8| b.is_ascii_alphanumeric() || b"._-/".contains(&b);
-        let origin = origin.answer()?;
-        if remote.bytes().all(is_name) && !remote.starts_with(['.', '/', '-']) {
-            let found = match remote {
-                "origin" => origin,
-                _ => one_of(remote)?.answer()?,
-            };
-            if found.is_some_and(|found| !found.is_empty()) {
-                return Ok(format!("--remotes={remote}").into());
-            }
-        }
-        Ok("--remotes".into())
+        // Most of the time goes into the diffs, so three share the commits.
+        let first = log(&["--max-count=50"])?;
+        let next = log(&["--skip=50", "--max-count=50"])?;
+        let rest = log(&["--skip=100"])?;
+        first.patch(each)?;
+        next.patch(each)?;
+        rest.patch(each)
     }
 
     fn diff(&self, args: &[OsString], each: Each<'_>) -> Result<(), Error> {
         let mut git = self.git.command();
         git.arg("diff").args(DIFF_OPTIONS).args(args);
-        stream(git, each)
+        Asked::start(git)?.patch(each)
     }
 }
 
@@ -395,18 +434,6 @@ const DIFF_OPTIONS: [&str; 11] = [
 
 fn failed(e: io::Error) -> Error {
     format!("git did not run: {e}")
-}
-
-fn stream(mut git: Command, each: Each<'_>) -> Result<(), Error> {
-    let mut child = git.stdout(Stdio::piped()).spawn().map_err(failed)?;
-    let out = child.stdout.take().expect("it is piped");
-    let read = read_patch(BufReader::new(out), each);
-    let status = child.wait().map_err(failed)?;
-    read?;
-    match status.success() {
-        true => Ok(()),
-        false => Err(format!("git ended with {status}")),
-    }
 }
 
 // Reads what `git diff` and `git log` print with `DIFF_OPTIONS`. Every line of a

@@ -11,6 +11,7 @@ use std::collections::hash_map::{Entry, HashMap};
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::thread;
 use std::time::Duration;
 
 use cmdfacts::text::{basename, is_one_of};
@@ -18,7 +19,7 @@ use cmdfacts::{
     Command, Fact, Item, Kind, Made, Node, Script, Word, assigns, literal, makes, visit, words_of,
 };
 
-use self::content::{Added, Error, Git, Moved, Repository};
+use self::content::{Added, Error, Git, Moved, Repository, Sent};
 use self::options::{Act, Arg, Files, Globals};
 use crate::reading::Reading;
 use crate::secrets::{IgnoreList, Scanner, Secret};
@@ -113,7 +114,7 @@ pub fn in_changes(
         ignored: false,
     };
     let acts = [Act::Commit(Files::None), all];
-    scan(&repository, &acts, folder, scanner).map(Some)
+    scan(&repository, &acts, None, folder, scanner).map(Some)
 }
 
 /// Finds the secrets in what is staged in the repository around `folder`, or
@@ -125,7 +126,7 @@ pub fn in_index(
 ) -> Result<Option<Vec<Secret>>, Error> {
     let repository = Repository::open(Git::new(programs, folder, &[])?)?;
     let acts = [Act::Commit(Files::None)];
-    let found = repository.map(|repository| scan(&repository, &acts, folder, scanner));
+    let found = repository.map(|repository| scan(&repository, &acts, None, folder, scanner));
     found.transpose()
 }
 
@@ -333,17 +334,28 @@ impl Gate<'_> {
             };
         };
         for folder in folders {
+            let mut sent = None;
             let repository = match opened.entry((folder.clone(), call.options.clone())) {
                 Entry::Occupied(known) => known.into_mut(),
-                Entry::Vacant(new) => new.insert(match folder.is_dir() {
-                    true => Repository::open(Git::new(self.home.path, folder, &call.options)?)?,
-                    false => None,
-                }),
+                Entry::Vacant(new) if folder.is_dir() => {
+                    let git = Git::new(self.home.path, folder, &call.options)?;
+                    // Git answers both at once.
+                    new.insert(thread::scope(|scope| {
+                        let asked = match &call.act {
+                            Act::Push(push) => Some(scope.spawn(|| git.sent_by(push))),
+                            _ => None,
+                        };
+                        let repository = Repository::open(git.clone());
+                        sent = asked.map(|asked| asked.join().expect("it does not panic"));
+                        repository
+                    })?)
+                }
+                Entry::Vacant(new) => new.insert(None),
             };
             match repository {
                 Some(repository) => {
                     let acts = std::slice::from_ref(&call.act);
-                    let found = scan(repository, acts, folder, scanner)?;
+                    let found = scan(repository, acts, sent.transpose()?, folder, scanner)?;
                     if let Some(first) = found.into_iter().next() {
                         return Err(Stop::Secret(first));
                     }
@@ -359,10 +371,12 @@ impl Gate<'_> {
     }
 }
 
-// Looks through all that `acts` would record.
+// Looks through all that `acts` would record. `sent` is what a push sends, where
+// that is known already.
 fn scan(
     repository: &Repository,
     acts: &[Act],
+    mut sent: Option<Sent>,
     folder: &Path,
     scanner: &Scanner,
 ) -> Result<Vec<Secret>, Error> {
@@ -395,7 +409,7 @@ fn scan(
         }
         let (files, untracked) = match act {
             Act::Push(push) => {
-                repository.outgoing(push, &mut each)?;
+                repository.outgoing(push, sent.take(), &mut each)?;
                 (&Files::None, None)
             }
             Act::Commit(files) => (files, None),
