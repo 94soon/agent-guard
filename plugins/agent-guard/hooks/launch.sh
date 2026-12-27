@@ -220,7 +220,10 @@ timing_write() {
 compared=
 compare_run() {
   umask 077
-  cd=${XDG_STATE_HOME:-${HOME:-}/.local/state}/agent-guard/compare
+  cd=${XDG_STATE_HOME:-${HOME:-}/.local/state}/agent-guard
+  # The first call finds no folder there, as before: the CLI makes it.
+  [ -d "$cd" ] || exit 0
+  cd=$cd/compare
   # shellcheck disable=SC3067
   mkdir -p "$cd" && [ ! -L "$cd" ] && [ -O "$cd" ] || exit 0
   ct=$(timing_tool 9<&-)

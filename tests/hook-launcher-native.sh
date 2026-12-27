@@ -288,6 +288,8 @@ EOF
   # compare_case MODE NEW STATUS SUB LINE
   compare_case() {
     rm -rf "$CS"
+    # Without the folder it is a first call, which is not compared.
+    mkdir -p "$CS/agent-guard"
     # Not through "native", which waits for what the launcher leaves behind.
     printf '%s' "$payload" | env TMPDIR="$NT" CORE_LOG="$CL" CORE_MODE="$1" \
       XDG_STATE_HOME="$CS" NEW_MODE="$2" \
