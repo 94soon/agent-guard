@@ -58,8 +58,17 @@ impl Mode {
         format!("(^|{before})({name}|{ANY}/{name})([^[:alnum:]_.-]|$)")
     }
 
-    fn matcher<'a>(self, entries: impl Iterator<Item = &'a str>) -> Matcher {
-        Matcher::new(entries.map(|entry| self.in_command(entry))).expect("an entry makes a pattern")
+    fn matcher(self, lists: &Lists) -> Matcher {
+        self.matcher_of(lists.names(), lists.in_any_case)
+    }
+
+    fn matcher_of<'a>(self, entries: impl Iterator<Item = &'a str>, in_any_case: bool) -> Matcher {
+        let patterns = entries.map(|entry| self.in_command(entry));
+        let matcher = Matcher::new(patterns).expect("an entry makes a pattern");
+        match in_any_case {
+            true => matcher.in_any_case(),
+            false => matcher,
+        }
     }
 }
 
@@ -250,7 +259,7 @@ impl<'a> Names<'a> {
             return look(text);
         }
         let lists = self.lists;
-        let all = || Mode::Literal.matcher(lists.names());
+        let all = || Mode::Literal.matcher(lists);
         self.literal.get_or_insert_with(all).is_in(text)
     }
 
@@ -259,10 +268,10 @@ impl<'a> Names<'a> {
             return self.literal(text);
         }
         let lists = self.lists;
-        let all = || Mode::Glob.matcher(lists.names());
+        let all = || Mode::Glob.matcher(lists);
         let globs = self.globs.get_or_insert_with(all);
         let mut held =
-            |text: &[u8]| globs.is_in(text) && lists.names().any(|entry| says(entry, text));
+            |text: &[u8]| globs.is_in(text) && lists.names().any(|entry| lists.says(entry, text));
         held(text) || without_classes(text).is_some_and(|text| held(&text))
     }
 
@@ -295,37 +304,44 @@ impl Lists {
         let expanded = braces::expand(&joined).unwrap_or_default();
         [text, &joined, &expanded].into_iter().find_map(|text| {
             let named = |entry: &&str| {
-                Mode::Literal.matcher(std::iter::once(*entry)).is_in(text) || says(entry, text)
+                let mut literal = Mode::Literal.matcher_of([*entry].into_iter(), self.in_any_case);
+                literal.is_in(text) || self.says(entry, text)
             };
             self.names().find(named)
         })
+    }
+
+    // Whether a glob in `text` stands for `entry` with more than `*` for each of
+    // its characters: `?.*` is no protected name.
+    fn says(&self, entry: &str, text: &[u8]) -> bool {
+        let one = |mode: Mode| mode.matcher_of([entry].into_iter(), self.in_any_case);
+        let mut globs = one(Mode::Glob);
+        if !globs.is_in(text) {
+            return false;
+        }
+        if one(Mode::Starless).is_in(text) {
+            return true;
+        }
+        let words = text.split(|b| b" \t\n\x0b\x0c\r<>|;&`$()".contains(b));
+        let has_letter = |word: &[u8]| {
+            let is_letter = |b: &u8| {
+                b.is_ascii_alphanumeric()
+                    && match self.in_any_case {
+                        true => entry.bytes().any(|e| e.eq_ignore_ascii_case(b)),
+                        false => entry.as_bytes().contains(b),
+                    }
+            };
+            word.iter().any(is_letter)
+        };
+        let mut alone = words.filter(|word| globs.is_in(word)).peekable();
+        // A bracket can hold what splits the words.
+        alone.peek().is_none() || alone.any(has_letter)
     }
 }
 
 pub(crate) fn unquoted(text: &[u8]) -> Vec<u8> {
     let bare = |b: &&u8| !b"'\"\\".contains(b);
     text.iter().filter(bare).copied().collect()
-}
-
-// Whether a glob in `text` stands for `entry` with more than `*` for each of its
-// characters: `?.*` is no protected name.
-fn says(entry: &str, text: &[u8]) -> bool {
-    let one = |mode: Mode| mode.matcher(std::iter::once(entry));
-    let mut globs = one(Mode::Glob);
-    if !globs.is_in(text) {
-        return false;
-    }
-    if one(Mode::Starless).is_in(text) {
-        return true;
-    }
-    let words = text.split(|b| b" \t\n\x0b\x0c\r<>|;&`$()".contains(b));
-    let has_letter = |word: &[u8]| {
-        let is_letter = |b: &u8| b.is_ascii_alphanumeric() && entry.as_bytes().contains(b);
-        word.iter().any(is_letter)
-    };
-    let mut alone = words.filter(|word| globs.is_in(word)).peekable();
-    // A bracket can hold what splits the words.
-    alone.peek().is_none() || alone.any(has_letter)
 }
 
 // `text` with `?` for each bracket that holds a `[:alpha:]` or starts with `]`,

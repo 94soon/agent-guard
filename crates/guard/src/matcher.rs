@@ -157,6 +157,17 @@ impl Matcher {
         Some(matcher)
     }
 
+    /// Takes an ASCII letter of either case for each one in the patterns.
+    pub fn in_any_case(mut self) -> Self {
+        const UPPER: u128 = ((1 << 26) - 1) << b'A';
+        for op in &mut self.ops {
+            if let Op::Set(set, _) = op {
+                *set |= ((*set & UPPER) << 32) | ((*set >> 32) & UPPER);
+            }
+        }
+        self
+    }
+
     // The Set and End instructions `from` leads to without taking a
     // character, or None when the pattern is matched.
     fn reach(&self, mut from: Vec<usize>, start: bool, end: bool) -> Option<Vec<usize>> {

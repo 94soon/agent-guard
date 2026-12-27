@@ -959,6 +959,52 @@ fn a_name_is_read_in_every_directory_the_command_was_in() {
 }
 
 #[test]
+fn names_in_any_case_count_by_the_setting() {
+    let world = world_in(Path::new("/usr"));
+    let blocks = |text: &str, in_any_case| {
+        let mut lists = Lists::default();
+        lists.in_any_case = in_any_case;
+        check(&Reading::new(text.as_bytes(), &world, &lists)).is_some()
+    };
+    for text in [
+        "cat .ENV",
+        "cat .Env.local",
+        "cp Server.KEY /tmp",
+        "cat ID_RSA",
+        "cd .SSH && cat config",
+        "echo x > .ENV",
+    ] {
+        assert!(!blocks(text, false), "{text}");
+        assert!(blocks(text, true), "{text}");
+        assert!(blocks(&text.to_lowercase(), true), "{text}");
+    }
+    for text in ["cat .env.example", "cat Environment.md", "cat KEY"] {
+        assert!(!blocks(text, true), "{text}");
+    }
+}
+
+#[test]
+fn a_read_by_a_glob_counts_by_the_setting() {
+    let folder = Folder::new("globs");
+    folder.write("held/tls.key");
+    folder.write("held/a.txt");
+    folder.write("plain/a.txt");
+    let world = world_in(folder.path());
+    let blocks = |text: &str, also_unnamed| {
+        let mut lists = Lists::default();
+        lists.also_unnamed = also_unnamed;
+        check(&Reading::new(text.as_bytes(), &world, &lists)).is_some()
+    };
+    for text in ["cat held/*", "cd held && head -n 1 *", "cat held/t*"] {
+        assert!(!blocks(text, false), "{text}");
+        assert!(blocks(text, true), "{text}");
+    }
+    for text in ["cat plain/*", "cat held/*.txt", "echo held/*", "rm held/*"] {
+        assert!(!blocks(text, true), "{text}");
+    }
+}
+
+#[test]
 fn a_file_is_looked_for_in_every_folder_a_series_of_cd_may_end_in() {
     let folder = Folder::new("dirs");
     folder.make("held/sub");

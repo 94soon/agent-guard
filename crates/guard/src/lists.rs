@@ -1,5 +1,6 @@
 //! The names of protected files, and which `.env` names are no such file.
 
+use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
@@ -38,6 +39,11 @@ pub struct Lists {
     protected: Vec<Entry>,
     /// Whether a file may be read while the last commit holds it as it is.
     pub allows_committed: bool,
+    /// Whether `.ENV` is `.env`, as it is on most disks of a Mac.
+    pub in_any_case: bool,
+    /// Whether a command may not read a protected file by a glob or a `find`
+    /// that names none, as in `cat *`.
+    pub also_unnamed: bool,
 }
 
 /// A name, or the end of a path. `*` stands for any text and `?` for one
@@ -78,6 +84,8 @@ impl Lists {
         Lists {
             protected: lines.map(entry).collect(),
             allows_committed: true,
+            in_any_case: false,
+            also_unnamed: false,
         }
     }
 
@@ -104,27 +112,43 @@ impl Lists {
     /// Whether a path is a protected file or lies below a protected folder.
     pub fn protects(&self, path: &[u8]) -> bool {
         let rooted = [b"/", path].concat();
-        let exempt = is_exempt(path);
+        let exempt = is_exempt(&rooted);
+        let rooted = self.folded(&rooted);
         self.protected.iter().any(|entry| {
-            fits(entry.above.as_bytes(), &rooted)
-                || fits(entry.itself.as_bytes(), &rooted)
+            self.fits(&entry.above, &rooted)
+                || self.fits(&entry.itself, &rooted)
                     && !(exempt && RELAXED.contains(&entry.name.as_str()))
         })
     }
 
+    // A text as the names of the list are compared with it.
+    fn folded<'t>(&self, text: &'t [u8]) -> Cow<'t, [u8]> {
+        match self.in_any_case {
+            true => text.to_ascii_lowercase().into(),
+            false => text.into(),
+        }
+    }
+
+    // `text` is folded.
+    fn fits(&self, pattern: &str, text: &[u8]) -> bool {
+        fits(&self.folded(pattern.as_bytes()), text)
+    }
+
     /// Whether a path that ends with this name can be a protected one.
     pub(crate) fn may_end_with(&self, name: &[u8]) -> bool {
+        let name = self.folded(name);
         self.names()
-            .any(|entry| fits(basename(entry.as_bytes()), name))
+            .any(|entry| fits(basename(&self.folded(entry.as_bytes())), &name))
     }
 
     /// Whether an entry with a folder in it, such as `.aws/config`, names a path.
     pub(crate) fn names_folder(&self, path: &[u8]) -> bool {
         let rooted = [b"/", path].concat();
+        let rooted = self.folded(&rooted);
         let mut entries = self.protected.iter().filter(|e| e.name.contains('/'));
         entries.any(|entry| {
             let patterns = [&entry.above, &entry.itself];
-            patterns.iter().any(|p| fits(p.as_bytes(), &rooted))
+            patterns.iter().any(|p| self.fits(p, &rooted))
         })
     }
 
@@ -153,7 +177,12 @@ impl Lists {
             let end = if relaxed { "/" } else { "(/|$)" };
             format!("/{}{end}", Mode::Path.pattern(&entry.name))
         };
-        Matcher::new(self.protected.iter().map(pattern)).expect("an entry makes a pattern")
+        let matcher = Matcher::new(self.protected.iter().map(pattern));
+        let matcher = matcher.expect("an entry makes a pattern");
+        match self.in_any_case {
+            true => matcher.in_any_case(),
+            false => matcher,
+        }
     }
 
     /// Whether neither an exempt name nor the file it leads to is protected.

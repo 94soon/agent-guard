@@ -1214,14 +1214,16 @@ impl Judge<'_> {
     }
 
     // Whether a glob stands for a protected file that is there. It only
-    // counts where the command also names one somewhere.
+    // counts where the command also names one somewhere, or by the setting
+    // where the command reads it.
     fn look_for_glob(&mut self, word: &Word) {
         let Fact::Known(values) = &word.value else {
             return;
         };
+        let counts = self.names.lists.also_unnamed && matches!(word.role, Role::Read | Role::List);
         for value in values.iter().filter(|v| !v.globs.is_empty()) {
             let held = || self.names.held(self.whole.1);
-            if self.glob.is_some() || !*self.names_any.get_or_insert_with(held) {
+            if self.glob.is_some() || !counts && !*self.names_any.get_or_insert_with(held) {
                 return;
             }
             let path = normalize(&live(value)[word.from..], self.world.home);

@@ -54,11 +54,13 @@ pub struct Rewritten {
 
 pub fn plan(reading: &Reading<'_>) -> Plan {
     let text = reading.text;
-    if !mentions(text, false) {
+    let also_readers = reading.lists.also_unnamed && holds(text, b"find");
+    if !mentions(text, false) && !also_readers {
         return Plan::Unchanged;
     }
     let mut searches = Searches {
         world: reading.world,
+        also_readers,
         found: Vec::new(),
         remote: HashSet::new(),
     };
@@ -336,6 +338,14 @@ fn mentions(text: &[u8], folder: bool) -> bool {
     false
 }
 
+// Whether a text names a program that prints the files it is given.
+fn reads(text: &[u8]) -> bool {
+    const READERS: &str = "awk bat cat cut diff gawk head hexdump less more nl od sed sort strings \
+                           tac tail uniq xxd";
+    let mut words = text.split(|b| b.is_ascii_whitespace() || b"'\"`;|&()".contains(b));
+    words.any(|word| is_one_of(basename(word), READERS))
+}
+
 // `git grep` and `git ls-files`.
 fn subcommand<'a>(args: &[Arg<'a>]) -> &'a [u8] {
     let mut args = args.iter();
@@ -353,6 +363,8 @@ fn subcommand<'a>(args: &[Arg<'a>]) -> &'a [u8] {
 
 struct Searches<'a> {
     world: &'a World<'a>,
+    // Whether a `find` that starts a reader counts too.
+    also_readers: bool,
     found: Vec<Search>,
     // The here-documents another machine reads.
     remote: HashSet<usize>,
@@ -479,7 +491,9 @@ impl Searches<'_> {
         };
         let raw = &text[words[at].span.start..words[words.len() - 1].span.end];
         let xargs = command.wrappers.iter().any(|w| w == b"xargs");
-        if xargs && mentions(raw, false) {
+        let also_readers = self.also_readers;
+        let opens = |raw| mentions(raw, false) || also_readers && reads(raw);
+        if xargs && opens(raw) {
             // The files it searches are the ones a command before it lists.
             let known = self.found.len();
             for lister in before {
@@ -493,7 +507,7 @@ impl Searches<'_> {
             }
         }
         if name == b"find" {
-            if words.iter().any(|w| find::runs(literal(w))) && mentions(raw, false) {
+            if words.iter().any(|w| find::runs(literal(w))) && opens(raw) {
                 self.lister(command, text, own);
             }
             return;

@@ -174,6 +174,39 @@ fn a_search_without_a_sure_place_blocks_where_a_protected_file_is() {
 }
 
 #[test]
+fn a_find_that_starts_a_reader_counts_by_the_setting() {
+    let folder = folder_with(&["a.ts", "deep/.env"]);
+    let world = World {
+        home: b"/h",
+        cwd: folder.path().as_os_str().as_bytes(),
+        path: PATH,
+        is_set: &|_| false,
+    };
+    let blocks = |text: &str, also_unnamed| {
+        let mut lists = Lists::default();
+        lists.also_unnamed = also_unnamed;
+        let plan = plan(&Reading::new(text.as_bytes(), &world, &lists));
+        matches!(plan, Plan::Blocked(_))
+    };
+    for text in [
+        "find . -type f -exec cat {} +",
+        "find . -type f -execdir head -n 1 {} \\;",
+        "find . -type f | xargs cat",
+        "find deep -type f -exec sh -c 'cat \"$1\"' _ {} \\;",
+    ] {
+        assert!(!blocks(text, false), "{text}");
+        assert!(blocks(text, true), "{text}");
+    }
+    for text in [
+        "find . -name '*.ts' -exec cat {} +",
+        "find . -type f -exec wc -l {} +",
+        "find . -type f | sort",
+    ] {
+        assert!(!blocks(text, true), "{text}");
+    }
+}
+
+#[test]
 fn what_the_last_commit_holds_may_be_read() {
     let folder = folder_with(&["a.pem", "b.pem", "conf/.aws/config"]);
     commit(folder.path());
