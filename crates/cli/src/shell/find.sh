@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Prints the path of the agent-guard program. The paths stand in the function,
 # because the shell copy that Claude Code makes keeps no variables.
 __agentguard_exe() {

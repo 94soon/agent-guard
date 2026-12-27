@@ -138,8 +138,8 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "secret-filter"
-version = "0.3.0"
-source = "git+https://github.com/94soon/secret-filter.git?tag=v0.3.0#55b62d1281ea989103c26f95ae539ae42d39f499"
+version = "0.4.0"
+source = "git+https://github.com/94soon/secret-filter.git?tag=v0.4.0#23c4f9598b7f89349b4b69db161ef612a7b3d4b7"
 dependencies = [
  "aho-corasick",
  "memchr",
@@ -152,7 +152,7 @@ dependencies = [
 [[package]]
 name = "secret-filter-fake"
 version = "0.0.0"
-source = "git+https://github.com/94soon/secret-filter.git?rev=ddf84e79505c047673b1f10345950911793a1c4f#ddf84e79505c047673b1f10345950911793a1c4f"
+source = "git+https://github.com/94soon/secret-filter.git?tag=v0.4.0#23c4f9598b7f89349b4b69db161ef612a7b3d4b7"
 dependencies = [
  "regex",
  "regex-syntax",

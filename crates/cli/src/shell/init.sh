@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # The agent-guard shell integration, from `agent-guard shell-init`.
 #
 # The output of a command that you type after `!` in Claude Code goes to the

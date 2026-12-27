@@ -1,4 +1,5 @@
 
+# shellcheck shell=sh
 # In Claude Code, `cat`, `head` and `printenv` mask their output too. These are
 # functions, because its copy of the shell drops every alias.
 __agentguard_wrap() {

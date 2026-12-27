@@ -104,13 +104,12 @@ jobs:
           fi
           sh .github/scripts/ci-scope.sh "$EVENT_NAME" "$HEAD_REF" "$ORDINARY" < "$RUNNER_TEMP/changed" >> "$GITHUB_OUTPUT"
 
+      - name: Build the program
+        if: needs.release-evidence.outputs.reuse != 'true'
+        uses: ./.github/actions/build-program
       - name: Scan for secrets
         if: needs.release-evidence.outputs.reuse != 'true'
-        uses: ./
-        with:
-          paths: "."
-          gitleaks-version: ${{ env.GITLEAKS_VERSION }}
-          gitleaks-checksum: ${{ env.GITLEAKS_CHECKSUM_LINUX_X64 }}
+        run: '"plugins/agent-guard/libexec/$(uname -sm)/agent-guard" scan-path .'
 
       # The tree this run tests (a PR run checks out its merge commit); the main
       # push of the same tree reuses this run only through this record. Without
