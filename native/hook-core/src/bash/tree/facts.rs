@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::dirs::{climbs, Cwd, Looks, Made};
+use super::judge::meets;
 use super::roles::{self, Arg, Role};
 use super::*;
 use crate::bash::allow::{glob, has_env_exception};
@@ -103,6 +104,8 @@ fn runs_at_once(text: &[u8]) -> bool {
         })
 }
 
+type Linked = HashMap<Vec<u8>, bool>;
+
 type Readers = HashMap<usize, (Option<Role>, Rc<Cwd>, bool)>;
 
 #[derive(Clone)]
@@ -130,8 +133,9 @@ struct State<'a> {
     trusted: bool,
     // The names of the files any command so far may have written.
     written: Rc<RefCell<HashSet<Vec<u8>>>>,
-    // The names in the paths `ln` got: folders that may not be there yet.
-    linked: Rc<RefCell<HashSet<Vec<u8>>>>,
+    // The names in the paths `ln` got: folders that may not be there yet, and
+    // whether it is the last of its path. `*` stands for any.
+    linked: Rc<RefCell<Linked>>,
     depth: usize,
     // This read of a loop body only finds what it changes.
     looking: bool,
@@ -546,34 +550,36 @@ impl State<'_> {
         let args = words.get_mut(at + 1..).unwrap_or_default();
         if args.iter().any(|w| is_template(w)) {
             // The command that find runs is among its words, and that of xargs
-            // where the table lacks one of its options.
+            // where the table lacks one of its options. Any other program may
+            // fill in `{}` too.
             let is_exec = |w: &Word| literal(w).is_some_and(|w| is_one_of(w, EXEC));
             let is = |known: &[u8]| matches!(&command.name, Fact::Known(name) if name == known);
+            let finds = matches!(&command.name, Fact::Known(name)
+                if name.ends_with(b"find") || name == b"bfs")
+                || args.first().is_some_and(|w| literal(w) == Some(b"find"));
             let runs = match args.iter().position(|w| is_exec(w)) {
-                Some(at) if is(b"find") => at,
-                _ if is(b"xargs") => 0,
-                _ => args.len(),
+                Some(at) if finds => at,
+                None if finds => args.len(),
+                _ => 0,
             };
-            let braces = [b"{}".to_vec()];
             let run = &args[runs..];
             let fills_folder = appends
                 || is(b"xargs")
                 || args.iter().any(|w| is_filled(w, &fills))
-                || run.iter().any(|w| is_template(w)) && run.iter().any(|w| is_filled(w, &braces));
-            if args.iter().any(|w| w.role == Role::Unknown) {
+                || run.iter().any(|w| is_template(w)) && run.iter().any(|w| has_place(w));
+            let is_open = |w: &Word| w.role == Role::Option && is_template(w);
+            if args.iter().any(|w| w.role == Role::Unknown || is_open(w)) {
                 let cwd = match fills_folder {
                     true => Cwd::unknown(),
-                    false => self.named_folders(&command.cwd, args),
+                    false => self.named_folders(&command.cwd, is(b"env"), args),
                 };
                 command.cwd = Rc::new(cwd);
             }
             // The name of a file that is not there as it is written.
             for (i, word) in args.iter_mut().enumerate() {
-                let filled = is_filled(word, &fills)
-                    || i >= runs && (is_filled(word, &braces) || moves_first(word));
-                if filled && is_template(word) && !matches!(word.role, Role::Program(_)) {
-                    word.value = Fact::Runtime;
-                }
+                let runs_it = i >= runs && matches!(word.role, Role::Unknown | Role::Option);
+                word.hidden |= is_filled(word, &fills)
+                    || runs_it && (has_place(word) || (finds || is(b"xargs")) && moves_first(word));
             }
         }
         if !command.trusted && enters(words.iter().map(|w| &**w)) {
@@ -600,7 +606,7 @@ impl State<'_> {
 
     // Where a program that starts in `from` may work with these words: in a
     // folder one of them names, or a later one from there.
-    fn named_folders(&self, from: &Cwd, args: &[&mut Word]) -> Cwd {
+    fn named_folders(&self, from: &Cwd, is_env: bool, args: &[&mut Word]) -> Cwd {
         let mut cwd = from.clone();
         let mut seen = HashSet::new();
         for word in args {
@@ -609,7 +615,9 @@ impl State<'_> {
                 _ => return Cwd::unknown(),
             };
             let moves = matches!(literal(word), Some(b"-execdir" | b"-okdir"));
-            if moves || starts_with_option(word) || globs && self.cwd.unsure {
+            // What `env -S` gets can go anywhere before it runs the other words.
+            let splits = is_env && literal(word).is_some_and(splits_text);
+            if moves || splits || globs && self.cwd.unsure {
                 return Cwd::unknown();
             }
             let mut names: Vec<Vec<u8>> = names_in(word).map(<[u8]>::to_vec).collect();
@@ -640,10 +648,7 @@ impl State<'_> {
 
     // Whether `ln` may make the folder `path`, or one above it.
     fn links_folder(&self, path: &[u8]) -> bool {
-        let linked = self.linked.borrow();
-        !linked.is_empty()
-            && (linked.contains(&b"*"[..])
-                || path.split(|b| *b == b'/').any(|n| linked.contains(n)))
+        may_be_linked(&self.linked.borrow(), path, |_| true)
     }
 
     // The words a shell runs in `cwd`. `eval` and ssh join theirs with blanks,
@@ -777,13 +782,19 @@ impl State<'_> {
             b"ln" => {
                 for word in args {
                     let mut linked = self.linked.borrow_mut();
-                    match literal(word) {
-                        Some(path) => {
-                            let names = path.split(|b| *b == b'/');
-                            let names = names.filter(|n| !matches!(*n, b"" | b"." | b".."));
-                            linked.extend(names.map(<[u8]>::to_vec));
-                        }
-                        None => _ = linked.insert(b"*".to_vec()),
+                    let Some(path) = literal(word) else {
+                        linked.insert(b"*".to_vec(), false);
+                        continue;
+                    };
+                    let names = path.split(|b| b"/=".contains(b));
+                    let names = names.filter(|n| !matches!(*n, b"" | b"." | b".."));
+                    // The last one is the link, or a folder that gets it.
+                    let mut names = names.rev();
+                    if let Some(last) = names.next() {
+                        linked.insert(last.to_vec(), true);
+                    }
+                    for name in names {
+                        linked.entry(name.to_vec()).or_insert(false);
                     }
                 }
             }
@@ -855,6 +866,8 @@ impl State<'_> {
                         self.forget_all();
                     } else if assigns(word, text) {
                         self.assignment(word, text);
+                    } else if quoted_name(word, text).is_some_and(finds_program) {
+                        self.distrust();
                     } else if let Some(value) = literal(word) {
                         let value = value.to_vec();
                         self.forget(&value);
@@ -968,9 +981,21 @@ impl State<'_> {
         } else {
             self.value(&word.pieces, text)
         };
-        if is_filled(word, &self.fills) && is_template(word) {
-            word.value = Fact::Runtime;
-        }
+        // xargs fills in a part of it, or it lies below a link of `ln`.
+        word.hidden |= is_filled(word, &self.fills) || self.is_below_link(word);
+    }
+
+    fn is_below_link(&self, word: &Word) -> bool {
+        let linked = self.linked.borrow();
+        !linked.is_empty()
+            && names_in(word).filter(|n| has_env_exception(n)).any(|name| {
+                let end = name.iter().rposition(|b| *b == b'/').unwrap_or(0);
+                let above = &name[..end];
+                may_be_linked(&linked, above, |is_link| is_link)
+                    || end > 0
+                        && linked.contains_key(&b"*"[..])
+                        && self.cwd.folder(above, &self.looks) == Cwd::default()
+            })
     }
 
     fn pieces(&mut self, pieces: &mut [Piece], text: &[u8]) {
@@ -1151,6 +1176,53 @@ fn is_filled(word: &Word, fills: &[Vec<u8>]) -> bool {
     fills.any(|fill| values.iter().any(|v| crate::holds(&v.bytes, fill)))
 }
 
+// Whether a program may fill in a part of the word: `{}`, or `{1}`, `{//}` and
+// the like of parallel.
+fn has_place(word: &Word) -> bool {
+    let Fact::Known(values) = &word.value else {
+        return false;
+    };
+    let is_place = |rest: &[u8]| {
+        let inside = |b: &&u8| b.is_ascii_digit() || b"/.#%+-".contains(b);
+        let end = rest.iter().take_while(inside).count();
+        matches!(rest.get(end), Some(b'}')) || rest.starts_with(b"=")
+    };
+    let mut starts = values.iter().flat_map(|v| {
+        let open = (0..v.bytes.len()).filter(|at| v.bytes[*at] == b'{');
+        open.map(|at| &v.bytes[at + 1..])
+    });
+    starts.any(is_place)
+}
+
+// More names than this that a glob may stand for are not compared.
+const MOST_LINKED: usize = 64;
+
+// Whether a name in `path` is one that `ln` got and that `counts`.
+fn may_be_linked(linked: &Linked, path: &[u8], counts: impl Fn(bool) -> bool) -> bool {
+    if linked.is_empty() || path.is_empty() {
+        return false;
+    }
+    let is_glob = |name: &[u8]| name.iter().any(|b| b"*?[".contains(b));
+    linked.get(&b"*"[..]).is_some_and(|last| counts(*last))
+        || path.split(|b| *b == b'/').any(|name| {
+            if is_glob(name) {
+                let mut known = linked.iter();
+                linked.len() > MOST_LINKED || known.any(|(n, last)| counts(*last) && meets(name, n))
+            } else {
+                linked.get(name).is_some_and(|last| counts(*last))
+            }
+        })
+}
+
+// Whether this option of env takes a text to split.
+fn splits_text(word: &[u8]) -> bool {
+    match word {
+        [b'-', b'-', long @ ..] => long.starts_with(b"s"),
+        [b'-', letters @ ..] => letters.contains(&b'S'),
+        _ => false,
+    }
+}
+
 // Whether the word is a script that goes to another folder.
 fn moves_first(word: &Word) -> bool {
     literal(word).is_some_and(|w| w.contains(&b' ') && names_cd(w))
@@ -1183,13 +1255,18 @@ fn starts_with_option(word: &Word) -> bool {
 
 // Whether this word of `export` may be one of READ_BY, put together from parts.
 fn may_misread(word: &Word, text: &[u8]) -> bool {
-    match literal(word) {
-        Some(value) => {
-            let name = &value[..name_len(value)];
-            READ_BY.iter().any(|(_, known)| known.as_bytes() == name)
-        }
+    let name = quoted_name(word, text).or_else(|| literal(word).map(|w| &w[..name_len(w)]));
+    match name {
+        Some(name) => READ_BY.iter().any(|(_, known)| known.as_bytes() == name),
         None => !assigns(word, text),
     }
+}
+
+// The x of `"x=..."`.
+fn quoted_name<'a>(word: &Word, text: &'a [u8]) -> Option<&'a [u8]> {
+    let raw = text[word.span.clone()].strip_prefix(b"\"")?;
+    let len = name_len(raw);
+    (len > 0 && raw.get(len) == Some(&b'=')).then(|| &raw[..len])
 }
 
 // `set -P` or `set -o physical`.
@@ -1294,7 +1371,10 @@ pub(super) fn assigns(word: &Word, text: &[u8]) -> bool {
 // An assignment that changes how a shell splits words, finds programs or starts.
 fn finds_programs(word: &Word, text: &[u8]) -> bool {
     let raw = &text[word.span.clone()];
-    let name = &raw[..name_len(raw)];
+    finds_program(&raw[..name_len(raw)])
+}
+
+fn finds_program(name: &[u8]) -> bool {
     matches!(
         name,
         b"IFS" | b"ENV" | b"BASH_ENV" | b"ZDOTDIR"

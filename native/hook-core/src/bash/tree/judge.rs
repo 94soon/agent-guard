@@ -183,8 +183,11 @@ impl Names {
             return self.literal(text);
         }
         let all = || matcher(entries(DENY_READ_PATHS), Mode::ShellExpanded);
-        any_line(self.globs.get_or_insert_with(all), text)
-            && entries(DENY_READ_PATHS).any(|entry| pinned(entry, text))
+        let globs = self.globs.get_or_insert_with(all);
+        let mut held = |text: &[u8]| {
+            any_line(globs, text) && entries(DENY_READ_PATHS).any(|entry| pinned(entry, text))
+        };
+        held(text) || without_classes(text).is_some_and(|text| held(&text))
     }
 
     // Whether text holds a protected name, as it is or as some other shell or
@@ -1344,7 +1347,11 @@ impl Judge<'_> {
             let path = allow::normalize(name, self.world.home);
             let absolute = path.starts_with(b"/");
             let links = || absolute && allow::has_env_exception(&path);
-            if allow::matches_deny(&path) || links() && !allow::is_safe(&path, here, search) {
+            let hidden = word.hidden && allow::has_env_exception(&path);
+            if hidden
+                || allow::matches_deny(&path)
+                || links() && !allow::is_safe(&path, here, search)
+            {
                 Some(path)
             } else if absolute {
                 None
@@ -1623,17 +1630,66 @@ fn copies_new(command: &Command) -> bool {
     new
 }
 
+// The length of the bracket `glob` starts with, where every shell ends it at the
+// same place. A `]` that comes first is one of its letters.
+fn bracket(glob: &[u8]) -> Option<usize> {
+    let mut at = match glob {
+        // dash takes `^` for a letter.
+        [b'[', b'^', b']', ..] => return None,
+        [b'[', b'!' | b'^', ..] => 2,
+        [b'[', ..] => 1,
+        _ => return None,
+    };
+    at += usize::from(glob.get(at) == Some(&b']'));
+    loop {
+        match glob.get(at..)? {
+            [b']', ..] => return Some(at + 1),
+            // `[:alpha:]`
+            [b'[', kind @ (b':' | b'.' | b'='), more @ ..] => {
+                at += 4 + find(more, &[*kind, b']'])?;
+            }
+            [_, ..] => at += 1,
+            [] => return None,
+        }
+    }
+}
+
+// `text` with `?` for each bracket that holds a `[:alpha:]` or starts with `]`,
+// which the patterns of the deny list do not read.
+fn without_classes(text: &[u8]) -> Option<Vec<u8>> {
+    let starts = ["[[:", "[[.", "[[=", "[![", "[^[", "[]", "[!]"];
+    if !starts
+        .iter()
+        .any(|start| find(text, start.as_bytes()).is_some())
+    {
+        return None;
+    }
+    let mut out = Vec::with_capacity(text.len());
+    let mut at = 0;
+    while at < text.len() {
+        let end = text[at..].iter().position(|b| b" \t\n/".contains(b));
+        let part = &text[at..end.map_or(text.len(), |end| at + end)];
+        let len = bracket(part);
+        out.push(len.map_or(text[at], |_| b'?'));
+        at += len.unwrap_or(1);
+    }
+    Some(out)
+}
+
 // Whether a glob and an entry of the deny list, with its `*`, can stand for
 // the same name.
 pub(super) fn meets(word: &[u8], name: &[u8]) -> bool {
-    // Any bracket stands for one character here.
+    // Any bracket stands for one character here, and one whose end the shells
+    // read differently, with what follows, for any.
     let mut one = Vec::with_capacity(word.len());
     let mut rest = word;
     while let [first, more @ ..] = rest {
-        let end = more.iter().position(|b| *b == b']');
-        (rest, _) = match end {
-            Some(end) if *first == b'[' => (&more[end + 1..], one.push(b'?')),
-            _ => (more, one.push(*first)),
+        let end = rest.iter().position(|b| *b == b'/').unwrap_or(rest.len());
+        let (part, below) = rest.split_at(end);
+        (rest, _) = match bracket(part) {
+            Some(len) => (&rest[len..], one.push(b'?')),
+            None if *first == b'[' && part.contains(&b']') => (below, one.push(b'*')),
+            None => (more, one.push(*first)),
         };
     }
     // ok[j]: the word from its byte i on meets the name from its byte j on.

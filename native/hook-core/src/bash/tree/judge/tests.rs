@@ -1091,7 +1091,6 @@ fn a_file_is_looked_for_in_every_folder_a_series_of_cd_may_end_in() {
         "make -C @ .env.example",
         "make -C @ show F=.env.example",
         "x --file=@/.env.example",
-        "env -S cat @/.env.example",
     ] {
         for (dir, blocked) in [("held", true), ("$D", true), ("plain", false)] {
             let text = text.replace('@', dir);
@@ -1154,6 +1153,54 @@ fn a_file_is_looked_for_in_every_folder_a_series_of_cd_may_end_in() {
         ("ln -s held \"$N\"; make -C n @", true),
         ("ln -s held n; make -C plain @", false),
         ("mkdir -p n; make -C n @", false),
+        ("ln -s held zz; make -C z* @", true),
+        ("ln -s held zz; for d in ./z?; do make -C $d @; done", true),
+        ("ln -s held zz; make -C pl* @", false),
+        ("ln -s \"$PWD/held\" zz; cat zz/.env.example", true),
+        ("ln -s held zz && head -1 < ./zz/.env.example", true),
+        ("ln -s held zz; A=zz/.env.example; cat $A", true),
+        (
+            "ln -s held zz; for f in z*/.env.example; do cat $f; done",
+            true,
+        ),
+        ("ln -s \"$X/a\" .; cat a/.env.example", true),
+        ("ln -s \"$X\" y; cat plain/.env.example", false),
+        ("ln -s held zz; cat plain/.env.example", false),
+        ("ln -s ../held plain/zz; cat plain/.env.example", false),
+        ("ln -s held zz; echo see zz/.env.example", false),
+        // A command in the text of `env -S` moves too.
+        ("env -S 'env -C held cat' .env.example", true),
+        ("env -S 'A=1 env -C held cat' .env.example", true),
+        ("env -S 'make -C held show' F=.env.example", true),
+        ("env -S'tar -C held -hcf -' .env.example", true),
+        ("env --split-string='env -C held cat' .env.example", true),
+        ("env -vS '-C held cat .env.example'", true),
+        ("env -vS 'env -C held cat' .env.example", true),
+        ("env -S 'cat .env.example'", false),
+        // Other programs fill in `{}` too.
+        ("parallel cat {}/.env.example ::: a", true),
+        ("ls | parallel make -C {} @", true),
+        ("ls | parallel 'cd {} && cat .env.example'", true),
+        ("ls | parallel make -C {//} @", true),
+        ("parallel make -C {1} @ ::: a", true),
+        ("fd -t d -x env -C {} cat .env.example", true),
+        ("gfind plain -exec cat {}/.env.example \\;", true),
+        ("busybox find plain -exec make -C {} @ \\;", true),
+        ("gfind plain -name .env.example -exec cat {} \\;", false),
+        ("x --set '{a}' .env.example", false),
+        // Brackets.
+        ("make -C [[:alpha:]]eld @", true),
+        ("make -C []h]eld @", true),
+        ("make -C [!]x]eld @", true),
+        ("make -C [^]x]eld @", true),
+        ("make -C [[.h.]]eld @", true),
+        ("make -C [[:alpha:]]lain @", false),
+        ("cat held/*.ke[[:alpha:]]", true),
+        ("cat held/*.[[:alpha:]]ey", true),
+        ("cat < held/tls.[]k]ey", true),
+        ("cd held && cat tls.[[:lower:]]ey", true),
+        ("cat plain/tls.[[:alpha:]]xt", false),
+        ("ls held/*.[[:alpha:]]ey", false),
     ] {
         let text = text.replace('@', "show F=.env.example");
         let hit = judge(text.as_bytes(), &world, &mut Names::default());
@@ -1164,11 +1211,16 @@ fn a_file_is_looked_for_in_every_folder_a_series_of_cd_may_end_in() {
         let names = (0..most).map(|n| n.to_string());
         names.flat_map(|n| [before.to_string(), n]).collect()
     };
-    let (cds, names) = (list(60, "; cd no"), list(30_000, " a"));
-    let text = format!("ls{cds}; x .env.example{names}");
-    assert!(judge(text.as_bytes(), &world, &mut Names::default()).is_some());
-    let text = format!("x .env.example{names}");
-    assert!(judge(text.as_bytes(), &world, &mut Names::default()).is_none());
+    for dir in 0..4 {
+        std::fs::create_dir(folder.join(format!("d{dir}"))).unwrap();
+    }
+    // 16 folders: each `cd` may fail.
+    let cds = list(4, "; cd d");
+    for (most, blocked) in [(6_100, false), (6_300, true)] {
+        let text = format!("ls{cds}; x .env.example{}", list(most, " a"));
+        let hit = judge(text.as_bytes(), &world, &mut Names::default());
+        assert_eq!(hit.is_some(), blocked, "{most}");
+    }
     std::fs::remove_dir_all(folder).unwrap();
 }
 
@@ -1185,6 +1237,10 @@ fn a_variable_that_changes_how_options_read_leaves_the_words_open() {
         ("declare -x \"$X\"; grep a -e .env", true),
         ("export A=\"$X\"; grep a -e .env", false),
         ("export \"A=b\"; grep a -e .env", false),
+        ("export \"A=$X\"; grep a -e .env", false),
+        ("export \"POSIXLY_CORRECT=$X\"; grep a -e .env", true),
+        ("export \"PATH=$X\"; grep .env b", true),
+        ("export PATH=\"$X\"; grep .env b", true),
         ("declare \"$X\"; grep a -e b", false),
         ("set -eo pipefail; grep a -e .env", false),
         ("POSIXLY_CORRECT=1 grep a -e .env", true),
@@ -1281,6 +1337,16 @@ fn words_and_entries_meet_where_both_can_be_one_name() {
         ("a/*", "a/b/c", false),
         ("conf", "config", false),
         ("", "config", false),
+        ("confi[[:alpha:]]", "config", true),
+        ("[[:alpha:][:digit:]_]onfig", "config", true),
+        ("[![:digit:]]onfi[[=g=]]", "config", true),
+        ("[]c]onfig", "config", true),
+        ("[!]x]onfig", "config", true),
+        ("[^]x]onfig", "config", true),
+        ("c[[:x]fig", "config", true),
+        ("[[:alpha:]]onfig", "a/config", false),
+        ("[[:alpha:]]onfi", "config", false),
+        ("a[b/config", "a[b/config", true),
     ] {
         assert_eq!(meets(word.as_bytes(), name.as_bytes()), both, "{word}");
     }

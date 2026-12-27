@@ -128,6 +128,8 @@ pub(crate) struct Word {
     pub role: roles::Role,
     /// Where in the value the role starts: past `--file=` or `-f`.
     pub from: usize,
+    /// A template name in it can be any file once the command runs.
+    pub hidden: bool,
     /// The commands, where a shell runs this word.
     pub script: Option<Script>,
 }
@@ -1080,21 +1082,29 @@ fn word(span: Span, pieces: Vec<Piece>) -> Word {
         value: Fact::Unread,
         role: roles::Role::Unknown,
         from: 0,
+        hidden: false,
         script: None,
     }
 }
 
 // A bracket without its partner, and braces that hold neither a comma nor
-// `..`, are text.
+// `..`, are text. In `[[:alpha:]]` and `[]a]` the first `]` is not the partner,
+// so that every one after it counts too.
 fn settle(text: &[u8], pieces: &mut [Piece]) {
     let mut bracket = None;
+    let mut closed = false;
     let mut braces: Vec<(usize, bool, Vec<usize>)> = Vec::new();
     let mut plain = Vec::new();
     for (i, piece) in pieces.iter().enumerate() {
         let c = text[piece.span.start];
         match piece.part {
             Part::Glob if c == b'[' && bracket.is_none() => bracket = Some(i),
-            Part::Glob if c == b']' && bracket.take().is_none() => plain.push(i),
+            Part::Glob if c == b']' => {
+                closed |= bracket.take().is_some();
+                if !closed {
+                    plain.push(i);
+                }
+            }
             Part::Brace if c == b'{' => braces.push((i, false, vec![i])),
             Part::Brace if c == b',' => match braces.last_mut() {
                 Some(open) => {
