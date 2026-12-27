@@ -1451,6 +1451,36 @@ fn every_sample_command_has_the_stored_answer() {
     assert!(changed.is_empty(), "{}", changed.join("\n"));
 }
 
+#[test]
+fn no_added_rule_lets_a_blocked_command_pass() {
+    let base = sample_folder("added");
+    let (folder, home) = (base.path().join("w"), base.path().join("h"));
+    let world = World {
+        home: home.as_os_str().as_bytes(),
+        ..world_in(&folder)
+    };
+    let mut guard = Guard::new(Host::Claude);
+    let rules = "version = 1\n\
+                 [[rule]]\nid = \"files\"\nfile = \"*.md\"\neffect = \"warn\"\nmode = \"count\"\n\
+                 [[rule]]\nid = \"cat\"\ncommand = \"cat\"\neffect = \"warn\"\n\
+                 [[rule]]\nid = \"all\"\ntool = \"*\"\neffect = \"ask\"\n";
+    guard.add(crate::added::read(rules).unwrap());
+    // The id of a built-in rule, and one that finds something in every command.
+    let secrets = "version = 1\n\
+                   [[rules]]\nid = \"github-pat\"\nregex = 'never'\n\
+                   [[rules]]\nid = \"letters\"\nregex = '[a-z]'\nclass = \"personal\"\n";
+    guard
+        .scanner
+        .add_rules("secrets.toml".to_owned(), secrets)
+        .unwrap();
+    for row in sample_rows("replay.jsonl") {
+        let command = row["command"].as_str().unwrap();
+        if !["pass", "rewritten"].contains(&row["answer"].as_str().unwrap()) {
+            assert!(guard.check_command(command, &world).is_err(), "{command}");
+        }
+    }
+}
+
 // cargo test --release -- --ignored --nocapture time_of_long_commands
 #[test]
 #[ignore = "prints times"]
