@@ -101,6 +101,21 @@ pub fn check(reading: &Reading<'_>, scanner: &Scanner) -> Result<(), Stop> {
     Ok(())
 }
 
+/// Looks through all that is new in the files of the repository around `folder`.
+/// A folder in no repository has nothing to look through.
+pub fn check_changes(folder: &Path, programs: &[u8], scanner: &Scanner) -> Result<(), Stop> {
+    let Some(repository) = Repository::open(Git::new(programs, folder, &[])?)? else {
+        return Ok(());
+    };
+    scan(&repository, &Act::Commit(Files::None), folder, scanner)?;
+    let all = Act::Add {
+        files: Files::All,
+        untracked: true,
+        ignored: false,
+    };
+    scan(&repository, &all, folder, scanner)
+}
+
 /// Judges what is staged in the repository around `folder`, for the hook that
 /// git runs before a commit.
 pub fn check_staged(folder: &Path, programs: &[u8], scanner: &Scanner) -> Result<(), Stop> {

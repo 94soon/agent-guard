@@ -4,14 +4,17 @@
 //! check that cannot be finished ends as a block, never as a pass.
 
 mod block;
+mod changes;
 mod folders;
 mod gate;
 mod guard;
 mod held;
 mod lists;
 mod lockfile;
+pub mod mask;
 mod matcher;
 mod names;
+mod prompt;
 mod reading;
 mod repository;
 mod rules;

@@ -24,6 +24,12 @@ use crate::lockfile::Kind;
 #[derive(Debug)]
 pub struct Error(String);
 
+impl Error {
+    pub(crate) fn new(why: impl fmt::Display) -> Self {
+        Error(why.to_string())
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)

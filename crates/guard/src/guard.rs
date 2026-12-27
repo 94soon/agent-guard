@@ -2,22 +2,27 @@
 //! blocks.
 
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use secret_filter::Found;
 use serde_json::Value;
 
 use crate::block::{Block, Host, Reason};
+use crate::changes;
 use crate::folders::tool::{self, LeftOut};
 use crate::folders::{self, Plan};
 use crate::gate::{self, Secret, Stop};
 use crate::lists::{Lists, Patterns, normalize};
+use crate::mask::{Known, Outcome};
 use crate::names::Names;
+use crate::prompt;
 use crate::reading::Reading;
 use crate::rules::protected_file::{Advice, Hit};
 use crate::rules::secret_command::Leak;
 use crate::rules::{guard_config, protected_file, secret_command};
-use crate::secrets::Scanner;
+use crate::secrets::{self, Scanner};
 use crate::tools::{self, Read};
 use crate::world::World;
 
@@ -86,6 +91,94 @@ impl Guard {
     /// the `PATH` to look for git in.
     pub fn check_staged(&self, folder: &Path, programs: &[u8]) -> Result<(), Block> {
         gate::check_staged(folder, programs, &self.scanner).map_err(commit_block)
+    }
+
+    /// Judges what is new in the files of the repository around `folder`.
+    pub fn check_changes(&self, folder: &Path, programs: &[u8]) -> Result<(), Block> {
+        gate::check_changes(folder, programs, &self.scanner).map_err(|stop| match stop {
+            Stop::Secret(Secret { path, line, rule }) => Block::new(
+                Reason::SecretValue,
+                format!(
+                    "a changed file holds a secret value: {path}, line {line}, rule {rule}.\n\
+                     Take the value out before anything records or sends it."
+                ),
+            ),
+            stop => commit_block(stop),
+        })
+    }
+
+    /// Whether a call may have changed a file.
+    pub fn may_change_files(&self, tool: &str, command: Option<&str>, world: &World<'_>) -> bool {
+        match command {
+            Some(command) => {
+                changes::may_change_files(&Reading::new(command.as_bytes(), world, &self.lists))
+            }
+            None => {
+                tool.starts_with("mcp__")
+                    || matches!(
+                        tool,
+                        "Write" | "Edit" | "MultiEdit" | "NotebookEdit" | "apply_patch"
+                    )
+            }
+        }
+    }
+
+    /// Judges what the user wrote, by the secrets in it.
+    pub fn check_prompt(&self, text: &str) -> Result<(), Block> {
+        let found = self.scanner.find_in_prompt(text.as_bytes());
+        match &found.map_err(Block::check_failed)?[..] {
+            [] => Ok(()),
+            [first, ..] => Err(Block::new(
+                Reason::SecretValue,
+                format!(
+                    "this prompt holds a secret value: line {}, rule {}.\n\
+                     Take the value out and send the prompt again.",
+                    first.line, first.rule
+                ),
+            )),
+        }
+    }
+
+    /// Judges the files whose content Claude Code adds to a prompt.
+    pub fn check_mentions(&self, text: &str, world: &World<'_>) -> Result<(), Block> {
+        if self.host == Host::Codex {
+            return Ok(());
+        }
+        let home = Path::new(OsStr::from_bytes(world.home));
+        let mut held = prompt::mentions(text, world.folder(), home)
+            .into_iter()
+            .filter(|path| path.exists() || path.is_symlink())
+            .map(|path| path.to_string_lossy().into_owned());
+        match held.find(|name| self.check_read(&Read::File(name.clone()), world).is_err()) {
+            None => Ok(()),
+            Some(name) => Err(Block::new(
+                Reason::ProtectedFile,
+                format!(
+                    "the @ before the name of a protected file adds its content to the prompt: \
+                     {name}.\n\
+                     Take the @ out and send the prompt again."
+                ),
+            )),
+        }
+    }
+
+    /// Masks the secrets in the result of a call. `values` are secret wherever
+    /// they stand.
+    pub fn mask_result(
+        &self,
+        tool: &str,
+        input: &Value,
+        result: &mut Value,
+        values: &[&str],
+    ) -> Result<Outcome, secrets::Error> {
+        let paths = ["file_path", "notebook_path"].map(|name| input[name].as_str());
+        let paths: Vec<&str> = paths.into_iter().flatten().collect();
+        let known = Known {
+            values,
+            paths: &paths,
+            is_figma: tools::is_figma(tool),
+        };
+        self.scanner.mask_result(result, &known)
     }
 
     /// Judges a call of any other tool, by what it writes, reads and sends.

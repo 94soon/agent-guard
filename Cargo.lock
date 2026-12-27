@@ -7,6 +7,8 @@ name = "agent-guard"
 version = "0.0.0"
 dependencies = [
  "guard",
+ "libc",
+ "secret-filter-fake",
  "serde_json",
 ]
 
@@ -42,6 +44,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 name = "guard"
 version = "0.0.0"
 dependencies = [
+ "aho-corasick",
  "cmdfacts",
  "indexmap",
  "memchr",
@@ -73,6 +76,12 @@ name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
+
+[[package]]
+name = "libc"
+version = "0.2.192"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "memchr"

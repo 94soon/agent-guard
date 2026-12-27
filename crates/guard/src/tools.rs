@@ -204,8 +204,7 @@ fn percent_decoded(text: &str) -> String {
 /// The input of a call as the text to search for secrets. The key of a Figma
 /// file names a document and opens nothing, so it is left out there.
 pub fn text_of(tool: &str, input: &Value) -> String {
-    let server = tool.strip_prefix("mcp__").and_then(|t| t.split_once("__"));
-    if server.is_some_and(|(server, _)| server.to_ascii_lowercase().contains("figma")) {
+    if is_figma(tool) {
         let mut input = input.clone();
         without_figma_keys(&mut input);
         return input.to_string();
@@ -213,14 +212,24 @@ pub fn text_of(tool: &str, input: &Value) -> String {
     input.to_string()
 }
 
+pub fn is_figma(tool: &str) -> bool {
+    let server = tool.strip_prefix("mcp__").and_then(|t| t.split_once("__"));
+    server.is_some_and(|(server, _)| server.to_ascii_lowercase().contains("figma"))
+}
+
+/// Whether a field holds the key of a Figma file.
+pub fn is_figma_key(field: &str, text: &str) -> bool {
+    matches!(field, "fileKey" | "file_key")
+        && text.len() == 22
+        && text.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
 fn without_figma_keys(value: &mut Value) {
-    let is_key = |text: &str| text.len() == 22 && text.bytes().all(|b| b.is_ascii_alphanumeric());
     match value {
         Value::Array(items) => items.iter_mut().for_each(without_figma_keys),
         Value::Object(fields) => {
             for (name, value) in fields {
-                let holds_key = matches!(name.as_str(), "fileKey" | "file_key");
-                if holds_key && value.as_str().is_some_and(is_key) {
+                if value.as_str().is_some_and(|text| is_figma_key(name, text)) {
                     *value = "".into();
                 } else {
                     without_figma_keys(value);
