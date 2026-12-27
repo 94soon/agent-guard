@@ -13,7 +13,8 @@
 # place     1, 2, ...: that operand. last: the last of two or more. *: any other
 #           operand. stdin: what a here-document gives. An option, or several
 #           separated by blanks: its value. OPTION/2: the second of its two values
-# role      flag     options without a value; -[abc] lists letters that combine
+# role      flag     options without a value; -[abc] lists letters that combine,
+#                    and --* any other long option, whose value stays unknown
 #           read     a file it reads          write    a file it writes
 #           list     a file that lists the names of the files to read
 #           folder   a directory             chdir    the directory it runs in
@@ -239,3 +240,6 @@ gh	api	-f -F --field --raw-field --input -H --header	unknown	-
 gh	issue list,pr list	-S --search	pattern	-
 gh	search code,search commits,search issues,search prs,search repos	*	pattern	-
 gh	search code,search commits,search issues,search prs,search repos	--repo --owner --limit -L --json --state	value	-
+
+orca	orchestration send,orchestration ask,orchestration reply,orchestration task-create,orchestration task-update,agent send,bot reply,worktree create,worktree set,linear save-issue,linear comment,linear create	--body --text --comment --subject --title --description --question --note --result --spec --task-title	message	-
+orca	orchestration send,orchestration ask,orchestration reply,orchestration task-create,orchestration task-update,agent send,bot reply,worktree create,worktree set,linear save-issue,linear comment,linear create	--*	flag	-

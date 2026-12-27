@@ -204,10 +204,15 @@ fn option<'a>(rows: &[&'a Row], word: &[u8]) -> Opt<'a> {
     let valued = |option: &[u8]| rows.iter().find(|r| r.role.is_some() && r.takes(option));
     let flag = |option: &[u8]| rows.iter().any(|r| r.role.is_none() && r.takes(option));
     let equals = word.iter().position(|b| *b == b'=');
+    // `--*`: another long option leaves the words after it what they are.
+    let other = || match flag(b"--*") {
+        true => Opt::Flag,
+        false => Opt::Unlisted,
+    };
     if let Some(at) = equals.filter(|_| word.starts_with(b"--")) {
         return match valued(&word[..at]) {
             Some(row) => Opt::Value(Some(at + 1), row),
-            None => Opt::Unlisted,
+            None => other(),
         };
     }
     if flag(word) {
@@ -221,7 +226,7 @@ fn option<'a>(rows: &[&'a Row], word: &[u8]) -> Opt<'a> {
         return next(row, word);
     }
     if word.starts_with(b"--") {
-        return Opt::Unlisted;
+        return other();
     }
     for (at, letter) in word.iter().enumerate().skip(1) {
         let option = [b'-', *letter];

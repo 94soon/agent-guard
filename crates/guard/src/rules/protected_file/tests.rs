@@ -55,6 +55,10 @@ fn a_name_that_is_text_passes_and_a_file_blocks_in_every_place() {
         "awk '/\\.env/ {print}' notes.md",
         "git commit -m 'read .env once'",
         "gh pr create -t 'about .env' -b 'and tls.key'",
+        "orca orchestration send --to a --subject 'about .env' --body='and tls.key' --json",
+        "orca worktree set --worktree active --comment 'read .env'",
+        "git grep x -- '*.env*' ':!*.test.ts'",
+        "git grep x HEAD -- *.key",
         "echo 'done with .env'",
         "printf '%s\\n' .env",
         "ls -l .env",
@@ -70,6 +74,10 @@ fn a_name_that_is_text_passes_and_a_file_blocks_in_every_place() {
         "jq '.tls.key' secrets.json",
         "sed 's/a/b/' tls.key",
         "git commit -F .env",
+        "git grep x -- .env",
+        "orca orchestration send --to a --body-file .env",
+        "orca orchestration send --to a --body \"$(cat .env)\"",
+        "orca terminal send --text 'cat .env'",
         "head -1 < .env",
         "frobnicate .env",
         "F=.env frobnicate",
@@ -1007,7 +1015,16 @@ fn a_read_by_a_glob_counts_by_the_setting() {
         assert!(!blocks(text, false), "{text}");
         assert!(blocks(text, true), "{text}");
     }
-    for text in ["cat plain/*", "cat held/*.txt", "echo held/*", "rm held/*"] {
+    for text in [
+        "cat plain/*",
+        "cat held/*.txt",
+        "echo held/*",
+        "rm held/*",
+        // No file that is there now.
+        "cat none/*",
+        "cd $D && wc -l *.txt",
+        "mkdir -p new && cd new && head *",
+    ] {
         assert!(!blocks(text, true), "{text}");
     }
 }
