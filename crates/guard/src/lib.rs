@@ -22,6 +22,7 @@ mod reading;
 mod repository;
 mod rules;
 pub mod secrets;
+mod sha256;
 #[cfg(test)]
 mod tests;
 mod tools;

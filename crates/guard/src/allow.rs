@@ -4,9 +4,7 @@
 //! in its `.gitleaksignore`, for everyone who works on it.
 
 use std::collections::BTreeSet;
-use std::io::Write;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -14,8 +12,8 @@ use serde_json::Value;
 use crate::added::fits;
 use crate::gate::content::{Git, Repository};
 use crate::guard::Guard;
-use crate::repository::program;
 use crate::secrets::is_guess;
+use crate::sha256;
 use crate::tools;
 use crate::world::World;
 
@@ -83,7 +81,7 @@ impl Guard {
                 if !is_guess(&item) {
                     return None;
                 }
-                let hash = sha256(&text[item.start..item.end], world.path)?;
+                let hash = sha256::hex(&text[item.start..item.end]);
                 let allow = self.allows.iter().find(|a| a.covers(&place, &hash))?;
                 used.insert(&*allow.id);
             }
@@ -133,31 +131,11 @@ fn name_of(url: &str) -> Option<String> {
     Some(format!("{host}/{path}"))
 }
 
-/// The hash as a tool of the system tells it. Only a call that would be blocked
-/// needs one, too rarely for a dependency.
-fn sha256(value: &[u8], programs: &[u8]) -> Option<String> {
-    let mut command = match program(programs, "sha256sum") {
-        Some(tool) => Command::new(tool),
-        None => {
-            let mut command = Command::new(program(programs, "shasum")?);
-            command.args(["-a", "256"]);
-            command
-        }
-    };
-    let command = command.stdin(Stdio::piped()).stdout(Stdio::piped());
-    let mut child = command.stderr(Stdio::null()).spawn().ok()?;
-    let written = child.stdin.take()?.write_all(value);
-    let output = child.wait_with_output().ok()?;
-    written.ok()?;
-    let text = String::from_utf8(output.stdout).ok()?;
-    let hash = text.split_whitespace().next()?;
-    (output.status.success() && hash.len() == 64).then(|| hash.to_owned())
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;
     use std::os::unix::ffi::OsStrExt;
+    use std::process::Command;
 
     use secret_filter_fake::{fake, seed};
     use serde_json::json;
@@ -191,7 +169,7 @@ mod tests {
             is_set: &|_| false,
         };
         let guard = |repository: &str, value: &str| {
-            let hash = sha256(value.as_bytes(), PROGRAMS).unwrap();
+            let hash = sha256::hex(value.as_bytes());
             let file = format!(
                 "version = 1\n[[allow]]\nid = \"a\"\nvalue_sha256 = \"{hash}\"\n\
                  repository = \"{repository}\"\npath = \"tests/*.txt\"\n"
