@@ -260,6 +260,7 @@ mod tests {
                     "d=$(mktemp -d); d=~; echo x > $d/.config/agent-guard/settings",
                     "d=$(mktemp -d); read d; echo x > $d/.config/agent-guard/settings",
                     "echo x > $d/.config/agent-guard/settings; d=$(mktemp -d)",
+                    "echo x > $d/.config/agent-guard/settings; sh <<'E'\nd=$(mktemp -d)\nE",
                     "d=$(mktemp -d); echo x > $d/../h/.config/agent-guard/settings",
                     "touch ~/.config/agent-guard/settings",
                     "cp -n a ~/.config/agent-guard/settings",

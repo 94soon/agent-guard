@@ -1200,7 +1200,7 @@ impl State<'_> {
             let raw = &text[piece.span.clone()];
             let more: Vec<Value> = match &piece.part {
                 Part::Mark => continue,
-                Part::Text if piece.quote == Quote::Ansi => match ansi(raw) {
+                Part::Text if piece.quote == Quote::Ansi => match quote::ansi(raw) {
                     Some(bytes) => vec![plain(bytes)],
                     None => return Fact::Unread,
                 },
@@ -1553,58 +1553,6 @@ fn printed_body(script: &Script, text: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     literal(&body.text).map(|text| captured(text.to_vec()))
-}
-
-// What `$'...'` holds. None for an escape this does not read.
-fn ansi(raw: &[u8]) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    let mut at = 0;
-    while at < raw.len() {
-        if raw[at] != b'\\' {
-            out.push(raw[at]);
-            at += 1;
-            continue;
-        }
-        let escape = *raw.get(at + 1)?;
-        at += 2;
-        let digits = |radix: u32, most: usize, from: usize| {
-            let digits = raw[from..].iter().take(most);
-            let len = digits
-                .take_while(|b| char::from(**b).is_digit(radix))
-                .count();
-            let text = std::str::from_utf8(&raw[from..from + len]).ok()?;
-            Some((u32::from_str_radix(text, radix).ok()?, len))
-        };
-        match escape {
-            b'n' => out.push(b'\n'),
-            b't' => out.push(b'\t'),
-            b'r' => out.push(b'\r'),
-            b'a' => out.push(7),
-            b'b' => out.push(8),
-            b'e' | b'E' => out.push(27),
-            b'f' => out.push(12),
-            b'v' => out.push(11),
-            b'\\' | b'\'' | b'"' | b'?' => out.push(escape),
-            b'x' => {
-                let (code, len) = digits(16, 2, at)?;
-                out.push(code as u8);
-                at += len;
-            }
-            b'0'..=b'7' => {
-                let (code, len) = digits(8, 3, at - 1)?;
-                out.push(code as u8);
-                at += len - 1;
-            }
-            b'u' | b'U' => {
-                let (code, len) = digits(16, if escape == b'u' { 4 } else { 8 }, at)?;
-                let mut bytes = [0; 4];
-                out.extend(char::from_u32(code)?.encode_utf8(&mut bytes).bytes());
-                at += len;
-            }
-            _ => return None,
-        }
-    }
-    Some(out)
 }
 
 /// The program names whose output or reading changes no later command.

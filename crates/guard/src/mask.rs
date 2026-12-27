@@ -586,6 +586,39 @@ mod tests {
     }
 
     #[test]
+    fn only_what_lies_in_the_figma_field_stays() {
+        let known = Known {
+            is_figma: true,
+            ..Known::default()
+        };
+        let text = r#"zone=quiet-harbor "fileKey": "abcabcabcabcabcabcabca" zone=quiet-harbor"#;
+        for (regex, expected) in [
+            ("[abc]{22}", text.to_owned()),
+            ("zone=([a-z-]+)", text.replace("quiet-harbor", MASK)),
+            (
+                "[abc]{22}\" zone",
+                text.replace("abcabcabcabcabcabcabca\" zone", MASK),
+            ),
+        ] {
+            let mut scanner = Scanner::default();
+            let rule = format!("version = 1\n[[rules]]\nid = \"x\"\nregex = '{regex}'\n");
+            scanner.add_rules("secrets.toml".into(), &rule).unwrap();
+            let mut result = json!({ "text": text });
+            scanner.mask_result(&mut result, &known).unwrap();
+            assert_eq!(result["text"], expected, "{regex}");
+        }
+    }
+
+    #[test]
+    fn a_field_beside_the_bytes_of_an_image_is_no_part_of_it() {
+        let source = json!({"type": "base64", "media_type": "image/png", "data": "iVBO"});
+        let mut result = json!({"type": "image", "source": source, "note": {"data": "text"}});
+        withhold(&mut result);
+        assert_eq!(result["source"]["data"], "iVBO");
+        assert_eq!(result["note"]["data"], MASK);
+    }
+
+    #[test]
     fn a_path_that_the_model_gave_stays() {
         let token = fake("github-pat", seed());
         let path = format!("/w/{}", token.value());

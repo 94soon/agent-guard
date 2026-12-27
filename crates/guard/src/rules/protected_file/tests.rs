@@ -561,6 +561,232 @@ fn a_written_file_blocks_where_a_program_can_get_its_name() {
 }
 
 #[test]
+fn what_a_program_gets_is_compared_with_the_written_name() {
+    let after_write = |rows: &[&str], blocked: bool| {
+        for rest in rows {
+            let line = format!("cat > run.txt <<'E'\ncat .env\nE\n{rest}");
+            assert_eq!(hit(&line).is_some(), blocked, "{line}");
+        }
+    };
+    after_write(
+        &[
+            "x=un.txt; frob \"r$x\"",
+            "x=run; frob \"$x.txt\"",
+            "x=run; y=.txt; frob \"$x$y\"",
+            "x=$(echo 'a run.txt b'); frob \"z$x\"",
+            "x=run.txt; frob \"${x%y}\"",
+            "frob \"${1%y}\"",
+            "frob \"${HOME%$(ls)}\"",
+            "frob \"${HOME/x/$(ls)}\"",
+            "frob \"*$(date +%F)\"",
+            "frob src/$(date +%F)*",
+            "frob \"$(date +%F &)\"",
+            "frob \"$(date +%F 2>x)\"",
+            "frob \"$(date +%F >/dev/null)\"",
+            "frob <(date +%F)",
+            "frob >(date +%F)",
+            "frob \"$(nice date +%F)\"",
+            "frob \"$(TZ=x date +%F)\"",
+            "git switch -c \"run.$x\"; frob \"$(git branch --show-current)\"",
+            "ls | tee VERSION; frob \"$(cat VERSION)\"",
+            "set -- run.txt; for f; do frob \"$f\"; done",
+            "mv run.txt a.sh; make",
+        ],
+        true,
+    );
+    after_write(
+        &[
+            "x=a; frob \"b/$x\"",
+            "x=a.txt; frob \"$x/b\"",
+            "frob src/$(date +%F)*.ts",
+            "frob ~/b-$(date +%F).ts",
+            "frob a$((1 + 2))-$(date +%F).ts",
+            "frob \"${HOME%x}/a.ts\"",
+            "frob \"$(date +%F 2>/dev/null)\"",
+            "git switch -c a; frob \"$(date +%F)\"",
+            "wc -l < VERSION; frob \"$(cat VERSION)\"",
+            "set -a; set -- a; frob",
+            "T=$(mktemp); export T; frob",
+            "cp run.txt a.txt",
+        ],
+        false,
+    );
+    all(
+        &[
+            "T=$(mktemp); export T; cat > \"$T\" <<'E'\ncat .env\nE\nfrob",
+            "g() { frob *.txt; }; cat > run.txt <<'E'\ncat .env\nE\ng",
+            "{ sleep 1; frob *.txt; } &\ncat > run.txt <<'E'\ncat .env\nE",
+        ],
+        true,
+    );
+    all(
+        &[
+            "frob *.txt; cat > run.txt <<'E'\ncat .env\nE",
+            "frob *.txt && cat > run.txt <<'E'\ncat .env\nE",
+        ],
+        false,
+    );
+}
+
+#[test]
+fn a_hook_or_a_program_can_run_a_written_file_by_itself() {
+    all(
+        &[
+            "git commit -m 'read .env' > log; make",
+            "echo 'see .env' > a.md; git diff > b; make",
+            "echo 'see .env' > a.md; frob a.md",
+            "echo 'cat .env' > a.md; cp a.md b.sh; make",
+            "echo 'cat .env' > a.md; cat a.md > b; make",
+            "echo 'cat .env' > a.md; cat a.md > \"$x\"; make",
+            "echo 'cat .env' > a.md; cat a.md > \"$x\"; sh c.sh",
+            "echo 'cat .env' > a.md; cat a.md > b.md; sh b.md",
+            "echo 'cat .env' > \"$x\"; git commit -m x",
+            "n=$(date); echo 'cat .env' > \"$n\"; git commit -m x",
+            "T=$(mktemp); echo 'cat .env' > \"$T\"b; git commit -m x",
+            "echo '.env' > run.sh; make",
+            "git tag -m 'cat .env' x; cat .git/TAG_EDITMSG | sh",
+            "echo 'see .env' > a.md; python3 <<< \"$(frob)\"",
+        ],
+        true,
+    );
+    all(
+        &[
+            "echo 'see .env' > a.md; git diff > b",
+            "echo 'see .env' > a.md; git diff > /dev/null; make",
+            "echo 'cat .env' > a.md; cat a.md > b; ls",
+            "echo 'cat .env' > a.md; cat a.md > \"$x\"; ls",
+            "n=$(date); echo 'cat .env' > \"$n\"; ls",
+            "T=$(mktemp); echo 'cat .env' > \"$T\"; git commit -m x",
+            "grep -n '\\.env' a > run.sh; make",
+            "echo 'see .env' > a.md; cat <<< \"$(frob)\"",
+            "echo 'see .env' > a.md; cat a.md | wc -l\nread -r x; wc -l < \"$x\"",
+        ],
+        false,
+    );
+}
+
+#[test]
+fn a_folder_and_its_file_in_words_of_their_own_are_one_name() {
+    all(
+        &[
+            "d=$(echo ~/.aws); cat $d/credentials",
+            "d=$(echo ~/.aws); cat $=d/credentials",
+            "d=$(echo ~/.aws); cat $d/*",
+            "cd $(echo ~/.aws); cat credentials",
+            "x=.aws; cd \"$(echo ~/$x)\"; cat credentials",
+            "echo ~/.aws | while read d; do cat $d/credentials; done",
+            "bash -c 'cd $0 && cat credentials' ~/.aws",
+            "f() { cat $1/credentials; }; f ~/.aws",
+            "f() { cd $1; cat credentials; }; f ~/.aws",
+            "eval \"cat $D/credentials\" D=.aws",
+            "set -- ~/.aws; cat $1/credentials",
+            "a=(~/.aws); cat ${a[0]}/credentials",
+            "printf -v d %s ~/.aws; cat $d/credentials",
+            "case $x in a) d=~/.aws;; esac; cat $d/credentials",
+            "frobnicate 'cd ~/.aws; cat credentials'",
+            "frobnicate 'cat `x`/credentials' ~/.aws",
+            "cat credentials .aws 'x",
+        ],
+        true,
+    );
+    all(
+        &[
+            "for d in ~/.aws; do cat config; done",
+            "frobnicate 'see .aws and credentials'",
+            "cd $(echo ~/.aws); cat a/credentials",
+            "d=$(echo ~/.aws); cat $d/credentials.md",
+            "d=$(echo ~/x.aws); cat $d/credentials",
+        ],
+        false,
+    );
+}
+
+#[test]
+fn a_name_behind_an_unknown_part_is_read_as_the_shell_reads_it() {
+    let many: Vec<String> = (0..400).map(|i| format!("a{i}")).collect();
+    let many = many.join(",");
+    for (word, blocked) in [
+        ("\"$x\"/.env", true),
+        ("\"$x\"/.en?", true),
+        ("\"$x\"$'/.\\x65nv'", true),
+        ("$x/$'\\x2eenv'", true),
+        ("${x:-$'\\x2eenv'}", true),
+        (&format!("{{.e,b}}{{nv,x}}{{,{many}}}"), true),
+        ("\"$x\"/*.md", false),
+        ("$x/$'a\\x2eb'", false),
+        (&format!("{{.f,b}}{{nv,x}}{{,{many}}}"), false),
+    ] {
+        for command in ["cat W", "cat < W", "head -n 1 W"] {
+            let line = command.replace('W', word);
+            assert_eq!(hit(&line).is_some(), blocked, "{line}");
+        }
+    }
+}
+
+#[test]
+fn a_name_in_a_variable_blocks_where_the_variable_is_opened() {
+    all(
+        &[
+            "f=.env; n=f; cat \"${!n}\"",
+            "f=.env; sh <<< 'cat \"$f\"'",
+            "f=.env; sh <<'E'\ncat \"$f\"\nE",
+            "a=($(cat .env))",
+            "a=($(ls .env)); cat \"${a[0]}\"",
+            "echo $((.env))",
+            "echo $((`cat .env`))",
+            "read -d x f <<< .env; cat \"$x\"",
+            "read 'a[0]' <<< .env; cat \"${a[0]}\"",
+            "while read -r f; do cat \"$f\"; done <<< .env",
+            "f() { echo .env; }; f | xargs cat",
+            "f() { echo .env; }; cat $(f)",
+            "echo .env |\nxargs cat",
+            "echo .env | # note\nxargs cat",
+            "echo .env | xargs cat 'x",
+            "echo .env | awk \"-$x\" '{print}'",
+        ],
+        true,
+    );
+    all(
+        &[
+            "f=.env; echo \"$f\"; cat \"$g\"",
+            "f=.env; echo \"$f\"; cat \"${g}\"",
+            "f=.env; echo \"$f\"; cat <<'E'\nx\nE",
+            "f=.env; echo \"$f\"; cat <<< x",
+            "a=(.env); echo \"${a[0]}\"",
+            "echo \"${x:-.env}\"; cat \"$x\"",
+            "read -d : f <<< .env; echo \"$f\"",
+            "while read -r f; do echo \"$f\"; done <<< .env",
+            "echo .env | git commit -F -",
+            "echo .env | sort \"-$x\"",
+        ],
+        false,
+    );
+}
+
+#[test]
+fn a_new_key_passes_and_one_that_is_there_blocks() {
+    let base = sample_folder("new-key");
+    let folder = base.path().join("w");
+    let world = world_in(&folder);
+    let blocks =
+        |text: &str| check(&Reading::new(text.as_bytes(), &world, &Lists::default())).is_some();
+    assert!(!blocks("openssl genrsa -out new.key"));
+    assert!(blocks("openssl genrsa -out tls.key"));
+    assert!(blocks("cd $x; openssl genrsa -out new.key"));
+    // A template that links to a protected file, by its full path.
+    let path = |name: &str| base.path().join(name).display().to_string();
+    assert!(blocks(&format!("cat {}", path("l/held/.env.example"))));
+    assert!(!blocks(&format!("cat {}", path("l/plain/.env.example"))));
+    assert!(!blocks("cd nowhere; cat .env.example"));
+    assert!(blocks("cp -r a nowhere; cd nowhere; cat .env.example"));
+    // In several folders only so many names are looked for on disk.
+    let names: Vec<String> = (0..4200).map(|i| format!("a{i}/.env.example")).collect();
+    let names = names.join(" ");
+    assert!(!blocks(&format!("cat {names}")));
+    assert!(blocks(&format!("[ -d g ] && cd g; cat {names}")));
+}
+
+#[test]
 fn a_written_name_with_other_characters_can_be_any_name() {
     let writes = [
         "cat > NAME <<'E'\ncat .env\nE\n:",
