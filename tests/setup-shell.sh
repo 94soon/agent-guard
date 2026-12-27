@@ -640,8 +640,9 @@ ss_start_path="$CASE_ROOT/scanner:$(dirname "$(command -v jq)"):$(dirname "$(com
 session_start_message() {  # $1 = HOME (default: $ss_start_home), $2 = inherited marker
   env -u AGENT_GUARD_SHELL_INIT_VERSION ${2:+AGENT_GUARD_SHELL_INIT_VERSION=$2} \
     HOME="${1:-$ss_start_home}" SHELL=/bin/zsh \
-    AGENT_GUARD_HOOK_HOST=claude PATH="$ss_start_path" \
-    "$PLUGIN_ROOT/bin/agent-guard" hook-session-start 2>/dev/null
+    AGENT_GUARD_HOOK_HOST=claude \
+    PATH="$ss_start_path" AG_TEST_HOME_ROOT="$CASE_ROOT" AG_TEST_CLI="$PLUGIN_ROOT/bin/agent-guard" \
+    sh "$ROOT/tests/helpers/agent-guard-personal" hook-session-start 2>/dev/null
 }
 if PATH="$ss_start_path" command -v agent-guard >/dev/null 2>&1; then
   printf 'skip - agent-guard is on the minimal PATH; skipped SessionStart resolver-file checks\n'
@@ -684,7 +685,9 @@ else
   mv "$ss_fish_home/.agent-guard/shell-init.sh" "$CASE_ROOT/fish-init.moved"
   case "$(env -u AGENT_GUARD_SHELL_INIT_VERSION AGENT_GUARD_SHELL_INIT_VERSION="$ss_version" \
       HOME="$ss_fish_home" SHELL=/usr/bin/fish AGENT_GUARD_HOOK_HOST=claude \
-      PATH="$ss_start_path" "$PLUGIN_ROOT/bin/agent-guard" hook-session-start 2>/dev/null)" in
+      PATH="$ss_start_path" \
+      AG_TEST_HOME_ROOT="$CASE_ROOT" AG_TEST_CLI="$PLUGIN_ROOT/bin/agent-guard" \
+      sh "$ROOT/tests/helpers/agent-guard-personal" hook-session-start 2>/dev/null)" in
     *'does not cover both'*) ok "SessionStart reports partial fish coverage despite an inherited marker" ;;
     *) not_ok "SessionStart reports partial fish coverage despite an inherited marker" ;;
   esac
