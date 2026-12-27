@@ -11,10 +11,10 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::rc::Rc;
 
-use cmdfacts::{Cwd, Made, clean};
+use cmdfacts::{Command, Cwd, Made, Role, Word, clean, names_in, words_of};
 use indexmap::IndexSet;
 
-use crate::lists::{Lists, is_exempt};
+use crate::lists::{Lists, is_exempt, normalize};
 use crate::matcher::{Matcher, Place};
 use crate::world::World;
 
@@ -32,17 +32,22 @@ pub struct Dirs {
     // For a name that is not exempt, and for one that is.
     lists: [List; 2],
     tried: HashSet<(Made, Vec<u8>)>,
+    // The places that the words of the last command lead to.
+    named: Option<(*const Command, Places)>,
 }
 
 #[derive(Default)]
 struct List {
     matcher: Option<Matcher>,
-    // The places the folders of `read` lead to, each with the first one.
+    // The places the folders of `read` lead to.
     read: Rc<Cwd>,
-    places: Vec<(Place, Vec<u8>)>,
+    places: Places,
     // The same for all that `steps` lead to.
-    all: Option<Vec<(Place, Vec<u8>)>>,
+    all: Option<Places>,
 }
+
+// Each place with the first folder that leads there.
+type Places = Vec<(Place, Vec<u8>)>;
 
 impl List {
     fn first(
@@ -72,14 +77,14 @@ impl List {
     }
 }
 
-fn add(places: &mut Vec<(Place, Vec<u8>)>, place: Place, dir: Vec<u8>) {
+fn add(places: &mut Places, place: Place, dir: Vec<u8>) {
     if !places.iter().any(|(known, _)| *known == place) {
         places.push((place, dir));
     }
 }
 
 // The places every folder leads to that `steps` reach in any order.
-fn all_places(matcher: &mut Matcher, steps: &IndexSet<Vec<u8>>) -> Vec<(Place, Vec<u8>)> {
+fn all_places(matcher: &mut Matcher, steps: &IndexSet<Vec<u8>>) -> Places {
     let (from_root, relative): (Vec<_>, Vec<_>) =
         steps.iter().partition(|step| step.starts_with(b"/"));
     // `..` can lead to any folder above one of them.
@@ -156,6 +161,38 @@ impl Dirs {
                 (dir == world.cwd || there()) && !protected.is_safe(path, world.folder())
             },
         )
+    }
+
+    /// The first full path of the relative `path` that is protected, where the
+    /// command may work in any folder its words name: `tar -C DIR NAME`.
+    pub fn protected_in_named(
+        &mut self,
+        path: &[u8],
+        command: &Command,
+        protected: &Lists,
+        world: &World<'_>,
+    ) -> Option<Vec<u8>> {
+        let matcher = self.lists[0]
+            .matcher
+            .get_or_insert_with(|| protected.matcher(false));
+        let command_at = std::ptr::from_ref(command);
+        if self.named.as_ref().is_none_or(|(at, _)| *at != command_at) {
+            let may_lead =
+                |word: &&Word| matches!(word.role, Role::Unknown | Role::Option | Role::Chdir);
+            let names = words_of(command).filter(may_lead).flat_map(names_in);
+            // `-v FROM:TO` names no folder to work in.
+            let names = names.filter(|name| !name.contains(&b':') && !is_exempt(name));
+            let mut steps: IndexSet<_> = match self.now.unsure {
+                true => self.steps.clone(),
+                false => self.now.dirs.iter().cloned().collect(),
+            };
+            steps.extend(names.map(|name| clean(&normalize(name, world.home))));
+            self.named = Some((command_at, all_places(matcher, &steps)));
+        }
+        let (_, places) = self.named.as_ref()?;
+        let mut places = places.iter();
+        let held = places.find(|(place, _)| matcher.matches_after(place, path));
+        held.map(|(_, dir)| [dir, &b"/"[..], path].concat())
     }
 
     /// The first full path of the relative `glob` that `opens` a protected file.

@@ -91,6 +91,23 @@ fn the_exclusions_stand_at_the_end_of_the_search() {
 }
 
 #[test]
+fn git_searches_the_folder_of_its_option() {
+    let folder = folder_with(&["a.ts", "held/.env", "plain/a.ts"]);
+    for options in [
+        "-C DIR",
+        "-C DIR -c a.b=c",
+        "-c a.b=c -C DIR",
+        "--odd -C DIR",
+    ] {
+        for (dir, is_held) in [("held", true), ("plain", false)] {
+            let text = format!("git {options} grep --no-index x").replace("DIR", dir);
+            let plan = plan_in(&folder, &text);
+            assert_eq!(plan != Plan::Unchanged, is_held, "{text}");
+        }
+    }
+}
+
+#[test]
 fn a_file_given_by_name_is_no_folder() {
     let files = [".env.example", "env.py", "src/env.ts", "src/env.d.ts"];
     let folder = folder_with(&files);

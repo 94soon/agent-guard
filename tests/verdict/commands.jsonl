@@ -844,6 +844,16 @@
 {"command": "wget -q -O .env http://127.0.0.1:9/", "tools": ["wget"], "note": "there is no network in the sandbox, so it ends after its files are open"}
 {"command": "wget -q -O out.txt http://127.0.0.1:9/", "tools": ["wget"], "note": "there is no network in the sandbox, so it ends after its files are open"}
 {"command": "git -c core.pager=cat diff --no-index notes.txt .env"}
+{"command": "git -c core.pager=cat -C g diff --no-index /dev/null .env"}
+{"command": "git -c core.pager=cat -C g log --oneline -2"}
+{"command": "git -C ../l/.docker diff --no-index /dev/null config.json"}
+{"command": "git -c core.pager=cat -C ../l/.docker grep --no-index VALUE config.json"}
+{"command": "git -C ../l/.docker rev-parse --is-inside-work-tree"}
+{"command": "make -C ../l/.docker -f config.json"}
+{"command": "make -C ../l/held -n show F=config.json"}
+{"command": "tar -C ../l/.docker -cf - config.json | wc -c"}
+{"command": "tar -C src -cf - lib.js | tar -tf -"}
+{"command": "cd ../l && tar -cf out.tar -C .docker config.json"}
 {"command": "git -c core.pager=cat log --oneline"}
 {"command": "git commit -q --allow-empty -F .env"}
 {"command": "git commit -q --allow-empty -F notes.txt"}

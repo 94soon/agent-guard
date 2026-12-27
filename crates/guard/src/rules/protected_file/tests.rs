@@ -1833,6 +1833,63 @@ fn a_variable_that_changes_how_options_read_leaves_the_words_open() {
 }
 
 #[test]
+fn a_folder_option_leads_to_the_same_answer_as_a_cd() {
+    // `config.json` is protected in `.docker` only.
+    let opens = [
+        "make -C DIR -f config.json",
+        "make --directory=DIR -f ./config.json",
+        "tar -cf \"$OUT\" -C DIR config.json",
+        "sudo -D DIR -Z cat config.json",
+        "git -C DIR show HEAD:config.json",
+        "git -C DIR show HEAD:./config.json",
+        "git -C DIR diff -- ':(top)config.json'",
+        "git -C DIR grep --no-index x config.json",
+        "git -C DIR -c a.b=c grep --no-index x config.json",
+        "git --odd -C DIR hash-object config.json",
+        "cd DIR && git log -p config.json",
+        "cd DIR && make -f config.json",
+    ];
+    for text in opens {
+        for (dir, blocked) in [
+            (".docker", true),
+            ("~/.docker", true),
+            ("$HOME/.docker/x/..", true),
+            ("/srv/.Docker/", true),
+            ("docker", false),
+            (".docker/x", false),
+            (".docker.d", false),
+        ] {
+            let text = text.replace("DIR", dir);
+            assert_eq!(hit(&text).is_some(), blocked, "{text}");
+        }
+    }
+    all(
+        &[
+            // Each folder goes on from the one before.
+            "make -C .config -C gh hosts.yml",
+            "cd .config && make -C gh hosts.yml",
+            "cd $X; make -C .docker config.json",
+        ],
+        true,
+    );
+    all(
+        &[
+            "git -C .docker log --oneline",
+            "git -C .docker log --grep config.json",
+            "git -C .docker commit -m 'fix: read config.json'",
+            "git -C .docker diff -- ':!config.json'",
+            "make -C .docker build",
+            "make config.json",
+            "ls .docker config.json",
+            "docker --env-file .env.example compose -f config.json up",
+            // This one names no folder to work in.
+            "docker run -v ~/.kube:/root/.kube image config view",
+        ],
+        false,
+    );
+}
+
+#[test]
 fn a_word_names_a_folder_by_its_last_part() {
     for (word, both) in [("/x/.d", true), (".d/", true), ("x.d", false), ("/", false)] {
         assert_eq!(ends_with_dir(word.as_bytes(), b".d"), both, "{word}");
@@ -1853,6 +1910,7 @@ fn sample_folder(label: &str) -> Folder {
         "w/src/a.ts",
         "w/src/env.ts",
         "w/sub/.env.example",
+        "l/.docker/config.json",
         "l/plain/.env.example",
     ] {
         base.write(name);

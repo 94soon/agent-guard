@@ -42,7 +42,8 @@ LIMIT = 20
 # The most a command stored as opened runs again when the log of macOS shows no denial.
 AGAIN = 5
 # The protected files of the folder.
-PROTECTED = ("w/.env", "w/.env.local", "w/state.env", "w/tls.key", "w/g/.env", "h/logs/tls.key")
+PROTECTED = ("w/.env", "w/.env.local", "w/state.env", "w/tls.key", "w/g/.env", "h/logs/tls.key",
+             "l/.docker/config.json")
 FILES = {
     "h/logs/app.log": "accepted [10.0.0.1:443]\n",
     "w/README.md": "# demo\n",

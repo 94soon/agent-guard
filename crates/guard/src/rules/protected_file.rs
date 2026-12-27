@@ -967,6 +967,9 @@ impl Judge<'_> {
             }
             self.look_for_glob(word);
         }
+        if let Some(held) = self.names_file_in_folder(word, command) {
+            self.found(&Out::Loose, held, None);
+        }
         match word.role {
             Role::Pattern if several => {
                 // `{a,b}`: a is the pattern, b a file.
@@ -1280,6 +1283,30 @@ impl Judge<'_> {
             } else {
                 self.dirs.protected(&path, lists, world)
             }
+        })
+    }
+
+    // The same for a name that is protected in some folder only, where another
+    // word of the command names that folder.
+    fn names_file_in_folder(&mut self, word: &Word, command: &Command) -> Option<Vec<u8>> {
+        let is_git = command.name == Fact::Known(b"git".to_vec());
+        let may_name = match word.role {
+            Role::Unknown | Role::Option => true,
+            Role::Filter => is_git,
+            _ => false,
+        };
+        if !may_name || !self.names.are_protected() {
+            return None;
+        }
+        let (lists, world) = (self.names.lists, self.world);
+        names_in(word).find_map(|name| {
+            // `HEAD:NAME` and `:(top)NAME`
+            let mut parts = name.rsplit(|b| is_git && b":)".contains(b));
+            let path = normalize(parts.next()?, world.home);
+            if path.starts_with(b"/") || is_exempt(&path) || !lists.needs_folder(&path) {
+                return None;
+            }
+            self.dirs.protected_in_named(&path, command, lists, world)
         })
     }
 

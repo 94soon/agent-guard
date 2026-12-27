@@ -308,20 +308,34 @@ pub fn assign(name: &[u8], args: &[Arg<'_>]) -> Vec<(Role, usize)> {
     let mut under: Vec<&Row> = all.iter().filter(|r| r.under == "-").copied().collect();
     if under.len() < all.len() {
         // The options before the subcommand, and the subcommand.
+        let mut is_known = true;
         while let Some(Some(word)) = words.get(out.len()) {
             if !is_option(word) {
                 break;
             }
             match option(&under, word) {
                 Opt::Flag => out.push((Role::Option, 0)),
-                // `git -c` can change what the subcommand runs.
-                Opt::Value(None, row)
-                    if out.len() + 1 < words.len() && row.role != Some(Role::Unknown) =>
-                {
-                    out.extend([(Role::Option, 0), (row.role.unwrap_or(Role::Unknown), 0)]);
+                Opt::Value(None, row) if out.len() + 1 < words.len() => {
+                    let role = row.role.unwrap_or(Role::Unknown);
+                    // `git -c` can change what the subcommand runs.
+                    is_known &= role != Role::Unknown;
+                    out.extend([(Role::Option, 0), (role, 0)]);
                 }
-                _ => return unknown(words),
+                _ => {
+                    is_known = false;
+                    out.push((Role::Option, 0));
+                }
             }
+        }
+        if !is_known {
+            // It still runs in the folder that `-C` names.
+            let mut roles = unknown(words);
+            for (role, found) in roles.iter_mut().zip(out) {
+                if found.0 == Role::Chdir {
+                    *role = found;
+                }
+            }
+            return roles;
         }
         for len in [2, 1] {
             let sub: Option<Vec<&[u8]>> = words[out.len()..].iter().take(len).copied().collect();
@@ -688,6 +702,14 @@ mod tests {
             ("git -C d commit -m a b", {
                 vec![Option, Chdir, Name, Option, Message, Filter]
             }),
+            // `-c` leaves open what the subcommand does, and not where.
+            (
+                "git -c a.b=c -C d --odd -C e show f",
+                vec![
+                    Option, Unknown, Option, Chdir, Option, Option, Chdir, Unknown, Unknown,
+                ],
+            ),
+            ("git -c -C d show", vec![Option, Option, Unknown, Unknown]),
             ("git commit -e -m a", vec![Name, Option, Option, Unknown]),
             ("gh pr create --body=a", vec![Name, Name, Message]),
             (

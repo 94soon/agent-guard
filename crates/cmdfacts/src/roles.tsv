@@ -197,6 +197,7 @@ openssl	req,genrsa,genpkey,ecparam	-newkey -days -subj -addext -algorithm -pkeyo
 
 git	-	-C	chdir	-
 git	-	--no-pager	flag	-
+git	-	-c --config-env --git-dir --work-tree --namespace	unknown	-
 git	commit	-m --message	message	-e --edit
 git	commit	-F --file	read	-
 git	commit	-[aqsvn] --all --quiet --verbose --signoff --no-signoff --no-edit --amend --allow-empty --allow-empty-message --only --include --dry-run --no-verify --no-gpg-sign	flag	-

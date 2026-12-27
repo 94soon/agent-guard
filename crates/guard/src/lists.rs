@@ -152,6 +152,13 @@ impl Lists {
         })
     }
 
+    /// Whether a file of this name is protected in some folder only.
+    pub(crate) fn needs_folder(&self, path: &[u8]) -> bool {
+        let name = self.folded(basename(path));
+        let mut entries = self.names().filter_map(|entry| entry.rsplit_once('/'));
+        entries.any(|(_, last)| self.fits(last, &name))
+    }
+
     /// Whether the last commit holds a file as it is now, so that a protected
     /// name hides nothing. An entry with a folder in it stays protected, and so
     /// does a name with a link or a `..` in it.
