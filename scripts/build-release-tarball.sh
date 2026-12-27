@@ -9,13 +9,12 @@ stage=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-release.XXXXXX")
 trap 'rm -rf "$stage"' EXIT INT TERM
 
 cp -R "$ROOT/plugins/agent-guard/." "$stage/"
-# Qualification and release callers provide already executed, native artifacts.
-# Source-only archives retain the shell implementation and do not build/download.
+# A release passes the folder that scripts/prepare-native-release.sh filled.
+# Without it the archive holds only what this checkout built into libexec.
 if [ -n "${AGENT_GUARD_NATIVE_ARTIFACT_DIR:-}" ]; then
   mkdir -p "$stage/libexec"
-  for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl \
-    aarch64-apple-darwin; do
-    name="agent-guard-redact-$target"
+  for platform in Darwin-arm64 Darwin-x86_64 Linux-x86_64 Linux-aarch64 Linux-armv7l Linux-armv6l Linux-i686; do
+    name="agent-guard-hook-$platform"
     source="$AGENT_GUARD_NATIVE_ARTIFACT_DIR/$name"
     [ -f "$source" ] && [ ! -L "$source" ] && [ -f "$source.sha256" ] && [ ! -L "$source.sha256" ] \
       || { echo "missing regular native artifact: $name" >&2; exit 2; }

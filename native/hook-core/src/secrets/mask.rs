@@ -7,7 +7,7 @@ use std::io::Read;
 use std::ops::Range;
 use std::path::Path;
 
-use aho_corasick::AhoCorasick;
+use aho_corasick::{AhoCorasick, AhoCorasickKind};
 use secret_filter::{Class, Found, Origin};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -401,7 +401,12 @@ fn with_copies(text: &[u8], found: Vec<Range<usize>>) -> Result<Vec<Range<usize>
     if values.is_empty() {
         return Ok(ranges);
     }
-    let search = AhoCorasick::new(&values).map_err(|_| "there are too many values to mask")?;
+    // Not a DFA, the default for few values: for a long value that repeats
+    // itself, the time to build one grows with the square of the length.
+    let search = AhoCorasick::builder()
+        .kind(Some(AhoCorasickKind::ContiguousNFA))
+        .build(&values)
+        .map_err(|_| "there are too many values to mask")?;
     let copies: Vec<_> = search
         .find_overlapping_iter(text)
         .map(|copy| copy.range())

@@ -1,10 +1,8 @@
 mod common;
-mod contracts;
+mod coverage;
 mod hooks;
 mod measure;
 mod parity;
-mod scanner;
-mod verification;
 use common::*;
 
 fn main() {
@@ -16,30 +14,6 @@ fn main() {
 }
 
 const COMMANDS: &[Subcommand] = &[
-    Subcommand {
-        name: "native-redaction",
-        options: Some(&["--core", "--source"]),
-        flags: &[],
-        run: contracts::differential,
-    },
-    Subcommand {
-        name: "native-integration",
-        options: Some(&["--core", "--scanner"]),
-        flags: &[],
-        run: contracts::integration,
-    },
-    Subcommand {
-        name: "scanner-differential",
-        options: Some(&[
-            "--scanner",
-            "--candidate-scanner",
-            "--control-scanner",
-            "--source",
-            "--out",
-        ]),
-        flags: &[],
-        run: scanner::differential,
-    },
     // The destination and child argv are positional and must pass through.
     Subcommand {
         name: "resource-sample",
@@ -52,40 +26,13 @@ const COMMANDS: &[Subcommand] = &[
         options: Some(&[
             "--binary",
             "--baseline",
-            "--native-core",
-            "--host",
             "--scanner",
-            "--candidate-scanner",
-            "--audit-state",
             "--runs",
             "--timeout",
             "--case",
         ]),
-        flags: &[
-            "--resources",
-            "--include-boundaries",
-            "--trace-processes",
-            "--packaged-native",
-            "--baseline-packaged-native",
-            "--settings-file",
-        ],
+        flags: &[],
         run: measure::latency,
-    },
-    Subcommand {
-        name: "hook-latency",
-        options: Some(&[
-            "--binary",
-            "--scanner",
-            "--helper",
-            "--entry",
-            "--runs",
-            "--timeout",
-            "--case",
-            "--arm",
-            "--out",
-        ]),
-        flags: &["--unverified"],
-        run: hooks::latency,
     },
     Subcommand {
         name: "cli-differential",
@@ -96,7 +43,6 @@ const COMMANDS: &[Subcommand] = &[
             "--candidate-shell",
             "--baseline-env",
             "--candidate-env",
-            "--scanner",
             "--corpus",
             "--entry",
             "--case",
@@ -109,34 +55,16 @@ const COMMANDS: &[Subcommand] = &[
         run: parity::differential,
     },
     Subcommand {
-        name: "kernel",
-        options: Some(&["--core", "--runs"]),
-        flags: &[],
-        run: measure::kernel,
-    },
-    Subcommand {
-        name: "load",
-        options: Some(&["--binary", "--core", "--scanner", "--workers", "--requests"]),
-        flags: &["--packaged-native"],
-        run: measure::load,
-    },
-    Subcommand {
-        name: "verify",
-        options: Some(&["--out", "--native-core", "--shards"]),
-        flags: &[],
-        run: verification::verify,
-    },
-    Subcommand {
         name: "refresh-selected-bash",
         options: Some(&[]),
         flags: &[],
-        run: verification::refresh_selected_bash,
+        run: coverage::refresh_selected_bash,
     },
     Subcommand {
         name: "measure-selected-bash",
         options: Some(&[]),
         flags: &[],
-        run: verification::selected_bash,
+        run: coverage::selected_bash,
     },
 ];
 

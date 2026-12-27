@@ -1,0 +1,13 @@
+# Two texts that the suites use as a secret, beside the rules of the package.
+[extend]
+useDefault = true
+
+[[rules]]
+id = "test-marker"
+description = "Marker of the test suites"
+regex = '''AGENT_GUARD_TEST_SECRET'''
+
+[[rules]]
+id = "test-private-key"
+description = "Words of a private key"
+regex = '''PRIVATE KEY'''

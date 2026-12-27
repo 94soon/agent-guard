@@ -2,73 +2,6 @@ use crate::common::*;
 use serde_json::json;
 use std::{collections::BTreeSet, path::Path};
 
-pub fn verify(args: &Args) -> Result<()> {
-    let out = std::path::PathBuf::from(args.get("--out")?);
-    std::fs::create_dir_all(&out)?;
-    let out = std::fs::canonicalize(out)?;
-    let core = absolute(args.get("--native-core")?)?;
-    // The CLI and its modules: a module changed during the run is not stable,
-    // and one that cannot be read at the start fails the run before it runs.
-    let before = match cli_digest(Path::new(&cli()?)) {
-        Ok(digest) => digest,
-        Err(error) => {
-            let report = json!({"before_sha256": format!("unreadable: {error}"), "stable": false, "results": []});
-            write_json(out.join("verification.json"), &report)?;
-            return Err(error);
-        }
-    };
-    let shards: Vec<usize> = if let Some(index) = args.values.iter().rposition(|s| s == "--shards")
-    {
-        args.values[index + 1..]
-            .iter()
-            .take_while(|s| !s.starts_with("--"))
-            .map(|s| s.parse())
-            .collect::<std::result::Result<_, _>>()?
-    } else {
-        (1..=5).collect()
-    };
-    ensure(
-        !shards.is_empty() && shards.iter().all(|s| (1..=5).contains(s)),
-        "shards must be 1..5",
-    )?;
-    let mut jobs: Vec<_> = shards.iter().map(|s| (*s, false)).collect();
-    jobs.push((4, true));
-    let mut rows = Vec::new();
-    for pair in jobs.chunks(2) {
-        let result = std::thread::scope(|scope| {
-            let handles:Vec<_>=pair.iter().map(|&(shard,native)| {let core=&core;let out=&out;scope.spawn(move || -> Result<_> {
-                let label=format!("{}-{shard}",if native{"native"}else{"shell"});
-                let env=Env::from([("AGENT_GUARD_TEST_SHARD".into(),shard.to_string()),("AGENT_GUARD_EXPERIMENTAL_REDACTOR".into(),"shell".into()),("AGENT_GUARD_RUST_CORE_BIN".into(),core.clone())]);
-                let log_path=out.join(format!("{label}.log"));
-                let command=vec!["sh".into(),"-c".into(),"log=$1; shift; exec \"$@\" >\"$log\" 2>&1".into(),"verify".into(),log_path.display().to_string(),"sh".into(),if native{"tests/native-suite.sh"}else{"tests/run.sh"}.into()];
-                let (elapsed,result)=invoke(&command,b"",&env,Some(&root()?),3600.0)?;
-                let log=std::fs::read(log_path)?;
-                let text=String::from_utf8_lossy(&log);
-                let summary:Vec<_>=text.lines().filter(|s|["passed:","failed:","not ok -"].iter().any(|prefix|s.starts_with(prefix))).collect();
-                Ok(json!({"label":label,"status":result.status.code().unwrap_or(1),"seconds":elapsed,"summary":summary,"real_scanner_skipped":text.contains("skipped real-gitleaks")}))
-            })}).collect();
-            handles
-                .into_iter()
-                .map(|h| {
-                    h.join()
-                        .map_err(|_| "verification worker panic".into())
-                        .and_then(|r| r)
-                })
-                .collect::<Result<Vec<_>>>()
-        })?;
-        rows.extend(result);
-    }
-    // A module that cannot be read any more is a change: the report says so.
-    let after =
-        cli_digest(Path::new(&cli()?)).unwrap_or_else(|error| format!("unreadable: {error}"));
-    let report = json!({"before_sha256":before,"after_sha256":after,"stable":before==after,"requested_shell_shards":shards,"results":rows});
-    write_json(out.join("verification.json"), &report)?;
-    emit(&report)?;
-    ensure(
-        before == after && rows.iter().all(|r| r["status"] == 0),
-        "regression verification failed",
-    )
-}
 fn selected_functions(
     root: &Path,
     manifest: &serde_json::Map<String, serde_json::Value>,
@@ -217,12 +150,7 @@ pub fn selected_bash(_args: &Args) -> Result<()> {
     };
     let mut observed = BTreeSet::new();
     let mut suites = Vec::new();
-    for suite in [
-        "unit-core.sh",
-        "unit-framing.sh",
-        "unit-deny-path.sh",
-        "unit-probe.sh",
-    ] {
+    for suite in ["unit-core.sh", "unit-deny-path.sh"] {
         let path = root.join("tests").join(suite);
         let (output, events) = collect(&path)?;
         observed.extend(events);

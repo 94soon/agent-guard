@@ -14,25 +14,6 @@
     ],
     "body_sha256": "a49a894d2dd7df25886c8824ddeadd5ebe4b189fe1882191ffe25490a8b9d95d"
   },
-  "frame_json_string_leaves": {
-    "relative_lines": [
-      2
-    ],
-    "body_sha256": "44b0a9ed5fdfd4b07a08545a7f3380bb6105a4c65cd00a0018ab140c8f5cba6c"
-  },
-  "frame_plaintext_leaf": {
-    "relative_lines": [
-      2
-    ],
-    "body_sha256": "5d1c542c7dd92c261658007693d02e1e96e6a83eca343aa4547f568d2d109d7e"
-  },
-  "secretish_env_values": {
-    "relative_lines": [
-      2,
-      3
-    ],
-    "body_sha256": "58c78a78b1b0145bd28e36dbdd07ef1a972caa644d7e510c7dc8b9c873e0241c"
-  },
   "deny_path_char_hex_pattern": {
     "relative_lines": [
       2,

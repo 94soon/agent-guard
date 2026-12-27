@@ -1,5 +1,5 @@
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -174,11 +174,7 @@ impl Args {
             ensure(options.contains(&name), format!("unknown option: {name}"))?;
             let start = index + 1;
             index = start;
-            if name == "--shards" {
-                while index < values.len() && !values[index].starts_with("--") {
-                    index += 1;
-                }
-            } else if index < values.len() && !values[index].starts_with("--") {
+            if index < values.len() && !values[index].starts_with("--") {
                 index += 1;
             }
             ensure(index > start, format!("option requires a value: {name}"))?;
@@ -332,40 +328,13 @@ pub fn median(mut v: Vec<f64>) -> f64 {
         (v[n / 2 - 1] + v[n / 2]) / 2.0
     }
 }
-pub fn metrics(rows: &[Value]) -> Value {
-    let mut out = json!({});
-    for key in rows[0].as_object().unwrap().keys() {
-        out[key] = json!(median(rows.iter().map(|r| number(&r[key])).collect()));
-    }
-    out
-}
-pub fn base_env(scanner: &str) -> Result<Env> {
-    Ok(Env::from([
-        ("AGENT_GUARD_LOG_MODE".into(), "off".into()),
-        ("AGENT_GUARD_RELEASE_CHECK".into(), "off".into()),
-        ("AGENT_GUARD_GITLEAKS_BIN".into(), absolute(scanner)?),
-        (
-            "AGENT_GUARD_GITLEAKS_CONFIG".into(),
-            root()?
-                .join("plugins/agent-guard/config/gitleaks.toml")
-                .display()
-                .to_string(),
-        ),
-        ("AGENT_GUARD_PII_HOOK_MODE".into(), "off".into()),
-        ("AGENT_GUARD_OUTPUT_REDACT".into(), "mask".into()),
-    ]))
-}
 /// The settings an agent-facing command (a hook, check or exec) takes only
 /// from the personal settings file when a value would loosen protection: the
 /// CLI's AG_SETTINGS_FILE_ONLY and AG_SETTINGS_RANKED.
-const PERSONAL_SETTINGS: [&str; 20] = [
+const PERSONAL_SETTINGS: [&str; 15] = [
     "DENY_READ_PATHS",
     "DENY_BASH_PATTERNS",
     "GITLEAKS_CONFIG",
-    "GITLEAKS_BIN",
-    "GITLEAKS_BIN_DIR",
-    "GITLEAKS_HELPER_TRACE",
-    "RUST_CORE_BIN",
     "PII_PROVIDER",
     "PII_REDACT_URL",
     "PII_SKIP",
@@ -377,7 +346,6 @@ const PERSONAL_SETTINGS: [&str; 20] = [
     "KNOWN_VALUE_REDACT",
     "TRACKED_FILE_EXCEPTION",
     "PII_HOOK_MODE",
-    "GITLEAKS_HELPER",
     "COMMAND_WRAPPING",
 ];
 
@@ -398,7 +366,6 @@ fn file_takes(name: &str, value: &str) -> bool {
             "PII_PROVIDER" => ["regex", "http", "pleno"].contains(&value),
             "PII_REDACT_URL" => !value.is_empty(),
             "PII_SKIP" => true,
-            "GITLEAKS_HELPER" => value == "off" || path,
             _ => path,
         }
 }
@@ -586,12 +553,6 @@ pub fn version(command: &[&str]) -> Result<String> {
         15.0,
     )?;
     Ok(String::from_utf8(bytes)?.trim().to_owned())
-}
-pub fn executable(path: &Path, text: &str) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::write(path, text)?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))?;
-    Ok(())
 }
 
 #[cfg(test)]

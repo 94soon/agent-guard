@@ -1,5 +1,6 @@
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use secret_filter_fake::{fake, seed};
 use serde_json::{json, Value};
@@ -275,6 +276,16 @@ fn a_key_block_in_separate_strings_is_masked() {
     for line in result["lines"].as_array().unwrap() {
         assert_eq!(line, "[REDACTED]");
     }
+}
+
+#[test]
+fn a_long_value_that_repeats_itself_is_masked_in_time() {
+    let token = fake("token", seed());
+    let text = format!("API_KEY='{}{}'", "a".repeat(30_000), token.value());
+    let start = Instant::now();
+    let result = mask::text(&SCANNER, text.as_bytes(), &[]).unwrap();
+    assert_eq!(result, b"API_KEY='[REDACTED]'");
+    assert!(start.elapsed() < Duration::from_secs(5));
 }
 
 #[test]

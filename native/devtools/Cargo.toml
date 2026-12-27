@@ -9,6 +9,9 @@ publish = false
 serde = "=1.0.228"
 serde_json = { version = "=1.0.145", features = ["preserve_order", "arbitrary_precision", "unbounded_depth", "float_roundtrip"] }
 indexmap = "=2.11.4"
+# Makes the secrets in the measured and compared calls, so that no file has to
+# hold one.
+secret-filter-fake = { git = "https://github.com/94soon/secret-filter", rev = "0bcafa2e4db88f25e0a02505304401908b693d40" }
 libc = "=0.2.177"
 sha2 = "=0.10.9"
 tempfile = "=3.23.0"
