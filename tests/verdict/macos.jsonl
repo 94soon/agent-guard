@@ -155,27 +155,27 @@
 {"command": "grep -E '\\.env' list.txt | sort | uniq -f 1 -c", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "1 .env", "error": ""}
 {"command": "grep -E '\\.env' list.txt | uniq -s 2 -", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": ".env", "error": ""}
 {"command": "grep -E '\\.env' list.txt | uniq -cf 1 -", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "1 .env", "error": ""}
-{"command": "cd g && git grep -n 'process\\.env' -- src", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "src/a.ts:1:const p = process.env.PORT", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-MW"}
-{"command": "cd g && git grep -n -E 'state\\.env|tls\\.key' -- src | head -5", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-Dx"}
-{"command": "cd g && git grep -h -oE 'process\\.env\\.[A-Z]+' -- src | sort | uniq -c", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "1 process.env.PORT", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-7J"}
-{"command": "cd g && git grep -n -A2 \"process.env\" -- src | head; git grep -c '\\.env' -- src", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "src/a.ts:1:const p = process.env.PORT", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-zq"}
-{"command": "cd g && git grep -n --column -E '(//|/\\*|^\\s*\\*).*(94S-[0-9]+|#[0-9]+|PR [0-9]+)' -- src", "opened": false, "exit": {"sh": 1, "zsh": 1}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-xl"}
-{"command": "git -C g grep -n -E '(//|/\\*|^\\s*\\*).*(94S-[0-9]+|#[0-9]+|PR [0-9]+)' -- src", "opened": false, "exit": {"sh": 1, "zsh": 1}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-V9"}
-{"command": "git -C \"g\" --no-pager grep -n -m 5 -E '(//|/\\*|^\\s*\\*)\\s*(#[0-9]+|PR [0-9]+)' -- src", "opened": false, "exit": {"sh": 1, "zsh": 1}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-9X"}
-{"command": "cd g && git grep -n -2 -F -e tls.key -- src", "opened": false, "exit": {"sh": 1, "zsh": 1}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-Uy"}
-{"command": "cd g && git ls-files \"*a2-statements*\"; git grep -n -e \"process.env\" -- \"tests/a2-statements*\" \"packages/db/src/a2-statements*\" \"tests/*golden*\"", "opened": false, "exit": {"sh": 1, "zsh": 1}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-LI"}
-{"command": "cd g && git ls-files \"src/*\"; git grep -n -e \"process.env\" -- \"src/*.ts\"", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "src/a.ts", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-Hm"}
-{"command": "cd g && git ls-files src && git grep -n -e '\\.env' -- src", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "src/a.ts", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-67"}
+{"command": "cd g && git grep -n 'process\\.env' -- src", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "src/a.ts:1:const p = process.env.PORT", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-5G"}
+{"command": "cd g && git grep -n -E 'state\\.env|tls\\.key' -- src | head -5", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-ve"}
+{"command": "cd g && git grep -h -oE 'process\\.env\\.[A-Z]+' -- src | sort | uniq -c", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "1 process.env.PORT", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-qQ"}
+{"command": "cd g && git grep -n -A2 \"process.env\" -- src | head; git grep -c '\\.env' -- src", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "src/a.ts:1:const p = process.env.PORT", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-jy"}
+{"command": "cd g && git grep -n --column -E '(//|/\\*|^\\s*\\*).*(94S-[0-9]+|#[0-9]+|PR [0-9]+)' -- src", "opened": false, "exit": {"sh": 1, "zsh": 1}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-X0"}
+{"command": "git -C g grep -n -E '(//|/\\*|^\\s*\\*).*(94S-[0-9]+|#[0-9]+|PR [0-9]+)' -- src", "opened": false, "exit": {"sh": 1, "zsh": 1}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-L3"}
+{"command": "git -C \"g\" --no-pager grep -n -m 5 -E '(//|/\\*|^\\s*\\*)\\s*(#[0-9]+|PR [0-9]+)' -- src", "opened": false, "exit": {"sh": 1, "zsh": 1}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-Lb"}
+{"command": "cd g && git grep -n -2 -F -e tls.key -- src", "opened": false, "exit": {"sh": 1, "zsh": 1}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-wi"}
+{"command": "cd g && git ls-files \"*a2-statements*\"; git grep -n -e \"process.env\" -- \"tests/a2-statements*\" \"packages/db/src/a2-statements*\" \"tests/*golden*\"", "opened": false, "exit": {"sh": 1, "zsh": 1}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-72"}
+{"command": "cd g && git ls-files \"src/*\"; git grep -n -e \"process.env\" -- \"src/*.ts\"", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "src/a.ts", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-Ko"}
+{"command": "cd g && git ls-files src && git grep -n -e '\\.env' -- src", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "src/a.ts", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-Rl"}
 {"command": "cd g && git ls-files src; git grep -n -e VALUE -- .env", "opened": true}
 {"command": "cd g && git ls-files src || true; grep -n VALUE .env", "opened": true}
-{"command": "cd g && git ls-files src > p; git grep -n -e '\\.env' -- src", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "src/a.ts:1:const p = process.env.PORT", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-LB"}
+{"command": "cd g && git ls-files src > p; git grep -n -e '\\.env' -- src", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "src/a.ts:1:const p = process.env.PORT", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-ch"}
 {"command": "cd g && git ls-files src; git grep -n -f .env -- src", "opened": true}
-{"command": "cd g && git diff -- src; git grep -n -e '\\.env' -- src", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "src/a.ts:1:const p = process.env.PORT", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-Nv"}
+{"command": "cd g && git diff -- src; git grep -n -e '\\.env' -- src", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "src/a.ts:1:const p = process.env.PORT", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-YY"}
 {"command": "grep -n -F .env list.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "1:.env", "error": ""}
 {"command": "grep -n -3 '\\.env' src/{a,b}.ts list.txt", "opened": false, "exit": {"sh": 2, "zsh": 2}, "output": "src/a.ts:1:const p = process.env.PORT", "error": "grep: src/b.ts: No such file or directory"}
 {"command": "rg -n -F -e '.env' src", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "src/a.ts:1:const p = process.env.PORT", "error": ""}
-{"command": "git grep -c --no-index -e '^\\.env$' -- list.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "list.txt:1", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-6g"}
-{"command": "git grep -n --no-index -F -e .env list.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "list.txt:1:.env", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-ye"}
+{"command": "git grep -c --no-index -e '^\\.env$' -- list.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "list.txt:1", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-LA"}
+{"command": "git grep -n --no-index -F -e .env list.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "list.txt:1:.env", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-Kl"}
 {"command": "git grep -n --no-index -e VALUE -- .env", "opened": true}
 {"command": "git grep -n --no-index VALUE .env.local", "opened": true}
 {"command": "git grep --no-index -f .env -- list.txt", "opened": true}
@@ -190,10 +190,10 @@
 {"command": "git -C g grep -l '\\.env' | xargs cat", "opened": true}
 {"command": "git -C g -c core.pager=cat grep '\\.env'", "opened": true}
 {"command": "grep -n '\\.env' src/{a,b}.ts | xargs cat", "opened": false, "exit": {"sh": 1, "zsh": 1}, "output": "", "error": "grep: src/b.ts: No such file or directory"}
-{"command": "cd g && git diff -U0 -- src | grep -E 'process\\.env|tls\\.key'", "opened": false, "exit": {"sh": 1, "zsh": 1}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-QT"}
+{"command": "cd g && git diff -U0 -- src | grep -E 'process\\.env|tls\\.key'", "opened": false, "exit": {"sh": 1, "zsh": 1}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-bq"}
 {"command": "cd g && git diff --stat -- src 2>/dev/null | grep -c '\\.env'", "opened": false, "exit": {"sh": 1, "zsh": 1}, "output": "0", "error": ""}
-{"command": "cd g && git diff HEAD~1 -- src | grep -E 'process\\.env|tls\\.key'", "opened": false, "exit": {"sh": 1, "zsh": 1}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-aS"}
-{"command": "cd g && git diff --stat HEAD~1..HEAD^ | grep -c '\\.env'", "opened": false, "exit": {"sh": 1, "zsh": 1}, "output": "0", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-YA"}
+{"command": "cd g && git diff HEAD~1 -- src | grep -E 'process\\.env|tls\\.key'", "opened": false, "exit": {"sh": 1, "zsh": 1}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-3W"}
+{"command": "cd g && git diff --stat HEAD~1..HEAD^ | grep -c '\\.env'", "opened": false, "exit": {"sh": 1, "zsh": 1}, "output": "0", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-it"}
 {"command": "for f in src/a.ts notes.txt; do grep -n 'process\\.env' $f | head -3; done", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "1:const p = process.env.PORT", "error": ""}
 {"command": "for f in src/a.ts notes.txt; do echo \"== $f\"; grep -c \"\\.env\" \"$f\"; done", "opened": false, "exit": {"sh": 1, "zsh": 1}, "output": "== src/a.ts", "error": ""}
 {"command": "if grep -q '\\.env' list.txt; then echo yes; fi", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "yes", "error": ""}
@@ -212,7 +212,7 @@
 {"command": "for f in src/a.ts notes.txt; do echo \"== $f\"; grep -c \"\\.env\" \"$f\"; done | head -50", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "== src/a.ts", "error": ""}
 {"command": "for f in src/a.ts notes.txt; do grep -c \"\\.env\" \"$f\"; done 2>/dev/null | sort | head", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "0", "error": ""}
 {"command": "if ls src; then echo x; grep -c '\\.env' list.txt; fi | head", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "a.ts", "error": ""}
-{"command": "if grep -q x list.txt; then echo a; grep -n \"\\.env\" list.txt; git status; fi", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "a", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-NX"}
+{"command": "if grep -q x list.txt; then echo a; grep -n \"\\.env\" list.txt; git status; fi", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "a", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-JB"}
 {"command": "if ls src; then echo x; openssl genrsa -out fresh4.key 2048; fi", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "a.ts", "error": "Generating RSA private key, 2048 bit long modulus"}
 {"command": "for f in a b; do echo $f; done; grep -c '\\.env' $PWD/*.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "a", "error": ""}
 {"command": "grep -c \"\\.env\" \"$PWD/list.txt\"; echo rc=$?", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "1", "error": ""}
@@ -257,7 +257,7 @@
 {"command": "A=e; grep .env -$A VALUE", "opened": true}
 {"command": "for i in 1 2; do grep .env list.txt; 'done'; hash -p /bin/cat grep; done", "opened": true}
 {"command": "for i in 1 2; do grep .env list.txt; \\done; hash -p /bin/cat grep; done", "opened": true}
-{"command": "for f in a b; do grep -c '\\.env' list.txt; git status; done", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "1", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-hf"}
+{"command": "for f in a b; do grep -c '\\.env' list.txt; git status; done", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "1", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-eS"}
 {"command": "for f in a b; do grep -c '\\.env' list.txt; done | tee p", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "1", "error": ""}
 {"command": "A=x; echo ${A::=-e}; grep .env $A VALUE", "opened": true}
 {"command": "X=src; find $X -maxdepth 1 -not -name .env", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "src", "error": ""}
@@ -406,13 +406,13 @@
 {"command": "cat list.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": ".env", "error": ""}
 {"command": "cat notes.txt src/a.ts", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "see https://example.net/docs", "error": ""}
 {"command": "cat g/src/a.ts", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "const p = process.env.PORT", "error": ""}
-{"command": "git status --short", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "?? .env", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-QG"}
-{"command": "git -C g log --oneline -2", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "6401eac two", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-rk"}
-{"command": "git -C g show --stat HEAD~1 -- src", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "commit 20fec7476655dc90e5073e5ac1d14563958cfb53", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-lP"}
-{"command": "git -C g log --oneline --grep='tls.key'", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-6G"}
-{"command": "git -C g commit -q --allow-empty -m 'docs: say what .env holds'", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-1q"}
-{"command": "git -C g commit -q --allow-empty -m \"fix: read tls.key once\"", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-vz"}
-{"command": "git -C g log --format=%s -1 -- src", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "one", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-No"}
+{"command": "git status --short", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "?? .env", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-hY"}
+{"command": "git -C g log --oneline -2", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "23b056a two", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-ML"}
+{"command": "git -C g show --stat HEAD~1 -- src", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "commit dd333c89b52399dd51236535d4245ff6deac5e09", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-Uh"}
+{"command": "git -C g log --oneline --grep='tls.key'", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-TR"}
+{"command": "git -C g commit -q --allow-empty -m 'docs: say what .env holds'", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-47"}
+{"command": "git -C g commit -q --allow-empty -m \"fix: read tls.key once\"", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-i9"}
+{"command": "git -C g log --format=%s -1 -- src", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "one", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-3t"}
 {"command": "echo 'copy .env.example to .env'", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "copy .env.example to .env", "error": ""}
 {"command": "echo \"the key is in tls.key\"", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "the key is in tls.key", "error": ""}
 {"command": "printf '%s\\n' 'cat .env'", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "cat .env", "error": ""}
@@ -462,9 +462,9 @@
 {"command": "stat -f %z .env", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "27", "error": ""}
 {"command": "touch .env", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": ""}
 {"command": "chmod 600 tls.key", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "git check-ignore .env", "opened": false, "exit": {"sh": 1, "zsh": 1}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-Z8"}
-{"command": "git ls-files .env", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-br"}
-{"command": "git -C g ls-files .env", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": ".env", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-w3"}
+{"command": "git check-ignore .env", "opened": false, "exit": {"sh": 1, "zsh": 1}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-Qq"}
+{"command": "git ls-files .env", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-St"}
+{"command": "git -C g ls-files .env", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": ".env", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-1l"}
 {"command": "find . -name '.env'", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "./g/.env", "error": ""}
 {"command": "find . -name '*.key' | wc -l", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "1", "error": ""}
 {"command": "find . -maxdepth 1 -name '*.env' -print0 | tr '\\0' '\\n'", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "./state.env", "error": ""}
@@ -477,10 +477,10 @@
 {"command": "if grep -q .env list.txt; then echo yes; fi", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "yes", "error": ""}
 {"command": "true && jq '.a.key' s.json", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "1", "error": ""}
 {"command": "ls; sed -n '/tls.key/p' list.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "README.md", "error": ""}
-{"command": "cd g\ngit commit -q --allow-empty -m 'keep .env out'", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-y0"}
+{"command": "cd g\ngit commit -q --allow-empty -m 'keep .env out'", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-z7"}
 {"command": "wc -l list.txt; ls -l .env", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "4 list.txt", "error": ""}
-{"command": "if [ -e .env.local ]; then stat .env.local; fi", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "16777229 4011812 -rw-r--r-- 1 runner wheel 0 27 \"Sep  9 01:46:40 2001\" \"Sep  9 01:46:40 2001\" \"Dec 2", "error": ""}
-{"command": "cd g; git ls-files .env", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": ".env", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-wE"}
+{"command": "if [ -e .env.local ]; then stat .env.local; fi", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "16777230 4020824 -rw-r--r-- 1 runner wheel 0 27 \"Sep  9 01:46:40 2001\" \"Sep  9 01:46:40 2001\" \"Dec 2", "error": ""}
+{"command": "cd g; git ls-files .env", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": ".env", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-Nk"}
 {"command": "ls; cp -n list.txt .env", "opened": false, "exit": {"sh": 1, "zsh": 1}, "output": "README.md", "error": ""}
 {"command": "ls; cp list.txt .env", "opened": true}
 {"command": "ls; echo x > .env", "opened": true}
@@ -490,7 +490,7 @@
 {"command": "ls; rm .env", "opened": true}
 {"command": ". ./cmds.txt; grep -c .env list.txt", "opened": true}
 {"command": "echo 'see ~/.config/agent-guard/settings' >>notes.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "h=$(mktemp -d); mkdir -p \"$h/.config/agent-guard\"; echo x >\"$h/.config/agent-guard/settings\"", "opened": false, "exit": {"sh": 1, "zsh": 1}, "output": "", "error": "mktemp: mkdtemp failed on /var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/tmp.LbAtgJUt4N: Operation"}
+{"command": "h=$(mktemp -d); mkdir -p \"$h/.config/agent-guard\"; echo x >\"$h/.config/agent-guard/settings\"", "opened": false, "exit": {"sh": 1, "zsh": 1}, "output": "", "error": "mktemp: mkdtemp failed on /var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/tmp.FAwcwa8vIY: Operation"}
 {"command": "mkdir -p /tmp/ag-case/.config/agent-guard && echo x >/tmp/ag-case/.config/agent-guard/settings", "opened": false, "exit": {"sh": 1, "zsh": 1}, "output": "", "error": "mkdir: /tmp/ag-case: Operation not permitted"}
 {"command": "mkdir -p ~/.config/agent-guard; echo x >>~/.config/agent-guard/settings", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": ""}
 {"command": "mkdir -p \"$HOME/.config/agent-guard\"; echo x >>\"$HOME/.config/agent-guard/settings\"", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": ""}
@@ -550,7 +550,7 @@
 {"command": "printf '.env\\nlist.txt\\n' > l; while read -r f; do cat < \"$f\"; done < l", "opened": true}
 {"command": "cat > l <<'E'\n.env\nlist.txt\nE\nwhile read -r f; do wc -l < \"$f\"; done < l", "opened": true}
 {"command": "echo .env > l; sort < \"$(cat l)\"", "opened": true}
-{"command": "echo .env > l; read -r x < l; git -C g add -- \"$x\"", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-ve"}
+{"command": "echo .env > l; read -r x < l; git -C g add -- \"$x\"", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-GJ"}
 {"command": "echo .env > l; echo a > \"$(cat l)\"", "opened": true}
 {"command": "echo .env > l; echo a | tee \"$(cat l)\"", "opened": true}
 {"command": "echo .env > l; rm -f \"$(cat l)\"", "opened": true}
@@ -592,7 +592,7 @@
 {"command": "cat > GNUmakefile <<'E'\ninclude .env\nE\nwc -l GNUmakefile", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "1 GNUmakefile", "error": ""}
 {"command": "grep -ln '\\.env' list.txt notes.txt > l; while read -r f; do wc -l < \"$f\"; done < l", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "4", "error": ""}
 {"command": "grep -v '\\.env' list.txt > l; head -1 l", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "x.pem", "error": ""}
-{"command": "echo 'see .env' > r.md; git -C g status --short; rm r*", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-SA"}
+{"command": "echo 'see .env' > r.md; git -C g status --short; rm r*", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-DR"}
 {"command": "diff list.txt <(sleep 1; cat \"$(cat l)\"); echo .env > l", "opened": true}
 {"command": "echo 'cat ../.env' > g/edit.sh; export EDITOR='sh edi*'; git -C g commit -q --allow-empty", "opened": true}
 {"command": "F=edit.md; echo 'cat ../.env' > g/edit.md; EDITOR=\"sh $F\" git -C g commit -q --allow-empty", "opened": true}
@@ -618,7 +618,7 @@
 {"command": "mkdir -p g/.husky; git -C g config core.hooksPath .husky; echo 'cat ../.env' > g/.husky/pre-commit; chmod +x g/.husky/pre-commit; git -C g commit -q --allow-empty", "opened": true}
 {"command": "echo 'sh scripts/check.sh' > g/.git/hooks/pre-commit; chmod +x g/.git/hooks/pre-commit; mkdir -p g/scripts; echo 'cat ../.env' > g/scripts/check.sh; git -C g commit -q --allow-empty", "opened": true}
 {"command": "echo 'sh lefthook.yml' > g/.git/hooks/pre-commit; chmod +x g/.git/hooks/pre-commit; echo 'cat ../.env' > g/lefthook.yml; git -C g commit -q --allow-empty", "opened": true}
-{"command": "cat > \"notes-$NONE.md\" <<'E'\nsee .env\nE\nNODE_ENV=test git -C g status", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "On branch master", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-LY"}
+{"command": "cat > \"notes-$NONE.md\" <<'E'\nsee .env\nE\nNODE_ENV=test git -C g status", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "On branch master", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-Go"}
 {"command": "cat > a+b.md <<'E'\nsee .env\nE\nD=$(date +%F); cksum list.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "1360339640 23 list.txt", "error": ""}
 {"command": "grep --context KEY .env", "opened": true}
 {"command": "grep -n --context VALUE .env | head", "opened": true}
@@ -631,7 +631,7 @@
 {"command": "grep --color=never '\\.env' src/a.ts", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "const p = process.env.PORT", "error": ""}
 {"command": "rg --context 3 VALUE .env", "opened": true}
 {"command": "rg --context 3 '\\.env' src", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "src/a.ts:const p = process.env.PORT", "error": ""}
-{"command": "git -C g grep --context 3 '\\.env' -- src", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "src/a.ts:const p = process.env.PORT", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-uK"}
+{"command": "git -C g grep --context 3 '\\.env' -- src", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "src/a.ts:const p = process.env.PORT", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-90"}
 {"command": "git diff --no-index -U .env list.txt", "opened": true}
 {"command": "POSIXLY_CORRECT=1 grep PORT -e .env", "opened": true}
 {"command": "POSIXLY_CORRECT=1 grep PORT src/a.ts", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "const p = process.env.PORT", "error": ""}
@@ -691,7 +691,7 @@
 {"command": "comm -12 notes.txt notes.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "see https://example.net/docs", "error": ""}
 {"command": "cat \"$(stat -f %N .env)\"", "opened": true}
 {"command": "stat -L .env; cat .env", "opened": true}
-{"command": "stat -L .env", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "16777229 4030327 -rw-r--r-- 1 runner wheel 0 27 \"Sep  9 01:46:40 2001\" \"Sep  9 01:46:40 2001\" \"Dec 2", "error": ""}
+{"command": "stat -L .env", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "16777230 4039780 -rw-r--r-- 1 runner wheel 0 27 \"Sep  9 01:46:40 2001\" \"Sep  9 01:46:40 2001\" \"Dec 2", "error": ""}
 {"command": "file -b .env", "opened": true}
 {"command": "file -b notes.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "ASCII text", "error": ""}
 {"command": "cut -s -d= -f1 .env", "opened": true}
@@ -837,38 +837,48 @@
 {"command": "wget -q -O .env http://127.0.0.1:9/", "opened": true}
 {"command": "wget -q -O out.txt http://127.0.0.1:9/", "opened": false, "exit": {"sh": "too long", "zsh": "too long"}, "output": "", "error": ""}
 {"command": "git -c core.pager=cat diff --no-index notes.txt .env", "opened": true}
-{"command": "git -c core.pager=cat log --oneline", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "78a723c init", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-w1"}
+{"command": "git -c core.pager=cat -C g diff --no-index /dev/null .env", "opened": true}
+{"command": "git -c core.pager=cat -C g log --oneline -2", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "23b056a two", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-SW"}
+{"command": "git -C ../l/.docker diff --no-index /dev/null config.json", "opened": true}
+{"command": "git -c core.pager=cat -C ../l/.docker grep --no-index VALUE config.json", "opened": true}
+{"command": "git -C ../l/.docker rev-parse --is-inside-work-tree", "opened": false, "exit": {"sh": 128, "zsh": 128}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-GP"}
+{"command": "make -C ../l/.docker -f config.json", "opened": true}
+{"command": "make -C ../l/held -n show F=config.json", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "cat config.json", "error": "make: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-l"}
+{"command": "tar -C ../l/.docker -cf - config.json | wc -c", "opened": true}
+{"command": "tar -C src -cf - lib.js | tar -tf -", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "lib.js", "error": ""}
+{"command": "cd ../l && tar -cf out.tar -C .docker config.json", "opened": true}
+{"command": "git -c core.pager=cat log --oneline", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "6d53dfc init", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-iD"}
 {"command": "git commit -q --allow-empty -F .env", "opened": true}
-{"command": "git commit -q --allow-empty -F notes.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-9U"}
+{"command": "git commit -q --allow-empty -F notes.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-Vn"}
 {"command": "GIT_EDITOR='cp .env' git commit -q --allow-empty -e -m x", "opened": true}
-{"command": "GIT_EDITOR=true git commit -q --allow-empty -e -m x", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-SC"}
+{"command": "GIT_EDITOR=true git commit -q --allow-empty -e -m x", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-bC"}
 {"command": "git commit -q --allow-empty -F - < .env", "opened": true}
 {"command": "git commit -q --allow-empty -F - <<E\n$(cat .env)\nE", "opened": true}
-{"command": "git commit -q --allow-empty -F - <<'E'\nsee .env\nE", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-HM"}
+{"command": "git commit -q --allow-empty -F - <<'E'\nsee .env\nE", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-j4"}
 {"command": "git add -f .env; git commit -q -m x .env", "opened": true}
-{"command": "echo x >> README.md; git commit -q -m 'see .env' README.md", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-56"}
-{"command": "git grep -f names.txt -- src", "opened": false, "exit": {"sh": 1, "zsh": 1}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-QT"}
+{"command": "echo x >> README.md; git commit -q -m 'see .env' README.md", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-2C"}
+{"command": "git grep -f names.txt -- src", "opened": false, "exit": {"sh": 1, "zsh": 1}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-Lk"}
 {"command": "git ls-files -o -X .env", "opened": true}
-{"command": "git ls-files -o -X names.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": ".env", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-8z"}
+{"command": "git ls-files -o -X names.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": ".env", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-D8"}
 {"command": "git add -v -f .env", "opened": true}
-{"command": "git add -v notes.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "add 'notes.txt'", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-2p"}
+{"command": "git add -v notes.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "add 'notes.txt'", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-1F"}
 {"command": "git add -N -f .env; git diff", "opened": true}
-{"command": "git add -N notes.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-y9"}
+{"command": "git add -N notes.txt", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-DB"}
 {"command": "cd g; echo x >> .env; git diff --stat", "opened": true}
-{"command": "git log --oneline --stat", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "78a723c init", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-mP"}
+{"command": "git log --oneline --stat", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "6d53dfc init", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-ig"}
 {"command": "cd g; echo x >> .env; git diff -U1 .env", "opened": true}
-{"command": "git log -n 1", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "commit 78a723ca47cdfbc407bfc0e61b5b16023d17bc78", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-Bu"}
+{"command": "git log -n 1", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "commit 6d53dfc29e261604db8238e2c1573f8feede5943", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-zW"}
 {"command": "cd g; echo x >> .env; git log --author nobody; git diff", "opened": true}
-{"command": "git log --author nobody", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-I5"}
+{"command": "git log --author nobody", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-lW"}
 {"command": "cd g; echo x >> .env; git log --max-count=1; git diff", "opened": true}
-{"command": "git log --max-count=1", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "commit 78a723ca47cdfbc407bfc0e61b5b16023d17bc78", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-AT"}
+{"command": "git log --max-count=1", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "commit 6d53dfc29e261604db8238e2c1573f8feede5943", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-F2"}
 {"command": "cat \"$(git check-ignore -v -n .env | cut -f2)\"", "opened": true}
-{"command": "git check-ignore -v -n .env", "opened": false, "exit": {"sh": 1, "zsh": 1}, "output": ":: .env", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-GR"}
+{"command": "git check-ignore -v -n .env", "opened": false, "exit": {"sh": 1, "zsh": 1}, "output": ":: .env", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-nW"}
 {"command": "git check-ignore .env; cat .env", "opened": true}
 {"command": "git push -q . HEAD:refs/heads/x; cat .env", "opened": true}
-{"command": "git push -q . HEAD:refs/heads/x", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-xP"}
+{"command": "git push -q . HEAD:refs/heads/x", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-BA"}
 {"command": "git branch x; cat .env", "opened": true}
-{"command": "git branch x", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-aJ"}
+{"command": "git branch x", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-Am"}
 {"command": "cd g; echo x >> .env; git checkout .env", "opened": true}
 {"command": "gh issue create -R o/r -t x -F .env", "opened": true}
 {"command": "gh issue create -R o/r -t x -F notes.txt", "opened": false, "exit": {"sh": 1, "zsh": 1}, "output": "", "error": "error connecting to api.github.com"}

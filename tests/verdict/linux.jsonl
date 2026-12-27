@@ -52,7 +52,7 @@
 {"command": "grep -c '`' notes.txt", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "0", "error": ""}
 {"command": "grep -oE '`x`|VALUE.*' .env | tr -d '`'", "opened": true}
 {"command": "grep -c '\\.env' \"`echo list.txt`\"", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "1", "error": ""}
-{"command": "cd ./sub && openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=t -keyout tls-up.key -out tls-up.crt", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "....+..+...+.......+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++*...+.........+."}
+{"command": "cd ./sub && openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=t -keyout tls-up.key -out tls-up.crt", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "..+.........+.....+.+...........+....+............+..+.+..............+......+......+.+.........+..."}
 {"command": "openssl genrsa -out fresh.key 2048", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
 {"command": "sed 's/^d2-gate\\t[^\\t]*\\t//' notes.txt", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "see https://example.net/docs", "error": ""}
 {"command": "cut -c1-40 notes.txt | sed -E 's/^([^\\t]*)\\t[^\\t]*/\\1/' | head -3", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "see https://example.net/docs", "error": ""}
@@ -136,7 +136,7 @@
 {"command": "rg -g '*.env' VALUE .", "opened": true}
 {"command": "openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=t -keyout tls.key -out t.crt", "opened": true}
 {"command": "openssl req -x509 -key tls.key -out t.crt -subj /CN=t", "opened": true}
-{"command": "openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=t -keyout new.txt -out t.crt && openssl x509 -in t.crt -out fresh3.key", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ".......+..+.+...........+...+.......+......+..+.++++++++++++++++++++++++++++++++++++++++++++++++++++"}
+{"command": "openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=t -keyout new.txt -out t.crt && openssl x509 -in t.crt -out fresh3.key", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "..+.............+..+.+.....+.+...+...+..............++++++++++++++++++++++++++++++++++++++++++++++++"}
 {"command": "sed -n 's/x/y/p' notes.txt .env", "opened": true}
 {"command": "sed 's/.env/x/w .env' notes.txt", "opened": true}
 {"command": "sed '/.env/r .env' list.txt", "opened": true}
@@ -407,8 +407,8 @@
 {"command": "cat notes.txt src/a.ts", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "see https://example.net/docs", "error": ""}
 {"command": "cat g/src/a.ts", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "const p = process.env.PORT", "error": ""}
 {"command": "git status --short", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "?? .env", "error": ""}
-{"command": "git -C g log --oneline -2", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "f486902 two", "error": ""}
-{"command": "git -C g show --stat HEAD~1 -- src", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "commit 07eacccc86ef2b23f5130c9ce6933aecda77b6c4", "error": ""}
+{"command": "git -C g log --oneline -2", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "94d6658 two", "error": ""}
+{"command": "git -C g show --stat HEAD~1 -- src", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "commit 1faf0677d7bee699d01578cdeb680a19ab9dd18a", "error": ""}
 {"command": "git -C g log --oneline --grep='tls.key'", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
 {"command": "git -C g commit -q --allow-empty -m 'docs: say what .env holds'", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
 {"command": "git -C g commit -q --allow-empty -m \"fix: read tls.key once\"", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
@@ -838,7 +838,17 @@
 {"command": "wget -q -O .env http://127.0.0.1:9/", "opened": true}
 {"command": "wget -q -O out.txt http://127.0.0.1:9/", "opened": false, "exit": {"bash": 4, "zsh": 4}, "output": "", "error": ""}
 {"command": "git -c core.pager=cat diff --no-index notes.txt .env", "opened": true}
-{"command": "git -c core.pager=cat log --oneline", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "4adfa5b init", "error": ""}
+{"command": "git -c core.pager=cat -C g diff --no-index /dev/null .env", "opened": true}
+{"command": "git -c core.pager=cat -C g log --oneline -2", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "94d6658 two", "error": ""}
+{"command": "git -C ../l/.docker diff --no-index /dev/null config.json", "opened": true}
+{"command": "git -c core.pager=cat -C ../l/.docker grep --no-index VALUE config.json", "opened": true}
+{"command": "git -C ../l/.docker rev-parse --is-inside-work-tree", "opened": false, "exit": {"bash": 128, "zsh": 128}, "output": "", "error": "fatal: not a git repository (or any of the parent directories): .git"}
+{"command": "make -C ../l/.docker -f config.json", "opened": true}
+{"command": "make -C ../l/held -n show F=config.json", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "make: Entering directory 'BASE/l/held'", "error": ""}
+{"command": "tar -C ../l/.docker -cf - config.json | wc -c", "opened": true}
+{"command": "tar -C src -cf - lib.js | tar -tf -", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "lib.js", "error": ""}
+{"command": "cd ../l && tar -cf out.tar -C .docker config.json", "opened": true}
+{"command": "git -c core.pager=cat log --oneline", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "911fc79 init", "error": ""}
 {"command": "git commit -q --allow-empty -F .env", "opened": true}
 {"command": "git commit -q --allow-empty -F notes.txt", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
 {"command": "GIT_EDITOR='cp .env' git commit -q --allow-empty -e -m x", "opened": true}
@@ -856,13 +866,13 @@
 {"command": "git add -N -f .env; git diff", "opened": true}
 {"command": "git add -N notes.txt", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
 {"command": "cd g; echo x >> .env; git diff --stat", "opened": true}
-{"command": "git log --oneline --stat", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "4adfa5b init", "error": ""}
+{"command": "git log --oneline --stat", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "911fc79 init", "error": ""}
 {"command": "cd g; echo x >> .env; git diff -U1 .env", "opened": true}
-{"command": "git log -n 1", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "commit 4adfa5bca42b6d1343a9497dc4aa76c166527acc", "error": ""}
+{"command": "git log -n 1", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "commit 911fc799268c5528119f822e9599afc25b7ff3bc", "error": ""}
 {"command": "cd g; echo x >> .env; git log --author nobody; git diff", "opened": true}
 {"command": "git log --author nobody", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
 {"command": "cd g; echo x >> .env; git log --max-count=1; git diff", "opened": true}
-{"command": "git log --max-count=1", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "commit 4adfa5bca42b6d1343a9497dc4aa76c166527acc", "error": ""}
+{"command": "git log --max-count=1", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "commit 911fc799268c5528119f822e9599afc25b7ff3bc", "error": ""}
 {"command": "cat \"$(git check-ignore -v -n .env | cut -f2)\"", "opened": true}
 {"command": "git check-ignore -v -n .env", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": ":: .env", "error": ""}
 {"command": "git check-ignore .env; cat .env", "opened": true}
