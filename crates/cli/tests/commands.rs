@@ -1,6 +1,7 @@
 //! Runs the commands that a user or a build server runs.
 
 use std::fs;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::process::Command;
 
 use secret_filter_fake::{fake, seed};
@@ -80,6 +81,92 @@ fn a_view_prints_the_keys_or_their_paths() {
     assert_eq!(paths, done(0, "B\n"));
     let (code, printed, _) = run(&folder, &["mask-file", "none.env"], &[]);
     assert_eq!((code, &*printed), (1, ""));
+}
+
+#[test]
+fn the_smoke_test_passes_and_leaves_no_record() {
+    let folder = Folder::new("smoke");
+    let (code, said, errors) = run(&folder, &["smoke-test"], &[]);
+    assert_eq!((code, &*errors), (0, ""), "{said}");
+    assert!(run(&folder, &["logs"], &[]).1.contains("  none\n"));
+}
+
+#[test]
+fn the_doctor_fails_for_what_has_to_be_changed() {
+    let folder = Folder::new("doctor");
+    let home = folder.path().join("home");
+    let settings = home.join(".config/agent-guard");
+    fs::create_dir_all(&settings).unwrap();
+    let doctor = |path: &str| {
+        let (code, said, errors) = run(&folder, &["doctor"], &[("PATH", path)]);
+        assert_eq!(errors, "");
+        (code, said)
+    };
+    let usual = "/usr/bin:/bin";
+    let (code, said) = doctor(usual);
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains("  AGENT_GUARD_OUTPUT_REDACT=on\n"), "{said}");
+    assert_eq!(run(&folder, &["check", "--record-unmasked"], &[]).0, 0);
+    let (code, said) = doctor("/nowhere");
+    assert_eq!(code, 1);
+    assert!(said.contains("  FIX   git"), "{said}");
+
+    fs::write(settings.join("settings"), "nonsense\n").unwrap();
+    let (code, said) = doctor(usual);
+    assert_eq!(code, 1);
+    assert!(said.contains("  FIX   every call is blocked"), "{said}");
+    let (code, _, why) = run(&folder, &["check"], &[]);
+    assert_eq!(code, 1);
+    assert!(why.contains("line 1"), "{why}");
+    fs::remove_file(settings.join("settings")).unwrap();
+
+    // Codex in PATH answers as the real one does.
+    let bin = folder.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let codex = bin.join("codex");
+    let answers = |status: &str| {
+        let events = ["postToolUse", "preToolUse", "sessionStart", "stop"];
+        let hooks: Vec<String> = events
+            .iter()
+            .chain(&["userPromptSubmit"])
+            .map(|name| {
+                format!(
+                    r#"{{"pluginId":"agent-guard@agent-guard","eventName":"{name}","trustStatus":"{status}","enabled":true}}"#
+                )
+            })
+            .collect();
+        let script = format!(
+            "#!/bin/sh\nread -r line\necho '{{\"id\":1,\"result\":{{}}}}'\nread -r line\n\
+             read -r line\necho '{{\"id\":2,\"result\":{{\"data\":[{{\"hooks\":[{}],\
+             \"errors\":[]}}]}}}}'\nsleep 60\n",
+            hooks.join(",")
+        );
+        fs::write(&codex, script).unwrap();
+        fs::set_permissions(&codex, fs::Permissions::from_mode(0o755)).unwrap();
+        doctor(&format!("{}:{usual}", bin.display()))
+    };
+    let (code, said) = answers("trusted");
+    assert_eq!(code, 0, "{said}");
+    assert!(said.contains("Codex trusts the hooks"), "{said}");
+    let (code, said) = answers("modified");
+    assert_eq!(code, 1);
+    assert!(said.contains("Codex skips these hooks"), "{said}");
+}
+
+#[test]
+fn the_log_is_exported_to_a_new_file_that_only_the_user_reads() {
+    let folder = Folder::new("logs");
+    fs::write(folder.path().join("a"), "a\n").unwrap();
+    assert_eq!(run(&folder, &["scan-path", "a"], &[]).0, 0);
+    let (_, exported, _) = run(&folder, &["logs", "export"], &[]);
+    assert_eq!(exported.lines().count(), 2, "{exported}");
+    assert!(exported.contains(r#""command":"scan-path""#));
+    let to = ["logs", "export", "--output", "out"];
+    assert_eq!(run(&folder, &to, &[]).0, 0);
+    let out = folder.path().join("out");
+    assert_eq!(fs::read_to_string(&out).unwrap(), exported);
+    assert_eq!(fs::metadata(&out).unwrap().mode() & 0o777, 0o600);
+    assert_eq!(run(&folder, &to, &[]).0, 1);
 }
 
 #[test]

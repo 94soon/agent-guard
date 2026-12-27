@@ -1,27 +1,35 @@
 //! The agent-guard program behind every hook and command.
 
 mod answer;
+mod codex;
 mod deadline;
+mod doctor;
 mod event;
 mod exec;
 mod hook;
 mod injected;
 mod install;
+mod logs;
 mod owned;
 mod scan;
 mod settings;
 mod shell;
+mod smoke;
 mod state;
 #[cfg(test)]
 mod tests;
+mod update;
 mod view;
 
 use std::path::Path;
 use std::process::ExitCode;
 
 const USAGE: &str = "\
-usage: agent-guard hook claude|codex EVENT
+usage: agent-guard check
+       agent-guard doctor
        agent-guard exec [--] COMMAND [ARGUMENT...]
+       agent-guard hook claude|codex EVENT
+       agent-guard logs [status|export [--output FILE]]
        agent-guard mask-file [--key-paths] [--] FILE
        agent-guard scan-path [--] PATH...
        agent-guard scan-staged
@@ -29,6 +37,8 @@ usage: agent-guard hook claude|codex EVENT
        agent-guard setup-shell [--bash|--zsh|--rc FILE] [--no-command-wrapping]
        agent-guard setup-shell [--bash|--zsh|--rc FILE] --print-command-wrapping
        agent-guard shell-init [--no-command-wrapping]
+       agent-guard smoke-test
+       agent-guard update
        agent-guard version";
 
 fn main() -> ExitCode {
@@ -38,13 +48,19 @@ fn main() -> ExitCode {
     let texts = || -> Option<Vec<&str>> { args[1..].iter().map(|arg| arg.to_str()).collect() };
     let done = match words[..] {
         ["hook", host, event] => Some(hook::run(host, event)),
+        // The shell integration of older releases gives the option.
+        ["check"] | ["check", "--record-unmasked"] => Some(doctor::check()),
+        ["doctor" | "setup"] => Some(doctor::run()),
         ["exec", ..] => exec::run(&args[1..]),
+        ["logs", ..] => texts().and_then(|args| logs::run(&args)),
         ["mask-file", ..] => view::mask_file(&paths),
         ["scan-path", ..] => scan::run("scan-path", &paths),
         ["scan-staged"] => scan::run("scan-staged", &[]),
         ["scan-working-tree"] => scan::run("scan-working-tree", &[]),
         ["setup-shell", ..] => texts().and_then(|args| shell::setup(&args)),
         ["shell-init", ..] => texts().and_then(|args| shell::init(&args)),
+        ["smoke-test"] => Some(smoke::run()),
+        ["update"] => Some(update::run()),
         ["version" | "--version"] => {
             println!("agent-guard {}", env!("CARGO_PKG_VERSION"));
             Some(ExitCode::SUCCESS)

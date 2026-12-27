@@ -24,6 +24,16 @@ impl Install {
         Ok(Install { root })
     }
 
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Whether Homebrew owns the files. The first formulas left no mark.
+    pub fn is_of_homebrew(&self) -> bool {
+        self.root.join(".agent-guard-homebrew").exists()
+            || self.root.to_string_lossy().contains("/Cellar/agent-guard/")
+    }
+
     /// The folder where the host keeps each version of the plugin, if this is a
     /// plugin.
     pub fn versions(&self) -> Option<&Path> {

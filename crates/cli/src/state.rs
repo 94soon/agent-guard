@@ -20,8 +20,10 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Once more records than this exist, or one is older than a week, a batch goes,
 /// so that the calls after it find nothing to do.
-const MOST_RECORDS: usize = 999;
+pub const MOST_RECORDS: usize = 999;
 const KEPT_RECORDS: usize = 899;
+/// How many letters end the name of a record. Older releases read no other.
+const SUFFIX: usize = 6;
 /// No folder is read further than this.
 const MOST_ENTRIES: usize = 2000;
 
@@ -81,12 +83,16 @@ impl State {
         }
     }
 
+    pub fn folder(&self) -> Option<&Path> {
+        self.0.as_deref()
+    }
+
     /// Adds a record to the log and removes old ones.
     pub fn record(&self, record: &Record) -> io::Result<()> {
         let folder = self.0.as_ref().ok_or(ErrorKind::NotFound)?;
         let start = seconds(record.start);
         prune(folder, record.start);
-        let id = format!("{start}-{}", suffix()?);
+        let id = format!("{start}-{}", random(SUFFIX)?);
         let end = SystemTime::now();
         let took = end.duration_since(record.start).unwrap_or_default();
         let line = |time: u64, phase, outcome, exit_code: Value| {
@@ -131,7 +137,7 @@ impl State {
             }
         }
         // The name appears once all of the text is there.
-        let part = folder.join(format!(".{name}.{}", suffix()?));
+        let part = folder.join(format!(".{name}.{}", random(SUFFIX)?));
         write_new(&part, text.as_bytes())?;
         fs::rename(&part, folder.join(name)).inspect_err(|_| _ = fs::remove_file(&part))
     }
@@ -198,10 +204,10 @@ fn seconds(time: SystemTime) -> u64 {
     since.unwrap_or_default().as_secs()
 }
 
-// Six letters and digits, as `mktemp` makes them.
-fn suffix() -> io::Result<String> {
+/// Letters and digits that nobody can guess.
+pub fn random(length: usize) -> io::Result<String> {
     const FROM: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-    let mut bytes = [0; 6];
+    let mut bytes = vec![0; length];
     fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
     let letter = |b: &u8| char::from(FROM[usize::from(*b) % FROM.len()]);
     Ok(bytes.iter().map(letter).collect())
@@ -212,7 +218,7 @@ pub fn records(folder: &Path) -> Vec<(u64, String)> {
     let entries = fs::read_dir(folder).into_iter().flatten().flatten();
     let time = |name: &str| {
         let (time, suffix) = name.strip_prefix("event-")?.split_once('-')?;
-        let is_name = suffix.len() == 6 && suffix.bytes().all(|b| b.is_ascii_alphanumeric());
+        let is_name = suffix.len() == SUFFIX && suffix.bytes().all(|b| b.is_ascii_alphanumeric());
         time.parse().ok().filter(|_| is_name)
     };
     let names = entries

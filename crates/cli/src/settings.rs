@@ -189,6 +189,21 @@ impl Settings {
         let value = self.values.get(name).map_or("", String::as_str);
         value.lines().map(Path::new)
     }
+
+    /// Each setting with its value, as a user reads it.
+    pub fn shown(&self) -> impl Iterator<Item = (&'static str, String)> {
+        NAMES.iter().map(|(name, kind)| {
+            let value = match kind {
+                Kind::Ranked(..) => self.word(name).to_owned(),
+                _ => self
+                    .values
+                    .get(name)
+                    .map_or("(not set)", String::as_str)
+                    .replace('\n', ", "),
+            };
+            (*name, value)
+        })
+    }
 }
 
 fn variable(name: &str) -> Option<String> {
