@@ -123,6 +123,7 @@ fn a_commit_is_judged_by_what_is_staged() {
         "ssh host 'git commit -m x'",
         "git -C /nonexistent commit -m x",
         "cd ../home && git add -A && git commit -m x && git push origin HEAD > out",
+        "cd ../home && git status > out && git add -A && git commit -m x",
     ] {
         repo.passes(command);
     }
@@ -270,7 +271,9 @@ fn an_alias_is_what_it_stands_for() {
     let config = repo.folder.path().join("r/.git/config");
     let more = "[alias]\n\tsh = \"!git commit\"\n\tskip = commit --no-verify\n";
     fs::write(&config, fs::read_to_string(&config).unwrap() + more).unwrap();
+    let top = repo.folder.path().join("r");
     for command in [
+        &format!("cd / && git -C {} ci -m x", top.display()),
         "git ci -m x",
         "git CI -m x",
         "git c-i -m x",
@@ -330,6 +333,10 @@ fn a_commit_that_cannot_be_looked_through_blocks() {
         "GIT_DIR=x git commit -m x",
         "export GIT_INDEX_FILE=x; git commit -m x",
         "mkdir ../new && cd ../new && git init && git add . && git commit -m x",
+        "make; cd ../home && git commit -m x",
+        "./odd; cd ../home && git commit -m x",
+        "make; cd ../home && git -c alias.ci=commit ci -m x",
+        "./sh run 'git commit -m x'",
         // A function can go to another folder.
         "f() { git commit -m x; }; f",
         "alias f=cat; sudo git commit -m x",
@@ -373,6 +380,11 @@ fn a_command_that_may_commit_is_told_from_one_that_only_says_so() {
         "f() { cat; }; f; echo 'git commit -m x'",
         "f() { cat; }; sh -c 'git status'",
         "f() { cat; }; sh -c 'echo commit'",
+        "./sh run 'git status'",
+        "./sh run 'echo commit'",
+        "sh run 'git commit -m x'",
+        "./odd 'git commit -m x'",
+        "./odd git commit -m x",
         "ssh host 'git -c alias.ci=commit ci -m x'",
         "cd \"$DIR\"; git $VERB",
     ] {

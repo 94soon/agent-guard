@@ -1890,6 +1890,158 @@ fn a_folder_option_leads_to_the_same_answer_as_a_cd() {
 }
 
 #[test]
+fn a_group_reads_its_input_in_the_folder_of_its_first_command() {
+    all(
+        &[
+            "cd .docker && { cat; } < config.json",
+            "cd .docker && { { cat; }; } < config.json",
+            // In a folder that only the shell knows.
+            "cd -P .docker; cd \"$X\"; cat config.json",
+        ],
+        true,
+    );
+    all(
+        &[
+            "cd docker && { cat; } < config.json",
+            "{ cat; } < config.json",
+        ],
+        false,
+    );
+}
+
+#[test]
+fn a_name_that_is_left_out_or_quoted_opens_nothing() {
+    all(
+        &[
+            "git ls-files ':!.env' | xargs cat",
+            "grep -rl --exclude=.env x src | xargs cat",
+            "cat i'?'_rsa*",
+        ],
+        false,
+    );
+    all(
+        &[
+            "git ls-files .env | xargs cat",
+            "grep -l -e --exclude=.env list.txt | xargs cat",
+            "cat i?_rsa*",
+        ],
+        true,
+    );
+}
+
+#[test]
+fn a_written_file_counts_where_something_may_run_it() {
+    for other in [
+        "./odd",
+        "./odd; { ls; }",
+        "f() { ls; }",
+        "ls > \"$(./odd)\"",
+        "cat <<E\n$(./odd)\nE",
+        "sed --odd x list.txt",
+    ] {
+        let text = format!("echo 'see .env' > a; {other}");
+        assert!(hit(&text).is_some(), "{text}");
+    }
+    all(
+        &[
+            "echo 'see .env' > a; ls; { ls; }",
+            "echo .env | while read a; do echo \"$a\"; echo; done",
+        ],
+        false,
+    );
+}
+
+#[test]
+fn a_name_is_followed_from_what_a_command_prints() {
+    let rows = |write: &str, rest: &[&str], blocked: bool| {
+        for rest in rest {
+            let line = format!("{write}; {rest}");
+            assert_eq!(hit(&line).is_some(), blocked, "{line}");
+        }
+    };
+    let open = "wc -l < \"$x\"";
+    for from in ["$(git diff)", "$(rg a src)"] {
+        for set in [
+            "x=F",
+            "printf -v x %s \"F\"",
+            "read -r x <<< \"F\"",
+            "read -ra x <<< \"F\"",
+            "set -- F; for x; do :; done",
+            "declare -n x",
+        ] {
+            let rest = format!("{}; {open}", set.replace('F', from));
+            rows("echo 'see .env' > a.md", &[&rest], true);
+        }
+    }
+    rows(
+        "echo 'see .env' > a.md",
+        &[
+            "git diff |\nwhile read -r x; do wc -l < \"$x\"; done",
+            "git diff | xargs wc -l",
+            "g() { wc -l < \"$1\"; }",
+            "read -r x < /dev/tty; wc -l < \"$x\"",
+            "read -r x <&3; wc -l < \"$x\"",
+            "read -af <<< \"$(git diff)\"; wc -l < \"${f[0]}\"",
+            "frob b | sh",
+            "cp a.md b.md; git commit -m x",
+        ],
+        true,
+    );
+    rows("echo 'see .env' > a.md", &["frob b | sh -c ls"], false);
+    rows(
+        "grep -n '\\.env' src > a.md",
+        &[
+            "$c",
+            "cp a* c; read -r x < c; wc -l < \"$x\"",
+            "cat a* | xargs echo > c; read -r x < c; wc -l < \"$x\"",
+            "cat a* > b.md; frob b.md",
+            "cat a* > b; git commit -m x",
+            "cat a* > \"$x\"; git commit -m x",
+        ],
+        true,
+    );
+    rows(
+        "grep -n '\\.env' src > a.md",
+        &["cat a* > b.md; wc -l b.md", "cat a* > b.md; frob c"],
+        false,
+    );
+    rows(
+        "cat > run.txt <<'E'\ncat .env\nE\n:",
+        &[
+            "x=run.t; frob \"${x%y}xt\"",
+            "frob \"${D:-r}un.txt\"",
+            "x=$(date +%F); frob \"$x.txt\"",
+        ],
+        true,
+    );
+    rows(
+        "cat > run.txt <<'E'\ncat .env\nE\n:",
+        &[
+            "x=$(date +%F); frob \"$x/b.ts\"",
+            "frob \"${HOME%x}/a-$(date +%F).ts\"",
+        ],
+        false,
+    );
+    all(
+        &[
+            "git commit -m 'read .env' > log; git commit",
+            "echo 'cat .env' > run | git commit -m x",
+            "echo 'python3 .env' > a.md; frob",
+            "n=$(date +%F); echo 'cat .env' > \"$n\"; git status",
+            "f=.env; echo \"$f\"; sh <<< \"$c\"",
+            "f=.env; echo \"$f\"; sh <<E\n$c\nE",
+            "f() { echo .env; }; f | xargs cat",
+            "f() { echo .env; }; cat $(f)",
+            "echo .env | 'x",
+            "echo .env | git commit -F list.txt",
+            "echo .env | grep \"-$o\"",
+            "x=.docker; frob $x config.json",
+        ],
+        true,
+    );
+}
+
+#[test]
 fn a_word_names_a_folder_by_its_last_part() {
     for (word, both) in [("/x/.d", true), (".d/", true), ("x.d", false), ("/", false)] {
         assert_eq!(ends_with_dir(word.as_bytes(), b".d"), both, "{word}");

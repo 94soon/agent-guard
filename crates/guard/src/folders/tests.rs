@@ -91,6 +91,69 @@ fn the_exclusions_stand_at_the_end_of_the_search() {
 }
 
 #[test]
+fn a_search_counts_wherever_this_machine_runs_it() {
+    let folder = folder_with(&["a.ts", ".env", "plain/b.ts", "src/c.ts", "held/.env"]);
+    folder.link("../held", "plain/link");
+    for text in [
+        "cat < \"$(grep -rl x .)\"",
+        "echo \"${a:-$(grep -r x .)}\"",
+        "echo $(($(grep -rc x .)))",
+        "files=($(grep -rl x .))",
+        "ssh host \"$(grep -r x .)\"",
+        "cat a.ts\nrg x",
+        "./odd sh 'grep -r x .'",
+        "grep --odd -r x .",
+        "find {plain,held} -type f | xargs grep x",
+        "find -L plain -type f | xargs grep x",
+    ] {
+        assert_ne!(plan_in(&folder, text), Plan::Unchanged, "{text}");
+    }
+    for text in [
+        "cat a.ts |\nrg x",
+        "find . -type f\nxargs grep x",
+        "ssh host <<'E'\ngrep -r x .\nE",
+        "./odd 'grep -r x .'",
+        "sh run.sh 'grep -r x .'",
+        "grep --odd x a.ts",
+        "grep -e -r a.ts",
+        "rg --odd x src",
+        "rg x plain/*.env",
+        "find -L plain -name '*.ts' | xargs grep x",
+        // The options of the command are not those of `find`.
+        "find plain -exec grep x {} b -L \\;",
+    ] {
+        assert_eq!(plan_in(&folder, text), Plan::Unchanged, "{text}");
+    }
+}
+
+#[test]
+fn each_search_leaves_a_file_out_once() {
+    let folder = folder_with(&["a.ts", ".env", "src/b.ts"]);
+    folder.make(".git");
+    for (text, times) in [
+        ("grep -rl x . | xargs grep y", 1),
+        ("rg -l x | xargs grep y", 1),
+        ("git grep --untracked -l x | xargs grep y", 1),
+        ("find . -type f | xargs grep -l x | xargs grep y", 1),
+        (
+            "find . -type f | xargs grep x; find . -type f | xargs grep y",
+            2,
+        ),
+        // `:/` and `..` lead above the folder, and a pattern does not.
+        ("cd src && git grep --untracked x -- :/", 1),
+        ("cd src && git grep --untracked x -- ../", 1),
+        ("cd src && git grep --untracked -e :/ -- .", 0),
+    ] {
+        let found = match plan_in(&folder, text) {
+            Plan::Unchanged => 0,
+            Plan::Rewritten(new) => String::from_utf8(new.text).unwrap().matches("env").count(),
+            other => panic!("{text}: {other:?}"),
+        };
+        assert_eq!(found, times, "{text}");
+    }
+}
+
+#[test]
 fn git_searches_the_folder_of_its_option() {
     let folder = folder_with(&["a.ts", "held/.env", "plain/a.ts"]);
     for options in [

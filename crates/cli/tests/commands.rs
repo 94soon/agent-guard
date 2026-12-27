@@ -59,7 +59,8 @@ fn added_rules_are_told_before_they_are_used() {
     );
     write(
         "secrets.toml",
-        "version = 1\nrules = [\n{ id = 'c', regex = 'CUST-[0-9]+', class = 'personal' },\n]",
+        "version = 1\nrules = [\n{ id = 'c', regex = 'CUST-[0-9]+', class = 'personal' },\n\
+         { id = 'd', regex = 'ITEM-[0-9]+', class = 'guess' },\n]",
     );
     let (code, said) = check(&["--try", "terraform apply -auto-approve"]);
     assert_eq!(code, 0, "{said}");
@@ -67,6 +68,7 @@ fn added_rules_are_told_before_they_are_used() {
         "ok    rules.toml: a blocks the command `terraform apply`",
         "ok    rules.toml: b blocks what opens or sends the files exports",
         "ok    secrets.toml: c masks in output, and lets pass everywhere else",
+        "ok    secrets.toml: d blocks in commands, prompts, edits and commits",
         "terraform apply -auto-approve\n  a blocks the command",
     ] {
         assert!(said.contains(line), "{line}\n{said}");

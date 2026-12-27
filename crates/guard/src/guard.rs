@@ -643,6 +643,77 @@ mod tests {
     }
 
     #[test]
+    fn a_message_says_what_the_agent_may_do_next() {
+        for (reason, retry) in [
+            (Reason::ProtectedFile, "no"),
+            (Reason::CheckFailed, "no"),
+            (Reason::SecretValue, "after-fix"),
+            (Reason::Unreadable, "other-tool"),
+        ] {
+            let first = format!(
+                "agent-guard: blocked; reason={}; retry={retry}\n",
+                reason.code()
+            );
+            let text = Block::new(reason, "why").to_string();
+            assert!(text.starts_with(&first), "{text}");
+        }
+        for (host, reader) in [
+            (Host::Claude, "with the Read tool"),
+            (Host::Codex, "with a shell command on that file alone"),
+        ] {
+            let block = Guard::new(host).check_command("frobnicate a.key", &WORLD);
+            let text = block.unwrap_err().text;
+            assert!(text.contains(reader), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_view_goes_with_a_block_for_reading_one_file() {
+        let folder = Folder::new("guard-view");
+        let path = folder.path().join(".env");
+        std::fs::write(&path, "NAME=quiet-harbor-7\n").unwrap();
+        let guard = guard();
+        for (tool, reason, has_view) in [
+            ("Read", Reason::ProtectedFile, true),
+            ("Read", Reason::SecretValue, false),
+            ("NewTool", Reason::ProtectedFile, false),
+        ] {
+            let mut block = Block::new(reason, "");
+            let input = json!({"file_path": path});
+            let rules = Ok(Default::default());
+            guard.add_view(&mut block, (tool, None, &input), rules, &WORLD);
+            assert_eq!(block.view.contains("NAME"), has_view, "{tool}: {block}");
+            assert!(!block.view.contains("quiet"), "{block}");
+        }
+    }
+
+    #[test]
+    fn the_values_of_a_folder_and_of_its_repository_are_known() {
+        let folder = Folder::new("guard-known");
+        folder.make(".git");
+        folder.make("sub");
+        let write =
+            |name: &str, text: &str| std::fs::write(folder.path().join(name), text).unwrap();
+        write(".env", "A=quiet-harbor-7\n");
+        write("sub/.env", "A=silent-river-8\n");
+        let known = |name: &str| guard().known_values(&folder.path().join(name));
+        assert_eq!(known("sub"), ["silent-river-8", "quiet-harbor-7"]);
+        assert_eq!(known(""), ["quiet-harbor-7"]);
+    }
+
+    #[test]
+    fn a_tool_that_writes_or_is_not_known_may_change_files() {
+        for (tool, may) in [
+            ("Write", true),
+            ("mcp__x__send", true),
+            ("Read", false),
+            ("Grep", false),
+        ] {
+            assert_eq!(guard().may_change_files(tool, None, &WORLD), may, "{tool}");
+        }
+    }
+
+    #[test]
     fn a_message_counts_the_words_and_the_secrets() {
         for (command, text, place) in [
             (".env", ".env", " at word 1"),

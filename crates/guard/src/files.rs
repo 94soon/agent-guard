@@ -384,6 +384,8 @@ mod tests {
             &[&frame[..], frame, b"\x28\xb5\x2f\xfd"].concat()
         ));
         assert!(!is_binary(frame));
+        // Not the first bytes of such a frame.
+        assert!(!is_binary(b"\x51\x2a\x4d\x19\x02\0\0\0ab\x28\xb5\x2f\xfd"));
         assert!(!is_binary(b"\x51\x2a\x4d\x18\xff\xff\xff\xff"));
     }
 }

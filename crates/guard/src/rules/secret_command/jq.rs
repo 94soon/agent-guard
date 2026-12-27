@@ -117,6 +117,8 @@ mod tests {
             ".a as $x | env",
             "env .HOME",
             "# comment\nenv",
+            "\"abc\\\"\" | env",
+            "[{a: 1}, env, 2]",
         ] {
             assert!(uses_whole(program.as_bytes()), "{program}");
         }
@@ -130,6 +132,7 @@ mod tests {
             ".a.env | keys",
             "$env",
             "\"env\"",
+            "\"a\\\" env\"",
             "{env: 1}",
             "{env}",
             "{a, env, b}",

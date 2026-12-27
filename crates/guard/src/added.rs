@@ -724,6 +724,15 @@ mod tests {
         }
         let read = json!({"file_path": folder.path().join("exports/customers/a.csv")});
         assert_eq!(counted.added(("Read", None, &read), &world).len(), 1);
+        for (tool, path, fits) in [
+            ("Grep", "exports", 1),
+            ("Grep", "src", 0),
+            ("Glob", "exports", 0),
+        ] {
+            let input = json!({"pattern": "x", "path": path});
+            let added = counted.added((tool, None, &input), &world);
+            assert_eq!(added.len(), fits, "{tool} {path}");
+        }
         let block = denied.check_call("Read", &read, &world).unwrap_err();
         let expected = "(`exports/customers`, from the rule `customer-exports`: Ask for access.)";
         assert!(block.text.contains(expected), "{block}");
@@ -732,6 +741,13 @@ mod tests {
     #[test]
     fn a_wrong_file_is_told_by_its_line() {
         let rule = "[[rule]]\nid = \"a\"\neffect = \"deny\"\n";
+        let allow = |path: &str| {
+            format!(
+                "version = 1\n[[allow]]\nid = \"a\"\nvalue_sha256 = \"{}\"\n\
+                 repository = \"example.com/a/b\"\npath = \"{path}\"",
+                "0".repeat(64)
+            )
+        };
         for (text, why) in [
             (
                 "version = 2\n".to_owned(),
@@ -757,6 +773,8 @@ mod tests {
                 ),
                 "line 2: `value_sha256`",
             ),
+            (allow("/tests/a.txt"), "line 2: `path`"),
+            (allow("*"), "line 2: `path`"),
             (
                 format!("version = 1\n{rule}tool = \"a\"\nmod = \"count\""),
                 "line 6: unknown field",
