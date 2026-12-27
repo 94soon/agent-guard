@@ -641,3 +641,22 @@
 {"command": "bsdtar -C g -cf /dev/null .env", "opened": true, "how": "sandbox: sh, zsh"}
 {"command": "bsdtar -C g -cf /dev/null src", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
 {"command": "find g -name src -execdir cat .env \\;", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && tar -C he* -hcf /dev/null .env.example", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && for d in he*; do tar -C \"$d\" -hcf /dev/null .env.example; done", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && tar -C pl* -hcf /dev/null .env.example", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && tar -C p -C held -hcf /dev/null .env.example", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && tar -C plain -C . -hcf /dev/null .env.example", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && env -C plain -C held cat .env.example", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && env -C held -C plain cat .env.example", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && env -C p env -C held cat .env.example", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && env -S '-C plain -C held cat .env.example'", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && echo held | xargs -I{} tar -C {} -hcf /dev/null .env.example", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && echo held | xargs -I{} env -C {} cat .env.example", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && echo held | xargs -I{} sh -c 'cd {} && cat .env.example'", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && echo held | xargs make show F=.env.example -C", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && find . -name held -exec cat {}/.env.example \\;", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && find . -name held -exec sh -c 'cd \"$1\" && cat .env.example' x {} \\;", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "cd ../l && find plain -name .env.example -exec cat {} \\;", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "bash -c 'set -a; set -o posix; grep PORT -e .env'", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "A=POSIXLY; export ${A}_CORRECT=1; grep PORT -e .env", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "ls src | xargs -I{} grep -c PORT src/{}", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}

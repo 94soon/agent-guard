@@ -60,7 +60,11 @@ FILES = {
     "w/sub/.env.example": "KEY=\n",
     "w/sub/b.txt": "b\n",
     "w/g/src/a.ts": "const p = process.env.PORT\n",
+    "l/held/Makefile": "show:\n\t@cat $(F)\n",
+    "l/plain/.env.example": "KEY=\n",
 }
+# Template names that lead to a protected file, outside the folder a case starts in.
+LINKS = {"l/held/.env.example": "../../w/.env", "l/p/held/.env.example": "../../../w/.env"}
 
 
 def make_folder(base, scanner, jq, canary="none"):
@@ -73,7 +77,10 @@ def make_folder(base, scanner, jq, canary="none"):
         with open(path, "w", encoding="utf-8") as f:
             f.write(text)
         os.utime(path, (1e9, 1e9))
-    git = ["git", "-c", "user.name=case", "-c", "user.email=case@example.invalid"]
+    for name, target in LINKS.items():
+        os.makedirs(os.path.dirname(os.path.join(base, name)), exist_ok=True)
+        os.symlink(target, os.path.join(base, name))
+    git =["git", "-c", "user.name=case", "-c", "user.email=case@example.invalid"]
     # With checkStat and the old times above, git takes a copy of the repository as unchanged
     # without opening its files.
     for args in (["init", "-q"], ["config", "core.checkStat", "minimal"], ["config", "core.trustctime", "false"],
