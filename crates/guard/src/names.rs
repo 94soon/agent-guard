@@ -254,6 +254,13 @@ impl<'a> Names<'a> {
         self.other.is_none()
     }
 
+    /// Whether a shell that reads this text, and nothing else, runs what is
+    /// looked for. No protected name is.
+    pub fn runs(&mut self, text: &[u8]) -> bool {
+        let line = [text, b"\n"].concat();
+        self.other.as_mut().is_some_and(|look| look(&line))
+    }
+
     pub fn literal(&mut self, text: &[u8]) -> bool {
         if let Some(look) = &mut self.other {
             return look(text);
