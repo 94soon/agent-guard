@@ -907,9 +907,10 @@ native_run() {
       [ "$?" -eq 1 ] || nw=1
     fi
   fi
-  # Opened here: bash 3.2 dies when a function called by this one runs it.
+  # Opened here: bash 3.2 dies when a function called by this one runs it. The
+  # CLI chooses its shell by whether the host left descriptor 9 open.
   cx="$nr/libexec/Darwin arm64/agent-guard"
-  if [ -x "$cx" ] && { mkfifo -m 600 "$nd/status" \
+  if [ -x "$cx" ] && [ ! -e /dev/fd/9 ] && { mkfifo -m 600 "$nd/status" \
       && command exec 6<"$nd/input" 7<"$nd/input" 8<>"$nd/status" 9<"$nd/status"; } 2>/dev/null; then
     compare_run <&7 >/dev/null 2>&1 3<&- 4<&- 5<&- 7<&- 8<&- &
     exec 6<&- 7<&- 9<&-

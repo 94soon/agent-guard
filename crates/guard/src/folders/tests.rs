@@ -362,6 +362,24 @@ fn what_the_last_commit_holds_may_be_read() {
 }
 
 #[test]
+fn a_search_is_known_however_its_name_is_quoted() {
+    let folder = folder_with(&["a.ts", "b.pem"]);
+    for (text, added) in [
+        ("g\\rep -r x .", "--exclude='b.pem'"),
+        ("'r'g x", "--iglob='!b.pem'"),
+        (
+            "git g\"re\"p --untracked x",
+            "':(exclude,icase,glob)**/b.pem'",
+        ),
+    ] {
+        assert_eq!(rewritten(&folder, text), format!("{text} {added}"));
+    }
+    for text in ["ls | xargs g\\rep -r x", "ls | xargs 'r'g x"] {
+        assert_ne!(plan_in(&folder, text), Plan::Unchanged, "{text}");
+    }
+}
+
+#[test]
 fn git_leaves_out_what_is_in_a_protected_folder() {
     let folder = folder_with(&["a.ts", "src/certs.pem/a.txt"]);
     let below = "':(exclude,icase,glob)**/certs.pem/**'";

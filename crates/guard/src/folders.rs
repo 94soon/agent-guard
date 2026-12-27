@@ -57,9 +57,6 @@ pub fn plan(reading: &Reading<'_>) -> Plan {
     let lists_files = |program: &&[u8]| holds(text, program);
     let listers = [&b"find"[..], b"ls-files", b"--files"];
     let also_readers = reading.lists.also_unnamed && listers.iter().any(lists_files);
-    if !mentions(text, false) && !also_readers {
-        return Plan::Unchanged;
-    }
     let mut searches = Searches {
         world: reading.world,
         also_readers,
@@ -366,6 +363,16 @@ fn has_option(args: &[Arg<'_>], letters: &[u8], valued: &[u8], long: &[&str]) ->
 // Whether a text that is not read as commands here names a search. With
 // `folder` a grep counts only where it is told to read folders.
 fn mentions(text: &[u8], folder: bool) -> bool {
+    // A shell drops these, also inside a name.
+    let quote = |b: &u8| b"\\'\"".contains(b);
+    names_search(text, folder)
+        || text.iter().any(quote) && {
+            let bare: Vec<u8> = text.iter().copied().filter(|b| !quote(b)).collect();
+            names_search(&bare, folder)
+        }
+}
+
+fn names_search(text: &[u8], folder: bool) -> bool {
     let apart = |b: &u8| !b.is_ascii_alphanumeric() && !b"-_./".contains(b);
     let mut words = text.split(apart).filter(|w| !w.is_empty()).map(basename);
     while let Some(word) = words.next() {
