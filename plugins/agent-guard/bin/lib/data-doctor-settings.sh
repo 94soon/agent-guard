@@ -46,6 +46,5 @@ GITLEAKS_HELPER_TRACE path unset -
 BIN path unset -
 BIN_DIR deprecated - gitleaks-dir
 GITLEAKS_CHECKSUMS_URL deprecated - outside-tests
-REPO deprecated - outside-tests
-PII_HOOK_REQUEST deprecated - internal'
+REPO deprecated - outside-tests'
 AG_LIB_VERSION=3.22.7

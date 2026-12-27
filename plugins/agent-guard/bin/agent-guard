@@ -3716,10 +3716,8 @@ pii_endpoint_adapter_filter() {
   esac
   [ "$timeout" -gt 0 ] 2>/dev/null \
     || die "pii-filter: AGENT_GUARD_PII_TIMEOUT_SECONDS must be a positive integer"
-  # A hook caps its request at 5 seconds. The environment flag is the
-  # deprecated outside form of the same cap (pii_filter warns about it).
-  if { [ "$pii_request_from" = hook ] || [ "${AGENT_GUARD_PII_HOOK_REQUEST:-}" = 1 ]; } \
-      && [ "$timeout" -gt 5 ]; then
+  # A hook caps its request at 5 seconds.
+  if [ "$pii_request_from" = hook ] && [ "$timeout" -gt 5 ]; then
     timeout=5
   fi
 
@@ -3814,9 +3812,6 @@ pii_filter() {
     shift
   done
 
-  if [ "${AGENT_GUARD_PII_HOOK_REQUEST:-}" = 1 ]; then
-    info "$PROGRAM: AGENT_GUARD_PII_HOOK_REQUEST is internal and deprecated: it still caps the provider request at 5 seconds now, but a later release ignores it. Set AGENT_GUARD_PII_TIMEOUT_SECONDS instead."
-  fi
   provider=${AGENT_GUARD_PII_PROVIDER:-regex}
   # Validate here, not only inside the adapter: --check never reaches the adapter
   # and would otherwise report "ok" for a skip set every real run refuses.
@@ -12847,8 +12842,7 @@ doctor_settings_report() {
         deprecated)
           case $ds_accepted in
             gitleaks-dir) ds_shown="set; deprecated as the gitleaks directory, still the installer link directory" ;;
-            outside-tests) ds_shown="set; deprecated outside tests" ;;
-            *) ds_shown="set; internal and deprecated" ;;
+            *) ds_shown="set; deprecated outside tests" ;;
           esac
           ;;
         helper) case $ds_value in /*) ds_shown=set ;; *) ds_shown="off (not an absolute path)" ;; esac ;;
