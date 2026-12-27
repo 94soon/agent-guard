@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use cmdfacts::text::{basename, is_one_of};
 use cmdfacts::{
-    Command, Fact, Item, Kind, Made, Node, Script, Word, assigns, literal, visit, words_of,
+    Command, Fact, Item, Kind, Made, Node, Script, Word, assigns, literal, makes, visit, words_of,
 };
 
 use self::content::{Added, Error, Git, Moved, Repository};
@@ -70,6 +70,7 @@ pub fn check(reading: &Reading<'_>, scanner: &Scanner) -> Result<(), Stop> {
         turns_off: false,
         leads_elsewhere: false,
         moved: Moved::default(),
+        others_ran: false,
         aliases: 0,
     };
     gate.read(&reading.script, reading.text, reading.world)?;
@@ -155,6 +156,8 @@ struct Gate<'a> {
     leads_elsewhere: bool,
     /// What the commands before may have given a branch.
     moved: Moved,
+    /// One of them may have made a repository.
+    others_ran: bool,
     aliases: usize,
 }
 
@@ -211,7 +214,12 @@ impl Gate<'_> {
                 self.leads_elsewhere |= options::assignment_leads_elsewhere(raw);
             }
         }
+        // What git records goes into a repository that is there.
+        const MAKERS: &str = "clone init submodule worktree";
+        let may_be_new = command.cwd.made != Made::Nothing && self.others_ran;
         let Some(at) = at else {
+            self.others_ran |= !command.trusted
+                || !matches!(&command.name, Fact::Known(name) if makes(name) == Made::Nothing);
             // `f() { ...; }; sh -c '...'`: what the shell gets is not read.
             let is_code =
                 |w: &&&Word| w.script.is_none() && literal(w).is_some_and(mentions_commit);
@@ -227,9 +235,9 @@ impl Gate<'_> {
         };
         let is_filled = command.wrappers.iter().any(|name| name == b"xargs");
         let folders = folders(command, &globals);
-        let may_be_new = command.cwd.made != Made::Nothing;
         let Some((mut act, turns_off)) = options::act(name, rest, is_filled) else {
             let name = name.as_deref().unwrap_or_default();
+            self.others_ran |= !is_one_of(name, OTHERS) || is_one_of(name, MAKERS);
             if !is_one_of(name, OTHERS) {
                 let calls = self.calls.len();
                 self.alias(name, rest, &globals, folders.as_deref(), world)?;

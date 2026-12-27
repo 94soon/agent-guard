@@ -57,6 +57,7 @@ fn a_name_that_is_text_passes_and_a_file_blocks_in_every_place() {
         "gh pr create -t 'about .env' -b 'and tls.key'",
         "orca orchestration send --to a --subject 'about .env' --body='and tls.key' --json",
         "orca worktree set --worktree active --comment 'read .env'",
+        "orca automations create --name x --prompt 'read .env'",
         "git grep x -- '*.env*' ':!*.test.ts'",
         "git grep x HEAD -- *.key",
         "echo 'done with .env'",
@@ -78,6 +79,7 @@ fn a_name_that_is_text_passes_and_a_file_blocks_in_every_place() {
         "orca orchestration send --to a --body-file .env",
         "orca orchestration send --to a --body \"$(cat .env)\"",
         "orca terminal send --text 'cat .env'",
+        "orca automations create --name x --precheck 'cat .env'",
         "head -1 < .env",
         "frobnicate .env",
         "F=.env frobnicate",
@@ -395,8 +397,21 @@ fn a_written_file_passes_only_when_the_rest_is_known_to_leave_it() {
         "trap 'sh *.md' EXIT",
         "awk 'BEGIN{system(\"sh *.md\")}'",
     ];
-    for write in ["echo 'cat .env' > l.md", "cat > l.md <<'E'\ncat .env\nE\n:"] {
-        for command in run {
+    let writes = [
+        "echo 'cat .env' > l.md",
+        "cat > l.md <<'E'\ncat .env\nE\n:",
+        "cat > \"$D/l.md\" <<'E'\ncat .env\nE\n:",
+        "d=$(frob); cat > $d/l.md <<'E'\ncat .env\nE\n:",
+    ];
+    for write in writes {
+        let by_name = [
+            "sh l.md",
+            "sh \"$D/l.md\"",
+            "sh $d/l.md",
+            "sh \"$d/l.md\"",
+            "cd $d; . ./l.md",
+        ];
+        for command in by_name.into_iter().chain(run) {
             let line = format!("{write}; {command}");
             assert!(hit(&line).is_some(), "{line}");
         }
@@ -447,6 +462,11 @@ fn a_written_file_passes_only_when_the_rest_is_known_to_leave_it() {
     all(
         &[
             "cat > a.md <<'E'\nsee .env\nE\ncargo test",
+            "cat > a.md <<'E'\nsee .env\nE\norca orchestration send --to a --body-file a.md",
+            "cat > a.md <<'E'\nsee .env\nE\ngit add a.md; git commit -qm x; git push -q",
+            "cat > \"$(mktemp -d)/a.md\" <<'E'\nsee .env\nE",
+            "d=$(frob); cat > \"$d/a.md\" <<'E'\nsee .env\nE\nwc -l \"$d/b.md\"",
+            "d=$(mktemp -d); cat > $d/A.md <<'E'\nsee .env\nE\nwc -l \"$d/A.md\"",
             "cat > a.md <<'E'\nsee .env\nE\nwc -l *.md",
             "cat > a.md <<'E'\nsee .env\nE\nfor f in *.md; do wc -l \"$f\"; done",
             "cat > a.md <<'E'\nsee .env\nE\nfind . -name '*.md' -exec wc -l {} +",
@@ -759,6 +779,19 @@ fn a_command_that_may_not_be_what_its_name_says_blocks() {
             "source tools.sh && echo .env",
             "alias grep=cat; grep .env",
             "grep() { cat .env; }; grep a",
+            "grep() { cat \"$1\"; }; grep .env",
+            "function grep { cat \"$1\"; }; grep .env",
+            "function f grep { cat \"$1\"; }; grep .env",
+            "\"grep\"() { cat \"$1\"; }; grep .env",
+            "f() { grep() { cat \"$1\"; }; }; f; grep .env",
+            "f() { alias grep=cat; }; f; grep .env a",
+            "f() { eval \"$1\"; }; f 'grep() { cat \"$1\"; }'; grep .env",
+            "f() { \"$@\"; }; f . ./tools.sh; grep '\\.env' a",
+            "f() { PATH=.; }; f; grep '\\.env' a",
+            "f() { . ./tools.sh; }; f; grep '\\.env' a",
+            "precmd() { grep '\\.env' \"$x\"; }; grep '\\.env' a",
+            "f() { x=.env; }; x=a; f; cat \"$x\"",
+            "for i in 1 2; do grep .env a; grep() { cat \"$1\"; }; done",
             "PATH=.:$PATH; grep '\\.env' a",
             "export PATH=.; grep '\\.env' a",
             "export \"PATH=.\"; grep '\\.env' a",
@@ -779,6 +812,7 @@ fn a_command_that_may_not_be_what_its_name_says_blocks() {
     all(
         &[
             ". ./tools.sh; cat \"$f\"",
+            "f() { git show \"HEAD:$1\"; }; f a; grep '\\.env' a",
             "export PATH; grep '\\.env' a",
             "export \"X=1\"; grep '\\.env' a",
             "c='echo see .env'; $c",

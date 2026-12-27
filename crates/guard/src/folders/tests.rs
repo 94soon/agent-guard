@@ -178,6 +178,25 @@ fn a_search_without_a_sure_place_blocks_where_a_protected_file_is() {
 }
 
 #[test]
+fn a_search_among_other_commands_leaves_the_files_out() {
+    let folder = folder_with(&["src/a.ts", "src/.env", "docs/a.md", "docs/b.md"]);
+    for text in [
+        "git grep --untracked x HEAD -- src/*.ts docs/*.md ':!*.test.ts'",
+        "grep -rn x docs/*.md src",
+        "show() { git show HEAD:$1 | awk -v a=$2 'NR>=a'; }; show src/a.ts 1; git grep --untracked x",
+        "for u in x y; do git grep --untracked \"$u\" -- src; done",
+        "cd src && git grep --untracked x -- *.ts ':!*.test.ts'",
+    ] {
+        assert!(rewritten(&folder, text).contains(".env"), "{text}");
+    }
+    let plan = plan_in(
+        &folder,
+        "f() { cd src; }; f; git grep --untracked x -- *.ts",
+    );
+    assert!(matches!(plan, Plan::Rewritten(_)), "{plan:?}");
+}
+
+#[test]
 fn a_git_search_somewhere_else_is_not_told_from_what_is_here() {
     let folder = folder_with(&["a.ts", ".env"]);
     for text in [

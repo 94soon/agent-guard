@@ -405,8 +405,14 @@ pub fn assign(name: &[u8], args: &[Arg<'_>]) -> Vec<(Role, usize)> {
     };
     let count = operands.len();
     let mut positional = vec![false; out.len()];
+    // Whether an operand is the same with more of them before it.
+    let mut stays = vec![false; out.len()];
     for (i, at) in operands.into_iter().enumerate() {
         positional[at] = true;
+        let is_later = |row: &&Row| {
+            row.place == "last" || row.place.parse().is_ok_and(|place: usize| place > i)
+        };
+        stays[at] = !under.iter().any(is_later);
         let place = (i + 1).to_string();
         let row = under.iter().find(|row| {
             (row.place == place
@@ -443,7 +449,7 @@ pub fn assign(name: &[u8], args: &[Arg<'_>]) -> Vec<(Role, usize)> {
                     let (before, after) = (&args[..at], &args[at + 1..]);
                     !before.contains(&Arg::Any)
                         && (!positional[at]
-                            || !before.contains(&Arg::Many)
+                            || (stays[at] || !before.contains(&Arg::Many))
                                 && (before.contains(&Arg::Known(b"--"))
                                     || !after
                                         .iter()

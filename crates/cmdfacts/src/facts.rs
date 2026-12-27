@@ -67,6 +67,7 @@ pub(crate) fn add(script: &mut Script, text: &[u8], around: &World<'_>) {
         here: Rc::default(),
         made: Rc::default(),
         functions: Rc::default(),
+        functions_move: Rc::default(),
         cdpath: (around.is_set)(b"CDPATH") || holds(&plain, b"CDPATH"),
         moves: names_cd(&plain),
         anywhere: Rc::new(Cell::new(holds(&plain, b"chpwd"))),
@@ -140,6 +141,8 @@ struct State<'a> {
     here: Rc<Cwd>,
     made: Rc<Cell<Made>>,
     functions: Rc<RefCell<HashSet<Vec<u8>>>>,
+    // Whether one of them may change the directory.
+    functions_move: Rc<Cell<bool>>,
     // `cd x` may look for x in other directories than this one.
     cdpath: bool,
     // The text names `cd`, `pushd` or `popd`.
@@ -341,13 +344,25 @@ impl State<'_> {
             Shape::Group => return self.nodes(nodes, text),
             Shape::Subshell => return self.clone().nodes(nodes, text),
             Shape::Function => {
-                let name = nodes.iter().find(|n| matches!(n.kind, Kind::Word(_)));
-                let name = name.map(|n| text[n.span.clone()].to_vec());
+                let names = nodes.iter().filter(|n| matches!(n.kind, Kind::Word(_)));
+                let names: Vec<&[u8]> = names.map(|n| &text[n.span.clone()]).collect();
                 // zsh runs these by itself.
-                if name.as_ref().is_some_and(|n| n.starts_with(b"TRAP")) {
+                if names.iter().any(|name| name.starts_with(b"TRAP")) {
                     self.anywhere.set(true);
                 }
-                self.functions.borrow_mut().extend(name);
+                let mut functions = self.functions.borrow_mut();
+                functions.extend(names.iter().map(|name| name.to_vec()));
+                drop(functions);
+                if self.changes_only_its_name(&names, nodes, text) {
+                    // It can run at any later place.
+                    if !self.looking {
+                        let mut later = self.clone();
+                        later.made = Rc::default();
+                        later.distrust();
+                        later.nodes(nodes, text);
+                    }
+                    return;
+                }
                 self.distrust();
             }
             Shape::Loop => {
@@ -367,6 +382,31 @@ impl State<'_> {
             _ => {}
         }
         self.apart(nodes, text);
+    }
+
+    // Whether after this function, and after a call of it, every other name still
+    // runs what it did.
+    fn changes_only_its_name(&self, names: &[&[u8]], nodes: &[Node], text: &[u8]) -> bool {
+        // The shell runs these when something else happens.
+        const HOOKS: &str = "chpwd precmd preexec periodic zshaddhistory zshexit \
+                             command_not_found_handle command_not_found_handler";
+        let is_plain = |b: &u8| b.is_ascii_alphanumeric() || b"_-".contains(b);
+        let &[name] = names else { return false };
+        let is_own = name.iter().all(is_plain)
+            && !is_one_of(name, HOOKS)
+            && !name.starts_with(b"TRAP")
+            && !name.ends_with(b"_functions");
+        if !self.trusted || !is_own {
+            return false;
+        }
+        let mut after = self.clone();
+        after.made = Rc::new(Cell::new(self.made.get()));
+        after.looking = true;
+        after.nodes(&mut nodes.to_vec(), text);
+        if after.cwd != self.cwd {
+            self.functions_move.set(true);
+        }
+        after.trusted && after.physical == self.physical
     }
 
     // `for x in a b`: x is one of the words.
@@ -500,7 +540,8 @@ impl State<'_> {
                     .iter()
                     .any(|dir| full.strip_prefix(*dir) == Some(&name));
             let lower = name.to_ascii_lowercase();
-            command.trusted &= !self.written.borrow().iter().any(|w| glob::fits(w, &lower));
+            command.trusted &= !self.written.borrow().iter().any(|w| glob::fits(w, &lower))
+                && !self.functions.borrow().contains(&name);
             let is_shell = is_one_of(&name, "sh bash dash zsh ksh ash");
             let mode = |w: &[u8]| w.ends_with(b"posix") || is_shell && w == b"allexport";
             let mut options = words[at + 1..].iter().filter_map(|w| literal(w));
@@ -829,8 +870,11 @@ impl State<'_> {
         };
         self.makes(makes(name));
         if self.functions.borrow().contains(name) {
-            self.cwd.join(Cwd::unknown());
-            return;
+            if self.functions_move.get() {
+                self.cwd.join(Cwd::unknown());
+            }
+            self.forget_all();
+            return self.makes(Made::Any);
         }
         // The names of the wrappers and of the command, then what it gets.
         let is_name = |w: &&Word| w.role == Role::Name && !assigns(w, text);
@@ -1334,8 +1378,8 @@ fn turns_physical(word: &Word) -> bool {
     literal(word).is_none_or(|w| w == b"physical" || w.starts_with(b"-") && w.contains(&b'P'))
 }
 
-// What a program makes that `cd` can go to.
-fn makes(name: &[u8]) -> Made {
+/// What a program makes that `cd` can go to.
+pub fn makes(name: &[u8]) -> Made {
     const NOTHING: &str = "pushd popd [ test : printf export unset set read local declare typeset \
          readonly shift wait exit return break continue mkdir touch";
     if is_one_of(name, "cp mv ln install rsync ditto") {

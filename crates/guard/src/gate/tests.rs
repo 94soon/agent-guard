@@ -99,6 +99,8 @@ fn a_commit_is_judged_by_what_is_staged() {
         &format!("cd {top}/sub; git commit -m x"),
         "env A=1 git commit",
         "sh -c 'git commit -m x'",
+        "f() { cat; }; sudo git commit -m x",
+        "f() { cat; }; f; sh -c 'git commit -m x'",
         "/usr/bin/git commit -m x",
         "$GIT commit -m x",
         "git $VERB",
@@ -117,6 +119,7 @@ fn a_commit_is_judged_by_what_is_staged() {
         "git stash push",
         "ssh host 'git commit -m x'",
         "git -C /nonexistent commit -m x",
+        "cd ../home && git add -A && git commit -m x && git push origin HEAD > out",
     ] {
         repo.passes(command);
     }
@@ -297,8 +300,8 @@ fn a_commit_that_cannot_be_looked_through_blocks() {
         "mkdir ../new && cd ../new && git init && git add . && git commit -m x",
         // A function can go to another folder.
         "f() { git commit -m x; }; f",
-        "f() { cat; }; sudo git commit -m x",
-        "f() { cat; }; sh -c 'git commit -m x'",
+        "alias f=cat; sudo git commit -m x",
+        "alias f=cat; sh -c 'git commit -m x'",
         "git commit -m 'x",
     ] {
         let stop = repo.check(command);

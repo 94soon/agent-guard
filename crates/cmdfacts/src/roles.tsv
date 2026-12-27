@@ -221,6 +221,7 @@ git	log	--grep --author	pattern	-
 git	log	--since= --until= --after= --before= --max-count= --format= --pretty= --date=	value	-
 git	check-ignore	-[qvn] --quiet --verbose --non-matching --no-index	flag	-
 git	check-ignore	*	look	-
+git	push,pull,fetch	-[qfnu] --quiet --force --dry-run --all --tags	flag	-
 git	push,pull,fetch,merge,rebase,switch,branch,tag,rev-parse,remote,worktree	*	unknown	-
 gh	pr create,issue create,pr comment,issue comment,pr edit,issue edit,pr review	-t --title -b --body	message	-e --editor -w --web
 gh	pr create,issue create,pr comment,issue comment,pr edit,issue edit,pr review	-F --body-file	read	-
@@ -241,5 +242,7 @@ gh	issue list,pr list	-S --search	pattern	-
 gh	search code,search commits,search issues,search prs,search repos	*	pattern	-
 gh	search code,search commits,search issues,search prs,search repos	--repo --owner --limit -L --json --state	value	-
 
-orca	orchestration send,orchestration ask,orchestration reply,orchestration task-create,orchestration task-update,agent send,bot reply,worktree create,worktree set,linear save-issue,linear comment,linear create	--body --text --comment --subject --title --description --question --note --result --spec --task-title	message	-
-orca	orchestration send,orchestration ask,orchestration reply,orchestration task-create,orchestration task-update,agent send,bot reply,worktree create,worktree set,linear save-issue,linear comment,linear create	--*	flag	-
+orca	orchestration send,orchestration ask,orchestration reply,orchestration task-create,orchestration task-update,agent send,bot reply,worktree create,worktree set,linear save-issue,linear comment,linear create,automations create,automations edit	--body --text --comment --subject --title --description --question --note --result --spec --task-title --prompt	message	-
+orca	orchestration send,orchestration ask,orchestration reply,orchestration task-create,orchestration task-update,agent send,bot reply,worktree create,worktree set,linear save-issue,linear comment,linear create	--body-file --note-file --file	read	-
+orca	orchestration send,orchestration ask,orchestration reply,orchestration task-create,orchestration task-update,agent send,bot reply,worktree create,worktree set,linear save-issue,linear comment,linear create,automations create,automations edit	--to --from --for --id --type --item --chat --run --thread-id --task-id --dispatch-id --worktree --priority --outcome --phase --delivery --files-modified --report-path --name --repo --issue --project --status --state --team --agent	value	-
+orca	orchestration send,orchestration ask,orchestration reply,orchestration task-create,orchestration task-update,agent send,bot reply,worktree create,worktree set,linear save-issue,linear comment,linear create,automations create,automations edit	--*	flag	-

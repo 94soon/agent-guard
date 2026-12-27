@@ -385,12 +385,12 @@ $ f() { cat a; }; f; cat b
       operator ";"
       keyword "}"
   operator ";"
-  command "f" in "/w" or at run time, name not trusted
+  command "f" in "/w", name not trusted
     word "f" name = "f"
   operator ";"
-  command "cat" in "/w" or at run time, name not trusted
+  command "cat" in "/w"
     word "cat" name = "cat"
-    word "b" = "b"
+    word "b" read = "b"
 
 # Roles.
 $ grep -rn --include='*.rs' -e pat src

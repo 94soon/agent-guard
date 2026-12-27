@@ -702,7 +702,8 @@ impl Files {
             self.note(word, text);
             let from = self.word(word, text);
             self.script(word.script.as_ref(), text, Source::NONE);
-            if cmdfacts::redirect_opens(op) && !is_process(word, text) {
+            let known = op.contains(&b'>') && known_text(word, text).is_some();
+            if cmdfacts::redirect_opens(op) && !is_process(word, text) && !known {
                 self.name(from);
             }
             stdin = match op {
@@ -915,7 +916,11 @@ impl Files {
             if word.script.is_some() {
                 runs.add(self.script(word.script.as_ref(), text, stdin));
             } else if !quiet {
-                self.opens(word, from);
+                let is_text =
+                    word.role == Role::Read && !splits(word) && known_text(word, text).is_some();
+                if !is_text {
+                    self.opens(word, from);
+                }
             }
             if word.role == Role::List {
                 let names = self.reads(word, text);
@@ -1160,6 +1165,12 @@ fn expansion(raw: &[u8]) -> (&[u8], &[u8]) {
 fn is_default(rest: &[u8]) -> bool {
     let rest = rest.strip_prefix(b":").unwrap_or(rest);
     matches!(rest.first(), Some(b'-' | b'=' | b'+'))
+}
+
+/// The name in lower case when a redirection to this word goes to a text file,
+/// whatever its folder is: `notes.md` of `> "$DIR/notes.md"`.
+pub(super) fn known_text(word: &Word, text: &[u8]) -> Option<Vec<u8>> {
+    last_part(word, text).filter(|name| is_plain(name) && super::is_text_name(name))
 }
 
 /// The last part of a path that only the running shell knows, in lower case, as

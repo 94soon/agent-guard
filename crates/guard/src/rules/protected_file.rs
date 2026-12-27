@@ -435,6 +435,7 @@ fn is_quiet(name: &[u8]) -> bool {
                 | b"type"
                 | b"realpath"
                 | b"readlink"
+                | b"mktemp"
         )
 }
 
@@ -809,7 +810,9 @@ impl Judge<'_> {
             rest.programs
         };
         let is_script = |name: &[u8]| !fed && hooks && !is_text_name(name);
-        let Some(path) = literal(word) else {
+        // An operand can be more than one word, and only the last has this name.
+        let known = files::known_text(word, text).filter(|_| word.role != Role::Write);
+        let Some(path) = literal(word).or(known.as_deref()) else {
             let raw = unquoted(&text[word.span.clone()]);
             let name = files::last_part(word, text);
             return !self.uses.runs
@@ -825,7 +828,7 @@ impl Judge<'_> {
         let lower = name.to_ascii_lowercase();
         let is_once = |all: &[u8]| {
             !lower.is_empty()
-                && find(&text[word.span.clone()], name).is_some()
+                && find(&text[word.span.clone()].to_ascii_lowercase(), &lower).is_some()
                 && count(all, &lower) == 1
                 && !self.files().is_named_twice(&lower)
         };
