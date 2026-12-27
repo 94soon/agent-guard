@@ -199,7 +199,7 @@ fn image_in(block: &Map<String, Value>) -> &'static [&'static str] {
             &["source", "data"]
         }
         Some("image") if is_image(&file["type"]) => &["file", "base64"],
-        Some("pdf") if file.is_object() => &["file", "base64"],
+        Some("pdf") => &["file", "base64"],
         Some("image") if is_image(field("mimeType")) => &["data"],
         _ if is_image(field("mediaType")) => &["base64"],
         _ => &[],
@@ -416,6 +416,36 @@ mod tests {
         assert_eq!(masked, "seed [REDACTED] quiet-harbor");
     }
 
+    #[test]
+    fn a_value_of_words_goes_only_where_it_is_no_part_of_a_name() {
+        let mut scanner = Scanner::default();
+        let rule = "version = 1\n[[rules]]\nid = \"zone\"\nregex = 'zone=([a-z0-9-]+)'\n";
+        scanner.add_rules("secrets.toml".into(), rule).unwrap();
+        for (value, copies, expected) in [
+            ("quiet-harbor", "(quiet-harbor)", "([REDACTED])"),
+            ("quiet-harbor", r"a\nquiet-harbor", r"a\n[REDACTED]"),
+            ("quiet-harbor", "quiet-harbor-east", "quiet-harbor-east"),
+            ("quiet-harbor", "quiet-harbor_x", "quiet-harbor_x"),
+            ("quiet-harbor", "the-quiet-harbor", "the-quiet-harbor"),
+            ("quiet-harbor", "nquiet-harbor", "nquiet-harbor"),
+            ("quiet-harbor-7", "x-quiet-harbor-7x", "x-[REDACTED]x"),
+        ] {
+            let text = format!("zone={value} {copies}");
+            let masked = scanner.mask_text(text.as_bytes(), &[]).unwrap().unwrap();
+            let expected = format!("zone=[REDACTED] {expected}");
+            assert_eq!(String::from_utf8(masked).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn ranges_that_touch_are_masked_each_and_those_outside_not() {
+        assert_eq!(
+            merge(vec![4..6, 0..2, 2..4, 5..8, 9..9]),
+            [0..2, 2..4, 4..8]
+        );
+        assert_eq!(replace(b"abcd", 2, &[0..2, 3..4, 6..8]), b"a[REDACTED]cd");
+    }
+
     /// Fails unless only strings differ.
     fn assert_same_shape(before: &Value, after: &Value, label: &str) {
         match (before, after) {
@@ -492,6 +522,13 @@ mod tests {
                 {"type": "image", "data": "text", "mimeType": "text/plain"},
                 {"type": "pdf", "file": {"base64": "JVBE", "filePath": "/w/b"}},
                 {"base64": "iVBO", "mediaType": "image/webp"},
+                {"type": "image", "file": {"type": "image/gif", "base64": "R0lG"}},
+                {"type": "image", "source":
+                    {"type": "base64", "media_type": "text/plain", "data": "text"}},
+                {"type": "document", "source":
+                    {"type": "text", "media_type": "application/pdf", "data": "text"}},
+                {"type": "image", "file": {"type": "text/plain", "base64": "text"}},
+                {"base64": "text", "mediaType": "text/plain"},
             ],
         });
         assert_eq!(withhold(&mut result), Outcome::Refusable);
@@ -509,6 +546,13 @@ mod tests {
                 {"type": "image", "data": "[REDACTED]", "mimeType": "text/plain"},
                 {"type": "pdf", "file": {"base64": "JVBE", "filePath": "[REDACTED]"}},
                 {"base64": "iVBO", "mediaType": "image/webp"},
+                {"type": "image", "file": {"type": "image/gif", "base64": "R0lG"}},
+                {"type": "image", "source":
+                    {"type": "base64", "media_type": "text/plain", "data": "[REDACTED]"}},
+                {"type": "document", "source":
+                    {"type": "text", "media_type": "application/pdf", "data": "[REDACTED]"}},
+                {"type": "image", "file": {"type": "text/plain", "base64": "[REDACTED]"}},
+                {"base64": "[REDACTED]", "mediaType": "text/plain"},
             ],
         });
         assert_eq!(result, expected);

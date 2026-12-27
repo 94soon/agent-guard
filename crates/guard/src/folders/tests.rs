@@ -134,6 +134,7 @@ fn a_search_without_a_sure_place_blocks_where_a_protected_file_is() {
         "find . -type f -o -type d | xargs grep -r x",
         "find -s . -type f | xargs grep x",
         "find . -type f $x | xargs grep x",
+        "find . -name '*.ts' $x | xargs grep x",
         "find . -files0-from a | xargs grep x",
         "sh -c 'find . -type f | xargs grep x'",
         "sh -c 'grep -r x .'",
@@ -280,6 +281,12 @@ fn a_find_leaves_out_what_the_search_behind_it_may_not_read() {
             " \\( -name '*.ts' -o -type f \\) | xargs cat",
         ),
         ("find src", key, " ! \\( -name a.ts \\) | xargs grep x"),
+        ("find src", key, " ! -name '?.ts' | xargs grep x"),
+        (
+            "find src",
+            key,
+            " -type f -exec test a -o b \\; -print | xargs grep x",
+        ),
     ] {
         let new = rewritten(&folder, &format!("{before}{after}"));
         assert_eq!(new, format!("{before}{added}{after}"));
@@ -289,6 +296,7 @@ fn a_find_leaves_out_what_the_search_behind_it_may_not_read() {
     for tests in [
         "-name '*.ts' -o -type f",
         "-name x -prune -o -type f -print",
+        "! -name server.key -o -type f",
         "-name a -exec cat {} \\; -o -name '*' -exec cat {} +",
     ] {
         let new = rewritten(&folder, &format!("find src {tests} | xargs grep x"));

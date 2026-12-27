@@ -176,10 +176,16 @@ mod tests {
         assert_eq!(left_out(json!({"path": " src"})), LeftOut::All);
         assert_eq!(left_out(json!({"path": 1})), LeftOut::All);
         assert_eq!(left_out(json!("src")), LeftOut::All);
-        let through_link = left_out(json!({"path": "linked/../plain"}));
-        assert!(matches!(
-            through_link,
-            LeftOut::Names { is_whole: true, .. }
-        ));
+        assert_eq!(left_out(json!({"path": "src/../plain"})), LeftOut::Nothing);
+        assert_eq!(left_out(json!({"path": "linked"})), names(&["credentials"]));
+        // The whole list.
+        match left_out(json!({"path": "linked/../plain"})) {
+            LeftOut::Names { names, is_whole } => {
+                assert!(is_whole);
+                assert!(names.contains(&"*.[pP][eE][mM]".to_owned()), "{names:?}");
+                assert_eq!(names.len(), every_name(&lists).len());
+            }
+            other => panic!("{other:?}"),
+        }
     }
 }

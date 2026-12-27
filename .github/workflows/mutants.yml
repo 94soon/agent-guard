@@ -43,7 +43,7 @@ jobs:
           # A change can make a loop that never ends and takes all the memory.
           ulimit -v 8000000
           cargo mutants --no-shuffle --package guard --file 'crates/guard/src/**' --shard "$SHARD/16" \
-            --output "$RUNNER_TEMP" -- --lib || [ $? -eq 2 ] || [ $? -eq 3 ]
+            --output "$RUNNER_TEMP" -- --lib || case $? in 2 | 3) ;; *) exit 1 ;; esac
           cat "$RUNNER_TEMP/mutants.out/missed.txt" "$RUNNER_TEMP/mutants.out/timeout.txt"
         env:
           SHARD: ${{ matrix.shard }}

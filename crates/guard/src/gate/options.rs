@@ -394,6 +394,7 @@ mod tests {
             ("commit -am x", Files::All, false),
             ("commit -m x a b", named(&["a", "b"]), false),
             ("commit -m ? -- -n", named(&["-n"]), false),
+            ("commit -", named(&["-"]), false),
             ("commit ?", Files::All, false),
             ("commit -qnm x", Files::None, true),
             ("commit --no-ver -m x", Files::None, true),
@@ -409,6 +410,8 @@ mod tests {
         for (text, remote, sources, any_branch, tags) in [
             ("push", None, None, false, false),
             ("push -u origin", Some("origin"), None, false, false),
+            ("push --repo=up", Some("up"), None, false, false),
+            ("push --repo up", Some("up"), None, false, false),
             (
                 "push origin a +b:c :d",
                 Some("origin"),

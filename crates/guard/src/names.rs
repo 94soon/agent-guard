@@ -80,45 +80,26 @@ fn escaped(ch: char) -> String {
     }
 }
 
-// The code of a character in `\x2e`.
-fn hex_pattern(ch: char) -> Option<String> {
-    let code = match ch {
-        _ if ch.is_ascii_alphanumeric() => ch.to_ascii_lowercase() as u8,
-        '.' | '_' | '-' => ch as u8,
-        _ => return None,
-    };
-    let (high, low) = (code >> 4, code & 15);
-    Some(if low < 10 {
-        format!("{high}{low}")
-    } else {
-        let digit = char::from(b'a' + low - 10);
-        format!("{high}[{digit}{}]", digit.to_ascii_uppercase())
-    })
-}
-
 // A letter or digit that stands there itself, or in a bracket.
 fn pin(ch: char) -> String {
-    let hex = hex_pattern(ch).unwrap_or_default();
-    format!(r"({ch}|\[[^]]*{ch}[^]]*\]|\\x{hex})")
+    format!(r"({ch}|\[[^]]*{ch}[^]]*\])")
 }
 
 // What a glob can have in place of a character.
 fn glob_char(ch: char) -> String {
     let literal = escaped(ch);
-    let hex = hex_pattern(ch).map_or(String::new(), |hex| format!(r"|\\x{hex}"));
     match ch {
         '*' => ANY.into(),
         '?' => format!(r"({ONE}|\[[^]]+\])"),
-        '/' => literal,
-        // No glob stands for the dot a name starts with.
-        '.' => format!("({literal}{hex})"),
+        // No glob stands for a `/`, nor for the dot a name starts with.
+        '/' | '.' => literal,
         _ => {
             let bracket = if ch.is_ascii_alphabetic() {
                 r"\[[^]]*[^]0-9-][^]]*\]"
             } else {
                 r"\[[^]]+\]"
             };
-            format!(r"({literal}{hex}|\?|\*|{bracket})")
+            format!(r"({literal}|\?|\*|{bracket})")
         }
     }
 }
@@ -383,6 +364,8 @@ mod tests {
             ("a/tls.key,b", true),
             ("process.env.HOME", true),
             ("x.envy", false),
+            ("see [.env] here", true),
+            ("cat .aws?config", false),
             ("cat .e*", true),
             ("cat .en?", true),
             ("cat .[e]nv", true),
@@ -422,6 +405,7 @@ mod tests {
         for (text, held) in [
             ("cat vault-1.txt", true),
             ("cat vault-[12].txt", true),
+            ("cat vault-1.t?t", true),
             ("cat vau*", true),
             ("cat 비밀.db", true),
             ("cat 비?.db", true),

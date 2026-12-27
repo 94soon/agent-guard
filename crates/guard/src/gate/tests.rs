@@ -201,8 +201,28 @@ fn a_push_is_judged_by_every_commit_the_remote_does_not_have() {
     ] {
         repo.passes(command);
     }
+    // A name that is not there may be made before the push.
+    repo.stops_at("make release; git push origin later", "clean", 2);
+    // So the settings can make a push alone send every branch.
+    for setting in ["push.default matching", "remote.origin.push refs/heads/*"] {
+        let (name, value) = setting.split_once(' ').unwrap();
+        repo.git("r", &format!("config {name} {value}"));
+        repo.stops_at("git push", "clean", 2);
+        repo.git("r", &format!("config --unset {name}"));
+    }
+    repo.git("r", "config push.default current");
+    repo.passes("git push");
+    // Another remote does not have what this one has.
+    repo.git(".", "init -q --bare fork");
+    repo.git("r", "remote add fork ../fork");
+    repo.git("r", "push -q fork main");
     repo.git("r", "push -q origin other");
     repo.passes("git push origin other");
+    repo.stops_at("git push fork other", "clean", 2);
+    repo.git("r", "config branch.other.pushRemote fork");
+    repo.git("r", "checkout -q other");
+    repo.stops_at("git push", "clean", 2);
+    repo.git("r", "checkout -q main");
     // A message is sent too.
     repo.git("r", &format!("commit -q --allow-empty -m {}", repo.secret));
     repo.stops_at("git push", "", 1);
@@ -240,6 +260,7 @@ fn an_alias_is_what_it_stands_for() {
     repo.write("r/sub/a", "SECRET\n");
     repo.git("r", "add .");
     repo.git("r", "config alias.ci commit");
+    repo.git("r", "config alias.c-i commit");
     repo.git("r", "config alias.again ci");
     repo.git("r", "config alias.st status");
     repo.git("r", "config alias.round round");
@@ -249,6 +270,7 @@ fn an_alias_is_what_it_stands_for() {
     for command in [
         "git ci -m x",
         "git CI -m x",
+        "git c-i -m x",
         "git again -m x",
         "cd sub; git sh -m \"it's\"",
         "git -c alias.x=commit x",
@@ -324,6 +346,10 @@ fn a_commit_that_cannot_be_looked_through_blocks() {
     let reading = Reading::new(b"git commit -m x", &world, &lists);
     let stop = check(&reading, &Scanner::default());
     assert!(matches!(stop, Err(Stop::Failed(_))));
+    // The parents of a merge that cannot be read.
+    repo.folder.make("r/.git/MERGE_HEAD");
+    let stop = repo.check("git commit -m x");
+    assert!(matches!(stop, Err(Stop::Failed(_))), "{stop:?}");
 }
 
 #[test]
@@ -358,6 +384,11 @@ fn more_new_text_than_the_limit_is_an_error() {
     let error = in_changes(&folder, PATH, &scanner).unwrap_err();
     assert!(error.contains("more than 100 bytes"), "{error}");
     scanner.most_new_bytes = 120;
+    assert_eq!(in_changes(&folder, PATH, &scanner), Ok(Some(vec![])));
+    // Of a link git keeps the path, even one that leads nowhere.
+    repo.folder.link("x", "r/link");
+    assert!(in_changes(&folder, PATH, &scanner).is_err());
+    scanner.most_new_bytes = 121;
     assert_eq!(in_changes(&folder, PATH, &scanner), Ok(Some(vec![])));
     repo.write("r/clean", "b\n");
     assert!(in_changes(&folder, PATH, &scanner).is_err());

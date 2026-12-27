@@ -403,6 +403,8 @@ mod tests {
         for (path, protected) in [
             ("vault-1.txt", true),
             ("vault-é.txt", true),
+            ("vault- .txt", true),
+            ("vault-/.txt", false),
             ("vault-12.txt", false),
             ("a/box7.db", true),
             ("box.db", false),
