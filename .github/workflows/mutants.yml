@@ -1,0 +1,54 @@
+name: Mutants
+
+# Changes the code of the rules in one place at a time and lists each change that
+# no test notices. It takes about an hour, so somebody starts it by hand after a
+# larger change of the rules.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mutants:
+    name: Mutants (${{ matrix.shard }}/16)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    env:
+      RUSTUP_TOOLCHAIN: "1.85.1"
+      VERSION: "27.1.0"
+      # The digest that the release page shows for the archive.
+      CHECKSUM: dfe6dc37d0342c891d2829b5a695aa57c2d0edecef7e7d0399a30cc6e206411e
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - name: Install cargo-mutants
+        run: |
+          archive=cargo-mutants-x86_64-unknown-linux-gnu.tar.gz
+          curl -fsSLO "https://github.com/sourcefrog/cargo-mutants/releases/download/v$VERSION/$archive"
+          echo "$CHECKSUM  $archive" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/tool"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/tool"
+          rm "$archive"
+          echo "$RUNNER_TEMP/tool" >> "$GITHUB_PATH"
+      - name: Test each change
+        # 2 stands for changes that no test noticed, 3 for tests that took too long.
+        run: |
+          cargo mutants --no-shuffle --package guard --file 'crates/guard/src/**' --shard "$SHARD/16" \
+            --output "$RUNNER_TEMP" -- --lib || [ $? -eq 2 ] || [ $? -eq 3 ]
+          cat "$RUNNER_TEMP/mutants.out/missed.txt" "$RUNNER_TEMP/mutants.out/timeout.txt"
+        env:
+          SHARD: ${{ matrix.shard }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mutants-${{ matrix.shard }}
+          path: |
+            ${{ runner.temp }}/mutants.out/*.txt
+            ${{ runner.temp }}/mutants.out/outcomes.json

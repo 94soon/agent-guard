@@ -42,6 +42,9 @@ script refuses to run on a computer that is no GitHub runner.
 A change that gives another answer to one of them fails a test, which prints the new
 rows. Read each one before you store it.
 
+After a larger change of the rules, start the workflow `Mutants` on GitHub. It changes
+the code in one place at a time and lists the changes that no test notices.
+
 If you found a way around a check, do not write it into an issue or a pull request.
 Report it as [SECURITY.md](SECURITY.md) says.
 
