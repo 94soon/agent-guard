@@ -83,16 +83,17 @@ fn named(name: &'static str) -> Option<Role> {
     })
 }
 
-struct Row {
-    commands: &'static str,
-    under: &'static str,
-    place: &'static str,
+/// A line of roles.tsv, which explains the columns.
+pub struct Row {
+    pub commands: &'static str,
+    pub under: &'static str,
+    pub place: &'static str,
     /// None for options without a value.
-    role: Option<Role>,
-    unless: &'static str,
+    pub role: Option<Role>,
+    pub unless: &'static str,
 }
 
-fn rows() -> &'static [Row] {
+pub fn rows() -> &'static [Row] {
     static ROWS: OnceLock<Vec<Row>> = OnceLock::new();
     ROWS.get_or_init(|| {
         TABLE

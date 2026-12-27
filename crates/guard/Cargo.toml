@@ -1,0 +1,16 @@
+[package]
+name = "guard"
+description = "Decides whether a tool call may reveal a secret"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+cmdfacts.workspace = true
+indexmap.workspace = true
+memchr.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

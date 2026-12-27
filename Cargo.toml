@@ -12,6 +12,9 @@ publish = false
 
 [workspace.dependencies]
 cmdfacts = { path = "crates/cmdfacts" }
+guard = { path = "crates/guard" }
+# The ordered map that serde_json also uses.
+indexmap = "2"
 memchr = "2.7"
 secret-filter = { git = "https://github.com/94soon/secret-filter.git", tag = "v0.3.0" }
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
@@ -21,6 +24,10 @@ lto = true
 codegen-units = 1
 strip = true
 panic = "abort"
+
+# The tests read many long commands.
+[profile.test]
+opt-level = 1
 
 # macOS 27 refuses to load a procedural macro that Rust 1.85 stripped.
 [profile.release.build-override]

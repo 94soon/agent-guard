@@ -12,7 +12,7 @@ mod facts;
 pub mod glob;
 pub mod output;
 pub mod quote;
-mod roles;
+pub mod roles;
 pub mod text;
 mod tree;
 

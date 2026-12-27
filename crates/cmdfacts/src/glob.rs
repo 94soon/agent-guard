@@ -2,8 +2,8 @@
 
 use crate::text::find;
 
-/// Whether `text` fits a pattern of literals and `*`, where `*` also stands for
-/// a `/`.
+/// Whether `text` fits a pattern of literals, `*` and `?`, where `*` also stands
+/// for a `/`.
 pub fn fits(pattern: &[u8], text: &[u8]) -> bool {
     let (mut p, mut t, mut star) = (0, 0, None);
     while t < text.len() {
@@ -13,6 +13,9 @@ pub fn fits(pattern: &[u8], text: &[u8]) -> bool {
         } else if pattern.get(p) == Some(&text[t]) {
             p += 1;
             t += 1;
+        } else if pattern.get(p) == Some(&b'?') && text[t] != b'/' {
+            p += 1;
+            t += 1 + text[t + 1..].iter().take_while(|b| goes_on(**b)).count();
         } else if let Some((at, from)) = star {
             star = Some((at, from + 1));
             p = at + 1;
@@ -24,12 +27,25 @@ pub fn fits(pattern: &[u8], text: &[u8]) -> bool {
     pattern[p..].iter().all(|b| *b == b'*')
 }
 
-/// Whether a glob of a shell and a pattern with `*` can stand for the same name.
+// Whether a byte is part of the character before it.
+fn goes_on(byte: u8) -> bool {
+    byte & 0xc0 == 0x80
+}
+
+/// Whether a glob of a shell and a pattern with `*` and `?` can stand for the
+/// same name. All characters outside ASCII are taken for one.
 pub fn meets(glob: &[u8], pattern: &[u8]) -> bool {
+    let bytes = |text: &[u8]| -> Vec<u8> {
+        let starts = text.iter().filter(|b| !goes_on(**b));
+        starts
+            .map(|b| if b.is_ascii() { *b } else { 0xff })
+            .collect()
+    };
+    let (glob, pattern) = (bytes(glob), bytes(pattern));
     // Any bracket stands for one character here, and one whose end the shells
     // read differently, with what follows, for any.
     let mut one = Vec::with_capacity(glob.len());
-    let mut rest = glob;
+    let mut rest = &glob[..];
     while let [first, more @ ..] = rest {
         let end = rest.iter().position(|b| *b == b'/').unwrap_or(rest.len());
         let (part, below) = rest.split_at(end);
@@ -52,6 +68,7 @@ pub fn meets(glob: &[u8], pattern: &[u8]) -> bool {
                 (Some(b'*'), _) => below[j] || in_part(n) && ok[j + 1],
                 (_, Some(b'*')) => ok[j + 1] || in_part(w) && below[j],
                 (Some(b'?'), _) => in_part(n) && below[j + 1],
+                (_, Some(b'?')) => in_part(w) && below[j + 1],
                 (Some(w), Some(n)) => w == n && below[j + 1],
                 _ => false,
             };
@@ -97,6 +114,10 @@ mod tests {
             ("a*b", "a1c", false),
             ("a", "ab", false),
             ("", "", true),
+            ("a?c", "abc", true),
+            ("a?c", "aéc", true),
+            ("a?c", "ac", false),
+            ("a?c", "a/c", false),
         ] {
             assert_eq!(
                 fits(pattern.as_bytes(), text.as_bytes()),
@@ -117,6 +138,21 @@ mod tests {
             ("[[:alpha:]]d_rsa", "id_rsa", true),
             ("?.p?m", "*.pem", true),
             ("??", "id_rsa", false),
+            ("config", "*", true),
+            ("c*g", "config", true),
+            ("c?nfi[a-g]", "config", true),
+            ("*x", "id_*", true),
+            ("a/*", "a/b/c", false),
+            ("", "config", false),
+            ("[![:digit:]]onfi[[=g=]]", "config", true),
+            ("[]c]onfig", "config", true),
+            ("[^]x]onfig", "config", true),
+            ("c[[:x]fig", "config", true),
+            ("[[:alpha:]]onfig", "a/config", false),
+            ("a[b/config", "a[b/config", true),
+            ("caf?", "café", true),
+            ("cafe", "caf?", true),
+            ("a/b", "a?b", false),
         ] {
             assert_eq!(
                 meets(glob.as_bytes(), pattern.as_bytes()),

@@ -1,0 +1,306 @@
+//! The names of protected files, and which `.env` names are no such file.
+
+use std::ffi::OsStr;
+use std::fs;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+
+use cmdfacts::glob::{bracket, fits};
+use cmdfacts::text::basename;
+
+use crate::matcher::Matcher;
+use crate::names::Mode;
+
+const PROTECTED_FILES: &str =
+    include_str!("../../../plugins/agent-guard/config/deny-read-paths.txt");
+
+/// The entries an exempt name is no match for.
+const RELAXED: [&str; 9] = [
+    ".env*",
+    "*.env",
+    "*.env.*",
+    "*.envrc",
+    "*.envrc.*",
+    "env.*",
+    "envrc.*",
+    ".flaskenv.*",
+    ".dev.vars.*",
+];
+
+/// More links than this lead nowhere, as for the system.
+const MOST_LINKS: usize = 40;
+
+/// The files that no command may open.
+pub struct Lists {
+    protected: Vec<Entry>,
+}
+
+/// A name, or the end of a path. `*` stands for any text and `?` for one
+/// character.
+struct Entry {
+    name: String,
+    /// Patterns for a path with a `/` put before it: the entry at its end, and
+    /// above something.
+    itself: String,
+    above: String,
+}
+
+impl Default for Lists {
+    fn default() -> Self {
+        Lists::new(PROTECTED_FILES)
+    }
+}
+
+impl Lists {
+    /// Reads a list of shell patterns, one a line. A bracket stands for any one
+    /// character here.
+    pub fn new(protected: &str) -> Self {
+        let lines = protected
+            .lines()
+            .filter(|line| !line.is_empty() && !line.starts_with('#'));
+        let entry = |line| {
+            let name = without_brackets(line);
+            Entry {
+                itself: format!("*/{name}"),
+                above: format!("*/{name}/*"),
+                name,
+            }
+        };
+        Lists {
+            protected: lines.map(entry).collect(),
+        }
+    }
+
+    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
+        self.protected.iter().map(|entry| entry.name.as_str())
+    }
+
+    /// Whether a path is a protected file or lies below a protected folder.
+    pub fn protects(&self, path: &[u8]) -> bool {
+        let rooted = [b"/", path].concat();
+        let exempt = is_exempt(path);
+        self.protected.iter().any(|entry| {
+            fits(entry.above.as_bytes(), &rooted)
+                || fits(entry.itself.as_bytes(), &rooted)
+                    && !(exempt && RELAXED.contains(&entry.name.as_str()))
+        })
+    }
+
+    /// What `protects` finds in a path with a `/` put before it: in one whose
+    /// name is exempt, or in one whose name is not.
+    pub(crate) fn matcher(&self, exempt: bool) -> Matcher {
+        let pattern = |entry: &Entry| {
+            let relaxed = exempt && RELAXED.contains(&entry.name.as_str());
+            let end = if relaxed { "/" } else { "(/|$)" };
+            format!("/{}{end}", Mode::Path.pattern(&entry.name))
+        };
+        Matcher::new(self.protected.iter().map(pattern)).expect("an entry makes a pattern")
+    }
+
+    /// Whether neither an exempt name nor the file it leads to is protected.
+    pub(crate) fn is_safe(&self, path: &[u8], cwd: &Path) -> bool {
+        !self.protects(path)
+            && real_path(cwd.join(OsStr::from_bytes(path)))
+                .is_none_or(|real| !self.protects(real.as_os_str().as_bytes()))
+    }
+}
+
+// The entry as it is written in a shell `case`, with `?` for each bracket.
+fn without_brackets(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(first) = rest.chars().next() {
+        let len = match bracket(rest.as_bytes()) {
+            Some(len) => {
+                out.push('?');
+                len
+            }
+            None => {
+                out.push(first);
+                first.len_utf8()
+            }
+        };
+        rest = &rest[len..];
+    }
+    out
+}
+
+// Where a path leads, also when its last link points to a file that is not
+// there yet. None for a path without a file or link.
+fn real_path(mut path: PathBuf) -> Option<PathBuf> {
+    for _ in 0..MOST_LINKS {
+        if let Ok(real) = fs::canonicalize(&path) {
+            return Some(real);
+        }
+        let target = fs::read_link(&path).ok()?;
+        path = path.parent()?.join(target);
+        if !path.exists() && !path.is_symlink() {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// Whether a name is a template of an environment file, or code such as
+/// `env.d.ts`.
+pub(crate) fn is_exempt(path: &[u8]) -> bool {
+    let name = basename(path);
+    is_template(name) || is_source_module(name)
+}
+
+fn is_template(name: &[u8]) -> bool {
+    let bare = name.strip_prefix(b".").unwrap_or(name);
+    let starts = ["example", "sample", "template"];
+    if starts.iter().any(|marker| {
+        let rest = bare.strip_prefix(marker.as_bytes());
+        matches!(rest, Some(b".env" | b".envrc"))
+    }) {
+        return true;
+    }
+    let ends = ["example", "sample", "template", "dist", "tpl", "tmpl"];
+    let marked = ends
+        .iter()
+        .find_map(|marker| name.strip_suffix(marker.as_bytes()));
+    let Some([stem @ .., b'.' | b'_' | b'-']) = marked else {
+        return false;
+    };
+    let stems = [
+        "",
+        ".env",
+        ".env.*",
+        "env",
+        "env.*",
+        ".envrc",
+        ".envrc.*",
+        "envrc",
+        "envrc.*",
+        "*.env",
+        "*.envrc",
+        ".flaskenv",
+        ".flaskenv.*",
+        ".dev.vars",
+        ".dev.vars.*",
+    ];
+    stems.iter().any(|known| fits(known.as_bytes(), stem))
+}
+
+fn is_source_module(name: &[u8]) -> bool {
+    let code = [
+        "ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "rb", "go", "rs", "java", "kt", "kts",
+        "swift",
+    ];
+    let last_dot = |name: &[u8]| name.iter().rposition(|b| *b == b'.');
+    let Some(dot) = last_dot(name) else {
+        return false;
+    };
+    let (stem, extension) = (&name[..dot], &name[dot + 1..]);
+    let is_env = |stem: &[u8]| {
+        matches!(stem, b"env" | b"envrc")
+            || stem.len() > 4 && stem.ends_with(b".env")
+            || stem.len() > 6 && stem.ends_with(b".envrc")
+    };
+    let shorter = &stem[..last_dot(stem).unwrap_or(stem.len())];
+    code.iter().any(|c| c.as_bytes() == extension) && (is_env(stem) || is_env(shorter))
+}
+
+/// A path as it is written, with the home folder in place of `~`.
+pub(crate) fn normalize(path: &[u8], home: &[u8]) -> Vec<u8> {
+    let path = path.strip_prefix(b"file://").unwrap_or(path);
+    let home = if home.is_empty() { &b"/"[..] } else { home };
+    let mut out = match path.strip_prefix(b"~") {
+        Some([]) => home.to_vec(),
+        Some([b'/', rest @ ..]) => [home, b"/", rest].concat(),
+        _ => path.to_vec(),
+    };
+    while out.starts_with(b"./") {
+        out.drain(..2);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::Folder;
+
+    #[test]
+    fn a_path_is_protected_by_its_name_or_by_a_folder_above_it() {
+        let lists = Lists::default();
+        let mut matchers = [false, true].map(|exempt| lists.matcher(exempt));
+        for (path, protected) in [
+            (".env", true),
+            ("a/.env.local", true),
+            ("/h/a/prod.env", true),
+            (".env.example", false),
+            ("a/.env.local.tpl", false),
+            ("example.env", false),
+            ("src/env.d.ts", false),
+            ("env.py", false),
+            ("env.txt", true),
+            (".env.example/x", true),
+            (".env/x", true),
+            ("a/id_rsa", true),
+            ("id_rsa.pub", false),
+            ("a/.ssh/id_x", true),
+            ("x/.aws/config", true),
+            ("aws/config", false),
+            ("a.pem.txt", false),
+            ("/proc/1/environ", true),
+            ("notes.md", false),
+        ] {
+            assert_eq!(lists.protects(path.as_bytes()), protected, "{path}");
+            // The same wherever the path is split.
+            let rooted = [b"/", path.as_bytes()].concat();
+            let matcher = &mut matchers[usize::from(is_exempt(path.as_bytes()))];
+            for at in 0..=rooted.len() {
+                let place = matcher.after(&matcher.start(), &rooted[..at]);
+                let held = matcher.matches_after(&place, &rooted[at..]);
+                assert_eq!(held, protected, "{path} at {at}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_list_of_the_user_holds_shell_patterns() {
+        let lists = Lists::new("# names\n\nvault-?.txt\nbox[0-9].db\n비밀*\n");
+        for (path, protected) in [
+            ("vault-1.txt", true),
+            ("vault-é.txt", true),
+            ("vault-12.txt", false),
+            ("a/box7.db", true),
+            ("box.db", false),
+            ("비밀.txt", true),
+            (".env", false),
+        ] {
+            assert_eq!(lists.protects(path.as_bytes()), protected, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_template_that_links_to_a_protected_file_is_not_safe() {
+        let folder = Folder::new("links");
+        for name in [".env", "plain", ".env.tpl"] {
+            folder.write(name);
+        }
+        folder.link(".env", ".env.example");
+        folder.link("plain", ".env.sample");
+        folder.link("tls.key", ".env.dist");
+        folder.link(".env.dist", ".env.template");
+        let lists = Lists::default();
+        for (name, safe) in [
+            (".env.example", false),
+            (".env.sample", true),
+            (".env.tpl", true),
+            // No file has this name yet.
+            (".env.dist", false),
+            (".env.template", false),
+            (".env.tmpl", true),
+        ] {
+            assert_eq!(
+                lists.is_safe(name.as_bytes(), folder.path()),
+                safe,
+                "{name}"
+            );
+        }
+    }
+}

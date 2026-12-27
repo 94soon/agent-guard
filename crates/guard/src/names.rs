@@ -1,0 +1,394 @@
+//! Finds the names of protected files in text: as they are written, and as a
+//! shell would make them of a glob.
+
+use cmdfacts::braces;
+use cmdfacts::glob::bracket;
+use cmdfacts::text::{find, holds};
+
+use crate::lists::Lists;
+use crate::matcher::Matcher;
+
+/// The names of the folder with the user's own settings, in lower case.
+const SETTINGS: [&[u8]; 3] = [
+    b"agent-guard/policies",
+    b"agent-guard/settings",
+    b".config/agent-guard",
+];
+
+/// How an entry of the list is looked for.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Mode {
+    /// In a path of its own.
+    Path,
+    /// In a command, as it is written.
+    Literal,
+    /// In a command, also as a glob, or in parts of one.
+    Glob,
+    /// The same without a `*` for a single character.
+    Starless,
+}
+
+const ANY: &str = r"[^[:space:]<>|;&`$()]*";
+const ONE: &str = r"[^[:space:]<>|;&`$()/]";
+const GAP: &str = r"\*([^[:space:]<>|;&`$()/]*\*)?";
+
+impl Mode {
+    /// The regular expression for one entry, without what may stand around it.
+    pub fn pattern(self, entry: &str) -> String {
+        let one = |ch| match (self, ch) {
+            (Mode::Path, '*') => ".*".into(),
+            (Mode::Path, '?') => "[^/]".into(),
+            (_, '*') => ANY.into(),
+            (_, '?') => ONE.into(),
+            _ => escaped(ch),
+        };
+        match self {
+            Mode::Path | Mode::Literal => entry.chars().map(one).collect(),
+            Mode::Glob | Mode::Starless => glob_pattern(entry, self),
+        }
+    }
+
+    // The regular expression that finds the entry in a command.
+    fn in_command(self, entry: &str) -> String {
+        let name = self.pattern(entry);
+        let before = match self {
+            Mode::Literal => r"[^[:alnum:]_./~-]",
+            _ => r"[^[:alnum:][_./~-]",
+        };
+        format!("(^|{before})({name}|{ANY}/{name})([^[:alnum:]_.-]|$)")
+    }
+
+    fn matcher<'a>(self, entries: impl Iterator<Item = &'a str>) -> Matcher {
+        Matcher::new(entries.map(|entry| self.in_command(entry))).expect("an entry makes a pattern")
+    }
+}
+
+fn escaped(ch: char) -> String {
+    if r"\.^$+*?()[]{}|".contains(ch) {
+        format!(r"\{ch}")
+    } else {
+        ch.into()
+    }
+}
+
+// The code of a character in `\x2e`.
+fn hex_pattern(ch: char) -> Option<String> {
+    let code = match ch {
+        _ if ch.is_ascii_alphanumeric() => ch.to_ascii_lowercase() as u8,
+        '.' | '_' | '-' => ch as u8,
+        _ => return None,
+    };
+    let (high, low) = (code >> 4, code & 15);
+    Some(if low < 10 {
+        format!("{high}{low}")
+    } else {
+        let digit = char::from(b'a' + low - 10);
+        format!("{high}[{digit}{}]", digit.to_ascii_uppercase())
+    })
+}
+
+// A letter or digit that stands there itself, or in a bracket.
+fn pin(ch: char) -> String {
+    let hex = hex_pattern(ch).unwrap_or_default();
+    format!(r"({ch}|\[[^]]*{ch}[^]]*\]|\\x{hex})")
+}
+
+// What a glob can have in place of a character.
+fn glob_char(ch: char) -> String {
+    let literal = escaped(ch);
+    let hex = hex_pattern(ch).map_or(String::new(), |hex| format!(r"|\\x{hex}"));
+    match ch {
+        '*' => ANY.into(),
+        '?' => format!(r"({ONE}|\[[^]]+\])"),
+        '/' => literal,
+        // No glob stands for the dot a name starts with.
+        '.' => format!("({literal}{hex})"),
+        _ => {
+            let bracket = if ch.is_ascii_alphabetic() {
+                r"\[[^]]*[^]0-9-][^]]*\]"
+            } else {
+                r"\[[^]]+\]"
+            };
+            format!(r"({literal}{hex}|\?|\*|{bracket})")
+        }
+    }
+}
+
+// Any first part of these, possibly none.
+fn prefixes(parts: &[String]) -> String {
+    let open = parts
+        .iter()
+        .fold(String::new(), |out, part| out + "(" + part);
+    open + &")?".repeat(parts.len())
+}
+
+// Any last part of these, possibly none.
+fn suffixes(parts: &[String]) -> String {
+    parts
+        .iter()
+        .fold(String::new(), |out, part| format!("({out}{part})?"))
+}
+
+// An entry with a glob for its characters, or with one `*` for a part of a name
+// in it. That name has to say at least one of its letters.
+fn glob_pattern(entry: &str, mode: Mode) -> String {
+    let entry: Vec<char> = entry.chars().collect();
+    let n = entry.len();
+    // c: the entry character; t: the same, but an entry `*` matches only
+    // stars; p: c with the first letter of each name pinned.
+    let (mut c, mut t, mut p) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut full, mut named, mut pinned) = (String::new(), 0, false);
+    for &ch in &entry {
+        let one = glob_char(ch);
+        let mut lead = one.clone();
+        if ch == '/' {
+            pinned = false;
+        } else if !pinned && ch.is_ascii_alphanumeric() {
+            pinned = true;
+            named += 1;
+            lead = pin(ch);
+        }
+        if mode == Mode::Starless {
+            full += &one.replacen(r"|\*|", "|", 1);
+        } else {
+            full += &one;
+        }
+        t.push(if ch == '*' {
+            r"\**".into()
+        } else {
+            one.clone()
+        });
+        c.push(one);
+        p.push(lead);
+    }
+
+    let mut alternatives = String::new();
+    let mut a = 0;
+    for b in 0..=n {
+        if b < n && entry[b] != '/' {
+            continue;
+        }
+        let start = std::mem::replace(&mut a, b + 1);
+        if b == start {
+            continue;
+        }
+        let name = &entry[start..b];
+        let first = name.iter().position(char::is_ascii_alphanumeric);
+        let last = name.iter().rposition(char::is_ascii_alphanumeric);
+        let dot = entry[start] == '.';
+        let (before, after) = (p[..start].concat(), p[b..].concat());
+        let tails = suffixes(&c[start..b]);
+        // The leading dot of a name is in every prefix.
+        let from = start + usize::from(dot);
+        let heads = c[start..from].concat() + &prefixes(&c[from..b]);
+        if named > usize::from(first.is_some()) {
+            alternatives += &format!("|{before}{heads}{GAP}{tails}{after}");
+            continue;
+        }
+        let (Some(first), Some(last)) = (first.map(|at| start + at), last.map(|at| start + at))
+        else {
+            continue;
+        };
+        let end = first.max(start + 1);
+        if end < b {
+            let head = p[start..=end].concat() + &prefixes(&c[end + 1..b]);
+            alternatives += &format!("|{before}{head}{GAP}{tails}{after}");
+        }
+        if dot {
+            let tail = suffixes(&t[start..last]) + &pin(entry[last]) + &t[last + 1..b].concat();
+            alternatives += &format!("|{before}{heads}{GAP}{tail}{after}");
+        }
+    }
+    format!("({full}{alternatives})")
+}
+
+/// Looks for the protected names, or for the folder with the user's settings.
+/// What it looks with is built when it is needed.
+pub(crate) struct Names<'a> {
+    pub lists: &'a Lists,
+    pub settings: bool,
+    literal: Option<Matcher>,
+    globs: Option<Matcher>,
+}
+
+impl<'a> Names<'a> {
+    pub fn new(lists: &'a Lists) -> Self {
+        Names {
+            lists,
+            settings: false,
+            literal: None,
+            globs: None,
+        }
+    }
+
+    pub fn of_settings(lists: &'a Lists) -> Self {
+        Names {
+            settings: true,
+            ..Names::new(lists)
+        }
+    }
+
+    pub fn literal(&mut self, text: &[u8]) -> bool {
+        if self.settings {
+            let text = text.to_ascii_lowercase();
+            return SETTINGS.iter().any(|name| holds(&text, name));
+        }
+        let lists = self.lists;
+        let all = || Mode::Literal.matcher(lists.names());
+        self.literal.get_or_insert_with(all).is_in(text)
+    }
+
+    pub fn globs(&mut self, text: &[u8]) -> bool {
+        if self.settings {
+            return self.literal(text);
+        }
+        let lists = self.lists;
+        let all = || Mode::Glob.matcher(lists.names());
+        let globs = self.globs.get_or_insert_with(all);
+        let mut held =
+            |text: &[u8]| globs.is_in(text) && lists.names().any(|entry| says(entry, text));
+        held(text) || without_classes(text).is_some_and(|text| held(&text))
+    }
+
+    /// Whether text holds a protected name, as it is or as some other shell or
+    /// program would read it: without its quotes, or as a pattern.
+    pub fn held(&mut self, text: &[u8]) -> bool {
+        self.held_as_written(text)
+            || text.contains(&b'{')
+                && braces::expand(&unquoted(text))
+                    .is_ok_and(|all| self.literal(&all) || self.globs(&all))
+    }
+
+    /// The same without the names only a brace expansion would make.
+    pub fn held_as_written(&mut self, text: &[u8]) -> bool {
+        if self.literal(text) {
+            return true;
+        }
+        if !text.iter().any(|b| b"*?[{\\'\"".contains(b)) {
+            return false;
+        }
+        let joined = unquoted(text);
+        self.literal(&joined) || self.globs(&joined)
+    }
+}
+
+impl Lists {
+    /// The first entry of the list that `text` names, to tell the user.
+    pub fn entry_in(&self, text: &[u8]) -> Option<&str> {
+        let joined = unquoted(text);
+        let expanded = braces::expand(&joined).unwrap_or_default();
+        [text, &joined, &expanded].into_iter().find_map(|text| {
+            let named = |entry: &&str| {
+                Mode::Literal.matcher(std::iter::once(*entry)).is_in(text) || says(entry, text)
+            };
+            self.names().find(named)
+        })
+    }
+}
+
+pub(crate) fn unquoted(text: &[u8]) -> Vec<u8> {
+    let bare = |b: &&u8| !b"'\"\\".contains(b);
+    text.iter().filter(bare).copied().collect()
+}
+
+// Whether a glob in `text` stands for `entry` with more than `*` for each of its
+// characters: `?.*` is no protected name.
+fn says(entry: &str, text: &[u8]) -> bool {
+    let one = |mode: Mode| mode.matcher(std::iter::once(entry));
+    let mut globs = one(Mode::Glob);
+    if !globs.is_in(text) {
+        return false;
+    }
+    if one(Mode::Starless).is_in(text) {
+        return true;
+    }
+    let words = text.split(|b| b" \t\n\x0b\x0c\r<>|;&`$()".contains(b));
+    let has_letter = |word: &[u8]| {
+        let is_letter = |b: &u8| b.is_ascii_alphanumeric() && entry.as_bytes().contains(b);
+        word.iter().any(is_letter)
+    };
+    let mut alone = words.filter(|word| globs.is_in(word)).peekable();
+    // A bracket can hold what splits the words.
+    alone.peek().is_none() || alone.any(has_letter)
+}
+
+// `text` with `?` for each bracket that holds a `[:alpha:]` or starts with `]`,
+// which the patterns do not read.
+fn without_classes(text: &[u8]) -> Option<Vec<u8>> {
+    let starts = ["[[:", "[[.", "[[=", "[![", "[^[", "[]", "[!]"];
+    if !starts.iter().any(|s| find(text, s.as_bytes()).is_some()) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(text.len());
+    let mut at = 0;
+    while at < text.len() {
+        let end = text[at..].iter().position(|b| b" \t\n/".contains(b));
+        let part = &text[at..end.map_or(text.len(), |end| at + end)];
+        let len = bracket(part);
+        out.push(len.map_or(text[at], |_| b'?'));
+        at += len.unwrap_or(1);
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_is_found_as_it_is_written_and_as_a_glob() {
+        let lists = Lists::default();
+        let mut names = Names::new(&lists);
+        for (text, held) in [
+            ("see .env here", true),
+            ("a/tls.key,b", true),
+            ("process.env.HOME", true),
+            ("x.envy", false),
+            ("cat .e*", true),
+            ("cat .en?", true),
+            ("cat .[e]nv", true),
+            ("cat .e\"n\"v", true),
+            ("cat .e\\nv", true),
+            ("cat i?_rsa", true),
+            ("cat id_[[:alpha:]]sa", true),
+            ("cat .{env,x}", true),
+            ("cat .aws/c*", true),
+            ("a.* b", false),
+            ("ls *", false),
+            ("ls ?.*", false),
+            ("notes.md", false),
+        ] {
+            assert_eq!(names.held(text.as_bytes()), held, "{text}");
+        }
+    }
+
+    #[test]
+    fn the_first_entry_a_text_names_is_told() {
+        let lists = Lists::default();
+        for (text, entry) in [
+            ("cat a/.env.local", Some(".env*")),
+            ("cat tls.key", Some("*.key")),
+            ("cat i\"d\"_rsa", Some("id_rsa")),
+            ("cat {tls.pem,b}", Some("*.pem")),
+            ("ls", None),
+        ] {
+            assert_eq!(lists.entry_in(text.as_bytes()), entry, "{text}");
+        }
+    }
+
+    #[test]
+    fn an_entry_of_the_user_is_found_as_a_glob_too() {
+        let lists = Lists::new("vault-?.txt\n비밀.db\n");
+        let mut names = Names::new(&lists);
+        for (text, held) in [
+            ("cat vault-1.txt", true),
+            ("cat vault-[12].txt", true),
+            ("cat vau*", true),
+            ("cat 비밀.db", true),
+            ("cat 비?.db", true),
+            ("cat vault.txt", false),
+        ] {
+            assert_eq!(names.held(text.as_bytes()), held, "{text}");
+        }
+    }
+}
