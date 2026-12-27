@@ -235,8 +235,11 @@ compare_run() {
   plain_path "$cd" && plain_path "$cd-compare" && [ -d "$cd" ] || exit 0
   ct=$(timing_tool)
   c0=$(now_ms)
-  cw=$(compare_program 6<&- 9<&-)
-  cs=$?
+  # The start of what the program prints holds its reason. The rest is not kept.
+  # The status comes last.
+  cw=$(compare_program 6<&- 9<&- | { dd bs=512 count=1; tail -c 16; } 2>/dev/null)
+  cs=${cw##*status=}
+  cw=${cw%status=*}
   c1=$(now_ms)
   case "$cs:$cw" in
     0:*) cw=pass ;;
@@ -258,7 +261,8 @@ compare_run() {
   timing_file_ok answers.log && [ "$tz" -lt 16777216 ] || exit 0
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$((c0 / 1000))" "$host" "$sub" "${ct:--}" "$cs" "$cw" "$((c1 - c0))" >>answers.log
 }
-# compare_program: the errors and the status of the program, which reads fd 7.
+# compare_program: prints the errors of the program, which reads fd 7, and then
+# its status.
 # It ends by itself after 40, 14 or 7 seconds. One that hangs before it can do
 # that is killed a little later.
 compare_program() {
@@ -277,7 +281,7 @@ compare_program() {
   wait "$cp"
   cs=$?
   kill "$!"
-  return "$cs"
+  printf '\nstatus=%s' "$cs"
 }
 # timing_take NAME: creates the lock file NAME, for one caller only. The shell
 # does it: with the mkdir of uutils coreutils (Ubuntu 26.04) several callers at

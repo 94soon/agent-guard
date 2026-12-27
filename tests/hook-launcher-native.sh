@@ -286,6 +286,10 @@ case "${NEW_MODE:-}" in
   crash) exit 7 ;;
   hang) exec sleep 60 ;;
   other) echo 'agent-guard: blocked; reason=not_a_code; retry=no' >&2; exit 2 ;;
+  loud) echo 'agent-guard: blocked; reason=unreadable; retry=no' >&2
+    # 20 MB, which a shell would take minutes to look through.
+    dd if=/dev/zero bs=1048576 count=20 2>/dev/null | tr '\0' x >&2
+    exit 2 ;;
 esac
 sleep 2
 echo 'agent-guard: blocked; reason=protected_file; retry=no' >&2
@@ -340,6 +344,7 @@ EOF
   compare_case defer pass 0 hook-pre-tool 'Read|0|pass'
   compare_case allow crash 0 hook-post-tool 'Read|0|status 7'
   compare_case allow other 0 hook-pre-tool 'Read|0|unknown'
+  compare_case allow loud 0 hook-pre-tool 'Read|0|unreadable'
   compare_case allow hang 0 hook-user-prompt 'Read|0|status 137'
   compare_case orphan pass 137 hook-pre-tool 'Read|-|pass'
   if [ -z "$compare_bad" ]; then
