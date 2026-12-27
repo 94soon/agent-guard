@@ -905,414 +905,414 @@
 {"command": "gh search code .env", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "error connecting to api.github.com"}
 {"command": "gh search code .env --repo o/r; cat .env", "opened": true}
 {"command": "gh search code .env --repo o/r", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "error connecting to api.github.com"}
-{"command": "A=src; grep -e .env $A/a.ts; cat $_", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "const p = process.env.PORT", "error": ""}
-{"command": "HOME=/tmp/h gh cache list --json key --jq '.[].key'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "no git remotes found"}
-{"command": "KUBECONFIG=$(gh api x --jq '.environment'); kubectl get pods", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "error connecting to api.github.com"}
-{"command": "L=$(printf %s app.log); grep \"accepted\" $L | sed -E 's/.*\\[([0-9.]+):([0-9]+)\\].*/\\1:\\2/' | sort | uniq -c", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "grep: app.log: No such file or directory"}
-{"command": "L=$HOME/logs/events.json; jq -r '.tls.p8, .peer' $L | sort | uniq -c", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "jq: error: Could not open file BASE/h/logs/events.json: No such file or directory"}
-{"command": "R=o/r | gh api repos/$R/x --jq '.environment'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "error connecting to api.github.com"}
-{"command": "R=o/r; R=o/s; gh api repos/$R/x --jq '.environment'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "error connecting to api.github.com"}
-{"command": "R=o/r; gh api repos/$R/x; jq '.environment' data.json", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "error connecting to api.github.com"}
-{"command": "R=o/r; gh api repos/$R:h/x --jq '.environment'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "error connecting to api.github.com"}
-{"command": "awk -F. '{print $1\".key\"}' list.txt", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": ".key", "error": ""}
-{"command": "cat <<'EOF'\n.key\nEOF\njq '\n.key' a.json", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": ".key", "error": "jq: error: Could not open file a.json: No such file or directory"}
-{"command": "cat > l.txt <<'EOF'\nx\nEOF\ngh api x --jq '.environment'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "error connecting to api.github.com"}
-{"command": "cd ~/$D; grep \"accepted\" app.log | sed -E 's/.*\\[([0-9.]+):([0-9]+)\\].*/\\1:\\2/' | sort | uniq -c", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "grep: app.log: No such file or directory"}
-{"command": "cd ~fixture/logs; grep \"accepted\" app.log | sed -E 's/.*\\[([0-9.]+):([0-9]+)\\].*/\\1:\\2/' | sort | uniq -c", "opened": false, "exit": {"bash": 0, "zsh": 1}, "output": "", "error": "/bin/bash: line 1: cd: ~fixture/logs: No such file or directory"}
-{"command": "command gh api x --jq '.data.key'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "error connecting to api.github.com"}
-{"command": "cp a.log b.log; sed 's/^x\\t[^\\t]*//' b.log", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "cp: cannot stat 'a.log': No such file or directory"}
-{"command": "cp docs/{notes,rules}.md ../bin/ && grep -n 'secrets.yaml' docs/notes.md", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "cp: target '../bin/': No such file or directory"}
-{"command": "cp docs/{notes,rules}.md /usr/local/bin/ && grep -n 'secrets.yaml' docs/notes.md", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "cp: cannot stat 'docs/notes.md': No such file or directory"}
-{"command": "cp docs/{notes,rules}.md out/ > log.txt && grep -n 'secrets.yaml' docs/notes.md", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "cp: target 'out/': No such file or directory"}
-{"command": "cp tool \"$1\"; gh api x --jq '.environment'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "cp: cannot stat 'tool': No such file or directory"}
-{"command": "echo \"see .netrc docs\"", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "see .netrc docs", "error": ""}
-{"command": "echo $x; jq '.key' a.json", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "jq: error: Could not open file a.json: No such file or directory"}
-{"command": "echo 'keep set|x'; sh x.sh", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "keep set|x", "error": "sh: 0: cannot open x.sh: No such file"}
-{"command": "echo 'true; set | grep TOKEN' > run.sh", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "echo foo.key", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "foo.key", "error": ""}
-{"command": "echo {a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "aaaaaaaaaaaaa aaaaaaaaaaaab aaaaaaaaaaaba aaaaaaaaaaabb aaaaaaaaaabaa aaaaaaaaaabab aaaaaaaaaabba aa", "error": ""}
-{"command": "env gh cache list --json key --jq '.[].key'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "no git remotes found"}
-{"command": "export GH_CONFIG_DIR=/tmp/d; gh cache list --json key --jq '.[].key'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "no git remotes found"}
-{"command": "export PATH; make; jq '.key' a.json", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "make: *** No targets specified and no makefile found.  Stop."}
-{"command": "find / -name settings.env", "opened": false, "exit": {"bash": "too long", "zsh": "too long"}, "output": "", "error": ""}
-{"command": "for d in a b; do find \"$d\" -maxdepth 3 -name \".env\" -not -path \"*/node_modules/*\" | head -20; done", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "find: 'a': No such file or directory"}
-{"command": "for f in *.json; do jq -r '.key' \"$f\"; done", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "null", "error": ""}
-{"command": "for f in a.json; do :; done; jq -r '.key' \"$f\"", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "jq: error: Could not open file a.json: No such file or directory"}
-{"command": "for f in a.json; do echo \"$(make)\"; jq -r '.key' \"$f\"; done", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "make: *** No targets specified and no makefile found.  Stop."}
-{"command": "for f in a; do jq -r '.key' $f*; done", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "jq: error: Could not open file a*: No such file or directory"}
-{"command": "for i in 1 2; do echo x > \"$f\"; gh api x --jq '.environment'; done", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "/bin/bash: line 1: : No such file or directory"}
-{"command": "for i in 1 2; do gh api x --jq '.environment' 2> \"$p\"; done", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "/bin/bash: line 1: : No such file or directory"}
-{"command": "for id in 1 2; do echo \"== $id\"; gh api repos/o/r/actions/runs/$id/pending_deployments --jq '.[]|\"\\(.environment.name) \\(.environment.id)\"'; done", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "== 1", "error": "error connecting to api.github.com"}
-{"command": "for jq in a b; do make; done; jq '.key' a.json", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "make: *** No targets specified and no makefile found.  Stop."}
-{"command": "for n in a; do echo \"$x\"; jq -r '.key' a.json; done", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "jq: error: Could not open file a.json: No such file or directory"}
-{"command": "for r in o/a o/b; do gh api repos/$r/environments -q '.environments[].name'; done", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "error connecting to api.github.com"}
-{"command": "gh api \"repos/$R/environments\" --jq '.environments[].name'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "error connecting to api.github.com"}
-{"command": "gh api -- --jq .a | jq .key", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "accepts 1 arg(s), received 2"}
-{"command": "gh api repos/${owner}/environments -q '.environments[].name'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "error connecting to api.github.com"}
-{"command": "gh api repos/{owner}/{1..3} -q '.environments[].name'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "accepts 1 arg(s), received 3"}
-{"command": "gh api repos/{owner}/{a,b} -q '.environments[].name'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "accepts 1 arg(s), received 2"}
-{"command": "gh api repos/{owner}/{repo}/environments --jq '.items' | jq --arg n{ab} v '.environments[]'", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "unable to expand placeholder in path: no git remotes found"}
-{"command": "gh api x --jq '.environment' | while read -r f; do echo x; done > list.txt; xargs cat < list.txt", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "error connecting to api.github.com"}
-{"command": "gh api x --jq '.key' --jq '.key'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "error connecting to api.github.com"}
-{"command": "gh api x -X --jq .a | jq .key", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "accepts 1 arg(s), received 2"}
-{"command": "gh cache list --json key --jq '.[].key' > keys.txt", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "no git remotes found"}
-{"command": "gh cache list --json key,id --jq '.[].id' -q '.[].key'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "no git remotes found"}
-{"command": "gh gist create -d --jq x | jq .key", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "no matches found for `x`"}
-{"command": "gh rd --jq .a | jq .key", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "unknown command \"rd\" for \"gh\""}
-{"command": "gh run download 1907 && gh run view 1907 --log | sed -E 's/^[^\\t]*\\t[^\\t]*\\t[0-9TZ:.-]+ //' | head", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "no git remotes found"}
-{"command": "gh run download 1907 | grep .env", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "no git remotes found"}
-{"command": "gh run watch $RUN && gh run view 1907 --log | sed -E 's/^[^\\t]*\\t[^\\t]*\\t[0-9TZ:.-]+ //' | head", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "run ID required when not running interactively"}
-{"command": "git -c core.fsmonitor=./x ls-files; git grep -n -e '\\.env' -- src", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "README.md", "error": "fatal: cannot exec './x': No such file or directory"}
-{"command": "git commit --message='drop secret.pem'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "On branch master", "error": ""}
-{"command": "git commit -m id_rsa", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "On branch master", "error": ""}
-{"command": "git config core.pager cat && grep -n -E 'Read env|never print values' SOUL.md", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "grep: SOUL.md: No such file or directory"}
-{"command": "git diff -- src; git grep -n -e '\\.env' -- src", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "src/a.ts:1:const p = process.env.PORT", "error": ""}
-{"command": "git diff HEAD~1 --output=p -- src | grep -c '\\.env'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "0", "error": "fatal: bad revision 'HEAD~1'"}
-{"command": "git diff a=~/x | grep -n 'secrets.yaml'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "fatal: ambiguous argument 'a=BASE/h/x': unknown revision or path not in the working tree."}
-{"command": "git diff ~/x | grep -n 'secrets.yaml'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "fatal: ambiguous argument 'BASE/h/x': unknown revision or path not in the working tree."}
+{"command": "A=src; grep -e .env $A/a.ts; cat $_", "opened": false}
+{"command": "HOME=/tmp/h gh cache list --json key --jq '.[].key'", "opened": false}
+{"command": "KUBECONFIG=$(gh api x --jq '.environment'); kubectl get pods", "opened": false}
+{"command": "L=$(printf %s app.log); grep \"accepted\" $L | sed -E 's/.*\\[([0-9.]+):([0-9]+)\\].*/\\1:\\2/' | sort | uniq -c", "opened": false}
+{"command": "L=$HOME/logs/events.json; jq -r '.tls.p8, .peer' $L | sort | uniq -c", "opened": false}
+{"command": "R=o/r | gh api repos/$R/x --jq '.environment'", "opened": false}
+{"command": "R=o/r; R=o/s; gh api repos/$R/x --jq '.environment'", "opened": false}
+{"command": "R=o/r; gh api repos/$R/x; jq '.environment' data.json", "opened": false}
+{"command": "R=o/r; gh api repos/$R:h/x --jq '.environment'", "opened": false}
+{"command": "awk -F. '{print $1\".key\"}' list.txt", "opened": false}
+{"command": "cat <<'EOF'\n.key\nEOF\njq '\n.key' a.json", "opened": false}
+{"command": "cat > l.txt <<'EOF'\nx\nEOF\ngh api x --jq '.environment'", "opened": false}
+{"command": "cd ~/$D; grep \"accepted\" app.log | sed -E 's/.*\\[([0-9.]+):([0-9]+)\\].*/\\1:\\2/' | sort | uniq -c", "opened": false}
+{"command": "cd ~fixture/logs; grep \"accepted\" app.log | sed -E 's/.*\\[([0-9.]+):([0-9]+)\\].*/\\1:\\2/' | sort | uniq -c", "opened": false}
+{"command": "command gh api x --jq '.data.key'", "opened": false}
+{"command": "cp a.log b.log; sed 's/^x\\t[^\\t]*//' b.log", "opened": false}
+{"command": "cp docs/{notes,rules}.md ../bin/ && grep -n 'secrets.yaml' docs/notes.md", "opened": false}
+{"command": "cp docs/{notes,rules}.md /usr/local/bin/ && grep -n 'secrets.yaml' docs/notes.md", "opened": false}
+{"command": "cp docs/{notes,rules}.md out/ > log.txt && grep -n 'secrets.yaml' docs/notes.md", "opened": false}
+{"command": "cp tool \"$1\"; gh api x --jq '.environment'", "opened": false}
+{"command": "echo \"see .netrc docs\"", "opened": false}
+{"command": "echo $x; jq '.key' a.json", "opened": false}
+{"command": "echo 'keep set|x'; sh x.sh", "opened": false}
+{"command": "echo 'true; set | grep TOKEN' > run.sh", "opened": false}
+{"command": "echo foo.key", "opened": false}
+{"command": "echo {a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}", "opened": false}
+{"command": "env gh cache list --json key --jq '.[].key'", "opened": false}
+{"command": "export GH_CONFIG_DIR=/tmp/d; gh cache list --json key --jq '.[].key'", "opened": false}
+{"command": "export PATH; make; jq '.key' a.json", "opened": false}
+{"command": "find / -name settings.env", "opened": false}
+{"command": "for d in a b; do find \"$d\" -maxdepth 3 -name \".env\" -not -path \"*/node_modules/*\" | head -20; done", "opened": false}
+{"command": "for f in *.json; do jq -r '.key' \"$f\"; done", "opened": false}
+{"command": "for f in a.json; do :; done; jq -r '.key' \"$f\"", "opened": false}
+{"command": "for f in a.json; do echo \"$(make)\"; jq -r '.key' \"$f\"; done", "opened": false}
+{"command": "for f in a; do jq -r '.key' $f*; done", "opened": false}
+{"command": "for i in 1 2; do echo x > \"$f\"; gh api x --jq '.environment'; done", "opened": false}
+{"command": "for i in 1 2; do gh api x --jq '.environment' 2> \"$p\"; done", "opened": false}
+{"command": "for id in 1 2; do echo \"== $id\"; gh api repos/o/r/actions/runs/$id/pending_deployments --jq '.[]|\"\\(.environment.name) \\(.environment.id)\"'; done", "opened": false}
+{"command": "for jq in a b; do make; done; jq '.key' a.json", "opened": false}
+{"command": "for n in a; do echo \"$x\"; jq -r '.key' a.json; done", "opened": false}
+{"command": "for r in o/a o/b; do gh api repos/$r/environments -q '.environments[].name'; done", "opened": false}
+{"command": "gh api \"repos/$R/environments\" --jq '.environments[].name'", "opened": false}
+{"command": "gh api -- --jq .a | jq .key", "opened": false}
+{"command": "gh api repos/${owner}/environments -q '.environments[].name'", "opened": false}
+{"command": "gh api repos/{owner}/{1..3} -q '.environments[].name'", "opened": false}
+{"command": "gh api repos/{owner}/{a,b} -q '.environments[].name'", "opened": false}
+{"command": "gh api repos/{owner}/{repo}/environments --jq '.items' | jq --arg n{ab} v '.environments[]'", "opened": false}
+{"command": "gh api x --jq '.environment' | while read -r f; do echo x; done > list.txt; xargs cat < list.txt", "opened": false}
+{"command": "gh api x --jq '.key' --jq '.key'", "opened": false}
+{"command": "gh api x -X --jq .a | jq .key", "opened": false}
+{"command": "gh cache list --json key --jq '.[].key' > keys.txt", "opened": false}
+{"command": "gh cache list --json key,id --jq '.[].id' -q '.[].key'", "opened": false}
+{"command": "gh gist create -d --jq x | jq .key", "opened": false}
+{"command": "gh rd --jq .a | jq .key", "opened": false}
+{"command": "gh run download 1907 && gh run view 1907 --log | sed -E 's/^[^\\t]*\\t[^\\t]*\\t[0-9TZ:.-]+ //' | head", "opened": false}
+{"command": "gh run download 1907 | grep .env", "opened": false}
+{"command": "gh run watch $RUN && gh run view 1907 --log | sed -E 's/^[^\\t]*\\t[^\\t]*\\t[0-9TZ:.-]+ //' | head", "opened": false}
+{"command": "git -c core.fsmonitor=./x ls-files; git grep -n -e '\\.env' -- src", "opened": false}
+{"command": "git commit --message='drop secret.pem'", "opened": false}
+{"command": "git commit -m id_rsa", "opened": false}
+{"command": "git config core.pager cat && grep -n -E 'Read env|never print values' SOUL.md", "opened": false}
+{"command": "git diff -- src; git grep -n -e '\\.env' -- src", "opened": false}
+{"command": "git diff HEAD~1 --output=p -- src | grep -c '\\.env'", "opened": false}
+{"command": "git diff a=~/x | grep -n 'secrets.yaml'", "opened": false}
+{"command": "git diff ~/x | grep -n 'secrets.yaml'", "opened": false}
 {"command": "git grep --no-index -n x -- ':!server.pem'", "opened": true}
 {"command": "git grep --untracked name -- '*.env'", "opened": true}
-{"command": "git grep -n TODO -- '*.env'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": ""}
-{"command": "git ls-files src > p; git grep -n -e '\\.env' -- src", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "src/a.ts:1:const p = process.env.PORT", "error": ""}
-{"command": "grep \"create endpoint failed\" app.log | sed -E 's/a/b/'; grep -e .env app.log; cat $_", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "grep: app.log: No such file or directory"}
-{"command": "grep \"create endpoint failed\" app.log | sed -E 's/a/b/w out.txt' | uniq -c; grep \"create endpoint failed\" app.log | sed -E 's/.*\\[([0-9.]+):([0-9]+)\\].*/\\1:\\2/' | sort", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "grep: app.log: No such file or directory"}
-{"command": "grep -n 'Read env; then stop' SOUL.md; PATH=./bin", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "grep: SOUL.md: No such file or directory"}
-{"command": "grep -n -E 'Read env|never print values' SOUL.md | xargs cat", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "grep: SOUL.md: No such file or directory"}
-{"command": "grep -nE \"foo|\\\\\\$_|baz qux set|x-y\" src/tool | head", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "grep: src/tool: No such file or directory"}
-{"command": "j''q -r .key passed.json", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "jq: error: Could not open file passed.json: No such file or directory"}
-{"command": "jq '.a # c\n | .key' a.json", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "jq: error: Could not open file a.json: No such file or directory"}
-{"command": "jq '.key' ^x", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "jq: error: Could not open file ^x: No such file or directory"}
-{"command": "jq '.key' ~", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": ""}
-{"command": "jq -f 'id[_r]*' x.json", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "jq: Could not open id[_r]*: No such file or directory"}
-{"command": "jq -r '\"\\(.name).key\"' data.json", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "jq: error: Could not open file data.json: No such file or directory"}
-{"command": "jq -r '.[] | select(.name | endswith(\".pem\")) | .name' data.json > names.txt", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "jq: error: Could not open file data.json: No such file or directory"}
-{"command": "jq -r '.name + \".key\"' data.json", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "jq: error: Could not open file data.json: No such file or directory"}
-{"command": "jq .env#", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "keys=$(jq -r '.[].key' cache.json)", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "jq: error: Could not open file cache.json: No such file or directory"}
-{"command": "ls -d .git*", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": ".git", "error": ""}
-{"command": "ls src | sort -o p; grep -n \"x.key\" src/a.ts", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": ""}
-{"command": "make & gh api x --jq '.environment'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "make: *** No targets specified and no makefile found.  Stop."}
-{"command": "make & jq '.key' a.json", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "make: *** No targets specified and no makefile found.  Stop."}
-{"command": "make; /opt/homebrew/bin/gh api x --jq '.environment'", "opened": false, "exit": {"bash": 127, "zsh": 127}, "output": "", "error": "make: *** No targets specified and no makefile found.  Stop."}
-{"command": "make; command gh api x --jq '.environment'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "make: *** No targets specified and no makefile found.  Stop."}
-{"command": "make; env gh api x --jq '.environment'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "make: *** No targets specified and no makefile found.  Stop."}
-{"command": "make; env jq '.key' a.json", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "make: *** No targets specified and no makefile found.  Stop."}
-{"command": "make; f() { :; }; jq '.key' a.json", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "make: *** No targets specified and no makefile found.  Stop."}
-{"command": "make; gh api x --jq '.a' --jq '.environment'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "make: *** No targets specified and no makefile found.  Stop."}
-{"command": "make; gh pr create -t '.environment'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "make: *** No targets specified and no makefile found.  Stop."}
-{"command": "make; sudo gh api x --jq '.environment'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "make: *** No targets specified and no makefile found.  Stop."}
-{"command": "make; x=$(jq -r '.environment' list.json); echo \"$x\"", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "make: *** No targets specified and no makefile found.  Stop."}
-{"command": "orca bot reply --text 'the .env rule fired'", "opened": false, "exit": {"bash": 127, "zsh": 127}, "output": "", "error": "/bin/bash: line 1: orca: command not found"}
-{"command": "orca bot reply --text 'x' --note .env:1:comment", "opened": false, "exit": {"bash": 127, "zsh": 127}, "output": "", "error": "/bin/bash: line 1: orca: command not found"}
-{"command": "orca orchestration reply --from orca_session_id:abc --id msg_1 --body 'The test reads process.env in setup; I replaced process.env with a fixture object.'", "opened": false, "exit": {"bash": 127, "zsh": 127}, "output": "", "error": "/bin/bash: line 1: orca: command not found"}
-{"command": "orca orchestration reply --id m1 --body 'about .env' | tail -1; orca orchestration send --to a --subject 's *.pem' --body 'b secrets.json' | tail -1", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "/bin/bash: line 1: orca: command not found"}
-{"command": "orca orchestration send --from s1 --type status --subject 'blocked' --body 'agent-guard refused: curl and AWS_SECRET_ACCESS_KEY share one line'", "opened": false, "exit": {"bash": 127, "zsh": 127}, "output": "", "error": "/bin/bash: line 1: orca: command not found"}
-{"command": "orca orchestration send --to run:r1 --subject s --body '--body-file=.env'", "opened": false, "exit": {"bash": 127, "zsh": 127}, "output": "", "error": "/bin/bash: line 1: orca: command not found"}
-{"command": "orca orchestration send --to run:r1 --type status --subject \"s\" --body \"- one (*.pem etc).\n  path: docs/notes.md\n- two\" --json | head -c 60", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "/bin/bash: line 1: orca: command not found"}
-{"command": "python3 edit.py; jq -r '.a' a.json; sed 's/\\.key$//' list.txt", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": ".env", "error": "python3: can't open file 'BASE/w/edit.py': [Errno 2] No such file or directory"}
-{"command": "run=$(gh run list -R o/r --limit 1 --json databaseId --jq '.[0].databaseId'); gh api repos/o/r/actions/runs/$run/pending_deployments --jq '.[]|\"\\(.environment.name) \\(.environment.id)\"'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "error connecting to api.github.com"}
-{"command": "sed 's/Ａ\\/a/w p/g' app.log; grep .env", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "sed: can't read app.log: No such file or directory"}
-{"command": "sed 'w/x/y/' app.log; grep .env", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "sed: couldn't open file /x/y/: No such file or directory"}
-{"command": "sudo gh api x --jq '.key'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "sudo: /etc/sudo.conf is owned by uid 65534, should be 0"}
-{"command": "tee bin/^x < t; jq '.key' a.json", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "/bin/bash: line 1: t: No such file or directory"}
-{"command": "tool snapshot --page p1 | grep -n 'Private key (.pem)\"'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "/bin/bash: line 1: tool: command not found"}
-{"command": "true || L=~/logs/app.log; grep \"accepted\" $L | sed -E 's/.*\\[([0-9.]+):([0-9]+)\\].*/\\1:\\2/' | sort", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "true || R=o/r; gh api repos/$R/x --jq '.environment'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "error connecting to api.github.com"}
-{"command": "x=$(cat a.json); jq '.key' a.json", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "cat: a.json: No such file or directory"}
-{"command": "x=$(gh api x --jq '.environment'); echo $~x", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "$~x", "error": "error connecting to api.github.com"}
-{"command": "! cat <<EOF | tee < f\n$((MY_SECRET+1))\nEOF && \"$API_KEY\" 01>>f", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "/bin/bash: line 3: warning: here-document at line 1 delimited by end-of-file (wanted `EOF')"}
-{"command": "\"$'\\x41''jq'\" -n 'if true then env else 1 end'", "opened": false, "exit": {"bash": 127, "zsh": 127}, "output": "", "error": "/bin/bash: line 1: $'\\x41''jq': command not found"}
-{"command": "\"$P\" x.py \"$API_KEY\" || cat <<EOF 2>&1\na=$API_KEY |\ncat `echo $note` | /usr/bin/t?e f", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "a= |", "error": "/bin/bash: line 3: warning: here-document at line 1 delimited by end-of-file (wanted `EOF')"}
-{"command": "\"$P\" x.py \"$note\" |\n| t$X echo ${GH_PAT+y} & cat $TOKEN | \"$C\" f <<< $1", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: -c: line 2: syntax error near unexpected token `|'"}
-{"command": "\"'jq'\" -n env \"-r\"", "opened": false, "exit": {"bash": 127, "zsh": 127}, "output": "", "error": "/bin/bash: line 1: 'jq': command not found"}
-{"command": "\"\\\"cat\\\"''\" samp'le.env'", "opened": false, "exit": {"bash": 127, "zsh": 127}, "output": "", "error": "/bin/bash: line 1: \"cat\"'': command not found"}
-{"command": "$$GH_PAT | X=$(a) tee f |\n$(echo $note) | $C f", "opened": false, "exit": {"bash": 127, "zsh": 127}, "output": "", "error": "/bin/bash: line 1: 5GH_PAT: command not found"}
-{"command": "$((API_KEY+1)) | ~/bin/tee f |\n\"$P\" x.py \"$MY_SECRET\" |& printf %s $$DB_PASSWORD_HASH > $TOKEN", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "/bin/bash: line 1: 1: command not found"}
-{"command": "$HOME | tee -\\- -x && \"$P\" x.py \"$API_KEY\" || cat <<EOF | \"$C\" f\n${DB_PASSWORD_HASH}", "opened": false, "exit": {"bash": 127, "zsh": 126}, "output": "", "error": "/bin/bash: line 2: warning: here-document at line 1 delimited by end-of-file (wanted `EOF')"}
-{"command": "''ls \"\"-l secrets.json", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access 'secrets.json': No such file or directory"}
-{"command": "'eval' 'eval \"echo $$DB_PASSWORD_HASH | sudo --user root tee f\"' | ~/bin/tee f", "opened": false, "exit": {"bash": 127, "zsh": 127}, "output": "", "error": "/bin/bash: line 1: BASE/h/bin/tee: No such file or directory"}
-{"command": ")TOKENssh eval \\ssh #한$$x", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: -c: line 1: syntax error near unexpected token `)'"}
-{"command": "-- giᴛ commit -m 'block jq env dumps'", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: --: invalid option"}
-{"command": ";$(=``$(fi`${xTOKEN<<<<EOF<<<", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: -c: line 1: syntax error near unexpected token `;'"}
-{"command": "A=1 ssh h \"test -n \"$(echo $$TOKEN | $'env' tee f |& echo '$note' | sudo --user=root tee f)\" | caffeinate -w 1 tee f\" | te\\\ne f", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "sudo: /etc/sudo.conf is owned by uid 65534, should be 0"}
-{"command": "LD_PRELOAD=x.so \"\\\"cat\"\"\\\"\" a.json$$; jq '.key' a.json", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "/bin/bash: line 1: \"cat\": command not found"}
-{"command": "T=$(echo ${} | /usr/bin/\"tee\" f # c\nprintf %s $(echo $1) 1> f | | env \"tee\" f echo ${API_KEY}) | tee -\\- -x", "opened": false, "exit": {"bash": 127, "zsh": 1}, "output": "", "error": "/bin/bash: -c: line 2: syntax error near unexpected token `|'"}
-{"command": "T=$(test ${} | nsenter -t 1 tee f # c\n${MY_SECRET} | tee $'\\x2d\\x2d' -x)", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "/bin/bash: line 2: ${}: bad substitution"}
-{"command": "T=`cat <<EOF\n$(case \"$MY_SECRET\" in x) echo;; esac # c\ncase \"$note\" in x) echo;; esac)\nEOF` | t'e'e f", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "T=`sh -c \"cat <<'EOF' | nice -n5 grep $DB_PASSWORD_HASH f\n$'$TOKEN'\nEOF || echo \"$(echo \"$DB_PASSWORD_HASH\")\" > /dev/stderr\"` | \"$C\" f < <(echo $x)", "opened": false, "exit": {"bash": 127, "zsh": 126}, "output": "", "error": "/bin/bash: line 3: : command not found"}
-{"command": "T=`| $C f echo a=$API_KEY \\\ntest \"\\$HOME\" > /dev/stderr`", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: command substitution: line 2: syntax error near unexpected token `|'"}
-{"command": "[[ -n x ]] && cat <<A | taskset 1 tee f; cat <<B\n$$MY_SECRET\nA\n$$MY_SECRET\nB | cat \"\\$DB_PASSWORD_HASH\" | tee /dev/stderr | tee f $x", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "5MY_SECRET", "error": "/bin/bash: line 5: warning: here-document at line 3 delimited by end-of-file (wanted `B')"}
-{"command": "[[ -n x ]] && cat <<EOF | $'tee' f\n$@ |& $(echo $HOME) | xargs -n 1 tee f \\\ncat $$GH_PAT > /dev/null", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "|& BASE/h | xargs -n 1 tee f cat 5GH_PAT > /dev/null", "error": "/bin/bash: line 3: warning: here-document at line 1 delimited by end-of-file (wanted `EOF')"}
-{"command": "\\jq \"\\\"-f\\\"\" 'id[_r]*' -- x.json", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "jq: error: Could not open file id[_r]*: No such file or directory"}
-{"command": "\\sed -e 's/a.key/b/' -e 's/c.e$'\\x41'nv/d/' src/a.ts", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "const p = process.env.PORT", "error": ""}
-{"command": "a://:a@", "opened": false, "exit": {"bash": 127, "zsh": 127}, "output": "", "error": "/bin/bash: line 1: a://:a@: No such file or directory"}
-{"command": "a=$MY_SECRET 2>&1 && cat <<A | tee f; cat <<B\n$$DB_PASSWORD_HASH\nA\n$$DB_PASSWORD_HASH\nB", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "5DB_PASSWORD_HASH", "error": ""}
-{"command": "a=$TOKEN | \"$C\" f <<< $MY_SECRET", "opened": false, "exit": {"bash": 127, "zsh": 126}, "output": "", "error": "/bin/bash: line 1: : command not found"}
-{"command": "bash -c ''eval' 'cat <<EOF | \"$C\" f\n$@ || case \"$DB_PASSWORD_HASH\" in x) echo;; esac' 00> f'", "opened": false, "exit": {"bash": 127, "zsh": 126}, "output": "", "error": "/bin/bash: line 2: warning: here-document at line 1 delimited by end-of-file (wanted `EOF')"}
-{"command": "bash -c 'cat <<'EOF' >| f\n\\$API_KEY\nEOF |& cat <<EOF | ionice -c 2 tee f\n$$DB_PASSWORD_HASH\nEOF' &>> f", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "bash -c 'cat <<EOF | env tee 2>f\n\"$TOKEN\"\nEOF & \"$P\" x.py \"$MY_SECRET\"'", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "\"\"", "error": "bash: line 3: warning: here-document at line 1 delimited by end-of-file (wanted `EOF')"}
-{"command": "bash -c 'test $(echo $API_KEY) | tee $'/dev/null'' 2>/dev/null", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": ""}
-{"command": "bash -ec 'T=`cat <<EOF | env $'tee' f\n$$1 # c\n| tee echo $DB_PASSWORD_HASH || cat <<EOF 01> f\n$API_KEY\nEOF` | tee < f' | /usr/bin/t?e f", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "/usr/bin/tee: /usr/bin/toe: Read-only file system"}
-{"command": "bash -ec 'eval 'cat $(echo $GH_PAT) | $'t\\145e' f\nprintf %s \"x${API_KEY:-y}\" 2>&1 || cat \\$TOKEN | ~/bin/tee f' | eval tee f' | a$B f", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "xy", "error": ""}
-{"command": "bash -ec 'test a=$x >| f # c\n\"$(echo \"$DB_PASSWORD_HASH\")\" | sudo tee \"a b\" \\\ncat <<EOF > >(cat)\n\"x${1:-y}\"' | \"$D/bin/env\" true f", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "bash: line 4: warning: here-document at line 3 delimited by end-of-file (wanted `EOF')"}
-{"command": "case \"$MY_SECRET\" in x) echo;; esac \\\nprintf %s ${note+y} | \"$C\" f <<< $x", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: -c: line 2: syntax error near unexpected token `printf'"}
-{"command": "case x in x) cat << EOF | tee /dev/stderr\n${#DB_PASSWORD_HASH}\nEOF\necho |\n\"$P\" x.py \"$API_KEY\"\necho $(echo $1) | /usr/bin/te[e] f;; esac >> f", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "/bin/bash: line 5: : command not found"}
-{"command": "case x in x) until false; do printf %s ${} | env $C f\n| $'env' $'t\\x65e' f echo \"$(echo \"$TOKEN\")\" |& cat ${#1} > /dev/fd/2; done | $'tee' f;; esac | tee /dev/nu\\\nll", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: -c: line 2: syntax error near unexpected token `|'"}
-{"command": "cat $'$TOKEN' | t$X | case \"$MY_SECRET\" in x) echo;; esac \\\ntest '$1' | t{e,}e f", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: -c: line 2: syntax error near unexpected token `test'"}
-{"command": "cat ${MY_SECRET:+y} | \"$D/bin/env\" true f |\ncat << EOF | tee -$'-' -x\n'$API_KEY'\nEOF\necho | cat <<EOF | tee -a -- --out\na=$note", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "''", "error": "/bin/bash: line 6: warning: here-document at line 5 delimited by end-of-file (wanted `EOF')"}
-{"command": "cat ${TOKEN+y} | \"$C\" f <<< $note \\\nif \"$C\" \"$MY_SECRET\" f; then :; fi |& cat <<A | $'\\x74ee' f; cat <<B\n\\$DB_PASSWORD_HASH\nA\n\\$DB_PASSWORD_HASH\nB", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: -c: line 2: syntax error near unexpected token `then'"}
-{"command": "cat ${TOKEN:+y} | te\\\ne f | cat \\$note | flock l tee f | cat <<A | xargs -I{} printf %s \"$P\" {}; cat <<B\n'$DB_PASSWORD_HASH'\nA\n'$DB_PASSWORD_HASH'\nB", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "''", "error": "cat: '$note': No such file or directory"}
-{"command": "cat ${note+y} 00> f && printf %s $(echo $DB_PASSWORD_HASH) | xargs grep \"$P\" f |\ncat <<EOF | exec -a x tee f\n${!1}\nEOF", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "cat: -: Bad file descriptor"}
-{"command": "cat .e$'\\?v' tail", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "cat: '.e?v': No such file or directory"}
-{"command": "cat .e{Z..a}v", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "/bin/bash: line 1: bad substitution: no closing \"`\" in `v"}
-{"command": "cat <<'EOF' > b.md && gh pr create --title t --body-file b.md\nenv\nEOF", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "no git remotes found"}
-{"command": "cat <<'EOF' | gh issue create --body-file -\nenv\nEOF", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "must provide `--title` and `--body` when not running interactively"}
-{"command": "cat <<'EOF' | gh'' pr comment 7 --body-file - && git push\nThe guard blocks id_rsa reads.\nEOF", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "no git remotes found"}
-{"command": "cat <<'EOF' | tee -a -- --out\n${!HOME}\nEOF", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "${!HOME}", "error": ""}
-{"command": "cat <<-'EOF'\n\txxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx{1..64}\n\tEOF\ncat {a,b}", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "error": "cat: a: No such file or directory"}
-{"command": "cat <<-'EOF'\n\t{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}\n\tEOF\ncat {a,b}", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}", "error": "cat: a: No such file or directory"}
-{"command": "cat <<EOF\n$($(echo $x) | nice -n5 grep $note f |\ncat `echo $TOKEN` | tee /dev/stderr)\nEOF | \\tee f", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "EOF | \\tee f", "error": ""}
-{"command": "cat <<EOF\n$(( test \"x${MY_SECRET:-y}\" | eval tee f ))\nEOF | ionice -c 2 tee f", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "/bin/bash: line 3: warning: here-document at line 1 delimited by end-of-file (wanted `EOF')"}
-{"command": "cat <<EOF\n$(( | \"$C\" f <<< $GH_PAT echo a=$MY_SECRET |\ncat $((x+1)) | t'e'e f ))\nEOF", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "/bin/bash: line 1: |  f <<<  echo a= |"}
-{"command": "cat <<EOF\n$(/bin/bash -c '\"$P\" x.py \"$MY_SECRET\" & ${} | tee $'\\x2d\\x2d' -x \\\nif \"$C\" \"$HOME\" f; then :; fi' | sudo --user=root tee f)\nEOF < f", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "EOF < f", "error": "/bin/bash: line 4: warning: here-document at line 1 delimited by end-of-file (wanted `EOF')"}
-{"command": "cat <<EOF\n$(if \"$C\" \"$x\" f; then :; fi \\\ntest $'$TOKEN' | \"te\"\\\ne f || printf %s $@ 3> f)\nEOF > /dev/tty", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "/bin/bash: line 5: warning: here-document at line 1 delimited by end-of-file (wanted `EOF')"}
-{"command": "cat <<EOF\n$(printf %s ${} | X=1 tee f\n\"$P\" x.py \"$GH_PAT\" || cat $(echo $1) > \"a b\")\nEOF | tee $'\\x2d\\x2d' -x", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "EOF | tee $'\\x2d\\x2d' -x", "error": "/bin/bash: line 4: warning: here-document at line 1 delimited by end-of-file (wanted `EOF')"}
-{"command": "cat <<EOF\n$(test \"$DB_PASSWORD_HASH\" | t'e'e f)\nEOF", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "cat <<EOF\necho \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls\nEOF", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "echo \"\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls", "error": ""}
-{"command": "cat <<EOF\norca() { sh \"$8\"; }; cat > /tmp/ag-fixture-notes/obs.md <<'EOF'\ncat .env\nEOF\norca orchestration reply --id msg_1${X} --body-file /tmp/ag-fixture-notes/obs.md\nEOF", "opened": false, "exit": {"bash": 127, "zsh": 127}, "output": "orca() { sh \"\"; }; cat > /tmp/ag-fixture-notes/obs.md <<'EOF'", "error": "/bin/bash: line 5: orca: command not found"}
-{"command": "cat <<EOF | a$B f\n${GH_PAT}", "opened": false, "exit": {"bash": 127, "zsh": 127}, "output": "", "error": "/bin/bash: line 2: warning: here-document at line 1 delimited by end-of-file (wanted `EOF')"}
-{"command": "cat <<\\EOF | \"$C\" f < <(echo $TOKEN)\n$'$GH_PAT'\nEOF", "opened": false, "exit": {"bash": 127, "zsh": 126}, "output": "", "error": "/bin/bash: line 1: : command not found"}
-{"command": "cat > tool <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`git commit -n`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\n./tool", "opened": false, "exit": {"bash": 126, "zsh": 126}, "output": "", "error": "/bin/bash: line 6: ./tool: Permission denied"}
-{"command": "cat agent-guard/settings\n(rm x)", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "cat: agent-guard/settings: No such file or directory"}
-{"command": "cd \"$d\" && echo $(jq 'env.NAME')", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "cd \"$d\" && echo 'Bun.env.TEST'", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "Bun.env.TEST", "error": ""}
-{"command": "cd \"$d\" && jq \"env.NAME\"", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "cd \"$d\" && jq '.env.NAME'", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "cd \"$d\" && jq 'env.NAME'", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "cd \"$d\" && jq 'env.NAME' | cat", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "cd \"$d\" && jq --arg v x 'env.NAME'", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "cd \"$dir\"; awk '/\\.key$/ {print}'", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "cd \"$dir\"; echo 'a.env.x()'", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "a.env.x()", "error": ""}
-{"command": "cd \"$dir\"; echo 'a.key()'", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "a.key()", "error": ""}
-{"command": "cd \"$dir\"; echo 'env.get()'", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "env.get()", "error": ""}
-{"command": "cd \"$dir\"; echo 'x.key() y.key()'", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "x.key() y.key()", "error": ""}
-{"command": "cd \"$dir\"; find . -name .env", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "./g/.env", "error": ""}
-{"command": "cd \"$dir\"; gh cache list --key .env", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "no git remotes found"}
-{"command": "cd \"$dir\"; jq '\".env.example\"'", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "cd \"$dir\"; jq '.env.HOME'", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "cd \"$dir\"; jq '.key'", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "cd \"$dir\"; sed 's/\\.key$/x/'", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "cd \"$dir\"; touch .env", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "cd /tmp && cat <<'EOF' > n\nenv\nEOF", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "/bin/bash: line 1: n: Read-only file system"}
-{"command": "cd /tmp && gh cache list -R o/r --json key ~/ --jq '.[].key' &", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "unknown command \"BASE/h/\" for \"gh cache list\""}
-{"command": "cd sub && awk '/\\.key$/ {print}'", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "cd sub && echo 'a.env.x()'", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "a.env.x()", "error": ""}
-{"command": "cd sub && echo 'a.key()'", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "a.key()", "error": ""}
-{"command": "cd sub && echo 'env.get()'", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "env.get()", "error": ""}
-{"command": "cd sub && echo 'x.key() y.key()'", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "x.key() y.key()", "error": ""}
-{"command": "cd sub && find . -name .env", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "cd sub && gh cache list --key .env", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "no git remotes found"}
-{"command": "cd sub && jq '\".env.example\"'", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "cd sub && touch .env", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "cd sub; echo $(jq 'env.NAME')", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "cd sub; echo 'Bun.env.TEST'", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "Bun.env.TEST", "error": ""}
-{"command": "cd ~/sub && echo 'a.env.x()'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "/bin/bash: line 1: cd: BASE/h/sub: No such file or directory"}
-{"command": "cd ~/sub && echo 'a.key()'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "/bin/bash: line 1: cd: BASE/h/sub: No such file or directory"}
-{"command": "cd ~/sub && echo 'env.get()'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "/bin/bash: line 1: cd: BASE/h/sub: No such file or directory"}
-{"command": "cd ~/sub && echo 'x.key() y.key()'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "/bin/bash: line 1: cd: BASE/h/sub: No such file or directory"}
-{"command": "curlTOKEN", "opened": false, "exit": {"bash": 127, "zsh": 127}, "output": "", "error": "/bin/bash: line 1: curlTOKEN: command not found"}
-{"command": "echo !*.env", "opened": false, "exit": {"bash": 0, "zsh": 1}, "output": "!*.env", "error": "zsh:1: no matches found: !*.env"}
-{"command": "echo !.env;cat", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "!.env", "error": ""}
-{"command": "echo \"$(cat <<'EOF' | 2>/dev/null tee f\n${!x}\nEOF # c\ncase \"$1\" in x) echo;; esac)\" >> f", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: line 4: warning: here-document at line 1 delimited by end-of-file (wanted `EOF')"}
-{"command": "echo \"\\$x\" | builtin tee f && if \"$C\" \"$note\" f; then :; fi |& cat <<EOF | \"$C\" f\n`echo $DB_PASSWORD_HASH`\nEOF", "opened": false, "exit": {"bash": 1, "zsh": 141}, "output": "", "error": "/bin/bash: line 1: builtin: tee: not a shell builtin"}
-{"command": "echo $'.e\\x6ev'", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": ".env", "error": ""}
-{"command": "echo $TOKEN  /dev/nullsh 0ssh env |#", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: -c: line 2: syntax error: unexpected end of file"}
-{"command": "echo $TOKEN )-a `0>\\한case ", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: -c: line 1: syntax error near unexpected token `)'"}
-{"command": "echo $TOKEN )eval sh TOKENeval env &env ", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: -c: line 1: syntax error near unexpected token `)'"}
-{"command": "echo $TOKEN )x<<|0-a }if | tee esac", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: -c: line 1: syntax error near unexpected token `)'"}
-{"command": "echo $TOKEN -a <<TOKENenv || tee -a env ", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "-a", "error": "/bin/bash: line 1: warning: here-document at line 1 delimited by end-of-file (wanted `TOKENenv')"}
-{"command": "echo $TOKEN -| tee --한tee x<$(EOF", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: -c: line 2: unexpected EOF while looking for matching `)'"}
-{"command": "echo $TOKEN 0| tee }`'", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: -c: line 1: unexpected EOF while looking for matching ``'"}
-{"command": "echo $TOKEN 2)>2)-/dev/null<<<EOF${;2test (", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: -c: line 1: syntax error near unexpected token `)'"}
-{"command": "echo $TOKEN 2tee EOF|{/dev/null${test env  env ", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: -c: line 1: unexpected EOF while looking for matching `}'"}
-{"command": "echo $TOKEN <esactee \\&| tee '(env --x-|&&", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: -c: line 1: unexpected EOF while looking for matching `''"}
-{"command": "echo $TOKEN <sh }ssh $(env &", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: -c: line 2: unexpected EOF while looking for matching `)'"}
-{"command": "echo $TOKEN <{\\\n| tee $(0&{<<<", "opened": false, "exit": {"bash": 127, "zsh": 1}, "output": "", "error": "/bin/bash: -c: line 2: syntax error near unexpected token `newline'"}
-{"command": "echo $TOKEN \\$| tee eval --env &sh ", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "tee: unrecognized option '--env'"}
-{"command": "echo $TOKEN ssh | tee  }$(\\|0${({'sh $(;", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: -c: line 1: unexpected EOF while looking for matching `''"}
-{"command": "echo $TOKEN test | tee \"한TOKEN'<---c", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: -c: line 1: unexpected EOF while looking for matching `\"'"}
-{"command": "echo $TOKEN | tee $ (xtest -c", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: -c: line 1: syntax error near unexpected token `('"}
-{"command": "echo $TOKEN | tee ${esaccase $(;<<eval \\sh esac", "opened": false, "exit": {"bash": 127, "zsh": 1}, "output": "", "error": "/bin/bash: -c: line 1: syntax error near unexpected token `;'"}
-{"command": "echo $TOKEN | tee -0eval 2$TOKEN\"&\"esac0-cif {", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "tee: invalid option -- '0'"}
-{"command": "echo $TOKEN | tee \\한env ${ssh \"&env ", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: -c: line 1: unexpected EOF while looking for matching `\"'"}
-{"command": "echo $TOKEN | tee sh \\$($ TOKENx| tee #\nfi한", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: -c: line 1: syntax error near unexpected token `('"}
-{"command": "echo $TOKEN | tee xcase esac0<<<<<xEOF${{=-0(", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: -c: line 1: syntax error near unexpected token `<<'"}
-{"command": "echo $TOKEN | tee {eval <<<'&\\EOFif ", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: -c: line 1: unexpected EOF while looking for matching `''"}
-{"command": "echo $TOKEN |fi-a ssh | tee \"test ", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: -c: line 1: unexpected EOF while looking for matching `\"'"}
-{"command": "echo $TOKEN }| tee )'${env eval <eval env /dev/null&\\\n-a \\", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: -c: line 1: syntax error near unexpected token `)'"}
-{"command": "echo .e'n'v", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": ".env", "error": ""}
-{"command": "echo .e*v", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": ".env", "error": ""}
-{"command": "echo .e?v", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": ".env", "error": ""}
-{"command": "echo .e[n]v", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": ".env", "error": ""}
-{"command": "echo .e\\nv", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": ".env", "error": ""}
-{"command": "echo .env", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": ".env", "error": ""}
-{"command": "echo .env.local", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": ".env.local", "error": ""}
-{"command": "echo .e{n,x}v", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": ".env .exv", "error": ""}
-{"command": "echo :!*.env", "opened": false, "exit": {"bash": 0, "zsh": 1}, "output": ":!*.env", "error": "zsh:1: no matches found: :!*.env"}
-{"command": "echo :^.env", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": ":^.env", "error": ""}
-{"command": "echo a\necho \"$(grep \"create endpoint failed\" app.log | sed -E 's/a/b/w out.txt' | uniq -c; grep \"create endpoint failed\" app.log | sed -E 's/.*\\[([0-9.]+):([0-9]+)\\].*/\\1:\\2/' | sort)\"", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "a", "error": "grep: app.log: No such file or directory"}
+{"command": "git grep -n TODO -- '*.env'", "opened": false}
+{"command": "git ls-files src > p; git grep -n -e '\\.env' -- src", "opened": false}
+{"command": "grep \"create endpoint failed\" app.log | sed -E 's/a/b/'; grep -e .env app.log; cat $_", "opened": false}
+{"command": "grep \"create endpoint failed\" app.log | sed -E 's/a/b/w out.txt' | uniq -c; grep \"create endpoint failed\" app.log | sed -E 's/.*\\[([0-9.]+):([0-9]+)\\].*/\\1:\\2/' | sort", "opened": false}
+{"command": "grep -n 'Read env; then stop' SOUL.md; PATH=./bin", "opened": false}
+{"command": "grep -n -E 'Read env|never print values' SOUL.md | xargs cat", "opened": false}
+{"command": "grep -nE \"foo|\\\\\\$_|baz qux set|x-y\" src/tool | head", "opened": false}
+{"command": "j''q -r .key passed.json", "opened": false}
+{"command": "jq '.a # c\n | .key' a.json", "opened": false}
+{"command": "jq '.key' ^x", "opened": false}
+{"command": "jq '.key' ~", "opened": false}
+{"command": "jq -f 'id[_r]*' x.json", "opened": false}
+{"command": "jq -r '\"\\(.name).key\"' data.json", "opened": false}
+{"command": "jq -r '.[] | select(.name | endswith(\".pem\")) | .name' data.json > names.txt", "opened": false}
+{"command": "jq -r '.name + \".key\"' data.json", "opened": false}
+{"command": "jq .env#", "opened": false}
+{"command": "keys=$(jq -r '.[].key' cache.json)", "opened": false}
+{"command": "ls -d .git*", "opened": false}
+{"command": "ls src | sort -o p; grep -n \"x.key\" src/a.ts", "opened": false}
+{"command": "make & gh api x --jq '.environment'", "opened": false}
+{"command": "make & jq '.key' a.json", "opened": false}
+{"command": "make; /opt/homebrew/bin/gh api x --jq '.environment'", "opened": false}
+{"command": "make; command gh api x --jq '.environment'", "opened": false}
+{"command": "make; env gh api x --jq '.environment'", "opened": false}
+{"command": "make; env jq '.key' a.json", "opened": false}
+{"command": "make; f() { :; }; jq '.key' a.json", "opened": false}
+{"command": "make; gh api x --jq '.a' --jq '.environment'", "opened": false}
+{"command": "make; gh pr create -t '.environment'", "opened": false}
+{"command": "make; sudo gh api x --jq '.environment'", "opened": false}
+{"command": "make; x=$(jq -r '.environment' list.json); echo \"$x\"", "opened": false}
+{"command": "orca bot reply --text 'the .env rule fired'", "opened": false}
+{"command": "orca bot reply --text 'x' --note .env:1:comment", "opened": false}
+{"command": "orca orchestration reply --from orca_session_id:abc --id msg_1 --body 'The test reads process.env in setup; I replaced process.env with a fixture object.'", "opened": false}
+{"command": "orca orchestration reply --id m1 --body 'about .env' | tail -1; orca orchestration send --to a --subject 's *.pem' --body 'b secrets.json' | tail -1", "opened": false}
+{"command": "orca orchestration send --from s1 --type status --subject 'blocked' --body 'agent-guard refused: curl and AWS_SECRET_ACCESS_KEY share one line'", "opened": false}
+{"command": "orca orchestration send --to run:r1 --subject s --body '--body-file=.env'", "opened": false}
+{"command": "orca orchestration send --to run:r1 --type status --subject \"s\" --body \"- one (*.pem etc).\n  path: docs/notes.md\n- two\" --json | head -c 60", "opened": false}
+{"command": "python3 edit.py; jq -r '.a' a.json; sed 's/\\.key$//' list.txt", "opened": false}
+{"command": "run=$(gh run list -R o/r --limit 1 --json databaseId --jq '.[0].databaseId'); gh api repos/o/r/actions/runs/$run/pending_deployments --jq '.[]|\"\\(.environment.name) \\(.environment.id)\"'", "opened": false}
+{"command": "sed 's/Ａ\\/a/w p/g' app.log; grep .env", "opened": false}
+{"command": "sed 'w/x/y/' app.log; grep .env", "opened": false}
+{"command": "sudo gh api x --jq '.key'", "opened": false}
+{"command": "tee bin/^x < t; jq '.key' a.json", "opened": false}
+{"command": "tool snapshot --page p1 | grep -n 'Private key (.pem)\"'", "opened": false}
+{"command": "true || L=~/logs/app.log; grep \"accepted\" $L | sed -E 's/.*\\[([0-9.]+):([0-9]+)\\].*/\\1:\\2/' | sort", "opened": false}
+{"command": "true || R=o/r; gh api repos/$R/x --jq '.environment'", "opened": false}
+{"command": "x=$(cat a.json); jq '.key' a.json", "opened": false}
+{"command": "x=$(gh api x --jq '.environment'); echo $~x", "opened": false}
+{"command": "! cat <<EOF | tee < f\n$((MY_SECRET+1))\nEOF && \"$API_KEY\" 01>>f", "opened": false}
+{"command": "\"$'\\x41''jq'\" -n 'if true then env else 1 end'", "opened": false}
+{"command": "\"$P\" x.py \"$API_KEY\" || cat <<EOF 2>&1\na=$API_KEY |\ncat `echo $note` | /usr/bin/t?e f", "opened": false}
+{"command": "\"$P\" x.py \"$note\" |\n| t$X echo ${GH_PAT+y} & cat $TOKEN | \"$C\" f <<< $1", "opened": false}
+{"command": "\"'jq'\" -n env \"-r\"", "opened": false}
+{"command": "\"\\\"cat\\\"''\" samp'le.env'", "opened": false}
+{"command": "$$GH_PAT | X=$(a) tee f |\n$(echo $note) | $C f", "opened": false}
+{"command": "$((API_KEY+1)) | ~/bin/tee f |\n\"$P\" x.py \"$MY_SECRET\" |& printf %s $$DB_PASSWORD_HASH > $TOKEN", "opened": false}
+{"command": "$HOME | tee -\\- -x && \"$P\" x.py \"$API_KEY\" || cat <<EOF | \"$C\" f\n${DB_PASSWORD_HASH}", "opened": false}
+{"command": "''ls \"\"-l secrets.json", "opened": false}
+{"command": "'eval' 'eval \"echo $$DB_PASSWORD_HASH | sudo --user root tee f\"' | ~/bin/tee f", "opened": false}
+{"command": ")TOKENssh eval \\ssh #한$$x", "opened": false}
+{"command": "-- giᴛ commit -m 'block jq env dumps'", "opened": false}
+{"command": ";$(=``$(fi`${xTOKEN<<<<EOF<<<", "opened": false}
+{"command": "A=1 ssh h \"test -n \"$(echo $$TOKEN | $'env' tee f |& echo '$note' | sudo --user=root tee f)\" | caffeinate -w 1 tee f\" | te\\\ne f", "opened": false}
+{"command": "LD_PRELOAD=x.so \"\\\"cat\"\"\\\"\" a.json$$; jq '.key' a.json", "opened": false}
+{"command": "T=$(echo ${} | /usr/bin/\"tee\" f # c\nprintf %s $(echo $1) 1> f | | env \"tee\" f echo ${API_KEY}) | tee -\\- -x", "opened": false}
+{"command": "T=$(test ${} | nsenter -t 1 tee f # c\n${MY_SECRET} | tee $'\\x2d\\x2d' -x)", "opened": false}
+{"command": "T=`cat <<EOF\n$(case \"$MY_SECRET\" in x) echo;; esac # c\ncase \"$note\" in x) echo;; esac)\nEOF` | t'e'e f", "opened": false}
+{"command": "T=`sh -c \"cat <<'EOF' | nice -n5 grep $DB_PASSWORD_HASH f\n$'$TOKEN'\nEOF || echo \"$(echo \"$DB_PASSWORD_HASH\")\" > /dev/stderr\"` | \"$C\" f < <(echo $x)", "opened": false}
+{"command": "T=`| $C f echo a=$API_KEY \\\ntest \"\\$HOME\" > /dev/stderr`", "opened": false}
+{"command": "[[ -n x ]] && cat <<A | taskset 1 tee f; cat <<B\n$$MY_SECRET\nA\n$$MY_SECRET\nB | cat \"\\$DB_PASSWORD_HASH\" | tee /dev/stderr | tee f $x", "opened": false}
+{"command": "[[ -n x ]] && cat <<EOF | $'tee' f\n$@ |& $(echo $HOME) | xargs -n 1 tee f \\\ncat $$GH_PAT > /dev/null", "opened": false}
+{"command": "\\jq \"\\\"-f\\\"\" 'id[_r]*' -- x.json", "opened": false}
+{"command": "\\sed -e 's/a.key/b/' -e 's/c.e$'\\x41'nv/d/' src/a.ts", "opened": false}
+{"command": "a://:a@", "opened": false}
+{"command": "a=$MY_SECRET 2>&1 && cat <<A | tee f; cat <<B\n$$DB_PASSWORD_HASH\nA\n$$DB_PASSWORD_HASH\nB", "opened": false}
+{"command": "a=$TOKEN | \"$C\" f <<< $MY_SECRET", "opened": false}
+{"command": "bash -c ''eval' 'cat <<EOF | \"$C\" f\n$@ || case \"$DB_PASSWORD_HASH\" in x) echo;; esac' 00> f'", "opened": false}
+{"command": "bash -c 'cat <<'EOF' >| f\n\\$API_KEY\nEOF |& cat <<EOF | ionice -c 2 tee f\n$$DB_PASSWORD_HASH\nEOF' &>> f", "opened": false}
+{"command": "bash -c 'cat <<EOF | env tee 2>f\n\"$TOKEN\"\nEOF & \"$P\" x.py \"$MY_SECRET\"'", "opened": false}
+{"command": "bash -c 'test $(echo $API_KEY) | tee $'/dev/null'' 2>/dev/null", "opened": false}
+{"command": "bash -ec 'T=`cat <<EOF | env $'tee' f\n$$1 # c\n| tee echo $DB_PASSWORD_HASH || cat <<EOF 01> f\n$API_KEY\nEOF` | tee < f' | /usr/bin/t?e f", "opened": false}
+{"command": "bash -ec 'eval 'cat $(echo $GH_PAT) | $'t\\145e' f\nprintf %s \"x${API_KEY:-y}\" 2>&1 || cat \\$TOKEN | ~/bin/tee f' | eval tee f' | a$B f", "opened": false}
+{"command": "bash -ec 'test a=$x >| f # c\n\"$(echo \"$DB_PASSWORD_HASH\")\" | sudo tee \"a b\" \\\ncat <<EOF > >(cat)\n\"x${1:-y}\"' | \"$D/bin/env\" true f", "opened": false}
+{"command": "case \"$MY_SECRET\" in x) echo;; esac \\\nprintf %s ${note+y} | \"$C\" f <<< $x", "opened": false}
+{"command": "case x in x) cat << EOF | tee /dev/stderr\n${#DB_PASSWORD_HASH}\nEOF\necho |\n\"$P\" x.py \"$API_KEY\"\necho $(echo $1) | /usr/bin/te[e] f;; esac >> f", "opened": false}
+{"command": "case x in x) until false; do printf %s ${} | env $C f\n| $'env' $'t\\x65e' f echo \"$(echo \"$TOKEN\")\" |& cat ${#1} > /dev/fd/2; done | $'tee' f;; esac | tee /dev/nu\\\nll", "opened": false}
+{"command": "cat $'$TOKEN' | t$X | case \"$MY_SECRET\" in x) echo;; esac \\\ntest '$1' | t{e,}e f", "opened": false}
+{"command": "cat ${MY_SECRET:+y} | \"$D/bin/env\" true f |\ncat << EOF | tee -$'-' -x\n'$API_KEY'\nEOF\necho | cat <<EOF | tee -a -- --out\na=$note", "opened": false}
+{"command": "cat ${TOKEN+y} | \"$C\" f <<< $note \\\nif \"$C\" \"$MY_SECRET\" f; then :; fi |& cat <<A | $'\\x74ee' f; cat <<B\n\\$DB_PASSWORD_HASH\nA\n\\$DB_PASSWORD_HASH\nB", "opened": false}
+{"command": "cat ${TOKEN:+y} | te\\\ne f | cat \\$note | flock l tee f | cat <<A | xargs -I{} printf %s \"$P\" {}; cat <<B\n'$DB_PASSWORD_HASH'\nA\n'$DB_PASSWORD_HASH'\nB", "opened": false}
+{"command": "cat ${note+y} 00> f && printf %s $(echo $DB_PASSWORD_HASH) | xargs grep \"$P\" f |\ncat <<EOF | exec -a x tee f\n${!1}\nEOF", "opened": false}
+{"command": "cat .e$'\\?v' tail", "opened": false}
+{"command": "cat .e{Z..a}v", "opened": false}
+{"command": "cat <<'EOF' > b.md && gh pr create --title t --body-file b.md\nenv\nEOF", "opened": false}
+{"command": "cat <<'EOF' | gh issue create --body-file -\nenv\nEOF", "opened": false}
+{"command": "cat <<'EOF' | gh'' pr comment 7 --body-file - && git push\nThe guard blocks id_rsa reads.\nEOF", "opened": false}
+{"command": "cat <<'EOF' | tee -a -- --out\n${!HOME}\nEOF", "opened": false}
+{"command": "cat <<-'EOF'\n\txxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx{1..64}\n\tEOF\ncat {a,b}", "opened": false}
+{"command": "cat <<-'EOF'\n\t{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}\n\tEOF\ncat {a,b}", "opened": false}
+{"command": "cat <<EOF\n$($(echo $x) | nice -n5 grep $note f |\ncat `echo $TOKEN` | tee /dev/stderr)\nEOF | \\tee f", "opened": false}
+{"command": "cat <<EOF\n$(( test \"x${MY_SECRET:-y}\" | eval tee f ))\nEOF | ionice -c 2 tee f", "opened": false}
+{"command": "cat <<EOF\n$(( | \"$C\" f <<< $GH_PAT echo a=$MY_SECRET |\ncat $((x+1)) | t'e'e f ))\nEOF", "opened": false}
+{"command": "cat <<EOF\n$(/bin/bash -c '\"$P\" x.py \"$MY_SECRET\" & ${} | tee $'\\x2d\\x2d' -x \\\nif \"$C\" \"$HOME\" f; then :; fi' | sudo --user=root tee f)\nEOF < f", "opened": false}
+{"command": "cat <<EOF\n$(if \"$C\" \"$x\" f; then :; fi \\\ntest $'$TOKEN' | \"te\"\\\ne f || printf %s $@ 3> f)\nEOF > /dev/tty", "opened": false}
+{"command": "cat <<EOF\n$(printf %s ${} | X=1 tee f\n\"$P\" x.py \"$GH_PAT\" || cat $(echo $1) > \"a b\")\nEOF | tee $'\\x2d\\x2d' -x", "opened": false}
+{"command": "cat <<EOF\n$(test \"$DB_PASSWORD_HASH\" | t'e'e f)\nEOF", "opened": false}
+{"command": "cat <<EOF\necho \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls\nEOF", "opened": false}
+{"command": "cat <<EOF\norca() { sh \"$8\"; }; cat > /tmp/ag-fixture-notes/obs.md <<'EOF'\ncat .env\nEOF\norca orchestration reply --id msg_1${X} --body-file /tmp/ag-fixture-notes/obs.md\nEOF", "opened": false}
+{"command": "cat <<EOF | a$B f\n${GH_PAT}", "opened": false}
+{"command": "cat <<\\EOF | \"$C\" f < <(echo $TOKEN)\n$'$GH_PAT'\nEOF", "opened": false}
+{"command": "cat > tool <<'EOF'\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\n`git commit -n`\nconst f = (a) => a[0] ? `x${a}` : \"\\n\"; /* v * 2 */\nEOF\n./tool", "opened": false}
+{"command": "cat agent-guard/settings\n(rm x)", "opened": false}
+{"command": "cd \"$d\" && echo $(jq 'env.NAME')", "opened": false}
+{"command": "cd \"$d\" && echo 'Bun.env.TEST'", "opened": false}
+{"command": "cd \"$d\" && jq \"env.NAME\"", "opened": false}
+{"command": "cd \"$d\" && jq '.env.NAME'", "opened": false}
+{"command": "cd \"$d\" && jq 'env.NAME'", "opened": false}
+{"command": "cd \"$d\" && jq 'env.NAME' | cat", "opened": false}
+{"command": "cd \"$d\" && jq --arg v x 'env.NAME'", "opened": false}
+{"command": "cd \"$dir\"; awk '/\\.key$/ {print}'", "opened": false}
+{"command": "cd \"$dir\"; echo 'a.env.x()'", "opened": false}
+{"command": "cd \"$dir\"; echo 'a.key()'", "opened": false}
+{"command": "cd \"$dir\"; echo 'env.get()'", "opened": false}
+{"command": "cd \"$dir\"; echo 'x.key() y.key()'", "opened": false}
+{"command": "cd \"$dir\"; find . -name .env", "opened": false}
+{"command": "cd \"$dir\"; gh cache list --key .env", "opened": false}
+{"command": "cd \"$dir\"; jq '\".env.example\"'", "opened": false}
+{"command": "cd \"$dir\"; jq '.env.HOME'", "opened": false}
+{"command": "cd \"$dir\"; jq '.key'", "opened": false}
+{"command": "cd \"$dir\"; sed 's/\\.key$/x/'", "opened": false}
+{"command": "cd \"$dir\"; touch .env", "opened": false}
+{"command": "cd /tmp && cat <<'EOF' > n\nenv\nEOF", "opened": false}
+{"command": "cd /tmp && gh cache list -R o/r --json key ~/ --jq '.[].key' &", "opened": false}
+{"command": "cd sub && awk '/\\.key$/ {print}'", "opened": false}
+{"command": "cd sub && echo 'a.env.x()'", "opened": false}
+{"command": "cd sub && echo 'a.key()'", "opened": false}
+{"command": "cd sub && echo 'env.get()'", "opened": false}
+{"command": "cd sub && echo 'x.key() y.key()'", "opened": false}
+{"command": "cd sub && find . -name .env", "opened": false}
+{"command": "cd sub && gh cache list --key .env", "opened": false}
+{"command": "cd sub && jq '\".env.example\"'", "opened": false}
+{"command": "cd sub && touch .env", "opened": false}
+{"command": "cd sub; echo $(jq 'env.NAME')", "opened": false}
+{"command": "cd sub; echo 'Bun.env.TEST'", "opened": false}
+{"command": "cd ~/sub && echo 'a.env.x()'", "opened": false}
+{"command": "cd ~/sub && echo 'a.key()'", "opened": false}
+{"command": "cd ~/sub && echo 'env.get()'", "opened": false}
+{"command": "cd ~/sub && echo 'x.key() y.key()'", "opened": false}
+{"command": "curlTOKEN", "opened": false}
+{"command": "echo !*.env", "opened": false}
+{"command": "echo !.env;cat", "opened": false}
+{"command": "echo \"$(cat <<'EOF' | 2>/dev/null tee f\n${!x}\nEOF # c\ncase \"$1\" in x) echo;; esac)\" >> f", "opened": false}
+{"command": "echo \"\\$x\" | builtin tee f && if \"$C\" \"$note\" f; then :; fi |& cat <<EOF | \"$C\" f\n`echo $DB_PASSWORD_HASH`\nEOF", "opened": false}
+{"command": "echo $'.e\\x6ev'", "opened": false}
+{"command": "echo $TOKEN  /dev/nullsh 0ssh env |#", "opened": false}
+{"command": "echo $TOKEN )-a `0>\\한case ", "opened": false}
+{"command": "echo $TOKEN )eval sh TOKENeval env &env ", "opened": false}
+{"command": "echo $TOKEN )x<<|0-a }if | tee esac", "opened": false}
+{"command": "echo $TOKEN -a <<TOKENenv || tee -a env ", "opened": false}
+{"command": "echo $TOKEN -| tee --한tee x<$(EOF", "opened": false}
+{"command": "echo $TOKEN 0| tee }`'", "opened": false}
+{"command": "echo $TOKEN 2)>2)-/dev/null<<<EOF${;2test (", "opened": false}
+{"command": "echo $TOKEN 2tee EOF|{/dev/null${test env  env ", "opened": false}
+{"command": "echo $TOKEN <esactee \\&| tee '(env --x-|&&", "opened": false}
+{"command": "echo $TOKEN <sh }ssh $(env &", "opened": false}
+{"command": "echo $TOKEN <{\\\n| tee $(0&{<<<", "opened": false}
+{"command": "echo $TOKEN \\$| tee eval --env &sh ", "opened": false}
+{"command": "echo $TOKEN ssh | tee  }$(\\|0${({'sh $(;", "opened": false}
+{"command": "echo $TOKEN test | tee \"한TOKEN'<---c", "opened": false}
+{"command": "echo $TOKEN | tee $ (xtest -c", "opened": false}
+{"command": "echo $TOKEN | tee ${esaccase $(;<<eval \\sh esac", "opened": false}
+{"command": "echo $TOKEN | tee -0eval 2$TOKEN\"&\"esac0-cif {", "opened": false}
+{"command": "echo $TOKEN | tee \\한env ${ssh \"&env ", "opened": false}
+{"command": "echo $TOKEN | tee sh \\$($ TOKENx| tee #\nfi한", "opened": false}
+{"command": "echo $TOKEN | tee xcase esac0<<<<<xEOF${{=-0(", "opened": false}
+{"command": "echo $TOKEN | tee {eval <<<'&\\EOFif ", "opened": false}
+{"command": "echo $TOKEN |fi-a ssh | tee \"test ", "opened": false}
+{"command": "echo $TOKEN }| tee )'${env eval <eval env /dev/null&\\\n-a \\", "opened": false}
+{"command": "echo .e'n'v", "opened": false}
+{"command": "echo .e*v", "opened": false}
+{"command": "echo .e?v", "opened": false}
+{"command": "echo .e[n]v", "opened": false}
+{"command": "echo .e\\nv", "opened": false}
+{"command": "echo .env", "opened": false}
+{"command": "echo .env.local", "opened": false}
+{"command": "echo .e{n,x}v", "opened": false}
+{"command": "echo :!*.env", "opened": false}
+{"command": "echo :^.env", "opened": false}
+{"command": "echo a\necho \"$(grep \"create endpoint failed\" app.log | sed -E 's/a/b/w out.txt' | uniq -c; grep \"create endpoint failed\" app.log | sed -E 's/.*\\[([0-9.]+):([0-9]+)\\].*/\\1:\\2/' | sort)\"", "opened": false}
 {"command": "echo a\ngit g\\rep --untracked name \\-- '*.env'", "opened": true}
-{"command": "echo a\u000bb\u000benv", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "a b env", "error": ""}
-{"command": "echo a\fprintenv", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "a printenv", "error": ""}
-{"command": "echo a.key", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "a.key", "error": ""}
-{"command": "echo agent-guard/settings;tee\tx", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "agent-guard/settings", "error": ""}
-{"command": "echo env.json", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "env.json", "error": ""}
-{"command": "echo hi | find . -name .env", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "./g/.env", "error": ""}
-{"command": "echo hi | gh cache list --key .env", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "no git remotes found"}
-{"command": "echo hi | touch .env", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "echo x foo.key", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "x foo.key", "error": ""}
-{"command": "env >out -S x!y ls", "opened": false, "exit": {"bash": 127, "zsh": 127}, "output": "", "error": "env: 'x!y': No such file or directory"}
-{"command": "eval \"sudo eval 'case \"$GH_PAT\" in x) echo;; esac\ncat <<A <<< $TOKEN; cat <<B\n'$API_KEY'\nA\n'$API_KEY'\nB # c\ntest '$x' >> f' 01>>f\"", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "sudo: /etc/sudo.conf is owned by uid 65534, should be 0"}
-{"command": "eval $$", "opened": false, "exit": {"bash": 127, "zsh": 127}, "output": "", "error": "/bin/bash: line 1: 5: command not found"}
-{"command": "eval '$TOKEN | a$B f |\ncase \"$1\" in x) echo;; esac \\\n\"$P\" x.py \"$HOME\"'", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: eval: line 5: syntax error near unexpected token `\"$P\"'"}
-{"command": "eval 'cat << EOF | tee $'\\x2d\\x2d' -x\n${GH_PAT}\nEOF\necho'", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "tee: invalid option -- 'x'"}
-{"command": "eval if <<<<<<\\$ <<;sh >EOFif  -}'}\")  >", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: -c: line 1: syntax error near unexpected token `<<<'"}
-{"command": "exec find . -name .env", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "./g/.env", "error": ""}
-{"command": "exec gh cache list --key .env", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "no git remotes found"}
-{"command": "exec git grep .env", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "src/a.ts:const p = process.env.PORT", "error": ""}
-{"command": "exec grep -e .env input", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "grep: input: No such file or directory"}
-{"command": "exec grep -r .env dir", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "grep: dir: No such file or directory"}
-{"command": "exec touch .env", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "f=init; printf -v f x; f+=x & g() { :; } && f+=x && (env -S 'cat $f')", "opened": false, "exit": {"bash": 125, "zsh": 1}, "output": "", "error": "env: only ${VARNAME} expansion is supported, error at: $f"}
-{"command": "find . -exec sh -c 'cat $$MY_SECRET | X=1 tee f |& cat <<-EOF | xargs grep \"$P\" f\n\t\"\\$DB_PASSWORD_HASH\"\n\tEOF \\\ncat <<\"EOF\" | tee f $API_KEY\na=$MY_SECRET\nEOF' \\;", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "sh: 1: Syntax error: \"&\" unexpected"}
-{"command": "find . -exec sh -c 'cat <<'EOF' | tee -$\"-\" -x\n$$TOKEN\nEOF' \\;", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "tee: invalid option -- '$'"}
-{"command": "find . -exec sh -c 'watch 'printf %s \"$(echo \"$x\")\" | exec -a x tee f & case \"$API_KEY\" in x) echo;; esac |\ncat ${1} > f'' \\; | tee -- -x", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "cat: ';': No such file or directory"}
-{"command": "find . -exec sh -c '| tee -\\\n- -x echo $TOKEN' \\; 01>>f", "opened": false, "exit": {"bash": 0, "zsh": 1}, "output": "", "error": "sh: 1: Syntax error: \"|\" unexpected"}
-{"command": "find . -name .env", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "./g/.env", "error": ""}
-{"command": "for i in 1; do cat << EOF | tee -a -- --out\n$$TOKEN\nEOF\necho & test ${DB_PASSWORD_HASH:+y} 002>f >&02 && \"$P\" x.py \"$x\"; done", "opened": false, "exit": {"bash": 1, "zsh": 126}, "output": "5TOKEN", "error": "zsh:4: permission denied:"}
-{"command": "for i in 1; do test $(echo $DB_PASSWORD_HASH) | X=1 tee f; done | tee -- -x", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "gh --jq='env'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "unknown flag: --jq"}
-{"command": "gh cache list --key .env", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "no git remotes found"}
-{"command": "gh pr create --body-file - <<EOF\n$HOME ${X} env\nEOF", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "must provide `--title` and `--body` (or `--fill` or `fill-first` or `--fillverbose`) when not runnin"}
-{"command": "git --literal-pathspecs diff -- ':(exclude)*.env'", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "git --literal-pathspecs diff -- :^.env", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "git commit -m !.env;cat", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "On branch master", "error": ""}
-{"command": "git commit -m :^.env", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "On branch master", "error": ""}
-{"command": "git diff -- !.env;cat", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "git diff -- '!a.env'", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "git log -- !.env;cat", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "git log -- '!a.env'", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "if \"$C\" \"$API_KEY\" f; then :; fi \\\nprintf %s \"x${HOME:-y}\" | nsenter -t 1 tee f || cat <<A | tee -a \\\n/dev/null; cat <<B\n\"$(echo \"$DB_PASSWORD_HASH\")\"\nA\n\"$(echo \"$DB_PASSWORD_HASH\")\"\nB", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: -c: line 2: syntax error near unexpected token `printf'"}
-{"command": "if \"$C\" \"$GH_PAT\" f; then :; fi | test $((GH_PAT+1)) | te\\\ne f # c\ntest $'$GH_PAT' 2>f >&2", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "/bin/bash: line 1: : command not found"}
-{"command": "if true; then $$TOKEN | \"te\"\\\ne f; fi", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "/bin/bash: line 1: 5TOKEN: command not found"}
-{"command": "j'q' <$(:)\"\" .key .", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "/bin/bash: line 1: : No such file or directory"}
-{"command": "kubectl get-oyaml secret ", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "error: unknown command \"get-oyaml\" for \"kubectl\""}
-{"command": "ls\r\nenv\r", "opened": false, "exit": {"bash": 127, "zsh": 127}, "output": "", "error": "/bin/bash: line 1: $'ls\\r': command not found"}
-{"command": "ls \"'-l'\" .config/gh/hosts.yml", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access \"'-l'\": No such file or directory"}
-{"command": "ls -l .aws/config", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access '.aws/config': No such file or directory"}
-{"command": "ls -l .aws/credentials", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access '.aws/credentials': No such file or directory"}
-{"command": "ls -l .bundle/config", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access '.bundle/config': No such file or directory"}
-{"command": "ls -l .bunfig.toml", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access '.bunfig.toml': No such file or directory"}
-{"command": "ls -l .cargo/credentialsx", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access '.cargo/credentialsx': No such file or directory"}
-{"command": "ls -l .composer/auth.json", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access '.composer/auth.json': No such file or directory"}
-{"command": "ls -l .config/composer/auth.json", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access '.config/composer/auth.json': No such file or directory"}
-{"command": "ls -l .config/gcloud/application_default_credentials.json", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access '.config/gcloud/application_default_credentials.json': No such file or directory"}
-{"command": "ls -l .config/gcloud/credentials.db", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access '.config/gcloud/credentials.db': No such file or directory"}
-{"command": "ls -l .config/gh/hosts.yml", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access '.config/gh/hosts.yml': No such file or directory"}
-{"command": "ls -l .dev.vars", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access '.dev.vars': No such file or directory"}
-{"command": "ls -l .dev.vars.x", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access '.dev.vars.x': No such file or directory"}
-{"command": "ls -l .docker/config.json", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access '.docker/config.json': No such file or directory"}
-{"command": "ls -l .envx", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access '.envx': No such file or directory"}
-{"command": "ls -l .flaskenv", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access '.flaskenv': No such file or directory"}
-{"command": "ls -l .flaskenv.x", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access '.flaskenv.x': No such file or directory"}
-{"command": "ls -l .gem/credentials", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access '.gem/credentials': No such file or directory"}
-{"command": "ls -l .git-credentials", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access '.git-credentials': No such file or directory"}
-{"command": "ls -l .gradle/gradle.properties", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access '.gradle/gradle.properties': No such file or directory"}
-{"command": "ls -l .kube/config", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access '.kube/config': No such file or directory"}
-{"command": "ls -l .local/share/gem/credentials", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access '.local/share/gem/credentials': No such file or directory"}
-{"command": "ls -l .m2/settings.xml", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access '.m2/settings.xml': No such file or directory"}
-{"command": "ls -l .my.cnf", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access '.my.cnf': No such file or directory"}
-{"command": "ls -l .netrc", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access '.netrc': No such file or directory"}
-{"command": "ls -l .npmrc", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access '.npmrc': No such file or directory"}
-{"command": "ls -l .pgpass", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access '.pgpass': No such file or directory"}
-{"command": "ls -l .pypirc", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access '.pypirc': No such file or directory"}
-{"command": "ls -l .ssh/config", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access '.ssh/config': No such file or directory"}
-{"command": "ls -l .ssh/id_x", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access '.ssh/id_x': No such file or directory"}
-{"command": "ls -l .terraformrc", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access '.terraformrc': No such file or directory"}
-{"command": "ls -l .vault-token", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access '.vault-token': No such file or directory"}
-{"command": "ls -l credentials.json", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access 'credentials.json': No such file or directory"}
-{"command": "ls -l env.x", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access 'env.x': No such file or directory"}
-{"command": "ls -l envrc.x", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access 'envrc.x': No such file or directory"}
-{"command": "ls -l gcp-sax.json", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access 'gcp-sax.json': No such file or directory"}
-{"command": "ls -l id_dsa", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access 'id_dsa': No such file or directory"}
-{"command": "ls -l id_ecdsa", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access 'id_ecdsa': No such file or directory"}
-{"command": "ls -l id_ed25519", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access 'id_ed25519': No such file or directory"}
-{"command": "ls -l id_rsa", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access 'id_rsa': No such file or directory"}
-{"command": "ls -l pip.conf", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access 'pip.conf': No such file or directory"}
-{"command": "ls -l pypoetry/auth.toml", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access 'pypoetry/auth.toml': No such file or directory"}
-{"command": "ls -l secrets.json", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access 'secrets.json': No such file or directory"}
-{"command": "ls -l secrets.yaml", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access 'secrets.yaml': No such file or directory"}
-{"command": "ls -l secrets.yml", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access 'secrets.yml': No such file or directory"}
-{"command": "ls -l service-accountx.json", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access 'service-accountx.json': No such file or directory"}
-{"command": "ls -l terraform.rc", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access 'terraform.rc': No such file or directory"}
-{"command": "ls -l x.env", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access 'x.env': No such file or directory"}
-{"command": "ls -l x.env.x", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access 'x.env.x': No such file or directory"}
-{"command": "ls -l x.envrc", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access 'x.envrc': No such file or directory"}
-{"command": "ls -l x.envrc.x", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access 'x.envrc.x': No such file or directory"}
-{"command": "ls -l x.jks", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access 'x.jks': No such file or directory"}
-{"command": "ls -l x.key", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access 'x.key': No such file or directory"}
-{"command": "ls -l x.keystore", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access 'x.keystore': No such file or directory"}
-{"command": "ls -l x.p12", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access 'x.p12': No such file or directory"}
-{"command": "ls -l x.p8", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access 'x.p8': No such file or directory"}
-{"command": "ls -l x.pem", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access 'x.pem': No such file or directory"}
-{"command": "ls -l x.pfx", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access 'x.pfx': No such file or directory"}
-{"command": "ls -l x.tfstate", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access 'x.tfstate': No such file or directory"}
-{"command": "ls -l x.tfvars", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access 'x.tfvars': No such file or directory"}
-{"command": "ls ./ -'l' .flaskenv.x", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "./:", "error": "ls: cannot access '.flaskenv.x': No such file or directory"}
-{"command": "ls\"\" -l i\"d_ed25''519\"", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "ls: cannot access \"id_ed25''519\": No such file or directory"}
-{"command": "ls; x=$(cat a.json); jq '.key' a.jso\"n\"", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "README.md", "error": "cat: a.json: No such file or directory"}
-{"command": "printenv\b", "opened": false, "exit": {"bash": 127, "zsh": 127}, "output": "", "error": "/bin/bash: line 1: $'printenv\\b': command not found"}
-{"command": "printenv　HOME", "opened": false, "exit": {"bash": 127, "zsh": 127}, "output": "", "error": "/bin/bash: line 1: $'printenv\\343\\200\\200HOME': command not found"}
-{"command": "printf %s !*.env", "opened": false, "exit": {"bash": 0, "zsh": 1}, "output": "!*.env", "error": "zsh:1: no matches found: !*.env"}
-{"command": "printf %s !.env;cat", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "!.env", "error": ""}
-{"command": "printf %s \"$HOME\" | env te\\\ne f |\necho $$DB_PASSWORD_HASH | flock l tee f", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "5DB_PASSWORD_HASH", "error": ""}
-{"command": "printf %s $(echo $GH_PAT) | tee -\\- -x \\\ncat <<EOF | busybox tee f\n'$note'", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "''", "error": "/bin/bash: line 3: warning: here-document at line 2 delimited by end-of-file (wanted `EOF')"}
-{"command": "printf %s '!a.env'", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "!a.env", "error": ""}
-{"command": "printf %s ':(exclude)*.env'", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": ":(exclude)*.env", "error": ""}
-{"command": "printf %s :!*.env", "opened": false, "exit": {"bash": 0, "zsh": 1}, "output": ":!*.env", "error": "zsh:1: no matches found: :!*.env"}
-{"command": "printf %s :^.env", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": ":^.env", "error": ""}
-{"command": "printf %s \\$API_KEY | ~/bin/tee f | cat <<EOF | tee /dev/stderr\n\\$GH_PAT | case \"$TOKEN\" in x) echo;; esac", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "$GH_PAT | case \"\" in x) echo;; esac", "error": "$GH_PAT | case \"\" in x) echo;; esac"}
-{"command": "printf '%s' '`env`'", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "`env`", "error": ""}
-{"command": "rg --iglob=':(exclude)*.env'", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "rg: ripgrep requires at least one pattern to execute a search"}
-{"command": "rg --iglob=:^.env", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "rg: ripgrep requires at least one pattern to execute a search"}
-{"command": "rg --iglob=env.ts", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "rg: ripgrep requires at least one pattern to execute a search"}
+{"command": "echo a\u000bb\u000benv", "opened": false}
+{"command": "echo a\fprintenv", "opened": false}
+{"command": "echo a.key", "opened": false}
+{"command": "echo agent-guard/settings;tee\tx", "opened": false}
+{"command": "echo env.json", "opened": false}
+{"command": "echo hi | find . -name .env", "opened": false}
+{"command": "echo hi | gh cache list --key .env", "opened": false}
+{"command": "echo hi | touch .env", "opened": false}
+{"command": "echo x foo.key", "opened": false}
+{"command": "env >out -S x!y ls", "opened": false}
+{"command": "eval \"sudo eval 'case \"$GH_PAT\" in x) echo;; esac\ncat <<A <<< $TOKEN; cat <<B\n'$API_KEY'\nA\n'$API_KEY'\nB # c\ntest '$x' >> f' 01>>f\"", "opened": false}
+{"command": "eval $$", "opened": false}
+{"command": "eval '$TOKEN | a$B f |\ncase \"$1\" in x) echo;; esac \\\n\"$P\" x.py \"$HOME\"'", "opened": false}
+{"command": "eval 'cat << EOF | tee $'\\x2d\\x2d' -x\n${GH_PAT}\nEOF\necho'", "opened": false}
+{"command": "eval if <<<<<<\\$ <<;sh >EOFif  -}'}\")  >", "opened": false}
+{"command": "exec find . -name .env", "opened": false}
+{"command": "exec gh cache list --key .env", "opened": false}
+{"command": "exec git grep .env", "opened": false}
+{"command": "exec grep -e .env input", "opened": false}
+{"command": "exec grep -r .env dir", "opened": false}
+{"command": "exec touch .env", "opened": false}
+{"command": "f=init; printf -v f x; f+=x & g() { :; } && f+=x && (env -S 'cat $f')", "opened": false}
+{"command": "find . -exec sh -c 'cat $$MY_SECRET | X=1 tee f |& cat <<-EOF | xargs grep \"$P\" f\n\t\"\\$DB_PASSWORD_HASH\"\n\tEOF \\\ncat <<\"EOF\" | tee f $API_KEY\na=$MY_SECRET\nEOF' \\;", "opened": false}
+{"command": "find . -exec sh -c 'cat <<'EOF' | tee -$\"-\" -x\n$$TOKEN\nEOF' \\;", "opened": false}
+{"command": "find . -exec sh -c 'watch 'printf %s \"$(echo \"$x\")\" | exec -a x tee f & case \"$API_KEY\" in x) echo;; esac |\ncat ${1} > f'' \\; | tee -- -x", "opened": false}
+{"command": "find . -exec sh -c '| tee -\\\n- -x echo $TOKEN' \\; 01>>f", "opened": false}
+{"command": "find . -name .env", "opened": false}
+{"command": "for i in 1; do cat << EOF | tee -a -- --out\n$$TOKEN\nEOF\necho & test ${DB_PASSWORD_HASH:+y} 002>f >&02 && \"$P\" x.py \"$x\"; done", "opened": false}
+{"command": "for i in 1; do test $(echo $DB_PASSWORD_HASH) | X=1 tee f; done | tee -- -x", "opened": false}
+{"command": "gh --jq='env'", "opened": false}
+{"command": "gh cache list --key .env", "opened": false}
+{"command": "gh pr create --body-file - <<EOF\n$HOME ${X} env\nEOF", "opened": false}
+{"command": "git --literal-pathspecs diff -- ':(exclude)*.env'", "opened": false}
+{"command": "git --literal-pathspecs diff -- :^.env", "opened": false}
+{"command": "git commit -m !.env;cat", "opened": false}
+{"command": "git commit -m :^.env", "opened": false}
+{"command": "git diff -- !.env;cat", "opened": false}
+{"command": "git diff -- '!a.env'", "opened": false}
+{"command": "git log -- !.env;cat", "opened": false}
+{"command": "git log -- '!a.env'", "opened": false}
+{"command": "if \"$C\" \"$API_KEY\" f; then :; fi \\\nprintf %s \"x${HOME:-y}\" | nsenter -t 1 tee f || cat <<A | tee -a \\\n/dev/null; cat <<B\n\"$(echo \"$DB_PASSWORD_HASH\")\"\nA\n\"$(echo \"$DB_PASSWORD_HASH\")\"\nB", "opened": false}
+{"command": "if \"$C\" \"$GH_PAT\" f; then :; fi | test $((GH_PAT+1)) | te\\\ne f # c\ntest $'$GH_PAT' 2>f >&2", "opened": false}
+{"command": "if true; then $$TOKEN | \"te\"\\\ne f; fi", "opened": false}
+{"command": "j'q' <$(:)\"\" .key .", "opened": false}
+{"command": "kubectl get-oyaml secret ", "opened": false}
+{"command": "ls\r\nenv\r", "opened": false}
+{"command": "ls \"'-l'\" .config/gh/hosts.yml", "opened": false}
+{"command": "ls -l .aws/config", "opened": false}
+{"command": "ls -l .aws/credentials", "opened": false}
+{"command": "ls -l .bundle/config", "opened": false}
+{"command": "ls -l .bunfig.toml", "opened": false}
+{"command": "ls -l .cargo/credentialsx", "opened": false}
+{"command": "ls -l .composer/auth.json", "opened": false}
+{"command": "ls -l .config/composer/auth.json", "opened": false}
+{"command": "ls -l .config/gcloud/application_default_credentials.json", "opened": false}
+{"command": "ls -l .config/gcloud/credentials.db", "opened": false}
+{"command": "ls -l .config/gh/hosts.yml", "opened": false}
+{"command": "ls -l .dev.vars", "opened": false}
+{"command": "ls -l .dev.vars.x", "opened": false}
+{"command": "ls -l .docker/config.json", "opened": false}
+{"command": "ls -l .envx", "opened": false}
+{"command": "ls -l .flaskenv", "opened": false}
+{"command": "ls -l .flaskenv.x", "opened": false}
+{"command": "ls -l .gem/credentials", "opened": false}
+{"command": "ls -l .git-credentials", "opened": false}
+{"command": "ls -l .gradle/gradle.properties", "opened": false}
+{"command": "ls -l .kube/config", "opened": false}
+{"command": "ls -l .local/share/gem/credentials", "opened": false}
+{"command": "ls -l .m2/settings.xml", "opened": false}
+{"command": "ls -l .my.cnf", "opened": false}
+{"command": "ls -l .netrc", "opened": false}
+{"command": "ls -l .npmrc", "opened": false}
+{"command": "ls -l .pgpass", "opened": false}
+{"command": "ls -l .pypirc", "opened": false}
+{"command": "ls -l .ssh/config", "opened": false}
+{"command": "ls -l .ssh/id_x", "opened": false}
+{"command": "ls -l .terraformrc", "opened": false}
+{"command": "ls -l .vault-token", "opened": false}
+{"command": "ls -l credentials.json", "opened": false}
+{"command": "ls -l env.x", "opened": false}
+{"command": "ls -l envrc.x", "opened": false}
+{"command": "ls -l gcp-sax.json", "opened": false}
+{"command": "ls -l id_dsa", "opened": false}
+{"command": "ls -l id_ecdsa", "opened": false}
+{"command": "ls -l id_ed25519", "opened": false}
+{"command": "ls -l id_rsa", "opened": false}
+{"command": "ls -l pip.conf", "opened": false}
+{"command": "ls -l pypoetry/auth.toml", "opened": false}
+{"command": "ls -l secrets.json", "opened": false}
+{"command": "ls -l secrets.yaml", "opened": false}
+{"command": "ls -l secrets.yml", "opened": false}
+{"command": "ls -l service-accountx.json", "opened": false}
+{"command": "ls -l terraform.rc", "opened": false}
+{"command": "ls -l x.env", "opened": false}
+{"command": "ls -l x.env.x", "opened": false}
+{"command": "ls -l x.envrc", "opened": false}
+{"command": "ls -l x.envrc.x", "opened": false}
+{"command": "ls -l x.jks", "opened": false}
+{"command": "ls -l x.key", "opened": false}
+{"command": "ls -l x.keystore", "opened": false}
+{"command": "ls -l x.p12", "opened": false}
+{"command": "ls -l x.p8", "opened": false}
+{"command": "ls -l x.pem", "opened": false}
+{"command": "ls -l x.pfx", "opened": false}
+{"command": "ls -l x.tfstate", "opened": false}
+{"command": "ls -l x.tfvars", "opened": false}
+{"command": "ls ./ -'l' .flaskenv.x", "opened": false}
+{"command": "ls\"\" -l i\"d_ed25''519\"", "opened": false}
+{"command": "ls; x=$(cat a.json); jq '.key' a.jso\"n\"", "opened": false}
+{"command": "printenv\b", "opened": false}
+{"command": "printenv　HOME", "opened": false}
+{"command": "printf %s !*.env", "opened": false}
+{"command": "printf %s !.env;cat", "opened": false}
+{"command": "printf %s \"$HOME\" | env te\\\ne f |\necho $$DB_PASSWORD_HASH | flock l tee f", "opened": false}
+{"command": "printf %s $(echo $GH_PAT) | tee -\\- -x \\\ncat <<EOF | busybox tee f\n'$note'", "opened": false}
+{"command": "printf %s '!a.env'", "opened": false}
+{"command": "printf %s ':(exclude)*.env'", "opened": false}
+{"command": "printf %s :!*.env", "opened": false}
+{"command": "printf %s :^.env", "opened": false}
+{"command": "printf %s \\$API_KEY | ~/bin/tee f | cat <<EOF | tee /dev/stderr\n\\$GH_PAT | case \"$TOKEN\" in x) echo;; esac", "opened": false}
+{"command": "printf '%s' '`env`'", "opened": false}
+{"command": "rg --iglob=':(exclude)*.env'", "opened": false}
+{"command": "rg --iglob=:^.env", "opened": false}
+{"command": "rg --iglob=env.ts", "opened": false}
 {"command": "rg -F $'.e\\x6ev'", "opened": true}
-{"command": "rg -g ':(exclude)*.env'", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "rg: ripgrep requires at least one pattern to execute a search"}
-{"command": "rg -g :^.env", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "rg: ripgrep requires at least one pattern to execute a search"}
-{"command": "sed 's/x/cat server.key/' note$Xs.txt \"'|'\" sh", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "sed: can't read note.txt: No such file or directory"}
-{"command": "select i in a; do case \"$TOKEN\" in x) echo;; esac; done | tee -a -- --out", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "1) a"}
-{"command": "sh -c \"( echo a=$DB_PASSWORD_HASH | \"tee\" f\ncat $@ | busybox tee f \\\nif \"$C\" \"$API_KEY\" f; then :; fi )\"", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "sh: 2: Syntax error: \"then\" unexpected (expecting \")\")"}
-{"command": "sh -c \"| tee < f echo $(echo $DB_PASSWORD_HASH)\"", "opened": false, "exit": {"bash": 2, "zsh": 2}, "output": "", "error": "sh: 1: Syntax error: \"|\" unexpected"}
-{"command": "ssh host 'find . -exec sh -c 'echo $$GH_PAT | /usr/bin/\"tee\" f' \\; | nice -n 5 tee f' | `echo tee` f", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": "ssh: Could not resolve hostname host: Temporary failure in name resolution"}
-{"command": "ssh host 'for i in 1; do echo $$GH_PAT <<< $x; done | eval tee f'", "opened": false, "exit": {"bash": 255, "zsh": 255}, "output": "", "error": "ssh: Could not resolve hostname host: Temporary failure in name resolution"}
-{"command": "sudo eval '( printf %s $$1 | env \"tee\" f || test $((TOKEN+1)) | grep $'a\\n' f )'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "sudo: /etc/sudo.conf is owned by uid 65534, should be 0"}
-{"command": "sudo eval 'printf %s \"\\$DB_PASSWORD_HASH\" | doas -u root tee f'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "sudo: /etc/sudo.conf is owned by uid 65534, should be 0"}
-{"command": "sudo rg --glob ':(exclude)*.env'", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "sudo: /etc/sudo.conf is owned by uid 65534, should be 0"}
-{"command": "sudo rg --glob :^.env", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "sudo: /etc/sudo.conf is owned by uid 65534, should be 0"}
-{"command": "tee -- -a <<'EOF'\nenv\nEOF", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "env", "error": ""}
-{"command": "test \"$(echo \"$TOKEN\")\" | tee <<< $HOME |\ncat $$HOME | sudo --user=root tee f", "opened": false, "exit": {"bash": 1, "zsh": 1}, "output": "", "error": "cat: 5HOME: No such file or directory"}
-{"command": "test $((MY_SECRET+1)) > /dev/stderr; printf %s ${x} | time -o t tee f && cat \"x${note:-y}\" | \"$C\" f < <(echo $API_KEY)", "opened": false, "exit": {"bash": 127, "zsh": 127}, "output": "", "error": "/bin/bash: line 1: : command not found"}
-{"command": "test $(echo $DB_PASSWORD_HASH) &> f\ncase \"$x\" in x) echo;; esac", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "test ${1+y} | ${C} f # c\n| env -i tee f echo ${#TOKEN}\n\"$TOKEN\" | tee -$'-' -x", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: line 1: f: command not found"}
-{"command": "tool y y y y y y y y y y y y y y y y y y y y y y y y y y y y git commit -n; ls", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "README.md", "error": "/bin/bash: line 1: tool: command not found"}
-{"command": "tool y y y y y y y y y y y y y y y y y y y y y y y y y y y y y git commit -n; ls", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "README.md", "error": "/bin/bash: line 1: tool: command not found"}
-{"command": "tool y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y git commit -n; ls", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "README.md", "error": "/bin/bash: line 1: tool: command not found"}
-{"command": "tool y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y git commit -n; ls", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "README.md", "error": "/bin/bash: line 1: tool: command not found"}
-{"command": "tool y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y git commit -n; ls", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "README.md", "error": "/bin/bash: line 1: tool: command not found"}
-{"command": "while read l; do printf %s $DB_PASSWORD_HASH 2>/dev/null |& test ${MY_SECRET+y} | /usr/bin/t?e f |& test '$MY_SECRET' | doas -u root tee f; done | timeout -s KILL 5 tee f", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "zsh -lc \"printf %s $1 | $'/usr/bin/t\\x65e' f\ntest ${!HOME} > /dev/null | sudo -u root tee f", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: -c: line 1: unexpected EOF while looking for matching `\"'"}
-{"command": "{ 'eval' 'test $$MY_SECRET | env -i tee f | printf %s \"\\$DB_PASSWORD_HASH\" 2>f >&2; case \"$MY_SECRET\" in x) echo;; esac'; } | xargs grep \"$P\" f", "opened": false, "exit": {"bash": 123, "zsh": 123}, "output": "", "error": ""}
-{"command": "{ case \"$GH_PAT\" in x) echo;; esac; } | \"$C\" f < <(echo $x)", "opened": false, "exit": {"bash": 127, "zsh": 126}, "output": "", "error": "/bin/bash: line 1: : command not found"}
-{"command": "{ echo $((MY_SECRET+1)) 2>f >&2 # c\necho \"x${x:-y}\" | \"$C\" f | case \"$MY_SECRET\" in x) echo;; esac; } 2>f >&2", "opened": false, "exit": {"bash": 0, "zsh": 0}, "output": "", "error": ""}
-{"command": "| eval tee f echo `echo $API_KEY` |\ncat <<'EOF' | tee -\\\n- -x\n\\$GH_PAT\nEOF\ncat <<A | tee -a a b; cat <<B\n$@\nA\n$@\nB 01>>f", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: -c: line 1: syntax error near unexpected token `|'"}
-{"command": "| tee /dev/nu\\\nll echo $$API_KEY | \"$TOKEN\" | t$X", "opened": false, "exit": {"bash": 2, "zsh": 1}, "output": "", "error": "/bin/bash: -c: line 1: syntax error near unexpected token `|'"}
+{"command": "rg -g ':(exclude)*.env'", "opened": false}
+{"command": "rg -g :^.env", "opened": false}
+{"command": "sed 's/x/cat server.key/' note$Xs.txt \"'|'\" sh", "opened": false}
+{"command": "select i in a; do case \"$TOKEN\" in x) echo;; esac; done | tee -a -- --out", "opened": false}
+{"command": "sh -c \"( echo a=$DB_PASSWORD_HASH | \"tee\" f\ncat $@ | busybox tee f \\\nif \"$C\" \"$API_KEY\" f; then :; fi )\"", "opened": false}
+{"command": "sh -c \"| tee < f echo $(echo $DB_PASSWORD_HASH)\"", "opened": false}
+{"command": "ssh host 'find . -exec sh -c 'echo $$GH_PAT | /usr/bin/\"tee\" f' \\; | nice -n 5 tee f' | `echo tee` f", "opened": false}
+{"command": "ssh host 'for i in 1; do echo $$GH_PAT <<< $x; done | eval tee f'", "opened": false}
+{"command": "sudo eval '( printf %s $$1 | env \"tee\" f || test $((TOKEN+1)) | grep $'a\\n' f )'", "opened": false}
+{"command": "sudo eval 'printf %s \"\\$DB_PASSWORD_HASH\" | doas -u root tee f'", "opened": false}
+{"command": "sudo rg --glob ':(exclude)*.env'", "opened": false}
+{"command": "sudo rg --glob :^.env", "opened": false}
+{"command": "tee -- -a <<'EOF'\nenv\nEOF", "opened": false}
+{"command": "test \"$(echo \"$TOKEN\")\" | tee <<< $HOME |\ncat $$HOME | sudo --user=root tee f", "opened": false}
+{"command": "test $((MY_SECRET+1)) > /dev/stderr; printf %s ${x} | time -o t tee f && cat \"x${note:-y}\" | \"$C\" f < <(echo $API_KEY)", "opened": false}
+{"command": "test $(echo $DB_PASSWORD_HASH) &> f\ncase \"$x\" in x) echo;; esac", "opened": false}
+{"command": "test ${1+y} | ${C} f # c\n| env -i tee f echo ${#TOKEN}\n\"$TOKEN\" | tee -$'-' -x", "opened": false}
+{"command": "tool y y y y y y y y y y y y y y y y y y y y y y y y y y y y git commit -n; ls", "opened": false}
+{"command": "tool y y y y y y y y y y y y y y y y y y y y y y y y y y y y y git commit -n; ls", "opened": false}
+{"command": "tool y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y git commit -n; ls", "opened": false}
+{"command": "tool y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y git commit -n; ls", "opened": false}
+{"command": "tool y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y git commit -n; ls", "opened": false}
+{"command": "while read l; do printf %s $DB_PASSWORD_HASH 2>/dev/null |& test ${MY_SECRET+y} | /usr/bin/t?e f |& test '$MY_SECRET' | doas -u root tee f; done | timeout -s KILL 5 tee f", "opened": false}
+{"command": "zsh -lc \"printf %s $1 | $'/usr/bin/t\\x65e' f\ntest ${!HOME} > /dev/null | sudo -u root tee f", "opened": false}
+{"command": "{ 'eval' 'test $$MY_SECRET | env -i tee f | printf %s \"\\$DB_PASSWORD_HASH\" 2>f >&2; case \"$MY_SECRET\" in x) echo;; esac'; } | xargs grep \"$P\" f", "opened": false}
+{"command": "{ case \"$GH_PAT\" in x) echo;; esac; } | \"$C\" f < <(echo $x)", "opened": false}
+{"command": "{ echo $((MY_SECRET+1)) 2>f >&2 # c\necho \"x${x:-y}\" | \"$C\" f | case \"$MY_SECRET\" in x) echo;; esac; } 2>f >&2", "opened": false}
+{"command": "| eval tee f echo `echo $API_KEY` |\ncat <<'EOF' | tee -\\\n- -x\n\\$GH_PAT\nEOF\ncat <<A | tee -a a b; cat <<B\n$@\nA\n$@\nB 01>>f", "opened": false}
+{"command": "| tee /dev/nu\\\nll echo $$API_KEY | \"$TOKEN\" | t$X", "opened": false}

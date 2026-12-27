@@ -5,8 +5,9 @@
 commands.jsonl holds one command a line, with the programs it needs beyond those of the system
 ("tools"), the one system it is for ("only") and, where it cannot do its work here, why it is kept
 ("note"). replay.jsonl holds many more commands with the answer of the program, which a test of the
-guard crate compares, and those with "run" run here too. Each runs in the shells of SHELLS, in a
-folder of fake files. The answer is one of these:
+guard crate compares, and those with "run" run here too. How one of these ends can change from run to
+run, so only "opened" is stored. Each runs in the shells of SHELLS, in a folder of fake files. The
+answer is one of these:
 
     {"command": ..., "opened": true}
     {"command": ..., "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "...", "error": "..."}
@@ -453,6 +454,8 @@ def main():
     with open(options.out, "w", encoding="utf-8") as f:
         f.write(json.dumps(versions(tools), ensure_ascii=False) + "\n")
         for case, answer in zip(cases, found):
+            if "answer" in case:
+                answer = {"opened": answer["opened"]}
             answer = {"command": case["command"], **answer}
             f.write(json.dumps(answer, ensure_ascii=False) + "\n")
             if differs(stored.pop(case["command"], None), answer):
