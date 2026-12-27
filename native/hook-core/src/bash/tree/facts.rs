@@ -866,8 +866,6 @@ impl State<'_> {
                         self.forget_all();
                     } else if assigns(word, text) {
                         self.assignment(word, text);
-                    } else if quoted_name(word, text).is_some_and(finds_program) {
-                        self.distrust();
                     } else if let Some(value) = literal(word) {
                         let value = value.to_vec();
                         self.forget(&value);
@@ -1255,18 +1253,13 @@ fn starts_with_option(word: &Word) -> bool {
 
 // Whether this word of `export` may be one of READ_BY, put together from parts.
 fn may_misread(word: &Word, text: &[u8]) -> bool {
-    let name = quoted_name(word, text).or_else(|| literal(word).map(|w| &w[..name_len(w)]));
-    match name {
-        Some(name) => READ_BY.iter().any(|(_, known)| known.as_bytes() == name),
+    match literal(word) {
+        Some(value) => {
+            let name = &value[..name_len(value)];
+            READ_BY.iter().any(|(_, known)| known.as_bytes() == name)
+        }
         None => !assigns(word, text),
     }
-}
-
-// The x of `"x=..."`.
-fn quoted_name<'a>(word: &Word, text: &'a [u8]) -> Option<&'a [u8]> {
-    let raw = text[word.span.clone()].strip_prefix(b"\"")?;
-    let len = name_len(raw);
-    (len > 0 && raw.get(len) == Some(&b'=')).then(|| &raw[..len])
 }
 
 // `set -P` or `set -o physical`.
@@ -1371,10 +1364,7 @@ pub(super) fn assigns(word: &Word, text: &[u8]) -> bool {
 // An assignment that changes how a shell splits words, finds programs or starts.
 fn finds_programs(word: &Word, text: &[u8]) -> bool {
     let raw = &text[word.span.clone()];
-    finds_program(&raw[..name_len(raw)])
-}
-
-fn finds_program(name: &[u8]) -> bool {
+    let name = &raw[..name_len(raw)];
     matches!(
         name,
         b"IFS" | b"ENV" | b"BASH_ENV" | b"ZDOTDIR"

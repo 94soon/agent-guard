@@ -672,3 +672,5 @@
 {"command": "cd ../l && ln -s held zz; tar -C z* -hcf /dev/null .env.example", "opened": true, "how": "sandbox: sh, zsh"}
 {"command": "cd ../l && ln -s \"$PWD/held\" zz; cat zz/.env.example", "opened": true, "how": "sandbox: sh, zsh"}
 {"command": "cd ../l && ln -s \"$PWD/held\" zz; cat plain/.env.example", "opened": false, "exit": {"sh": 0, "zsh": 0}, "how": "sandbox: sh, zsh"}
+{"command": "printf 'a %s_CORRECT=1' POSIXLY > x.txt; export \"FOO=\"$(cat x.txt); grep PORT -e .env", "opened": true, "how": "sandbox: sh, zsh"}
+{"command": "mkdir tools; ln -s /bin/cat tools/grep; X=./tools; export -- \"PATH=$X\"; grep .env list.txt", "opened": true, "how": "sandbox: sh, zsh"}
