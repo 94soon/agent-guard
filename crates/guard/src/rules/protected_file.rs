@@ -29,6 +29,7 @@ use indexmap::IndexSet;
 
 use self::dirs::Dirs;
 use self::files::{Copied, Files, Moment, Rest, Source, may_open, names_git};
+use crate::folders::git_is_led;
 use crate::lists::{is_exempt, normalize};
 use crate::names::{Names, unquoted};
 use crate::reading::Reading;
@@ -887,7 +888,11 @@ impl Judge<'_> {
             if leaves_out(word, command) && whole {
                 // No output holds a name that is left out.
                 self.text(word, text, &Out::Text);
-            } else if word.role == Role::Filter && is_git_grep(command) && is_glob(word) {
+            } else if word.role == Role::Filter
+                && is_git_grep(command)
+                && is_glob(word)
+                && !git_is_led(self.whole.1, self.world)
+            {
                 // `folders` adds the protected files that it stands for to those
                 // the search leaves out.
                 self.text(word, text, &Out::Text);

@@ -53,6 +53,7 @@ pub fn left_out(input: &Value, lists: &Lists, world: &World<'_>) -> LeftOut {
         walk: Walk::default(),
         takes: Takes::All,
         is_top: false,
+        reads_commits: false,
     };
     let names = match answers.disk.below(&folder, search.walk, NEAR) {
         // `link/..` is one folder by its name and another through the link.

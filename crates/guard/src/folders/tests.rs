@@ -178,6 +178,47 @@ fn a_search_without_a_sure_place_blocks_where_a_protected_file_is() {
 }
 
 #[test]
+fn a_git_search_somewhere_else_is_not_told_from_what_is_here() {
+    let folder = folder_with(&["a.ts", ".env"]);
+    for text in [
+        "GIT_DIR=../b/.git git grep --untracked x",
+        "export GIT_LITERAL_PATHSPECS=1; git grep --untracked x",
+    ] {
+        let plan = plan_in(&folder, text);
+        assert!(matches!(plan, Plan::Blocked(_)), "{text}: {plan:?}");
+    }
+    let plan = plan_with(&folder, "git grep --untracked x", &|name| {
+        name == b"GIT_DIR"
+    });
+    assert!(matches!(plan, Plan::Blocked(_)), "{plan:?}");
+    // The file may be in the commit alone.
+    let clean = Folder::new("folders-commits");
+    clean.write("a.ts");
+    let world = World {
+        home: b"/h",
+        cwd: clean.path().as_os_str().as_bytes(),
+        path: PATH,
+        is_set: &|_| false,
+    };
+    let mut lists = Lists::default();
+    for (allows, text, changes) in [
+        (true, "git grep x HEAD~1", false),
+        (false, "git grep x HEAD~1", true),
+        (false, "git grep x main -- '*.ts'", true),
+        (false, "git grep x a.ts", false),
+        (false, "git grep x -- '*.ts'", false),
+    ] {
+        lists.allows_committed = allows;
+        let plan = super::plan(&Reading::new(text.as_bytes(), &world, &lists));
+        assert_eq!(
+            matches!(plan, Plan::Rewritten(_)),
+            changes,
+            "{text}: {plan:?}"
+        );
+    }
+}
+
+#[test]
 fn a_find_leaves_out_what_the_search_behind_it_may_not_read() {
     let folder = folder_with(&["a.ts", ".env", "src/b.ts", "src/server.key", "in.pem/a.ts"]);
     let all = " ! -iname '.env' ! -path '*/[iI][nN].[pP][eE][mM]/*' ! -iname 'server.key'";

@@ -97,7 +97,7 @@ pub fn plan(reading: &Reading<'_>) -> Plan {
             }
             return Plan::Blocked(held.pop_first().map(|(name, _)| shown(&name)));
         };
-        whole |= held.len() > MOST_NAMES;
+        whole |= held.len() > MOST_NAMES || search.reads_commits && !reading.lists.allows_committed;
         // What a `find` gives on is told by its command, so that one in a folder
         // that only the running shell knows stays as it is.
         let is_apart = search.tool == Tool::Find && search.folders.open;
@@ -194,6 +194,8 @@ struct Search {
     takes: Takes,
     /// git: the folders are not below the one it runs in.
     is_top: bool,
+    /// git: it may search the files of a commit, which need not be on disk.
+    reads_commits: bool,
 }
 
 #[derive(Default)]
@@ -476,6 +478,7 @@ impl Searches<'_> {
                 walk: Walk::default(),
                 takes: Takes::All,
                 is_top: false,
+                reads_commits: false,
             });
         }
     }
@@ -598,6 +601,7 @@ impl Searches<'_> {
                             not: Vec::new(),
                         },
                         is_top: false,
+                        reads_commits: false,
                     });
                 }
             }
@@ -642,8 +646,10 @@ impl Searches<'_> {
                 .iter()
                 .any(|arg| arg.role == Role::Read && arg.is_value)
             && !args.iter().any(Arg::is_searched);
-        let sure =
-            command.trusted && !only_patterns && !args.iter().any(|arg| arg.role == Role::Unknown);
+        let sure = command.trusted
+            && !only_patterns
+            && !args.iter().any(|arg| arg.role == Role::Unknown)
+            && (tool != Tool::Git || !git_is_led(text, self.world));
         let end = args.iter().position(Arg::is_end);
         let end = end.filter(|_| tool != Tool::Git);
         let runtime = |args: &[Arg<'_>]| args.iter().any(|arg| arg.value.is_none());
@@ -671,6 +677,17 @@ impl Searches<'_> {
                     && (starts.iter().any(|start| path.starts_with(start)) || holds(path, b".."))
             });
         let mut here = self.here(command);
+        // Git takes a word that names no file for a commit.
+        let is_file = |path: &[u8]| {
+            let path = OsStr::from_bytes(path);
+            here.known.iter().any(|folder| folder.join(path).exists())
+        };
+        let before = args.iter().take_while(|arg| !arg.is_end());
+        let reads_commits = tool == Tool::Git
+            && before.filter(|arg| arg.role == Role::Filter).any(|arg| {
+                let path = arg.bytes();
+                !path.iter().any(|b| b"*?[:".contains(b)) && !is_file(path)
+            });
         let folders = if tool == Tool::Git {
             for folder in here.known.iter_mut().filter(|_| is_top) {
                 let mut above = folder.ancestors();
@@ -713,8 +730,24 @@ impl Searches<'_> {
             },
             takes,
             is_top,
+            reads_commits,
         }
     }
+}
+
+/// Whether a variable may make git search somewhere else, or read a pathspec in
+/// another way, so that leaving out what is on disk here means nothing.
+pub fn git_is_led(text: &[u8], world: &World<'_>) -> bool {
+    const NAMES: [&[u8]; 6] = [
+        b"GIT_DIR",
+        b"GIT_WORK_TREE",
+        b"GIT_INDEX_FILE",
+        b"GIT_COMMON_DIR",
+        b"GIT_LITERAL_PATHSPECS",
+        b"GIT_NOGLOB_PATHSPECS",
+    ];
+    let mut names = NAMES.iter();
+    names.any(|name| holds(text, name) || (world.is_set)(name))
 }
 
 fn takes(tool: Tool, args: &[Arg<'_>]) -> Takes {

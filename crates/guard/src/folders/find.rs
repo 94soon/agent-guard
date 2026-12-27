@@ -87,6 +87,7 @@ pub fn search(here: &Folders, words: &[&Word], sure: bool, enters: bool) -> Sear
         },
         takes: takes(rest),
         is_top: false,
+        reads_commits: false,
     }
 }
 
