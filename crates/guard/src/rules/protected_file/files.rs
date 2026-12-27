@@ -731,7 +731,6 @@ impl Files {
     // Which variables the command gives to programs.
     fn exports(&mut self, command: &Command, row: Option<&Row>, text: &[u8]) {
         let name: &[u8] = match &command.name {
-            Fact::Known(name) if name.is_empty() => return,
             Fact::Known(name) => name,
             _ => b"$",
         };
@@ -913,7 +912,7 @@ impl Files {
             }
         }
         self.give(b"_", words);
-        if (command.has_wrapper("exec") || name == b"exec") && words_of(command).count() == 1 {
+        if name == b"exec" {
             self.exec.add(stdin);
         }
         let has_script = words_of(command).any(|w| w.script.is_some());
@@ -928,8 +927,7 @@ impl Files {
                 self.any_variable = Source::ANY;
                 return Source::ANY;
             }
-            b"source" | b"." | b"alias" | b"trap" => self.any_variable = Source::ANY,
-            b"eval" if !has_script => self.any_variable = Source::ANY,
+            b"source" | b"." | b"alias" | b"trap" | b"eval" => self.any_variable = Source::ANY,
             _ => {}
         }
         // `$(< FILE)`
@@ -1015,18 +1013,11 @@ impl Files {
         for word in words_of(command).skip(1) {
             match literal(word) {
                 // `-af` and `-vf` hold the name f.
-                Some([b'-', letters @ ..])
-                    if letters.iter().any(|b| b"avA".contains(b)) && letters.len() > 1 =>
-                {
+                Some([b'-', letters @ .., _]) if letters.iter().any(|b| b"avA".contains(b)) => {
                     self.any_variable.add(from);
                 }
                 Some([b'-', ..]) => {}
-                Some(name) => {
-                    let len = name_len(name);
-                    if len > 0 {
-                        self.give(&name[..len], from);
-                    }
-                }
+                Some(name) => self.give(&name[..name_len(name)], from),
                 None => self.any_variable.add(from),
             }
         }
@@ -1172,8 +1163,6 @@ pub(super) fn last_part(word: &Word, text: &[u8]) -> Option<Vec<u8>> {
                 }
                 known.last_mut()?.extend(raw.to_ascii_lowercase());
             }
-            // No plain name, so nothing is sure.
-            Part::Unsure => known.last_mut()?.push(b'?'),
             _ => known.push(Vec::new()),
         }
     }

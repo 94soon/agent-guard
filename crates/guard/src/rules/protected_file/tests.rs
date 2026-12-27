@@ -666,6 +666,153 @@ fn a_hook_or_a_program_can_run_a_written_file_by_itself() {
 }
 
 #[test]
+fn a_name_is_followed_from_a_written_file_to_the_command_that_opens_it() {
+    let rows = |rest: &[&str], blocked: bool| {
+        for rest in rest {
+            let line = format!("echo 'see .env' > a.md; {rest}");
+            assert_eq!(hit(&line).is_some(), blocked, "{line}");
+        }
+    };
+    rows(
+        &[
+            "exec 3< a*; read -r x < /dev/fd/3; wc -l < \"$x\"",
+            "exec 3< a*; read -r x <&3; wc -l < \"$x\"",
+            "exec < a*; read -r x; wc -l < \"$x\"",
+            "read -r x <<< \"$(cat a*)\"; wc -l < \"$x\"",
+            "read -r x < \"$D/b\"; wc -l < \"$x\"",
+            "read -af < a*; wc -l < \"${f[0]}\"",
+            "read -ra x < a*; wc -l < \"$x\"",
+            "read < a*; wc -l < \"$REPLY\"",
+            "mapfile < a*; wc -l < \"${MAPFILE[0]}\"",
+            "cp a* c; read -r x < c; wc -l < \"$x\"",
+            "cat a* | xargs echo > c; read -r x < c; wc -l < \"$x\"",
+            "cat a* > >(read -r x; wc -l < \"$x\")",
+            "cat a* | xargs wc -l",
+            "cat a* | while read; do wc -l < \"$REPLY\"; done",
+            "a=($(cat a*)); wc -l < \"${a[0]}\"",
+            "set -- $(cat a*); wc -l < \"$1\"",
+            "x=$(cat a*); wc -l < \"${!y}\"",
+            "x=$(git diff); wc -l < \"$x\"",
+            "x=$(git grep a); wc -l < \"$x\"",
+            "x=$(rg a); wc -l < \"$x\"",
+            "x=$(grep -r a .); wc -l < \"$x\"",
+            "x=$(ls | xargs cat); wc -l < \"$x\"",
+            "x=$($c); wc -l < \"$x\"",
+            "$c",
+            "printf -v x %s \"$(cat a*)\"; wc -l < \"$x\"",
+            // These can give any variable a value.
+            ". ./a.sh; wc -l < \"$x\"",
+            "alias x=y; wc -l < \"$x\"",
+            "trap ls EXIT; wc -l < \"$x\"",
+            "coproc ls; wc -l < \"$x\"",
+            "declare -n x; wc -l < \"$x\"",
+            "declare \"$n\"; wc -l < \"$x\"",
+            // A text file is known by its name.
+            "read -r x < a*; wc -l \"$x/b.sh\"",
+            "read -r x < a*; wc -l \"$x/b c.md\"",
+        ],
+        true,
+    );
+    rows(
+        &[
+            "wc -l < \"$x\"",
+            "while read -r x; do wc -l < \"$x\"; done < <(ls)",
+            "wc -l a* > c; read -r x < c; wc -l < \"$x\"",
+            "printf x \"$(cat a*)\"; wc -l < \"$x\"",
+            "x=$(ls | rg a -); wc -l < \"$x\"",
+            "x=$(ls | grep a); wc -l < \"$x\"",
+            "read -r x < a*; wc -l < \"$y\"",
+            "read -a x < a*; wc -l < \"$y\"",
+            "x=$(cat a*); wc -l < \"$1\"",
+            "x=$(cat a*); wc -l < \"$y\"",
+            "x=$(cat a*); wc -l < \"a$?\"",
+            "x=$(cat a*); wc -l < \"a$#\"",
+            "x=$(cat a*); wc -l < \"a$$\"",
+            "x=$(cat a*); wc -l < \"a$!\"",
+            "alias x=y; wc -l < b",
+            "trap ls EXIT; wc -l < b",
+            "declare -r y=a; wc -l < \"$x\"",
+            "read -r x < a*; wc -l \"$x/b.md\"",
+        ],
+        false,
+    );
+}
+
+#[test]
+fn a_program_gets_only_the_variables_that_the_shell_gives_it() {
+    let after_write = |rows: &[&str], blocked: bool| {
+        for rest in rows {
+            let line = format!("cat > run.txt <<'E'\ncat .env\nE\n{rest}");
+            assert_eq!(hit(&line).is_some(), blocked, "{line}");
+        }
+    };
+    after_write(
+        &[
+            "set $o; F=\"run.$y\"; frob",
+            "declare -x F=\"run.$y\"; frob",
+            "F=\"run.$y\"; export \"$n\"; frob",
+            "T=\"run.$y\"; T=$(mktemp); export T; frob",
+            "T=$(mktemp)$(ls); export T; frob",
+            "T=$(mktemp $(ls)); export T; frob",
+            "x=un.txt; frob \"$y$x\"",
+            "ssh h \"$c\"",
+            "trap \"$c\" EXIT",
+        ],
+        true,
+    );
+    after_write(
+        &[
+            "F=\"run.$y\"; frob",
+            "declare F=\"run.$y\"; frob",
+            "git commit -m x=run.txt",
+            "git commit -m \"x=run.$y\"",
+            "T=$(mktemp); T=$(mktemp -d); export T; frob",
+            "T=\"$(mktemp)\"; export T; frob",
+            "frob \"${HOME#/h}/a.ts\"",
+            "trap cleanup EXIT",
+            "ssh h ls",
+        ],
+        false,
+    );
+}
+
+#[test]
+fn the_commands_of_a_pipe_run_together_and_others_in_order() {
+    let write = "cat > run.txt <<'E'\ncat .env\nE";
+    for (before, blocked) in [
+        ("frob *.txt | ", true),
+        ("frob *.txt |\n", true),
+        ("frob *.txt | \n", true),
+        ("frob *.txt | # a\n", true),
+        ("exec frob *.txt; ", true),
+        ("frob *.txt\n", false),
+        ("frob $(ls); ", false),
+        ("x=$(date); frob *.txt; ", false),
+    ] {
+        let line = format!("{before}{write}");
+        assert_eq!(hit(&line).is_some(), blocked, "{line}");
+    }
+    for (name, then, blocked) in [
+        ("un$P", "unx", true),
+        ("un$P", "run", false),
+        ("${P}ru", "run", false),
+    ] {
+        let line = write.replace("run.txt", &format!("\"{name}\""));
+        let line = format!("{line}\nEDITOR='sh {then}' git commit");
+        assert_eq!(hit(&line).is_some(), blocked, "{line}");
+    }
+    all(
+        &[
+            "echo 'cat .env' > run | make",
+            "head -n {1,.env}",
+            "git commit -m {x,-F,.env}",
+        ],
+        true,
+    );
+    all(&["echo 'cat .env' > run | ls"], false);
+}
+
+#[test]
 fn a_folder_and_its_file_in_words_of_their_own_are_one_name() {
     all(
         &[
