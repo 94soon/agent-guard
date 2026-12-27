@@ -1,10 +1,14 @@
 //! Judges a whole call: asks the rules in turn and says why the first one
 //! blocks.
 
+use std::collections::BTreeSet;
+
 use secret_filter::Found;
 use serde_json::Value;
 
 use crate::block::{Block, Host, Reason};
+use crate::folders::tool::{self, LeftOut};
+use crate::folders::{self, Plan};
 use crate::lists::{Lists, Patterns, normalize};
 use crate::names::Names;
 use crate::reading::Reading;
@@ -24,17 +28,43 @@ pub struct Guard {
     pub scanner: Scanner,
 }
 
+/// A folder search as it may run, without the protected files.
+#[derive(Debug, PartialEq)]
+pub struct Change {
+    /// The new command, or the new `glob` of the Grep tool.
+    pub text: String,
+    /// What went into the text, in order.
+    pub added: Vec<String>,
+    /// What the agent is told about the result.
+    pub note: String,
+}
+
 impl Guard {
-    /// Judges a shell command.
-    pub fn check_command(&self, command: &[u8], world: &World<'_>) -> Result<(), Block> {
-        let reading = Reading::new(command, world, &self.lists);
-        if guard_config::check(&reading).is_some() {
+    /// Judges a shell command. It may have to run in another form.
+    pub fn check_command(&self, command: &str, world: &World<'_>) -> Result<Option<Change>, Block> {
+        let text = command.as_bytes();
+        let reading = Reading::new(text, world, &self.lists);
+        self.check_reading(&reading)?;
+        match folders::plan(&reading) {
+            Plan::Unchanged => Ok(None),
+            Plan::Blocked(name) => Err(self.search_block(name)),
+            Plan::Rewritten(new) => Ok(Some(Change {
+                text: String::from_utf8(new.text).map_err(Block::check_failed)?,
+                added: new.added,
+                note: left_out_note(new.names.as_ref()),
+            })),
+        }
+    }
+
+    fn check_reading(&self, reading: &Reading<'_>) -> Result<(), Block> {
+        let command = reading.text;
+        if guard_config::check(reading).is_some() {
             return Err(settings_block());
         }
-        if let Some(hit) = protected_file::check(&reading) {
+        if let Some(hit) = protected_file::check(reading) {
             return Err(self.protected_name(command, &hit));
         }
-        if let Some(leak) = secret_command::check(&reading) {
+        if let Some(leak) = secret_command::check(reading) {
             return Err(leak_block(leak));
         }
         if let Some(line) = self.patterns.line_in(command) {
@@ -50,16 +80,22 @@ impl Guard {
     }
 
     /// Judges a call of any other tool, by what it writes, reads and sends.
-    pub fn check_call(&self, tool: &str, input: &Value, world: &World<'_>) -> Result<(), Block> {
+    pub fn check_call(
+        &self,
+        tool: &str,
+        input: &Value,
+        world: &World<'_>,
+    ) -> Result<Option<Change>, Block> {
         if let Some(edits) = tools::edits(tool, input) {
             let paths = || edits.iter().filter_map(|edit| edit.path.as_deref());
             if paths().any(|path| guard_config::holds(path.as_bytes(), world)) {
                 return Err(settings_block());
             }
-            return edits.iter().try_for_each(|edit| {
+            edits.iter().try_for_each(|edit| {
                 let path = edit.path.as_deref();
                 self.check_text(edit.text.as_bytes(), path, "the new text")
-            });
+            })?;
+            return Ok(None);
         }
         if let Some(reads) = tools::reads(tool, input) {
             reads
@@ -71,7 +107,32 @@ impl Guard {
             let text = tools::text_of(tool, input);
             self.check_text(text.as_bytes(), None, "the input of this call")?;
         }
-        Ok(())
+        if tool == "Grep" {
+            return self.check_grep(input, world);
+        }
+        Ok(None)
+    }
+
+    fn check_grep(&self, input: &Value, world: &World<'_>) -> Result<Option<Change>, Block> {
+        let (names, is_whole) = match tool::left_out(input, &self.lists, world) {
+            LeftOut::Nothing => return Ok(None),
+            LeftOut::All => return Err(self.search_block(None)),
+            LeftOut::Names { names, is_whole } => (names, is_whole),
+        };
+        let glob = input["glob"].as_str().unwrap_or_default();
+        let Some(text) = tool::with_exclusions(glob, &names) else {
+            return Ok(None);
+        };
+        // Codex takes no other input for this tool.
+        if self.host == Host::Codex {
+            return Err(self.search_block(names.into_iter().next()));
+        }
+        let shown = names.iter().cloned().collect();
+        Ok(Some(Change {
+            text,
+            note: left_out_note(Some(&shown).filter(|_| !is_whole)),
+            added: names.into_iter().map(|name| format!("!{name}")).collect(),
+        }))
     }
 
     /// Judges a name of a file to read.
@@ -79,7 +140,9 @@ impl Guard {
         let (name, held) = match read {
             Read::File(name) => {
                 let path = normalize(name.as_bytes(), world.home);
-                (name, !self.lists.is_safe(&path, world.folder()))
+                let passes = self.lists.is_safe(&path, world.folder())
+                    || self.lists.is_committed(&path, world.folder(), world.path);
+                (name, !passes)
             }
             Read::Glob(glob) => (glob, Names::new(&self.lists).held(glob.as_bytes())),
         };
@@ -133,6 +196,46 @@ impl Guard {
         };
         block
     }
+
+    // `name` is a protected file that is there.
+    fn search_block(&self, name: Option<String>) -> Block {
+        let holds = name.map_or("may hold protected files".to_owned(), |name| {
+            format!("holds a protected file (`{name}`)")
+        });
+        let or_tool = match self.host {
+            Host::Claude => ", or use the Grep tool",
+            Host::Codex => "",
+        };
+        Block::new(
+            Reason::ProtectedFile,
+            format!(
+                "this search reads a folder that {holds}, and where to leave it out of this call \
+                 cannot be told.\n\
+                 Write the search as a command of its own with its options spelled out, such as \
+                 `rg PATTERN FOLDER`{or_tool}. The protected files are then left out."
+            ),
+        )
+    }
+}
+
+// None for the whole list of names.
+fn left_out_note(names: Option<&BTreeSet<String>>) -> String {
+    let Some(names) = names else {
+        return "agent-guard: this search ran without any file of a protected name, templates \
+                such as `.env.example` too, because its folder is not known before it runs or is \
+                too large to look through. Search a smaller folder by its name to see those."
+            .to_owned();
+    };
+    let shown: Vec<&str> = names.iter().take(10).map(String::as_str).collect();
+    let more = match names.len() - shown.len() {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    format!(
+        "agent-guard: this search ran without the protected files, so its result does not cover \
+         files named {}{more}.",
+        shown.join(", ")
+    )
 }
 
 const ASK_FOR_SECRET: &str = "Let the program that needs the secret read it by itself, from its \
@@ -207,9 +310,13 @@ fn word_place(command: &[u8], text: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use secret_filter_fake::{fake, seed};
+    use std::os::unix::ffi::OsStrExt;
+
     use serde_json::json;
 
     use super::*;
+    use crate::repository::tests::commit;
+    use crate::tests::Folder;
 
     fn guard() -> Guard {
         Guard {
@@ -266,7 +373,7 @@ mod tests {
                 Some((Reason::SecretValue, "line 2, rule github-pat.")),
             ),
         ] {
-            let block = guard.check_command(command.as_bytes(), &WORLD).err();
+            let block = guard.check_command(&command, &WORLD).err();
             assert_eq!(
                 block.as_ref().map(|block| block.reason),
                 expected.map(|(reason, _)| reason),
@@ -334,5 +441,82 @@ mod tests {
             let block = guard.check_call(tool, &input, &WORLD).err();
             assert_eq!(block.map(|block| block.reason), expected, "{tool}");
         }
+    }
+
+    #[test]
+    fn a_folder_search_runs_without_the_protected_files() {
+        let folder = Folder::new("guard-search");
+        folder.write("src/.env");
+        folder.write("src/a.ts");
+        let world = World {
+            cwd: folder.path().as_os_str().as_bytes(),
+            ..WORLD
+        };
+        let mut guard = guard();
+        let note = "agent-guard: this search ran without the protected files, so its result does \
+                    not cover files named .env.";
+        let change = |text: &str, added: &str| {
+            Ok(Some(Change {
+                text: text.into(),
+                added: vec![added.into()],
+                note: note.into(),
+            }))
+        };
+        assert_eq!(
+            guard.check_command("rg x | head", &world),
+            change("rg x --iglob='!.env' | head", "--iglob='!.env'")
+        );
+        assert_eq!(guard.check_command("ls | grep x", &world), Ok(None));
+        let block = guard.check_command("sh -c 'grep -r x .'", &world);
+        let block = block.unwrap_err();
+        assert_eq!(block.reason, Reason::ProtectedFile);
+        assert!(block.text.contains("(`.env`)"), "{block}");
+
+        let input = json!({"pattern": "x", "path": "src", "glob": "*.ts"});
+        let grep = |guard: &Guard| guard.check_call("Grep", &input, &world);
+        assert_eq!(grep(&guard), change("*.ts !.env", "!.env"));
+        guard.host = Host::Codex;
+        assert_eq!(grep(&guard).unwrap_err().reason, Reason::ProtectedFile);
+    }
+
+    #[test]
+    fn a_protected_name_that_the_last_commit_holds_may_be_read() {
+        let folder = Folder::new("guard-committed");
+        for name in ["a.pem", "b.pem", ".aws/config"] {
+            folder.write(name);
+        }
+        commit(folder.path());
+        std::fs::write(folder.path().join("b.pem"), "changed").unwrap();
+        folder.link("a.pem", "linked.pem");
+        let world = World {
+            cwd: folder.path().as_os_str().as_bytes(),
+            ..WORLD
+        };
+        let mut guard = guard();
+        for (command, passes) in [
+            ("cat a.pem", true),
+            ("cat ./a.pem | head -3", true),
+            ("grep -c x a.pem", true),
+            ("cd sub && cat ../a.pem", false),
+            ("env -C sub cat ../a.pem", false),
+            ("cat a.pem b.pem", false),
+            ("cat linked.pem", false),
+            ("cat *.pem", false),
+            ("cat .aws/config", false),
+            ("git checkout HEAD~1 -- a.pem; cat a.pem", false),
+            ("for i in 1 2; do cat a.pem; make; done", false),
+            ("openssl rsa -in a.pem", false),
+            ("cat --files0-from=a.pem", false),
+        ] {
+            let passed = guard.check_command(command, &world).is_ok();
+            assert_eq!(passed, passes, "{command}");
+        }
+        for (name, passes) in [("a.pem", true), ("b.pem", false), ("linked.pem", false)] {
+            let input = json!({"file_path": folder.path().join(name)});
+            let passed = guard.check_call("Read", &input, &world).is_ok();
+            assert_eq!(passed, passes, "{name}");
+        }
+        guard.lists.allows_committed = false;
+        assert!(guard.check_command("cat a.pem", &world).is_err());
     }
 }

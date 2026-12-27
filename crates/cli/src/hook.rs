@@ -29,10 +29,7 @@ pub fn run(host: &str, event: &str) -> ExitCode {
         _ => return ExitCode::SUCCESS,
     };
     let answer = match event {
-        "hook-pre-tool" => match pre_tool(host) {
-            Ok(()) => Answer::default(),
-            Err(block) => blocked(host, &block),
-        },
+        "hook-pre-tool" => pre_tool(host).unwrap_or_else(|block| blocked(host, &block)),
         _ => Answer::default(),
     };
     _ = io::stderr().write_all(answer.stderr.as_bytes());
@@ -40,8 +37,8 @@ pub fn run(host: &str, event: &str) -> ExitCode {
     ExitCode::from(answer.code)
 }
 
-fn pre_tool(host: Host) -> Result<(), Block> {
-    let call = Call::read()?;
+fn pre_tool(host: Host) -> Result<Answer, Block> {
+    let mut call = Call::read()?;
     let variable = |name: &str| std::env::var_os(name).unwrap_or_default().into_vec();
     let (home, path) = (variable("HOME"), variable("PATH"));
     let world = World {
@@ -56,18 +53,38 @@ fn pre_tool(host: Host) -> Result<(), Block> {
         patterns: Patterns::default(),
         scanner: Scanner::default(),
     };
-    match &call.command {
-        Some(command) => guard.check_command(command.as_bytes(), &world),
-        None => guard.check_call(&call.tool, &call.input, &world),
+    let change = match call.command {
+        Some(field) => {
+            let command = call.input[field].as_str().unwrap_or_default();
+            guard.check_command(command, &world)?
+        }
+        None => guard.check_call(&call.tool, &call.input, &world)?,
+    };
+    let Some(change) = change else {
+        return Ok(Answer::default());
+    };
+    call.input[call.command.unwrap_or("glob")] = Value::String(change.text);
+    let mut output = json!({
+        "hookEventName": "PreToolUse",
+        "updatedInput": call.input,
+        "additionalContext": change.note,
+    });
+    // Codex takes a new input only from a hook that also allows the call.
+    if host == Host::Codex {
+        output["permissionDecision"] = "allow".into();
     }
+    Ok(Answer {
+        stdout: format!("{}\n", json!({"hookSpecificOutput": output})),
+        ..Answer::default()
+    })
 }
 
 /// A call of a tool.
 struct Call {
     tool: String,
     input: Value,
-    /// The command, if the tool is a shell.
-    command: Option<String>,
+    /// The field with the command, if the tool is a shell.
+    command: Option<&'static str>,
     /// Where the call runs.
     folder: PathBuf,
 }
@@ -94,7 +111,9 @@ impl Call {
         };
         let tool = first(&event, &["tool_name", "tool", "name"]).unwrap_or_default();
         let is_shell = matches!(tool.as_str(), "Bash" | "shell" | "local_shell");
-        let command = first(&input, &["command", "cmd"]).filter(|_| is_shell);
+        let is_given = |field: &&str| input[*field].as_str().is_some_and(|text| !text.is_empty());
+        let command = ["command", "cmd"].into_iter().find(is_given);
+        let command = command.filter(|_| is_shell);
         let here = std::env::current_dir().unwrap_or_default();
         let folder = here.join(first(&event, &["cwd"]).unwrap_or_default());
         let folder = folder.join(first(&input, &["workdir", "cwd"]).unwrap_or_default());
@@ -163,10 +182,10 @@ mod tests {
         let call = Call::of(json!({
             "tool_name": "Bash", "cwd": "/w", "tool_input": {"command": "ls", "workdir": "a"},
         }));
-        assert_eq!(call.command.as_deref(), Some("ls"));
+        assert_eq!(call.command, Some("command"));
         assert_eq!(call.folder, Path::new("/w/a"));
         let call = Call::of(json!({"name": "shell", "tool_input": r#"{"cmd": "ls"}"#}));
-        assert_eq!(call.command.as_deref(), Some("ls"));
+        assert_eq!(call.command, Some("cmd"));
         assert_eq!(call.folder, std::env::current_dir().unwrap());
         let call = Call::of(json!({"tool_name": "Write", "tool_input": {"command": "ls"}}));
         assert_eq!((call.tool.as_str(), call.command), ("Write", None));

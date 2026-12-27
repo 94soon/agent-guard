@@ -21,8 +21,9 @@ use cmdfacts::glob::meets;
 use cmdfacts::output::{self, Runs};
 use cmdfacts::text::{basename, find, is_name_byte, is_one_of, name_len};
 use cmdfacts::{
-    Body, Command, Cwd, Fact, Kind, Node, Part, Piece, Role, Script, Shape, Value, Word, assigns,
-    braces, can_open, clean, enters, is_inert, is_listed, literal, names_in, quote, walk, words_of,
+    Body, Command, Cwd, Fact, Kind, Made, Node, Part, Piece, Role, Script, Shape, Value, Word,
+    assigns, braces, can_open, clean, enters, is_inert, is_listed, literal, names_in, quote, walk,
+    words_of,
 };
 use indexmap::IndexSet;
 
@@ -1002,7 +1003,7 @@ impl Judge<'_> {
                 // Of the rest, `sed -i` changes a file and `mv` removes one.
                 let only_read = matches!(&command.name, Fact::Known(name)
                     if is_inert(name) || matches!(name.as_slice(), b"rg" | b"cp"));
-                if !self.names.are_protected() && only_read {
+                if only_read && (!self.names.are_protected() || self.is_committed(word, command)) {
                     return self.inside(word, text, read);
                 }
                 self.path(word, text, None, read);
@@ -1033,6 +1034,26 @@ impl Judge<'_> {
             }
             _ => self.text(word, text, &Out::Loose),
         }
+    }
+
+    // Whether the last commit already shows what the command would.
+    fn is_committed(&mut self, word: &Word, command: &Command) -> bool {
+        const READERS: [&[u8]; 14] = [
+            b"cat", b"head", b"tail", b"wc", b"cut", b"nl", b"tac", b"sort", b"file", b"grep",
+            b"egrep", b"fgrep", b"rg", b"jq",
+        ];
+        let (Some(value), Fact::Known(name)) = (literal(word), &command.name) else {
+            return false;
+        };
+        command.trusted
+            // Only where the call starts: a command before may have moved it.
+            && command.cwd.one() == Some(self.world.cwd)
+            && word.from == 0
+            && READERS.contains(&&name[..])
+            // No command before this one may have changed the file.
+            && command.cwd.made == Made::Nothing
+            && self.names.literal(value)
+            && self.names.lists.is_committed(value, self.world.folder(), self.world.path)
     }
 
     // Whether a program that is not in the table gets this one word, which holds

@@ -1,0 +1,259 @@
+use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
+
+use super::*;
+use crate::repository::tests::{PATH, commit};
+use crate::tests::Folder;
+
+fn folder_with(files: &[&str]) -> Folder {
+    let folder = Folder::new("folders");
+    for file in files {
+        folder.write(file);
+    }
+    folder
+}
+
+fn plan_in(folder: &Folder, text: &str) -> Plan {
+    plan_with(folder, text, &|_| false)
+}
+
+fn plan_with(folder: &Folder, text: &str, is_set: &dyn Fn(&[u8]) -> bool) -> Plan {
+    let world = World {
+        home: b"/h",
+        cwd: folder.path().as_os_str().as_bytes(),
+        path: PATH,
+        is_set,
+    };
+    plan(&Reading::new(text.as_bytes(), &world, &Lists::default()))
+}
+
+fn rewritten(folder: &Folder, text: &str) -> String {
+    match plan_in(folder, text) {
+        Plan::Rewritten(new) => String::from_utf8(new.text).unwrap(),
+        other => panic!("{text}: {other:?}"),
+    }
+}
+
+#[test]
+fn the_exclusions_stand_at_the_end_of_the_search() {
+    let folder = folder_with(&["a.ts", ".env", "src/b.ts", "deep/A b.PEM", "deep/env.ts"]);
+    let grep = " --exclude='.env' --exclude='A?b.PEM'";
+    for (before, after) in [
+        ("grep -rn x .", ""),
+        ("grep -rn x", ""),
+        ("egrep -R 'x' .", " | head"),
+        ("grep -r x .", " 2>/dev/null"),
+        ("grep -r --include='*'", " -- x ."),
+        ("n=$(grep -rc x .", "); echo $n"),
+        ("sudo grep -d recurse x .", ""),
+        ("if true; then grep -r x ./", "; fi"),
+    ] {
+        let new = rewritten(&folder, &format!("{before}{after}"));
+        assert_eq!(new, format!("{before}{grep}{after}"));
+    }
+    for (text, added) in [
+        ("rg x", " --iglob='!.env' --iglob='!A?b.PEM'"),
+        ("rg x deep", " --iglob='!A?b.PEM'"),
+        ("cd deep && rg x", " --iglob='!A?b.PEM'"),
+        ("ag x deep", " --ignore='A?b.PEM'"),
+        ("rg -g '*.pem' x", " --iglob='!A?b.PEM'"),
+        (
+            "git grep --no-index x -- deep/",
+            " ':(exclude,icase,glob)**/.env' ':(exclude,icase,glob)**/A?b.PEM'",
+        ),
+    ] {
+        let new = rewritten(&folder, text);
+        assert_eq!(new, format!("{text}{added}"));
+        // The same command again needs nothing.
+        assert_eq!(plan_in(&folder, &new), Plan::Unchanged, "{new}");
+    }
+    // The folder is not known, nor whether `$1` ends the options.
+    let new = rewritten(&folder, "grep -r x \"$1\" deep");
+    let all = "--exclude='[pP][iI][pP].[cC][oO][nN][fF]'";
+    assert_eq!(new.matches(all).count(), 2, "{new}");
+    for text in [
+        "grep x a.ts",
+        "grep -r x src",
+        "grep -rn --include='*.ts' x .",
+        "grep -rn --include=*.{ts,tsx} x .",
+        "rg -g '*.md' x",
+        "rg x src a.ts",
+        "cat a.ts | rg x",
+        "rg --files",
+        "find . -name '*.ts' | xargs grep x",
+        "find . -type f ! -name '.env*' ! -name '*.PEM' | xargs grep x",
+        "ssh host 'grep -r x .'",
+        "echo 'grep -r x .'",
+        "find . -type f | xargs wc -l",
+    ] {
+        assert_eq!(plan_in(&folder, text), Plan::Unchanged, "{text}");
+    }
+}
+
+#[test]
+fn a_file_given_by_name_is_no_folder() {
+    let files = [".env.example", "env.py", "src/env.ts", "src/env.d.ts"];
+    let folder = folder_with(&files);
+    folder.write(".env");
+    folder.link(".env", "notes.md");
+    for file in files {
+        for search in [
+            "rg KEY F",
+            "rg -n -uu KEY F",
+            "grep -rn KEY F",
+            "grep -rn KEY src F",
+        ] {
+            let text = search.replace('F', file);
+            assert_eq!(plan_in(&folder, &text), Plan::Unchanged, "{text}");
+        }
+    }
+    assert_eq!(plan_in(&folder, "rg KEY notes.md"), Plan::Blocked(None));
+    // Nor is the file of an option what the command searches.
+    for text in ["rg -f a.txt", "rg --file a.txt", "grep -r -f a.txt"] {
+        let plan = plan_in(&folder, text);
+        assert!(matches!(plan, Plan::Blocked(_)), "{text}");
+    }
+    assert_eq!(
+        rewritten(&folder, "rg -f a.txt ."),
+        "rg -f a.txt . --iglob='!.env' --iglob='!notes.md'"
+    );
+}
+
+#[test]
+fn a_search_without_a_sure_place_blocks_where_a_protected_file_is() {
+    let with = folder_with(&["a.ts", "src/b.ts", "src/server.key"]);
+    let without = Folder::new("folders-without");
+    for file in ["a.ts", "src/b.ts", ".env.example"] {
+        without.write(file);
+    }
+    let many: Vec<_> = (0..70).map(|n| format!("cd d{n}; ")).collect();
+    for text in [
+        "find . -type f | xargs grep x",
+        "find src -name '*.k*' | xargs -n1 rg x",
+        "find . -type f | grep -v a.ts | xargs grep x",
+        "find . -type f -exec grep x {} +",
+        "find . -type f -exec sh -c 'grep x \"$1\"' _ {} \\;",
+        "find . -name '*.ts' -o -type f | xargs grep x",
+        "find . ! \\( -name a.ts \\) | xargs grep x",
+        "sh -c 'grep -r x .'",
+        "sh <<'EOF'\ngrep -r x .\nEOF",
+        "eval 'rg x'",
+        "f() { eval \"rg x\"; }; f",
+        "f() { cat; }; sudo sh -c 'grep -r x .'",
+        "grep() { cat; }; grep -r x .",
+        "echo `grep -r x .`",
+        "cd src; grep -r 'x .",
+        "cd empty; cd -; find . -type f | xargs grep x",
+        "pushd empty; make; popd; sh -c 'grep -r x .'",
+        "rg x src/*",
+        // An option or a setting that is not known.
+        "grep -r --no-such-option x .",
+        "rg --pre ./tool x",
+        "rg --ignore-file a x",
+        "git grep --threads 2 --untracked x",
+        "RIPGREP_CONFIG_PATH=a rg x",
+        &format!("{}sh -c 'grep -r x .'", "cd empty; ".repeat(70)),
+        &format!("cd src; {}sh -c 'grep -r x .'", many.concat()),
+    ] {
+        let plan = plan_in(&with, text);
+        assert!(matches!(plan, Plan::Blocked(_)), "{text}: {plan:?}");
+        assert_eq!(plan_in(&without, text), Plan::Unchanged, "{text}");
+    }
+    let plan = plan_with(&with, "rg x", &|name| name == b"RIPGREP_CONFIG_PATH");
+    assert!(matches!(plan, Plan::Blocked(_)));
+    // The exclusions of the lister hold for what it lists. Git lists nothing
+    // here: there is no repository.
+    assert_eq!(
+        rewritten(&with, "rg --files | xargs rg x"),
+        "rg --files --iglob='!server.key' | xargs rg x"
+    );
+    assert_ne!(
+        plan_in(&with, "git ls-files | xargs grep x"),
+        Plan::Blocked(None)
+    );
+}
+
+#[test]
+fn what_the_last_commit_holds_may_be_read() {
+    let folder = folder_with(&["a.pem", "b.pem", "conf/.aws/config"]);
+    commit(folder.path());
+    fs::write(folder.path().join("b.pem"), "changed\n").unwrap();
+    folder.write(".env");
+    // `.aws/config` has an entry with its folder: git does not vouch for it.
+    assert_eq!(
+        rewritten(&folder, "grep -r x ."),
+        "grep -r x . --exclude='.env' --exclude='b.pem' --exclude='config'"
+    );
+    // git grep reads no file that git does not have.
+    assert_eq!(
+        rewritten(&folder, "git grep x"),
+        "git grep x ':(exclude,icase,glob)**/b.pem' ':(exclude,icase,glob)**/config'"
+    );
+    fs::remove_file(folder.path().join("b.pem")).unwrap();
+    fs::remove_file(folder.path().join(".env")).unwrap();
+    fs::remove_dir_all(folder.path().join("conf")).unwrap();
+    assert_eq!(plan_in(&folder, "rg x"), Plan::Unchanged);
+}
+
+#[test]
+fn git_leaves_out_what_is_in_a_protected_folder() {
+    let folder = folder_with(&["a.ts", "src/certs.pem/a.txt"]);
+    let below = "':(exclude,icase,glob)**/certs.pem/**'";
+    for text in ["git grep --untracked x", "git grep --no-index x"] {
+        assert_eq!(rewritten(&folder, text), format!("{text} {below}"));
+    }
+    let all = every_name(&Lists::default(), Tool::Git, false);
+    for name in ["*.pem", "*.pem/**"] {
+        let word = format!("':(exclude,icase,glob)**/{name}'");
+        assert!(all.contains(&word), "{word}");
+    }
+}
+
+#[test]
+fn links_and_protected_folders_are_seen() {
+    let folder = folder_with(&["in/a.ts", "in/env.d/x", "out/server.key"]);
+    folder.link("../out/server.key", "in/plain");
+    folder.link("../out", "in/linked");
+    folder.link("../in", "in/loop");
+    assert_eq!(
+        rewritten(&folder, "grep -r x in"),
+        "grep -r x in --exclude-dir='env.d' --exclude='plain'"
+    );
+    assert_eq!(
+        rewritten(&folder, "rg -L x in"),
+        "rg -L x in --iglob='!env.d' --iglob='!plain' --iglob='!server.key'"
+    );
+}
+
+#[test]
+fn a_folder_not_looked_through_to_its_end_leaves_out_every_name() {
+    let folder = folder_with(&["a.ts", "b.pem", "shut/c.key", "deep/d.key"]);
+    let at = |name: &str| folder.path().join(name);
+    // Links that lead nowhere, and a folder this user may not read.
+    symlink("nothing", at("gone.key")).unwrap();
+    symlink("round.key", at("round.key")).unwrap();
+    symlink("a.ts/x", at("through.key")).unwrap();
+    fs::set_permissions(at("shut"), fs::Permissions::from_mode(0o000)).unwrap();
+    let reads_all = fs::read_dir(at("shut")).is_ok();
+    let search = "grep -r x . --exclude-dir=deep";
+    let found = rewritten(&folder, search);
+    fs::set_permissions(at("shut"), fs::Permissions::from_mode(0o700)).unwrap();
+    if !reads_all {
+        let names = " --exclude='b.pem' --exclude='d.key'";
+        assert_eq!(found, format!("{search}{names}"));
+    }
+    // Deeper than a path may be long: a search that goes down a folder at a
+    // time still reads the file there.
+    for _ in 0..25 {
+        fs::create_dir(at("next")).unwrap();
+        fs::rename(at("deep"), at("next").join("x".repeat(200))).unwrap();
+        fs::rename(at("next"), at("deep")).unwrap();
+    }
+    let all = rewritten(&folder, "grep -r x .");
+    assert!(all.contains(" --exclude='*.[pP][eE][mM]'"), "{all}");
+    assert!(all.contains(" --exclude='*.[kK][eE][yY]'"), "{all}");
+    assert_eq!(
+        plan_in(&folder, "find deep -type f | xargs grep x"),
+        Plan::Blocked(None)
+    );
+}

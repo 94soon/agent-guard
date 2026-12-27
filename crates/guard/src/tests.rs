@@ -3,13 +3,16 @@
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A folder of its own for one test, removed with the value.
 pub struct Folder(PathBuf);
 
 impl Folder {
     pub fn new(name: &str) -> Self {
-        let name = format!("guard-{name}-{}", std::process::id());
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        let count = COUNT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("guard-{name}-{}-{count}", std::process::id());
         let path = fs::canonicalize(std::env::temp_dir()).unwrap().join(name);
         fs::create_dir(&path).unwrap();
         Folder(path)

@@ -4,12 +4,15 @@
 //! check that cannot be finished ends as a block, never as a pass.
 
 mod block;
+mod folders;
 mod guard;
+mod held;
 mod lists;
 mod lockfile;
 mod matcher;
 mod names;
 mod reading;
+mod repository;
 mod rules;
 pub mod secrets;
 #[cfg(test)]
@@ -18,7 +21,7 @@ mod tools;
 mod world;
 
 pub use block::{Block, Host, Reason};
-pub use guard::Guard;
+pub use guard::{Change, Guard};
 pub use lists::{Lists, Patterns};
 pub use reading::Reading;
 pub use world::World;

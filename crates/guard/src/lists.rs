@@ -11,6 +11,7 @@ use regex::bytes::Regex;
 
 use crate::matcher::Matcher;
 use crate::names::Mode;
+use crate::repository;
 
 const PROTECTED_FILES: &str =
     include_str!("../../../plugins/agent-guard/config/deny-read-paths.txt");
@@ -34,6 +35,8 @@ const MOST_LINKS: usize = 40;
 /// The files that no command may open.
 pub struct Lists {
     protected: Vec<Entry>,
+    /// Whether a file may be read while the last commit holds it as it is.
+    pub allows_committed: bool,
 }
 
 /// A name, or the end of a path. `*` stands for any text and `?` for one
@@ -69,6 +72,7 @@ impl Lists {
         };
         Lists {
             protected: lines.map(entry).collect(),
+            allows_committed: true,
         }
     }
 
@@ -85,6 +89,39 @@ impl Lists {
                 || fits(entry.itself.as_bytes(), &rooted)
                     && !(exempt && RELAXED.contains(&entry.name.as_str()))
         })
+    }
+
+    /// Whether a path that ends with this name can be a protected one.
+    pub(crate) fn may_end_with(&self, name: &[u8]) -> bool {
+        self.names()
+            .any(|entry| fits(basename(entry.as_bytes()), name))
+    }
+
+    /// Whether an entry with a folder in it, such as `.aws/config`, names a path.
+    pub(crate) fn names_folder(&self, path: &[u8]) -> bool {
+        let rooted = [b"/", path].concat();
+        let mut entries = self.protected.iter().filter(|e| e.name.contains('/'));
+        entries.any(|entry| {
+            let patterns = [&entry.above, &entry.itself];
+            patterns.iter().any(|p| fits(p.as_bytes(), &rooted))
+        })
+    }
+
+    /// Whether the last commit holds a file as it is now, so that a protected
+    /// name hides nothing. An entry with a folder in it stays protected, and so
+    /// does a name with a link or a `..` in it.
+    pub(crate) fn is_committed(&self, path: &[u8], folder: &Path, programs: &[u8]) -> bool {
+        let Ok(folder) = folder.canonicalize() else {
+            return false;
+        };
+        let file = folder.join(OsStr::from_bytes(path));
+        self.allows_committed
+            && !self.names_folder(path)
+            && !self.names_folder(file.as_os_str().as_bytes())
+            && file.canonicalize().is_ok_and(|real| real == file)
+            && file.is_file()
+            && repository::states(programs, &folder, &[&file])
+                .is_some_and(|states| states[0].is_committed)
     }
 
     /// What `protects` finds in a path with a `/` put before it: in one whose
