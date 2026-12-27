@@ -6,7 +6,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use cmdfacts::text::{holds, is_one_of, name_len};
 use cmdfacts::{Fact, Word};
 
-use super::content::Push;
+use super::content::{Moved, Push};
 
 /// A word as git gets it, or None where only the running shell knows it.
 pub type Arg = Option<Vec<u8>>;
@@ -277,6 +277,39 @@ fn push(args: &[Arg], is_filled: bool) -> (Act, bool) {
     (Act::Push(push), turns_off)
 }
 
+/// Adds what the subcommand `name` can give a branch.
+pub fn note_moves(name: &[u8], args: &[Arg], moved: &mut Moved) {
+    let letters: &[u8] = match name {
+        b"am" => return moved.is_open = true,
+        // What comes from a remote was published there.
+        b"fetch" | b"pull" => {
+            moved.is_open |= args.contains(&Some(b".".to_vec()));
+            return;
+        }
+        b"checkout" | b"switch" => b"bBcC",
+        b"merge" => b"mFsX",
+        b"cherry-pick" | b"revert" => b"mX",
+        b"rebase" => b"sxX",
+        b"branch" | b"reset" | b"update-ref" => b"",
+        _ => return,
+    };
+    // Files follow.
+    let files = args.iter().position(|arg| arg.as_deref() == Some(b"--"));
+    let args = &args[..files.unwrap_or(args.len())];
+    let long = "--create --force-create --orphan --strategy --strategy-option --exec";
+    let mut operands = walk(args, (letters, b"", long), |option, value| {
+        let makes = is_one_of(option, "-b -B -c -C --create --force-create");
+        if let Some(value) = value.filter(|_| makes) {
+            moved.made.push(OsStr::from_bytes(value).to_owned());
+        }
+    });
+    if name == b"branch" && !operands.named.is_empty() {
+        moved.made.push(operands.named.remove(0));
+    }
+    moved.to.append(&mut operands.named);
+    moved.is_open |= operands.is_open;
+}
+
 // Whether a setting, as `-c` takes it, turns off hooks or signatures.
 fn skips_checks(setting: &[u8]) -> bool {
     let equals = setting.iter().position(|b| *b == b'=');
@@ -412,6 +445,7 @@ mod tests {
                 sources: sources.map(|all| all.split_whitespace().map(Into::into).collect()),
                 any_branch,
                 tags,
+                ..Push::default()
             };
             assert_eq!(act_of(text), (Act::Push(push), false), "{text}");
         }

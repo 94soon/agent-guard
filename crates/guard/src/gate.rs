@@ -7,6 +7,7 @@ mod options;
 mod tests;
 
 use std::collections::HashSet;
+use std::collections::hash_map::{Entry, HashMap};
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -17,7 +18,7 @@ use cmdfacts::{
     Command, Fact, Item, Kind, Made, Node, Script, Word, assigns, literal, visit, words_of,
 };
 
-use self::content::{Added, Error, Git, Repository};
+use self::content::{Added, Error, Git, Moved, Repository};
 use self::options::{Act, Arg, Files, Globals};
 use crate::reading::Reading;
 use crate::secrets::{IgnoreList, Scanner, Secret};
@@ -40,9 +41,6 @@ const OTHERS: &str = "am apply archive bisect blame branch bundle cat-file check
                       rev-list rev-parse revert rm shortlog show show-ref sparse-checkout stash \
                       status submodule switch symbolic-ref tag update-index update-ref var version \
                       worktree write-tree";
-/// Those after which a branch can have other commits than now.
-const MOVES_BRANCHES: &str = "am branch checkout cherry-pick fetch merge pull rebase reset revert \
-                              switch update-ref";
 
 /// Why a commit or a push does not pass.
 #[derive(Debug, PartialEq)]
@@ -71,7 +69,7 @@ pub fn check(reading: &Reading<'_>, scanner: &Scanner) -> Result<(), Stop> {
         calls: Vec::new(),
         turns_off: false,
         leads_elsewhere: false,
-        moves: false,
+        moved: Moved::default(),
         aliases: 0,
     };
     gate.read(&reading.script, reading.text, reading.world)?;
@@ -89,9 +87,10 @@ pub fn check(reading: &Reading<'_>, scanner: &Scanner) -> Result<(), Stop> {
         .calls
         .iter()
         .any(|call| matches!(call.act, Act::Commit(_) | Act::Any));
+    let mut opened = Opened::new();
     for call in &gate.calls {
         if !call.is_remote && (has_commit || !matches!(call.act, Act::Add { .. })) {
-            gate.scan(call, scanner)?;
+            gate.scan(call, scanner, &mut opened)?;
         }
     }
     Ok(())
@@ -142,6 +141,10 @@ struct Call {
     options: Vec<OsString>,
 }
 
+/// The repository, if any, around each folder that git was asked about with these
+/// options.
+type Opened = HashMap<(PathBuf, Vec<OsString>), Option<Repository>>;
+
 struct Gate<'a> {
     /// The world of the whole command.
     home: &'a World<'a>,
@@ -150,8 +153,8 @@ struct Gate<'a> {
     turns_off: bool,
     /// A variable leads git to another repository.
     leads_elsewhere: bool,
-    /// A command before may have moved a branch.
-    moves: bool,
+    /// What the commands before may have given a branch.
+    moved: Moved,
     aliases: usize,
 }
 
@@ -235,13 +238,13 @@ impl Gate<'_> {
                     call.may_be_new |= may_be_new;
                 }
             }
-            self.moves |= is_one_of(name, MOVES_BRANCHES);
+            options::note_moves(name, rest, &mut self.moved);
             self.turns_off |= name == b"config" && options::sets_hooks(rest);
             return Ok(());
         };
         self.turns_off |= turns_off || globals.turns_off;
         if let Act::Push(push) = &mut act {
-            push.any_branch |= self.moves;
+            push.moved = self.moved.clone();
         }
         self.calls.push(Call {
             act,
@@ -313,7 +316,7 @@ impl Gate<'_> {
         Ok(())
     }
 
-    fn scan(&self, call: &Call, scanner: &Scanner) -> Result<(), Stop> {
+    fn scan(&self, call: &Call, scanner: &Scanner, opened: &mut Opened) -> Result<(), Stop> {
         let folders = call.folders.as_ref().filter(|_| !self.leads_elsewhere);
         let Some(folders) = folders else {
             return match call.act {
@@ -322,14 +325,17 @@ impl Gate<'_> {
             };
         };
         for folder in folders {
-            let repository = match folder.is_dir() {
-                true => Repository::open(Git::new(self.home.path, folder, &call.options)?)?,
-                false => None,
+            let repository = match opened.entry((folder.clone(), call.options.clone())) {
+                Entry::Occupied(known) => known.into_mut(),
+                Entry::Vacant(new) => new.insert(match folder.is_dir() {
+                    true => Repository::open(Git::new(self.home.path, folder, &call.options)?)?,
+                    false => None,
+                }),
             };
             match repository {
                 Some(repository) => {
                     let acts = std::slice::from_ref(&call.act);
-                    let found = scan(&repository, acts, folder, scanner)?;
+                    let found = scan(repository, acts, folder, scanner)?;
                     if let Some(first) = found.into_iter().next() {
                         return Err(Stop::Secret(first));
                     }
@@ -398,9 +404,11 @@ fn scan(
             Files::All => &[OsString::from(":/")][..],
             Files::Named(specs) => specs,
         };
-        repository.changed(specs, &mut each)?;
-        if let Some(ignored) = untracked {
-            repository.untracked(specs, ignored, scanner.most_new_bytes, &mut each)?;
+        match untracked {
+            Some(ignored) => {
+                repository.changed_and_new(specs, ignored, scanner.most_new_bytes, &mut each)?;
+            }
+            None => repository.changed(specs, &mut each)?,
         }
     }
     match unfinished {

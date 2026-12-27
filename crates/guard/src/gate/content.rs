@@ -5,7 +5,7 @@ use std::fs;
 use std::io::{self, BufRead, BufReader};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 
 use crate::repository;
 
@@ -29,6 +29,18 @@ pub struct Push {
     /// Any local branch may be pushed.
     pub any_branch: bool,
     pub tags: bool,
+    pub moved: Moved,
+}
+
+/// What the commands before may have given the branches that are pushed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Moved {
+    /// The commits, as revisions.
+    pub to: Vec<OsString>,
+    /// New branches, each with the commits of `HEAD` or of `to`.
+    pub made: Vec<OsString>,
+    /// Others that cannot be told.
+    pub is_open: bool,
 }
 
 /// Why git gave no answer, or not all of it was looked at.
@@ -96,9 +108,36 @@ impl Git {
 
     // The output of git, or None if it says no.
     fn ask(&self, args: &[&str]) -> Result<Option<Vec<u8>>, Error> {
+        self.start(args)?.answer()
+    }
+
+    // The same without waiting for it, so that git can answer several at once.
+    fn start(&self, args: &[&str]) -> Result<Asked, Error> {
         let mut git = self.command();
         git.args(args);
-        output(git)
+        Asked::start(git)
+    }
+}
+
+/// A git that runs and will answer.
+struct Asked(Child);
+
+impl Asked {
+    fn start(mut git: Command) -> Result<Self, Error> {
+        git.stdout(Stdio::piped())
+            .spawn()
+            .map(Asked)
+            .map_err(failed)
+    }
+
+    // Its output, or None if it says no.
+    fn answer(self) -> Result<Option<Vec<u8>>, Error> {
+        let out = self.0.wait_with_output().map_err(failed)?;
+        match out.status.code() {
+            Some(0) => Ok(Some(out.stdout)),
+            Some(_) => Ok(None),
+            None => Err("git was stopped".into()),
+        }
     }
 }
 
@@ -175,9 +214,9 @@ impl Repository {
         self.diff(&[&["--".into()], specs].concat(), each)
     }
 
-    /// The files git does not know, with those it ignores if `ignored`. One of
-    /// more than `most` bytes is an error.
-    pub fn untracked(
+    /// The same with the files that git does not know, and those it ignores if
+    /// `ignored`. One of more than `most` bytes is an error.
+    pub fn changed_and_new(
         &self,
         specs: &[OsString],
         ignored: bool,
@@ -190,7 +229,9 @@ impl Repository {
             git.arg("--exclude-standard");
         }
         git.arg("--").args(specs);
-        let names = output(git)?.ok_or("git ls-files failed")?;
+        let names = Asked::start(git)?;
+        self.changed(specs, each)?;
+        let names = names.answer()?.ok_or("git ls-files failed")?;
         for name in names.split(|b| *b == 0).filter(|name| !name.is_empty()) {
             let file = self.top.join(OsStr::from_bytes(name));
             let read = match file.symlink_metadata() {
@@ -217,31 +258,31 @@ impl Repository {
     /// The lines that each commit adds that the remote does not have, and the
     /// messages of these commits.
     pub fn outgoing(&self, push: &Push, each: Each<'_>) -> Result<(), Error> {
+        let head = ["rev-parse", "--verify", "--quiet", "HEAD"];
+        let head = self.git.start(&head)?;
+        let settings = r"^(push\.default|remote\..*\.(push|mirror))$";
+        let settings = ["config", "-z", "--get-regexp", settings];
+        let settings = self.git.start(&settings)?;
+        let known = self.known_to(push)?;
         let mut revisions: Vec<OsString> = Vec::new();
-        let mut any_branch = push.any_branch;
-        match &push.sources {
-            Some(sources) => {
-                for source in sources {
-                    let mut git = self.git.command();
-                    git.args(["rev-parse", "--verify", "--quiet", "--end-of-options"]);
-                    git.arg(OsString::from_vec(
-                        [source.as_bytes(), b"^{commit}"].concat(),
-                    ));
-                    match output(git)? {
-                        Some(id) => revisions.push(OsString::from_vec(id.trim_ascii().to_vec())),
-                        // The command may make it before it pushes.
-                        None => any_branch = true,
-                    }
-                }
+        let mut any_branch = push.any_branch || push.moved.is_open;
+        let mut from_head = push.sources.is_none();
+        for source in push.sources.iter().flatten().chain(&push.moved.to) {
+            let mut git = self.git.command();
+            git.args(["rev-parse", "--verify", "--quiet", "--end-of-options"]);
+            git.arg(OsString::from_vec(
+                [source.as_bytes(), b"^{commit}"].concat(),
+            ));
+            match Asked::start(git)?.answer()? {
+                Some(id) => revisions.push(OsString::from_vec(id.trim_ascii().to_vec())),
+                None if push.moved.made.contains(source) => from_head = true,
+                // The command may make it before it pushes.
+                None => any_branch = true,
             }
-            None => any_branch |= self.pushes_more_than_head()?,
         }
-        if (push.sources.is_none() || any_branch)
-            && self
-                .git
-                .ask(&["rev-parse", "--verify", "--quiet", "HEAD"])?
-                .is_some()
-        {
+        let settings = settings.answer()?.unwrap_or_default();
+        any_branch |= push.sources.is_none() && push_more_than_head(&settings);
+        if head.answer()?.is_some() && (from_head || any_branch) {
             revisions.push("HEAD".into());
         }
         if any_branch {
@@ -264,7 +305,7 @@ impl Repository {
         ]);
         git.args(["--no-notes", "--no-decorate", "--format=%x00%n%B%x00"]);
         git.args(DIFF_OPTIONS).args(revisions);
-        git.arg("--not").arg(self.known_to(push)?).arg("--");
+        git.arg("--not").arg(known).arg("--");
         stream(git, each)
     }
 
@@ -272,6 +313,11 @@ impl Repository {
     // repository knows. A remote it knows nothing of may still be sent only
     // what was not published before.
     fn known_to(&self, push: &Push) -> Result<OsString, Error> {
+        let one_of = |remote: &str| {
+            let refs = format!("refs/remotes/{remote}/");
+            self.git.start(&["for-each-ref", "--count=1", &refs])
+        };
+        let origin = one_of("origin")?;
         let remote = match &push.remote {
             Some(remote) => remote.clone(),
             None => {
@@ -285,30 +331,17 @@ impl Repository {
         };
         let remote = if remote.is_empty() { "origin" } else { &remote };
         let is_name = |b: u8| b.is_ascii_alphanumeric() || b"._-/".contains(&b);
+        let origin = origin.answer()?;
         if remote.bytes().all(is_name) && !remote.starts_with(['.', '/', '-']) {
-            let refs = format!("refs/remotes/{remote}/");
-            let found = self.git.ask(&["for-each-ref", "--count=1", &refs])?;
+            let found = match remote {
+                "origin" => origin,
+                _ => one_of(remote)?.answer()?,
+            };
             if found.is_some_and(|found| !found.is_empty()) {
                 return Ok(format!("--remotes={remote}").into());
             }
         }
         Ok("--remotes".into())
-    }
-
-    // Whether the settings make `git push` alone push another branch.
-    fn pushes_more_than_head(&self) -> Result<bool, Error> {
-        let names = r"^(push\.default|remote\..*\.(push|mirror))$";
-        let answer = self.git.ask(&["config", "-z", "--get-regexp", names])?;
-        let answer = answer.unwrap_or_default();
-        let mut entries = answer.split(|b| *b == 0).filter(|entry| !entry.is_empty());
-        let safe: [&[u8]; 5] = [
-            b"push.default\nsimple",
-            b"push.default\ncurrent",
-            b"push.default\nupstream",
-            b"push.default\ntracking",
-            b"push.default\nnothing",
-        ];
-        Ok(entries.any(|entry| !safe.contains(&entry)))
     }
 
     fn diff(&self, args: &[OsString], each: Each<'_>) -> Result<(), Error> {
@@ -332,6 +365,19 @@ impl Added {
     }
 }
 
+// Whether these settings make `git push` alone push another branch.
+fn push_more_than_head(settings: &[u8]) -> bool {
+    let safe: [&[u8]; 5] = [
+        b"push.default\nsimple",
+        b"push.default\ncurrent",
+        b"push.default\nupstream",
+        b"push.default\ntracking",
+        b"push.default\nnothing",
+    ];
+    let mut entries = settings.split(|b| *b == 0).filter(|e| !e.is_empty());
+    entries.any(|entry| !safe.contains(&entry))
+}
+
 /// The form of a diff, whatever the settings of the user say.
 const DIFF_OPTIONS: [&str; 11] = [
     "--patch",
@@ -346,15 +392,6 @@ const DIFF_OPTIONS: [&str; 11] = [
     "--src-prefix=a/",
     "--dst-prefix=b/",
 ];
-
-fn output(mut git: Command) -> Result<Option<Vec<u8>>, Error> {
-    let out = git.output().map_err(failed)?;
-    match out.status.code() {
-        Some(0) => Ok(Some(out.stdout)),
-        Some(_) => Ok(None),
-        None => Err("git was stopped".into()),
-    }
-}
 
 fn failed(e: io::Error) -> Error {
     format!("git did not run: {e}")

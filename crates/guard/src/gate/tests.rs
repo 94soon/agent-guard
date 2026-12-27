@@ -174,6 +174,12 @@ fn a_push_is_judged_by_every_commit_the_remote_does_not_have() {
         "git checkout other && git push",
         "git switch other; git push -u origin HEAD",
         "git push https://example.invalid/x other",
+        "git switch -q -c new other && git push",
+        "git merge -q other && git push",
+        "git rebase --onto main other && git push",
+        "git branch -f main other; git push origin main",
+        "git checkout \"$BRANCH\" && git push",
+        "git pull . other && git push",
     ] {
         repo.stops_at(command, "clean", 2);
     }
@@ -183,6 +189,12 @@ fn a_push_is_judged_by_every_commit_the_remote_does_not_have() {
         "git push origin --delete other",
         "git push origin :other",
         "git push --tags",
+        // What these add comes from the remote, or is in the branch already.
+        "git fetch origin && git push",
+        "git pull --rebase origin main && git push",
+        "git checkout -b new && git push -u origin new",
+        "git switch -c new origin/main && git push",
+        "git merge main; git checkout -- clean; git push",
     ] {
         repo.passes(command);
     }
