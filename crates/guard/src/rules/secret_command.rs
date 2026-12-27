@@ -119,7 +119,13 @@ fn runs(reading: &Reading<'_>) -> Option<Leak> {
                 let Kind::Command(command) = &node.kind else {
                     return None;
                 };
-                of_command(command, &nodes[at + 1..], text)
+                of_command(command, &nodes[at + 1..], text).or_else(|| {
+                    // The shell runs the first word of `trap 'env' EXIT` later.
+                    let is_trap = command.name == Fact::Known(b"trap".to_vec());
+                    let action = output::after_name(command).next().filter(|_| is_trap)?;
+                    let action = outline(action, text);
+                    runs(&Reading::new(&action, reading.world, reading.lists))
+                })
             }),
             Item::Piece(piece) => match piece.part {
                 Part::Param(None, _) if reads_any_variable(&text[piece.span.clone()]) => {
@@ -178,7 +184,9 @@ fn of_command(command: &Command, after: &[Node], text: &[u8]) -> Option<Leak> {
     starts.into_iter().find_map(|at| {
         let name = text::basename(&words[at]).to_vec();
         let args: Vec<&[u8]> = words[at + 1..].iter().map(Vec::as_slice).collect();
-        if at > 0 && name == b"printenv" {
+        // `env` is the name of a folder too: `docker exec x env`, `rm -r env`.
+        let is_env = || name == b"env" && args.is_empty() && runs_its_words(&words);
+        if at > 0 && (name == b"printenv" || is_env()) {
             return Some(Leak::Environment);
         }
         if name == b"curl" && gives_password(&args) {
@@ -186,6 +194,14 @@ fn of_command(command: &Command, after: &[Node], text: &[u8]) -> Option<Leak> {
         }
         reads_store(&name, &args).then_some(Leak::Store)
     })
+}
+
+// Whether a program that is not in the table runs what its last words say.
+fn runs_its_words(words: &[Vec<u8>]) -> bool {
+    const RUN: &str = "watch entr parallel caffeinate unbuffer chroot flock script su tmux screen";
+    let is_exec = |word: &Vec<u8>| word == b"exec" || word == b"run";
+    text::is_one_of(&words[0], RUN)
+        || text::is_one_of(&words[0], "docker podman nerdctl kubectl") && words.iter().any(is_exec)
 }
 
 fn is_text(role: Role) -> bool {
