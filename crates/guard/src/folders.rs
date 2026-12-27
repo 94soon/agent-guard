@@ -788,7 +788,7 @@ fn takes(tool: Tool, args: &[Arg<'_>]) -> Takes {
     }
 }
 
-fn is_shell(word: &Word) -> bool {
+pub(crate) fn is_shell(word: &Word) -> bool {
     literal(word).is_some_and(|name| is_one_of(basename(name), "eval sh bash dash zsh ksh ash"))
 }
 

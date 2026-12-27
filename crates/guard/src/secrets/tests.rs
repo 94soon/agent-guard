@@ -125,11 +125,16 @@ fn known_values_are_found_in_output() {
 fn a_checksum_of_a_lockfile_is_no_secret() {
     let scanner = Scanner::default();
     let none = IgnoreList::default();
-    let hash = fake("generic-api-key", seed());
-    let hash = hash.value().chars().filter(char::is_ascii_alphanumeric);
-    let hash: String = hash.cycle().take(43).collect();
-    let token = fake("jwt", seed());
-    let text = format!("example.com/token v1.0.0 h1:{hash}=\n{}\n", token.value());
+    // Not every value looks like a secret in this line.
+    let line = (seed()..).find_map(|seed| {
+        let hash = fake("generic-api-key", seed);
+        let hash = hash.value().chars().filter(char::is_ascii_alphanumeric);
+        let hash: String = hash.cycle().take(43).collect();
+        let line = format!("example.com/token v1.0.0 h1:{hash}=\n");
+        let found = rules(scanner.find_in_input(line.as_bytes(), None));
+        (found == ["generic-api-key"]).then_some(line)
+    });
+    let text = line.unwrap() + fake("jwt", seed()).value() + "\n";
     let blocked = |path| {
         [
             rules(scanner.find_in_input(text.as_bytes(), Some(path))),

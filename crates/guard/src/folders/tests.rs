@@ -388,6 +388,39 @@ fn a_search_is_known_however_its_name_is_quoted() {
 }
 
 #[test]
+fn a_glob_is_looked_for_in_the_folder_before_it() {
+    let folder = folder_with(&["a.ts", "deep/x/b.key", "deep/y/c.ts"]);
+    for text in ["grep -r x deep/x*", "grep -r x ./dee*"] {
+        assert_eq!(
+            rewritten(&folder, text),
+            format!("{text} --exclude='b.key'")
+        );
+    }
+    let of_root = rewritten(&folder, "cd deep/y; grep -r x /*");
+    assert!(of_root.len() > 1000, "{of_root}");
+}
+
+#[test]
+fn a_name_that_is_not_plain_is_left_out_by_a_pattern() {
+    assert_eq!(shown("a'b.key".as_bytes()), "a?b.key");
+    assert_eq!(shown("비밀.key".as_bytes()), "*.key");
+    assert_eq!(shown("a비b밀.key".as_bytes()), "a*b*.key");
+}
+
+#[test]
+fn a_whole_list_leaves_out_folders_only_by_names_without_a_folder() {
+    let lists = Lists::new("*.pem\n.aws/credentials\n");
+    assert_eq!(
+        every_name(&lists, Tool::Find, false),
+        [
+            leave_out(Tool::Find, "*.pem", false, false),
+            leave_out(Tool::Find, "*.pem", true, false),
+            leave_out(Tool::Find, "credentials", false, false),
+        ]
+    );
+}
+
+#[test]
 fn git_leaves_out_what_is_in_a_protected_folder() {
     let folder = folder_with(&["a.ts", "src/certs.pem/a.txt"]);
     let below = "':(exclude,icase,glob)**/certs.pem/**'";
