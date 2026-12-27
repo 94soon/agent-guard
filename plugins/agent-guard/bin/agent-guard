@@ -13058,7 +13058,12 @@ do_update() {
     update_bin_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P) \
       || die "update: cannot resolve the invocation directory"
   fi
-  AGENT_GUARD_HOME="$ROOT_DIR" AGENT_GUARD_BIN_DIR="$update_bin_dir" sh "$update_script"
+  # AGENT_GUARD_GITLEAKS_BIN_DIR is for older versions: AGENT_GUARD_VERSION can
+  # name one whose setup takes the link directory for the gitleaks directory
+  # when this is unset. The installer starts without test settings.
+  env -u AG_PLUGIN_TEST_MODE -u AGENT_GUARD_REPO \
+    AGENT_GUARD_HOME="$ROOT_DIR" AGENT_GUARD_BIN_DIR="$update_bin_dir" \
+    AGENT_GUARD_GITLEAKS_BIN_DIR="$GITLEAKS_PRIVATE_BIN_DIR" sh "$update_script"
 }
 
 # Per-invocation temp workspace. Every scan temp file (gitleaks stdin captures,

@@ -111,6 +111,21 @@ check 'bootstrap does not make an exported link directory the gitleaks directory
 if grep -F "$CASE_ROOT/link-gl/gitleaks" "$CASE_ROOT/err"; then exit 1; fi
 check 'update does not make its own link directory the gitleaks directory'
 
+# The settings update hands to the installer, recorded by a stand-in for it.
+mkdir "$CASE_ROOT/recorder"
+cat >"$CASE_ROOT/recorder/bootstrap.sh" <<'STUB'
+#!/bin/sh
+printf 'gitleaks dir: %s\n' "${AGENT_GUARD_GITLEAKS_BIN_DIR-unset}"
+printf 'test settings: %s %s\n' "${AG_PLUGIN_TEST_MODE-unset}" "${AGENT_GUARD_REPO-unset}"
+STUB
+(unset AGENT_GUARD_BIN_DIR AGENT_GUARD_GITLEAKS_BIN_DIR AGENT_GUARD_GITLEAKS_BIN
+  export QA_SOURCE="$CASE_ROOT/recorder" AG_PLUGIN_TEST_MODE=1 AGENT_GUARD_REPO=example/test
+  run "$CASE_ROOT/link-gl/agent-guard" update)
+grep -qxF "gitleaks dir: $HOME/.agent-guard/bin" "$CASE_ROOT/out"
+check 'update names the gitleaks directory for the setup of an older version'
+grep -qxF 'test settings: unset unset' "$CASE_ROOT/out"
+check 'update starts the installer without test settings'
+
 # Formula-owned payloads must not invoke the standalone updater. Shadow curl
 # so these checks prove refusal happens before a download or any install write.
 mkdir -p "$CASE_ROOT/no-curl-bin"
