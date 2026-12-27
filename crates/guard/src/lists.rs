@@ -109,7 +109,7 @@ impl Lists {
     }
 
     /// Whether a path is a protected file or lies below a protected folder.
-    pub fn protects(&self, path: &[u8]) -> bool {
+    pub(crate) fn protects(&self, path: &[u8]) -> bool {
         let rooted = [b"/", path].concat();
         let exempt = is_exempt(&rooted);
         let rooted = self.folded(&rooted);

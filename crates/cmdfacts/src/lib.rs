@@ -20,7 +20,7 @@ mod visit;
 #[cfg(test)]
 mod tests;
 
-pub use cwd::{Cwd, Disk, Looks, Made, clean, walk};
+pub use cwd::{Cwd, Disk, Made, clean, walk};
 pub use facts::{Value, World, assigns, enters, is_inert, literal, makes, names_in, words_of};
 pub use roles::{Role, can_open, has_option, is_listed, redirect_opens, takes_next};
 pub use tree::{

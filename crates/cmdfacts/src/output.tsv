@@ -14,7 +14,7 @@
 # prints    nothing  nothing of a file or of its words
 #           outside  only what stands outside the command: a folder, a number, a
 #                    time, a commit or a branch. The line counts only with
-#                    operands that kept.rs knows, as HEAD or +%F
+#                    operands that output.rs knows, as HEAD or +%F
 #           words    names, counts and its own words, but no text of a file
 #           text     the text of what it reads, and its words
 #           unknown  text from somewhere else, as a commit message

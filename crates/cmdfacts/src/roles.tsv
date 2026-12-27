@@ -26,8 +26,8 @@
 #           program:LANGUAGE  program text (program:sh is run as a command)
 # unless    options that take the role away, or -
 #
-# A protected name is text, and passes, as look, pattern, message, printed and
-# as program text in a language that opens no file. judge.rs decides.
+# A word opens no file as look, pattern, message or printed, or as program text in
+# a language that opens none. The caller decides what that means.
 
 cat,tac,nl,rev,wc,md5,md5sum,sha1sum,sha256sum,shasum,cksum	-	*	read	-
 cat	-	-[AbeEnstTuvl]	flag	-

@@ -310,7 +310,7 @@ impl Guard {
     }
 
     /// Judges a name of a file to read.
-    pub fn check_read(&self, read: &Read, world: &World<'_>) -> Result<(), Block> {
+    fn check_read(&self, read: &Read, world: &World<'_>) -> Result<(), Block> {
         if !opens(read, &self.lists, world) {
             return Ok(());
         }
