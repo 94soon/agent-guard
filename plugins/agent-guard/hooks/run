@@ -1,0 +1,10 @@
+#!/bin/sh
+# run HOST EVENT: answers one hook with the program built for this computer.
+root=${0%/*}/..
+"$root/libexec/$(uname -sm)/agent-guard" hook "$@"
+status=$?
+case $status in
+  0 | 2) exit "$status" ;;
+esac
+echo "agent-guard: the check did not finish (status $status), so this call is blocked" >&2
+exit 2

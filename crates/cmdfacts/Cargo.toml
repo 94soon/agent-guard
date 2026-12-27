@@ -1,0 +1,11 @@
+[package]
+name = "cmdfacts"
+description = "Reads a shell command into a tree of what its words are"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+memchr.workspace = true
