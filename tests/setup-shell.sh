@@ -399,14 +399,14 @@ mg_home zsh
 } >"$MG_HOME/.zshrc"
 cp "$MG_HOME/.zshrc" "$CASE_ROOT/mg-zsh.before"
 mg_before_lines=$(wc -l <"$MG_HOME/.zshrc" | tr -d ' ')
-# doctor, even with the deprecated install arguments, only reports both.
-mg doctor --install
+# doctor only reports both.
+mg doctor
 if cmp -s "$CASE_ROOT/mg-zsh.before" "$MG_HOME/.zshrc" && [ "$(mg_backups .zshrc)" = 0 ] \
    && grep -qF "$MG_HOME/.zshrc still has the pre-v3.9 inline agent-guard block" "$CASE_ROOT/mg.out" \
    && grep -qF "$MG_HOME/.zshrc still has the two gitleaks PATH lines" "$CASE_ROOT/mg.out"; then
-  ok "doctor --install reports the inline block and the gitleaks pair and rewrites nothing"
+  ok "doctor reports the inline block and the gitleaks pair and rewrites nothing"
 else
-  not_ok "doctor --install reports the inline block and the gitleaks pair and rewrites nothing"
+  not_ok "doctor reports the inline block and the gitleaks pair and rewrites nothing"
   sed 's/^/  out: /' "$CASE_ROOT/mg.out"
 fi
 mg setup-shell --zsh
@@ -511,7 +511,7 @@ fi
 
 # An rc with the pair but no block: setup --install does not add a block
 # (that turns on command wrapping) and says what to do; doctor reports it and
-# never edits, even when given the deprecated install arguments.
+# never edits.
 mg_home noblock
 printf '%s\n' 'export MG_BEFORE=1' "$MG_PAIR" >"$MG_HOME/.zshrc"
 cp "$MG_HOME/.zshrc" "$CASE_ROOT/mg-noblock.before"
@@ -524,7 +524,7 @@ else
   not_ok "setup --install leaves an rc without a block unchanged and names the gitleaks pair"
   sed 's/^/  out: /' "$CASE_ROOT/mg.out"
 fi
-mg doctor --install
+mg doctor
 if cmp -s "$CASE_ROOT/mg-noblock.before" "$MG_HOME/.zshrc" && [ "$(mg_backups .zshrc)" = 0 ] \
    && grep -F "shell integration: $MG_HOME/.zshrc still has the two gitleaks PATH lines an earlier setup --install advised; rerun " "$CASE_ROOT/mg.out" \
       | grep -qF " setup-shell --zsh (or /agent-guard:setup-shell) to remove them"; then

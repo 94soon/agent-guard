@@ -6,6 +6,7 @@
 - 같은 명령을 수천 번 이어 쓴 긴 Bash 명령도 core가 시간 제한 안에 판정합니다. 매번 다른 폴더로 가는 `cd`가 수천 번 이어져도 같습니다. 감사 기록 정리와, 플러그인 두 버전을 함께 쓸 때의 검사 결과 저장도 셸 엔진에 넘기지 않습니다. (94S-3320, 94S-3990)
 - `cd`가 이어진 명령에서 네이티브 core가 셸과 같은 방식으로 폴더를 따라갑니다. (94S-4004)
 - 바뀐 동작: 네이티브 core가 보호 파일 이름을 명령에서 맡은 역할로 판정합니다. 파일을 여는 자리면 막고, 검색어나 커밋 메시지 같은 글이면 명령의 어느 자리에서든 통과하며, 역할을 알 수 없으면 막습니다. 폴더를 통째로 읽는 `grep -r`, `rg` 같은 검색은 그 폴더에 있는 보호 파일을 빼고 실행하고, 폴더 안을 끝까지 훑지 못하면 보호 목록 전체를 뺍니다. 시험용 설정 `AGENT_GUARD_TREE_SHADOW`는 없앱니다. (94S-3765, 94S-3793)
+- 없앤 동작(Removed): `agent-guard doctor`가 설치 인자(`--install`, `--install-gitleaks-helper`, `--gitleaks-version`, `--gitleaks-checksum`)를 받지 않습니다. 아무것도 진단하거나 설치하지 않고 종료 상태 2로 끝나며 `setup` 명령을 알려 줍니다. `doctor --install …`을 쓰던 스크립트는 같은 인자로 `agent-guard setup`을 부르세요. 인자 없는 `doctor`와 `doctor --help`는 그대로입니다. (94S-3161)
 - 없앤 동작(Removed): 환경 변수 `AGENT_GUARD_PII_HOOK_REQUEST`를 읽지 않습니다. 이 값을 `1`로 두고 `agent-guard pii-filter`를 직접 부르던 사람은 요청 제한 시간이 5초에서 `AGENT_GUARD_PII_TIMEOUT_SECONDS`(기본 30초)로 바뀝니다. 5초를 유지하려면 `AGENT_GUARD_PII_TIMEOUT_SECONDS=5`를 설정하세요. 훅이 보내는 요청은 지금처럼 5초를 넘지 않습니다. (94S-3161)
 
 ## v3.22.7 - 2026-12-25

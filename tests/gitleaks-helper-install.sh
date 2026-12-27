@@ -635,14 +635,6 @@ HTTP
   hook "echo $marker" AGENT_GUARD_GITLEAKS_BIN_DIR="$P" PATH="$CASE/path-gl:$PATH"
   expect "and hook scans then run the official build through the helper, with the same deny" \
     '[ "$(cat "$CASE/h.status")" = "$missing_status" ] && grep -qF -- "--gitleaks|$P/gitleaks|" "$CALLS"'
-  # Never from doctor, which only passes install arguments on while they are
-  # deprecated: it installs nothing in place of a working gitleaks.
-  P="$CASE/p-path-doctor"
-  : >"$URLS"
-  env PATH="$TOOLS_PATH" TMPDIR="$CASE/tmp" AGENT_GUARD_GITLEAKS_BIN_DIR="$P" \
-    "$GUARD" doctor --install --gitleaks-checksum "$gl_sum" >"$CASE/s.out" 2>"$CASE/s.err"
-  expect "doctor with install arguments does not replace the PATH build" \
-    '[ ! -e "$P/gitleaks" ] && [ "$(urls)" = 0 ] && grep -q "gitleaks already available" "$CASE/s.err"'
   # The helper turned off: the PATH build stays.
   P="$CASE/p-path-off"
   si "$P" AGENT_GUARD_GITLEAKS_HELPER=off

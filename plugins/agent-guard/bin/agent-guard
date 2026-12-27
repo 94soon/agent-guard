@@ -12985,7 +12985,14 @@ doctor_personal_exceptions_report() {
 }
 
 do_doctor() {
-  SETUP_VIA_DOCTOR=1
+  # Only the first argument matters: do_setup stops at --help and at any
+  # argument it does not know. The message never repeats a value.
+  case ${1:-} in
+    --install|--install-gitleaks-helper|--gitleaks-version|--gitleaks-version=*|--gitleaks-checksum|--gitleaks-checksum=*)
+      cli_ref_init
+      die "doctor: install arguments are not accepted; to install, run $AG_CLI_REF setup with --install or --install-gitleaks-helper"
+      ;;
+  esac
   do_setup "$@"
   doctor_status=$?
   if [ -e .gitleaksignore ] || [ -L .gitleaksignore ]; then
