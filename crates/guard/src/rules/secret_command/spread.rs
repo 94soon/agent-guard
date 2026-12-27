@@ -3,7 +3,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cmdfacts::text::{holds, is_name_byte, is_one_of, name_len};
+use cmdfacts::glob::meets;
+use cmdfacts::text::{basename, holds, is_name_byte, is_one_of, name_len};
 use cmdfacts::{
     Command, Fact, Kind, Node, Part, Piece, Redirect, Role, Script, Shape, Word, assigns, literal,
     output, words_of,
@@ -183,10 +184,9 @@ impl Spread {
             Fact::Known(name) => name,
             _ => b"$",
         };
-        let writes = |w: &&&Word| {
-            let is_device = literal(w).is_some_and(|w| w.starts_with(b"/dev/"));
-            w.role == Role::Write && !is_device
-        };
+        // What it reads becomes words of the command.
+        given |= stdin && command.wrappers.iter().any(|w| w == b"xargs");
+        let is_device = |w: &Word| literal(w).is_some_and(|w| w.starts_with(b"/dev/"));
         match name {
             _ if has_script => {}
             b"curl" | b"wget" => {
@@ -211,12 +211,24 @@ impl Spread {
             _ if is_one_of(name, "test [ [[ true false : unset set cd exit return") => {}
             _ => {
                 printed.out = given || stdin;
-                let is_tee = name == b"$" && {
-                    let first = words_of(command).nth(before.saturating_sub(1));
-                    first.is_some_and(|w| holds(&text[w.span.clone()], b"tee"))
+                // Where the table does not tell what the words are: a name that
+                // may be tee, or a tee behind a program that may run it.
+                let is_known = command.trusted && name != b"$";
+                let tee = match words_of(command).nth(before.saturating_sub(1)) {
+                    Some(first) if !is_known && may_be_tee(first, text) => Some(0),
+                    _ => {
+                        let is_tee = |w: &&Word| {
+                            let is_named = literal(w).is_some_and(|w| basename(w) == b"tee");
+                            is_named && w.role == Role::Unknown
+                        };
+                        args.iter().position(is_tee).map(|at| at + 1)
+                    }
                 };
-                let is_file = args.iter().any(|w| writes(&w)) || is_tee && !args.is_empty();
-                self.found |= self.sink == Leak::ToFile && stdin && is_file;
+                let is_file =
+                    |w: &&Word| !is_device(w) && !literal(w).is_some_and(|w| w.starts_with(b"-"));
+                let writes = args.iter().any(|w| w.role == Role::Write && !is_device(w))
+                    || tee.is_some_and(|at| args[at..].iter().any(is_file));
+                self.found |= self.sink == Leak::ToFile && stdin && writes;
                 // A function or an alias of the text.
                 if !command.trusted {
                     printed.out |= self.from_functions;
@@ -327,6 +339,14 @@ impl Spread {
                 Leak::ToFile => names_secret(name),
                 _ => names_secret(name) || has_secret_word(name),
             }
+    }
+}
+
+// Whether the shell may make the name of tee of this word.
+fn may_be_tee(word: &Word, text: &[u8]) -> bool {
+    match &word.value {
+        Fact::Known(values) => values.iter().any(|v| meets(basename(&v.bytes), b"tee")),
+        _ => holds(&text[word.span.clone()], b"tee"),
     }
 }
 
