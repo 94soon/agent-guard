@@ -4,7 +4,7 @@
     python3 -I tests/hook-times.py PROGRAM [--runs N]
 
 Makes a repository with 20,000 files in a temporary folder and asks about each
-command there. Runs none of them. Ends with 1 where the fastest answer is over
+command there, first without and then with 100 added rules. Runs none of them. Ends with 1 where the fastest answer is over
 its limit: other work on a shared runner slows the median, never the fastest.
 The limits are twice the goals on a developer's machine, for a slower runner.
 """
@@ -51,6 +51,42 @@ def make_repository(top, env):
             out.write("// changed\n")
 
 
+def add_rules(home):
+    folder = f"{home}/.config/agent-guard"
+    os.makedirs(folder, 0o700)
+    kinds = ['command = "tool{} apply"', 'file = "exports{}/*.csv"', 'tool = "mcp__mail{}__send"']
+    with open(f"{folder}/rules.toml", "w") as out:
+        out.write("version = 1\n")
+        for n in range(50):
+            out.write(f'[[rule]]\nid = "call-{n}"\neffect = "deny"\n{kinds[n % 3].format(n)}\n')
+    with open(f"{folder}/secrets.toml", "w") as out:
+        out.write("version = 1\n")
+        for n in range(50):
+            out.write(f"[[rules]]\nid = \"value-{n}\"\nregex = '''\\bcust{n}-[0-9]{{8}}\\b'''\n"
+                      f'keywords = ["cust{n}-"]\n')
+
+
+def count_slow(options, top, env):
+    slow = 0
+    for command, limit in COMMANDS:
+        call = json.dumps({"session_id": "t", "hook_event_name": "PreToolUse",
+                           "tool_name": "Bash", "tool_input": {"command": command},
+                           "cwd": top}).encode()
+        times = []
+        for _ in range(options.runs):
+            begun = time.perf_counter()
+            answer = subprocess.run([options.program, "hook", "claude", "hook-pre-tool"],
+                                    input=call, cwd=top, env=env, capture_output=True)
+            times.append((time.perf_counter() - begun) * 1000)
+            if answer.returncode != 0:
+                raise SystemExit(f"{command}: status {answer.returncode}\n{answer.stderr.decode()}")
+        fastest = min(times)
+        slow += fastest > limit
+        print(f"{'ok' if fastest <= limit else 'not ok'} - {fastest:.1f} ms, median "
+              f"{statistics.median(times):.1f}, limit {limit}: {command}")
+    return slow
+
+
 def main():
     options = argparse.ArgumentParser()
     options.add_argument("program", type=os.path.abspath)
@@ -64,23 +100,10 @@ def main():
             os.mkdir(f"{folder}/{name}", 0o700)
         top = f"{folder}/work"
         make_repository(top, env)
-        slow = 0
-        for command, limit in COMMANDS:
-            call = json.dumps({"session_id": "t", "hook_event_name": "PreToolUse",
-                               "tool_name": "Bash", "tool_input": {"command": command},
-                               "cwd": top}).encode()
-            times = []
-            for _ in range(options.runs):
-                begun = time.perf_counter()
-                answer = subprocess.run([options.program, "hook", "claude", "hook-pre-tool"],
-                                        input=call, cwd=top, env=env, capture_output=True)
-                times.append((time.perf_counter() - begun) * 1000)
-                if answer.returncode != 0:
-                    raise SystemExit(f"{command}: status {answer.returncode}\n{answer.stderr.decode()}")
-            fastest = min(times)
-            slow += fastest > limit
-            print(f"{'ok' if fastest <= limit else 'not ok'} - {fastest:.1f} ms, median "
-                  f"{statistics.median(times):.1f}, limit {limit}: {command}")
+        slow = count_slow(options, top, env)
+        add_rules(env["HOME"])
+        print("With 100 added rules:")
+        slow += count_slow(options, top, env)
     raise SystemExit(slow > 0)
 
 
