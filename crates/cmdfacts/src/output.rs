@@ -207,8 +207,9 @@ pub fn changes_settings(command: &Command) -> bool {
     let Some(at) = words.iter().position(|w| *w == Some(b"config")) else {
         return false;
     };
-    let is_option = |w: &&Option<&[u8]>| w.is_some_and(|w| w.starts_with(b"-"));
-    let (options, operands): (Vec<_>, Vec<_>) = words[at + 1..].iter().partition(is_option);
+    let is_option = |w: &Option<&[u8]>| w.is_some_and(|w| w.starts_with(b"-"));
+    let (options, operands): (Vec<_>, Vec<_>) =
+        words[at + 1..].iter().copied().partition(is_option);
     let reads = "--get --get-all --get-regexp --get-urlmatch --list -l";
     let is_read = |w: &Option<&[u8]>| w.is_some_and(|w| is_one_of(w, reads));
     let only_scope = |w: &Option<&[u8]>| {

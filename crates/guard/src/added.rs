@@ -1,6 +1,6 @@
 //! The rules that a company or a user adds in a `rules.toml`. They only make the
 //! guard stricter: they are asked about calls that all its own rules pass. The
-//! file can also hold exceptions, see [`crate::allow`].
+//! file can also hold exceptions for values that were found.
 
 use std::collections::HashSet;
 use std::fmt;

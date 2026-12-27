@@ -78,7 +78,7 @@ pub fn left_out(input: &Value, lists: &Lists, world: &World<'_>) -> LeftOut {
 }
 
 fn goes_through_link(folder: &Path) -> bool {
-    folder.ancestors().any(|part| part.is_symlink())
+    folder.ancestors().any(Path::is_symlink)
 }
 
 /// `glob` with the exclusions it lacks at its end, where they win over what

@@ -6,7 +6,7 @@
 //! |---|---|
 //! | A prompt | all of them |
 //! | Tool output, which is masked | those of [`Class::Key`] and [`Class::Assigned`] |
-//! | A command, an edit and the repository | those of the rules of gitleaks, of the user, and in [`OWN_RULES_THAT_BLOCK`] |
+//! | A command, an edit and the repository | those of the rules of gitleaks, of the user, and in `OWN_RULES_THAT_BLOCK` |
 //!
 //! Personal data, which only an added rule finds, is masked in output and passes
 //! everywhere else.

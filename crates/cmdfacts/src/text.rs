@@ -2,7 +2,7 @@
 
 /// What a command substitution gives for this output: without NUL bytes and
 /// without the newlines at the end.
-pub fn captured(mut bytes: Vec<u8>) -> Vec<u8> {
+pub(crate) fn captured(mut bytes: Vec<u8>) -> Vec<u8> {
     bytes.retain(|b| *b != 0);
     while bytes.last() == Some(&b'\n') {
         bytes.pop();
