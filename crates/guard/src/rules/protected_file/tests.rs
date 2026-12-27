@@ -752,6 +752,11 @@ fn a_command_that_may_not_be_what_its_name_says_blocks() {
             "alias grep=cat; grep .env",
             "grep() { cat .env; }; grep a",
             "PATH=.:$PATH; grep '\\.env' a",
+            "export PATH=.; grep '\\.env' a",
+            "export \"PATH=.\"; grep '\\.env' a",
+            "declare \"PATH=$X\"; grep '\\.env' a",
+            "X=./src; export -- \"PATH=$X\"; grep '\\.env' a",
+            "c='nice grep'; alias grep=cat; $c .env",
             "cp x bin/grep; grep '\\.env' a",
             "./grep '\\.env' a",
             "$tool '\\.env' a",
@@ -766,6 +771,9 @@ fn a_command_that_may_not_be_what_its_name_says_blocks() {
     all(
         &[
             ". ./tools.sh; cat \"$f\"",
+            "export PATH; grep '\\.env' a",
+            "export \"X=1\"; grep '\\.env' a",
+            "c='echo see .env'; $c",
             "cat 'open",
             "$tool $(date) \"$x\"",
             "eval \"$x\"",
@@ -1214,7 +1222,7 @@ fn a_file_is_looked_for_in_every_folder_a_series_of_cd_may_end_in() {
         ("env -vS '-C held cat .env.example'", true),
         ("env -vS 'env -C held cat' .env.example", true),
         ("env -S 'cat .env.example'", false),
-        // Other programs fill in `{}` too.
+        // A few other programs fill in `{}` too.
         ("parallel cat {}/.env.example ::: a", true),
         ("ls | parallel make -C {} @", true),
         ("ls | parallel 'cd {} && cat .env.example'", true),
@@ -1224,7 +1232,11 @@ fn a_file_is_looked_for_in_every_folder_a_series_of_cd_may_end_in() {
         ("gfind plain -exec cat {}/.env.example \\;", true),
         ("busybox find plain -exec make -C {} @ \\;", true),
         ("gfind plain -name .env.example -exec cat {} \\;", false),
+        ("nice2 parallel make -C {} @ ::: a", true),
+        // To most programs it is an empty object.
         ("x --set '{a}' .env.example", false),
+        ("npx eslint --rule '{}' .env.example", false),
+        ("curl -d '{}' -o .env.example https://a.b/c", false),
         // Brackets.
         ("make -C [[:alpha:]]eld @", true),
         ("make -C []h]eld @", true),

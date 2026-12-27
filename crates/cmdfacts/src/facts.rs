@@ -479,6 +479,16 @@ impl State<'_> {
                 }
                 Fact::Unread => break,
                 _ => {
+                    // It is judged like an `eval` of the same words.
+                    if let Some(line) = self.split_line(&words[at..], text) {
+                        command.name = Fact::Known(b"eval".to_vec());
+                        for word in &mut words[at..] {
+                            word.role = Role::Program("sh");
+                        }
+                        let script = self.inner(line, Cwd::clone(&command.cwd));
+                        words[at].script = script.map(|(script, _)| script);
+                        break;
+                    }
                     command.name = Fact::Runtime;
                     command.trusted = false;
                     break;
@@ -569,8 +579,7 @@ impl State<'_> {
         let args = words.get_mut(at + 1..).unwrap_or_default();
         if args.iter().any(|w| is_placed(w)) {
             // The command that find runs is among its words, and that of xargs
-            // where the table lacks one of its options. Any other program may
-            // fill in `{}` too.
+            // where the table lacks one of its options.
             let is_exec = |w: &Word| literal(w).is_some_and(|w| is_one_of(w, EXEC));
             let is = |known: &[u8]| matches!(&command.name, Fact::Known(name) if name == known);
             let finds = matches!(&command.name, Fact::Known(name)
@@ -581,6 +590,12 @@ impl State<'_> {
                 None if finds => args.len(),
                 _ => 0,
             };
+            let fills_in = |name: &[u8]| is_one_of(basename(name), FILLS);
+            let takes_place = finds
+                || is(b"xargs")
+                || !matches!(&command.name, Fact::Known(name) if !fills_in(name))
+                || args.iter().any(|w| literal(w).is_some_and(fills_in));
+            let has_place = |w: &Word| takes_place && has_place(w);
             let run = &args[runs..];
             let fills_folder = appends
                 || is(b"xargs")
@@ -621,6 +636,32 @@ impl State<'_> {
         self.fills = around;
         self.physical = physical;
         self.effects(command, text);
+    }
+
+    // The command that `c='rg x'; $c .` runs, where the value of the first word
+    // is known.
+    fn split_line(&self, words: &[&mut Word], text: &[u8]) -> Option<Vec<u8>> {
+        let mut line = Vec::new();
+        for piece in &words[0].pieces {
+            match &piece.part {
+                Part::Mark => {}
+                Part::Text => line.extend_from_slice(&text[piece.span.clone()]),
+                Part::Param(Some(name), _) => match &self.variable(name, Quote::Double)?[..] {
+                    [value] => line.extend_from_slice(&value.bytes),
+                    _ => return None,
+                },
+                _ => return None,
+            }
+        }
+        for word in &words[1..] {
+            let plain = |b: &u8| b.is_ascii_alphanumeric() || b"-_./=:,@%+".contains(b);
+            line.push(b' ');
+            line.extend_from_slice(match literal(word) {
+                Some(value) if value.iter().all(plain) => value,
+                _ => &text[word.span.clone()],
+            });
+        }
+        Some(line)
     }
 
     // Where a program that starts in `from` may work with these words: in a
@@ -869,6 +910,10 @@ impl State<'_> {
             b"export" | b"declare" | b"typeset" | b"local" | b"readonly" | b"read" | b"unset"
             | b"mapfile" | b"readarray" | b"getopts" | b"let" | b"printf" => {
                 // Other options (`typeset -L4`) change the value on its way.
+                // `export PATH` changes nothing.
+                let is_bare = |w: &Word| {
+                    name == b"export" && literal(w).is_some_and(|w| w.len() == name_len(w))
+                };
                 let as_given = words[1..].iter().all(|w| match literal(w) {
                     Some([b'-', letters @ ..]) => letters.iter().all(|b| b"rxg".contains(b)),
                     _ => true,
@@ -881,13 +926,14 @@ impl State<'_> {
                     self.all_misread.set(true);
                 }
                 for word in &words[1..] {
-                    if !as_given {
+                    if name != b"printf" && finds_programs(word, text) && !is_bare(word) {
+                        return self.distrust();
+                    } else if !as_given {
                         self.forget_all();
                     } else if assigns(word, text) {
                         self.assignment(word, text);
-                    } else if let Some(value) = literal(word) {
-                        let value = value.to_vec();
-                        self.forget(&value);
+                    } else if literal(word).is_some() {
+                        self.forget(&assigned_name(word, text));
                     } else if name != b"printf" {
                         self.forget_all();
                     }
@@ -1183,6 +1229,9 @@ impl Value {
 
 const EXEC: &str = "-exec -execdir -ok -okdir";
 
+// The other programs that fill in `{}` in the command they run.
+const FILLS: &str = "entr fd fdfind parallel rush watchexec xe";
+
 // Whether xargs or find puts something else in place of a part of the word.
 fn is_filled(word: &Word, fills: &[Vec<u8>]) -> bool {
     let Fact::Known(values) = &word.value else {
@@ -1380,12 +1429,21 @@ pub fn assigns(word: &Word, text: &[u8]) -> bool {
     name > 0 && (rest.starts_with(b"=") || rest.starts_with(b"+=") || subscript)
 }
 
+// The variable that a word such as `x=1`, `"x=$y"` or `x` names.
+fn assigned_name(word: &Word, text: &[u8]) -> Vec<u8> {
+    let mut name = match literal(word) {
+        Some(value) => value.to_vec(),
+        None => quote::dequote(&text[word.span.clone()]),
+    };
+    name.truncate(name_len(&name));
+    name
+}
+
 // An assignment that changes how a shell splits words, finds programs or starts.
 fn finds_programs(word: &Word, text: &[u8]) -> bool {
-    let raw = &text[word.span.clone()];
-    let name = &raw[..name_len(raw)];
+    let name = assigned_name(word, text);
     matches!(
-        name,
+        &name[..],
         b"IFS" | b"ENV" | b"BASH_ENV" | b"ZDOTDIR"
         // The zsh arrays that define what a name runs.
         | b"functions" | b"aliases" | b"galiases" | b"saliases" | b"commands"
