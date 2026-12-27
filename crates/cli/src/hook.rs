@@ -7,8 +7,9 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use guard::mask;
-use guard::secrets::Scanner;
+use guard::secrets::{Error, Scanner};
 use guard::{Block, Guard, Host, Lists, Patterns, Reason, World};
+use serde_json::Value;
 
 use crate::answer::{Answer, unfinished};
 use crate::deadline::Run;
@@ -16,6 +17,7 @@ use crate::event::{Event, Input};
 use crate::injected::{self, Injected};
 use crate::settings::{self, Settings};
 use crate::state::{Outcome, State};
+use crate::view;
 
 /// The kind of note that tells what was left out of a folder search.
 const SEARCH_NOTE: &str = "search";
@@ -106,11 +108,22 @@ impl Hook {
 
     fn before_tool(&mut self) -> Result<Answer, Block> {
         let (guard, world) = (&self.guard, self.world());
-        let change = match self.input.command() {
-            Some(command) => guard.check_command(command, &world)?,
-            None => guard.check_call(&self.input.tool, &self.input.tool_input, &world)?,
+        let (command, input) = (self.input.command(), &self.input.tool_input);
+        let checked = match command {
+            Some(command) => guard.check_command(command, &world),
+            None => guard.check_call(&self.input.tool, input, &world),
         };
-        let Some(change) = change else {
+        let shows_keys = self.settings.word(settings::DENY_READ_MODE) == "mask";
+        let checked = checked.map_err(|mut block| {
+            if shows_keys {
+                let home = Path::new(OsStr::from_bytes(&self.home));
+                let rules = view::rules(home, &self.settings);
+                let call = (&*self.input.tool, command, input);
+                guard.add_view(&mut block, call, rules, &world);
+            }
+            block
+        });
+        let Some(change) = checked? else {
             return Ok(Answer::default());
         };
         // Another hook can put the old command back, so the hook after the tool
@@ -145,14 +158,11 @@ impl Hook {
                 }
             }
             true if self.settings.word(settings::OUTPUT_REDACT) == "off" => Answer::default(),
-            true => {
-                let (tool, input) = (&self.input.tool, &self.input.tool_input);
-                match self.guard.mask_result(tool, input, &mut result, &[]) {
-                    Ok(mask::Outcome::Unchanged) => Answer::default(),
-                    Ok(outcome) => Answer::replaced(self.host, &result, outcome, None),
-                    Err(e) => self.unfinished(&e.to_string()),
-                }
-            }
+            true => match self.mask(&mut result) {
+                Ok(mask::Outcome::Unchanged) => Answer::default(),
+                Ok(outcome) => Answer::replaced(self.host, &result, outcome, None),
+                Err(e) => self.unfinished(&e.to_string()),
+            },
         };
         let (guard, world) = (&self.guard, self.world());
         if guard.may_change_files(&self.input.tool, self.input.command(), &world) {
@@ -167,6 +177,13 @@ impl Hook {
             }
         }
         answer
+    }
+
+    fn mask(&self, result: &mut Value) -> Result<mask::Outcome, Error> {
+        let values = known_values(&self.guard, &self.settings, &self.input.folder);
+        let values: Vec<&str> = values.iter().map(String::as_str).collect();
+        let (tool, input) = (&self.input.tool, &self.input.tool_input);
+        self.guard.mask_result(tool, input, result, &values)
     }
 
     /// Whether a search ran with all that was put into it before.
@@ -193,8 +210,7 @@ impl Hook {
             return Answer::default();
         }
         let mut error = self.input.take("error");
-        let (tool, input) = (&self.input.tool, &self.input.tool_input);
-        match self.guard.mask_result(tool, input, &mut error, &[]) {
+        match self.mask(&mut error) {
             Ok(mask::Outcome::Unchanged) => Answer::default(),
             Ok(_) => Answer {
                 outcome: Outcome::Warned,
@@ -305,6 +321,17 @@ impl Hook {
             outcome: Outcome::Warned,
             ..Answer::shown(self.host, self.event, &text, for_agent)
         }
+    }
+}
+
+/// The values that are masked because a protected file of this folder holds
+/// them. Only a user who lets agent-guard read these files has any.
+pub fn known_values(guard: &Guard, settings: &Settings, folder: &Path) -> Vec<String> {
+    let reads = settings.word(settings::DENY_READ_MODE) == "mask"
+        && settings.word(settings::KNOWN_VALUE_REDACT) == "on";
+    match reads {
+        true => guard.known_values(folder),
+        false => Vec::new(),
     }
 }
 

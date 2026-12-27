@@ -22,6 +22,7 @@ pub mod secrets;
 #[cfg(test)]
 mod tests;
 mod tools;
+pub mod view;
 mod world;
 
 pub use block::{Block, Host, Reason};

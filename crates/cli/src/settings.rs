@@ -38,6 +38,8 @@ enum Kind {
     /// One of these words, the loosest first, and the one without a setting. Any
     /// other word counts as the strictest.
     Ranked(&'static [&'static str], &'static str),
+    /// The path of a file that adds to a check. All that are set count.
+    Added,
     /// A setting that makes no check looser.
     Free,
 }
@@ -51,7 +53,7 @@ const NAMES: [(&str, Kind); 13] = [
     (GITLEAKS_CONFIG, Kind::File),
     (KNOWN_VALUE_REDACT, Kind::Ranked(&["off", "on"], "on")),
     (LOG_MODE, Kind::Free),
-    (MASK_DENY_VALUES, Kind::Free),
+    (MASK_DENY_VALUES, Kind::Added),
     (OUTPUT_REDACT, Kind::Ranked(&["off", "on"], "on")),
     (
         PROMPT_GUARD_MODE,
@@ -113,12 +115,17 @@ impl Settings {
     ) -> Self {
         let mut ignored = Vec::new();
         for (name, kind) in &NAMES {
-            let Some(value) = variable(name) else {
+            let Some(mut value) = variable(name) else {
                 continue;
             };
             let of_file = in_file.get(name).map(String::as_str);
             let counts = match kind {
-                Kind::Free => !value.is_empty(),
+                Kind::Added if !value.is_empty() => {
+                    // No line of the settings file holds a line break.
+                    value.extend(of_file.map(|file| format!("\n{file}")));
+                    true
+                }
+                Kind::Added | Kind::Free => !value.is_empty(),
                 _ if of_file == Some(&value) => true,
                 Kind::File if value.is_empty() => continue,
                 Kind::File => false,
@@ -163,6 +170,12 @@ impl Settings {
     pub fn path(&self, name: &str) -> Option<&Path> {
         self.values.get(name).map(Path::new)
     }
+
+    /// The files of a setting that can have several.
+    pub fn paths(&self, name: &str) -> impl Iterator<Item = &Path> {
+        let value = self.values.get(name).map_or("", String::as_str);
+        value.lines().map(Path::new)
+    }
 }
 
 fn variable(name: &str) -> Option<String> {
@@ -206,7 +219,7 @@ fn read_lines(text: &str) -> Result<BTreeMap<&'static str, String>, String> {
             Some((name, Kind::Ranked(words, _))) => {
                 (*name, words.contains(&value) || is_old_word(name, value))
             }
-            Some((name, Kind::File)) => (*name, value.starts_with('/')),
+            Some((name, Kind::File | Kind::Added)) => (*name, value.starts_with('/')),
             Some((name, Kind::Free)) => (*name, !value.is_empty()),
             None => match RETIRED.iter().find(|retired| **retired == name) {
                 Some(retired) => (*retired, true),
@@ -291,6 +304,15 @@ mod tests {
         assert_eq!(settings.ignored, [DENY_READ_PATHS]);
         let settings = merged("AGENT_GUARD_DENY_READ_PATHS=/tmp/empty", &list);
         assert_eq!(settings.ignored, [""; 0]);
+    }
+
+    #[test]
+    fn a_file_that_adds_to_a_check_counts_beside_another() {
+        let variables = [(MASK_DENY_VALUES, "b")];
+        let settings = merged("AGENT_GUARD_MASK_DENY_VALUES=/a", &variables);
+        let files: Vec<_> = settings.paths(MASK_DENY_VALUES).collect();
+        assert_eq!(files, [Path::new("b"), Path::new("/a")]);
+        assert_eq!(merged("", &[]).paths(MASK_DENY_VALUES).count(), 0);
     }
 
     #[test]

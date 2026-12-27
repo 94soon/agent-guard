@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 use crate::secrets::{Error, Scanner};
 use crate::tools::is_figma_key;
 
-const MASK: &str = "[REDACTED]";
+pub(crate) const MASK: &str = "[REDACTED]";
 
 /// What the search for secrets in an output knows about its call.
 #[derive(Default)]
@@ -309,7 +309,7 @@ fn with_copies(text: &[u8], found: &[Found]) -> Result<Vec<Range<usize>>, Error>
 
 /// Whether a value is unlikely to be an ordinary word: eight bytes or more, and
 /// two of letters, digits and other characters.
-fn is_distinct(value: &[u8]) -> bool {
+pub(crate) fn is_distinct(value: &[u8]) -> bool {
     let kinds = [
         value.iter().any(u8::is_ascii_alphabetic),
         value.iter().any(u8::is_ascii_digit),

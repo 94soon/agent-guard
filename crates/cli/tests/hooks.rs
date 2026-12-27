@@ -204,6 +204,40 @@ fn an_output_is_masked_in_the_form_of_the_host() {
 }
 
 #[test]
+fn a_protected_file_shows_its_keys_when_the_user_wants_it() {
+    for host in HOSTS {
+        let session = Session::new("view", host);
+        session.write(".env", "# notes\nSEED=quiet-harbor-7\nPORT=8080\n");
+        let read = |command: &str| {
+            let answer = session.hook("hook-pre-tool", bash(command));
+            assert_eq!(answer.code, 2);
+            assert!(!answer.stderr.contains("quiet-harbor"), "{}", answer.stderr);
+            answer.stderr
+        };
+        assert!(!read("cat .env").contains("SEED"));
+
+        session.set("AGENT_GUARD_DENY_READ_MODE=mask\n");
+        let shown = read("cat .env");
+        let view = "\n# notes\nSEED=[REDACTED]\nPORT=[REDACTED]\n";
+        assert!(shown.ends_with(view), "{shown}");
+        assert!(read("head .env").contains("`cat FILE`"));
+
+        let folder = session.folder.path().join(".config/agent-guard");
+        fs::write(folder.join("mask-allow-keys.txt"), "PORT\n").unwrap();
+        assert!(read("cat .env").ends_with("\nPORT=8080\n"));
+        fs::write(folder.join("mask-allow-keys.txt"), ".*\n").unwrap();
+        assert!(read("cat .env").contains("mask-allow-keys.txt line 1"));
+        fs::write(folder.join("mask-deny-values.txt"), "SEED\n").unwrap();
+        assert!(read("cat .env").contains("line 1 of mask-deny-values.txt"));
+
+        let mut input = bash("make");
+        input["tool_response"] = json!({"stdout": "seed quiet-harbor-7"});
+        let masked = session.hook("hook-post-tool", input);
+        assert!(masked.stdout.to_string().contains("seed [REDACTED]"));
+    }
+}
+
+#[test]
 fn a_secret_in_a_changed_file_is_told_after_the_call_and_at_the_end() {
     let token = token();
     for host in HOSTS {

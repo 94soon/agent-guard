@@ -70,6 +70,8 @@ pub struct Block {
     /// What was found and what to do, in lines without a line break at the end.
     /// It never holds a secret value.
     pub text: String,
+    /// The protected file without its values, or nothing.
+    pub view: String,
 }
 
 impl Block {
@@ -77,6 +79,7 @@ impl Block {
         Block {
             reason,
             text: text.into(),
+            view: String::new(),
         }
     }
 
@@ -103,6 +106,9 @@ impl fmt::Display for Block {
         )?;
         for line in self.text.lines() {
             write!(f, "\nagent-guard: {line}")?;
+        }
+        if !self.view.is_empty() {
+            write!(f, "\n{}", self.view.trim_end())?;
         }
         Ok(())
     }

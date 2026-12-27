@@ -24,6 +24,7 @@ use crate::rules::secret_command::Leak;
 use crate::rules::{guard_config, protected_file, secret_command};
 use crate::secrets::{self, Scanner};
 use crate::tools::{self, Read};
+use crate::view::{self, View, ViewRules};
 use crate::world::World;
 
 /// What the calls of a session are judged by.
@@ -179,6 +180,64 @@ impl Guard {
             is_figma: tools::is_figma(tool),
         };
         self.scanner.mask_result(result, &known)
+    }
+
+    /// The secret values in the files of variables of a folder and of the
+    /// repository around it.
+    pub fn known_values(&self, folder: &Path) -> Vec<String> {
+        let top = folder.ancestors().find(|above| above.join(".git").exists());
+        let folders = [Some(folder), top.filter(|top| *top != folder)];
+        let values = folders.into_iter().flatten();
+        values
+            .flat_map(|folder| view::known_values(folder, &self.lists))
+            .collect()
+    }
+
+    /// Adds the view of the protected file that a call would have read to its
+    /// block, or why there is none. The text beside the rules is for the user.
+    pub fn add_view(
+        &self,
+        block: &mut Block,
+        (tool, command, input): (&str, Option<&str>, &Value),
+        rules: Result<(ViewRules, Option<String>), String>,
+        world: &World<'_>,
+    ) {
+        if !matches!(block.reason, Reason::ProtectedFile | Reason::Unreadable) {
+            return;
+        }
+        let path = match command {
+            Some(command) => view::shown_by_command(command),
+            None if tool == "Read" => {
+                let path = input["file_path"].as_str();
+                path.filter(|path| path.starts_with('/'))
+            }
+            None => None,
+        };
+        let Some(path) = path else {
+            let or_tool = match self.host {
+                Host::Claude => "the Read tool or ",
+                Host::Codex => "",
+            };
+            block.text += &format!(
+                "\nTo see its keys without the values, read the file alone, with {or_tool}\
+                 `cat FILE`."
+            );
+            return;
+        };
+        let path = normalize(path.as_bytes(), world.home);
+        let file = world.folder().join(OsStr::from_bytes(&path));
+        let view = rules.and_then(|(rules, note)| {
+            let view = View::read(&file)?.for_agent(&rules, &self.scanner)?;
+            Ok((view, note))
+        });
+        match view {
+            Ok((view, note)) => {
+                block.text += &note.map_or(String::new(), |note| format!("\n{note}."));
+                block.text += "\nThe file follows with [REDACTED] in the place of each value.";
+                block.view = view;
+            }
+            Err(why) => block.text += &format!("\nIts keys cannot be shown: {why}."),
+        }
     }
 
     /// Judges a call of any other tool, by what it writes, reads and sends.

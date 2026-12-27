@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use cmdfacts::glob::{bracket, fits};
 use cmdfacts::text::basename;
-use regex::bytes::Regex;
+use regex::bytes::{NoExpand, Regex};
 
 use crate::matcher::Matcher;
 use crate::names::Mode;
@@ -171,6 +171,24 @@ impl Patterns {
         };
         let mut lines = self.lines.iter();
         lines.find(|(_, p)| held(p)).map(|(number, _)| *number)
+    }
+
+    /// Whether an expression matches all of a text.
+    pub(crate) fn match_whole(&self, text: &[u8]) -> bool {
+        let is_whole = |pattern: &Regex| pattern.find(text).is_some_and(|m| m.len() == text.len());
+        self.lines.iter().any(|(_, pattern)| is_whole(pattern))
+    }
+
+    /// Puts `mark` in the place of every match.
+    pub(crate) fn replace(&self, text: &str, mark: &str) -> String {
+        let mut out = text.as_bytes().to_vec();
+        for (_, pattern) in &self.lines {
+            out = pattern
+                .replace_all(&out, NoExpand(mark.as_bytes()))
+                .into_owned();
+        }
+        // An expression can match a part of a character.
+        String::from_utf8_lossy(&out).into_owned()
     }
 }
 
