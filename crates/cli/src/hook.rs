@@ -3,7 +3,7 @@
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::SystemTime;
 
@@ -51,16 +51,16 @@ struct Hook {
     settings: Settings,
     guard: Guard,
     state: State,
-    home: Vec<u8>,
+    home: PathBuf,
     path: Vec<u8>,
 }
 
 impl Hook {
     fn new(run: Run) -> Result<Self, String> {
-        let variable = |name: &str| std::env::var_os(name).unwrap_or_default().into_vec();
-        let home = variable("HOME");
+        let variable = |name: &str| std::env::var_os(name).unwrap_or_default();
+        let home = PathBuf::from(variable("HOME"));
         let state = State::of_user();
-        let settings = Settings::of_user(Path::new(OsStr::from_bytes(&home)));
+        let settings = Settings::of_user(&home);
         if !settings
             .as_ref()
             .is_ok_and(|s| s.is_off(settings::LOG_MODE))
@@ -71,13 +71,12 @@ impl Hook {
         let input = Input::read(text)?;
         let settings =
             settings.map_err(|why| format!("the personal settings cannot be used: {why}"))?;
-        let folder = Path::new(OsStr::from_bytes(&home));
-        if let Some(why) = left_behind(run.event, &settings, folder) {
+        if let Some(why) = left_behind(run.event, &settings, &home) {
             return Err(why);
         }
-        let mut guard = guard(run.host, folder, &settings)?;
+        let mut guard = guard(run.host, &home, &settings)?;
         if run.event == Event::PreTool {
-            for mut added in rules::of_user(folder)? {
+            for mut added in rules::of_user(&home)? {
                 // Each use of an exception has to be in the log.
                 if settings.is_off(settings::LOG_MODE) {
                     added.allows.clear();
@@ -94,7 +93,7 @@ impl Hook {
             settings,
             state,
             home,
-            path: variable("PATH"),
+            path: variable("PATH").into_vec(),
         })
     }
 
@@ -111,7 +110,7 @@ impl Hook {
 
     fn world(&self) -> World<'_> {
         World {
-            home: &self.home,
+            home: self.home.as_os_str().as_bytes(),
             cwd: self.input.folder.as_os_str().as_bytes(),
             path: &self.path,
             is_set: &|name| std::env::var_os(OsStr::from_bytes(name)).is_some(),
@@ -141,8 +140,7 @@ impl Hook {
         let shows_keys = self.settings.word(settings::DENY_READ_MODE) == "mask";
         let checked = checked.map_err(|mut block| {
             if shows_keys {
-                let home = Path::new(OsStr::from_bytes(&self.home));
-                let rules = view::rules(home, &self.settings);
+                let rules = view::rules(&self.home, &self.settings);
                 let call = (&*self.input.tool, command, input);
                 guard.add_view(&mut block, call, rules, &world);
             }
@@ -364,9 +362,8 @@ impl Hook {
                 names(&self.settings.retired)
             ));
         }
-        let home = Path::new(OsStr::from_bytes(&self.home));
-        let blocks = left_behind(Event::PreTool, &self.settings, home);
-        match blocks.map_or_else(|| rules::of_user(home), Err) {
+        let blocks = left_behind(Event::PreTool, &self.settings, &self.home);
+        match blocks.map_or_else(|| rules::of_user(&self.home), Err) {
             Err(why) => said.push(format!("Every call is blocked until this is fixed: {why}.")),
             Ok([company, _]) if !company.allows.is_empty() => {
                 let ids: Vec<&str> = company.allows.iter().map(|allow| &*allow.id).collect();
@@ -396,10 +393,9 @@ impl Hook {
     /// What to say if the shell of the user does not mask the commands that no
     /// hook sees.
     fn shell_notice(&self) -> Option<String> {
-        let home = Path::new(OsStr::from_bytes(&self.home));
-        let states = shell::rc_files(home)
+        let states = shell::rc_files(&self.home)
             .into_iter()
-            .map(|rc| shell::state(home, &rc));
+            .map(|rc| shell::state(&self.home, &rc));
         let is_loaded = std::env::var_os("AGENT_GUARD_SHELL_INIT_VERSION").is_some();
         let why = match states.max()? {
             // The user can load it from another file.
