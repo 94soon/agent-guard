@@ -130,7 +130,7 @@ jobs:
             printf -- '- Built from %s; the tag is a commit beside it.\n' "$base"
             printf -- '- The CLI reports %s and the plugin version is %s-rc.%s.\n' "$RELEASE_VERSION" "$RELEASE_VERSION" "$CANDIDATE"
             printf -- '- libexec/agent-guard-hook in the plugin is the attached core; native-hook-differential.json is its comparison with the CLI alone.\n'
-            printf -- '- The program of 4.0 checks the calls that the macOS arm64 core is offered a second time. It decides nothing: its reason codes go to agent-guard/compare/answers.log in the state folder.\n'
+            printf -- '- The program of 4.0 checks the calls that the macOS arm64 core is offered a second time. It decides nothing: its reason codes go to agent-guard-compare/answers.log beside the state folder.\n'
             printf -- '- setup --install-gitleaks-helper downloads from v%s, which is not published; an installed helper keeps working.\n\n' "$RELEASE_VERSION"
             printf 'Claude Code:\n\n'
             printf '    claude plugin marketplace remove agent-guard\n'

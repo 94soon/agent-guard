@@ -214,16 +214,17 @@ timing_write() {
   ) 2>/dev/null || :
 }
 # The program of 4.0 checks a copy of the saved input in the background, and its
-# answer is thrown away. compare/answers.log in the state directory gets one
-# line for each call: the time, host, hook, tool, the status this launcher gave,
-# "pass" or the reason code of the program, and its milliseconds.
+# answer is thrown away. agent-guard-compare/answers.log beside the state
+# directory gets one line for each call: the time, host, hook, tool, the status
+# this launcher gave, "pass" or the reason code of the program, and its
+# milliseconds.
 compared=
 compare_run() {
   umask 077
   cd=${XDG_STATE_HOME:-${HOME:-}/.local/state}/agent-guard
   # The first call finds no folder there, as before: the CLI makes it.
   [ -d "$cd" ] || exit 0
-  cd=$cd/compare
+  cd=$cd-compare
   # shellcheck disable=SC3067
   mkdir -p "$cd" && [ ! -L "$cd" ] && [ -O "$cd" ] || exit 0
   ct=$(timing_tool 9<&-)

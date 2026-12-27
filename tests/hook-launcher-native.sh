@@ -295,15 +295,15 @@ EOF
       XDG_STATE_HOME="$CS" NEW_MODE="$2" \
       "$PERSONAL" --run "$shell" "$NL" claude "$4" "$NC/3.0.9" >"$OUT" 2>"$ERR"
     cc_status=$?
-    [ "$2" = slow ] && [ -e "$CS/agent-guard/compare/answers.log" ] && compare_bad="$compare_bad ($1 $2: waited)"
+    [ "$2" = slow ] && [ -e "$CS/agent-guard-compare/answers.log" ] && compare_bad="$compare_bad ($1 $2: waited)"
     cc_tries=0
-    until [ -s "$CS/agent-guard/compare/answers.log" ] || [ "$cc_tries" -ge 100 ]; do
+    until [ -s "$CS/agent-guard-compare/answers.log" ] || [ "$cc_tries" -ge 100 ]; do
       cc_tries=$((cc_tries + 1))
       sleep 0.1
     done
     [ "$cc_status" -eq "$3" ] && ! grep -q 'for the host' "$OUT" && [ ! -s "$ERR" ] && no_leftover \
       && [ "$(cat "$CL.compared")" = "$payload" ] \
-      && [ "$(cut -f 2-6 "$CS/agent-guard/compare/answers.log" | tr '\t' '|')" = "claude|$4|$5" ] \
+      && [ "$(cut -f 2-6 "$CS/agent-guard-compare/answers.log" | tr '\t' '|')" = "claude|$4|$5" ] \
       || compare_bad="$compare_bad ($1 $2 $4)"
   }
   compare_case allow slow 0 hook-pre-tool 'Read|0|protected_file'
