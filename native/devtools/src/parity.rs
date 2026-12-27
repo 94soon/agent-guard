@@ -339,7 +339,17 @@ fn clear(base: &Path) -> Result<()> {
             continue;
         }
         if entry.file_type()?.is_dir() {
-            remove_tree(&entry.path())?;
+            // The launcher adds to SECOND_ANSWERS a little after its answer.
+            let mut removed = remove_tree(&entry.path());
+            for _ in 0..40 {
+                match &removed {
+                    Err(e) if e.kind() == std::io::ErrorKind::DirectoryNotEmpty => {}
+                    _ => break,
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                removed = remove_tree(&entry.path());
+            }
+            removed?;
         } else {
             std::fs::remove_file(entry.path())?;
         }
