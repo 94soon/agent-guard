@@ -115,6 +115,10 @@ jobs:
           native/devtools/target/release/agent-guard-devtools native-integration --core "$PWD/native/redaction-core/target/release/agent-guard-redact" --scanner "$RUNNER_TEMP/gitleaks"
       - name: Developer tool compatibility contracts
         run: sh tests/devtools.sh "$PWD/native/devtools/target/release/agent-guard-devtools" "$RUNNER_TEMP/gitleaks"
+      - name: Install zsh for the shell integration suites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zsh
       # Partition 4 of tests/run.sh is split into three parts (the other two run in
       # scanner-partitions); the job ran 18 to 22 minutes of one 25-minute limit.
       - name: Native scanner and output regression partition (part 1)
