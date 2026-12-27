@@ -47,6 +47,9 @@
 # unlisted: gitleaks-helper README\.md the name of a file in a temporary repository
 # unlisted: hook-instruction-count README\.md the name of a file in a temporary repository
 # unlisted: hook-instruction-count tests/fixtures/mock-gitleaks fallback without cc, which the runner has
+# unlisted: native-platforms Cargo\.lock the name of a lockfile that a check reads apart
+# unlisted: native-redaction Cargo\.lock the name of a lockfile that a check reads apart
+# unlisted: bash-parity Cargo\.lock the name of a lockfile that a check reads apart
 set -eu
 # Match bytes, not characters: git prints a name that is not valid UTF-8 as
 # raw bytes, which a UTF-8 locale's '.' would not match.
