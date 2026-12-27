@@ -1,4 +1,4 @@
-<!-- translated-from: docs/installation.md; source-blob: e5bcf0ff53bcade78a2312dc95683a58612e1d81 -->
+<!-- translated-from: docs/installation.md; source-blob: 631c5d8444b72b33119a0d6b54dee825c296f67a -->
 
 <a id="installing-agent-guard"></a>
 
@@ -272,6 +272,23 @@ agent-guard plugin update --host all
 ```
 
 기존 marketplace가 이전 릴리스에 고정되어 있으면 `plugin update`는 변경 전에 멈추고, 공식 host 관리 도구로 제거하고 재설치하는 정확한 명령을 출력합니다. 해당 복구 순서에 따라 실행하고 host를 재시작한 다음, 플러그인 내부 설정과 수용 검사를 다시 실행하고 변경된 Codex hook을 다시 신뢰하도록 승인하세요. 그 컴퓨터에 설치된 host만 대상으로 합니다. Jamf로 관리하는 Claude Code는 관리자 배포를 통해 managed marketplace 태그를 올리세요.
+
+<a id="before-the-next-major-version"></a>
+
+## 다음 메이저 버전에서 바뀌는 것
+
+다음 메이저 버전에서 아래 기능이 빠지거나 다른 것으로 바뀝니다. 이번 버전에서는 지금처럼 동작합니다. 켜 둔 기능이 있으면 Claude Code나 Codex가 세션을 시작할 때 버전마다 한 번 알려 줍니다(기록을 남기지 않는 `AGENT_GUARD_LOG_MODE=off`에서는 세션을 시작할 때마다). 명령은 실행할 때마다 표준 오류로 알리고, Action 입력은 workflow 실행에서 GitHub가 경고합니다.
+
+| 지금의 기능 | 다음 메이저 버전에서 | 할 일 |
+| --- | --- | --- |
+| [정책 묶음(policy pack)](configuration.md#policy-packs)(영어) | agent-guard 설정 폴더의 규칙 파일 두 개로 바뀝니다: `secrets.toml`(무엇을 찾을지)과 `rules.toml`(무엇을 막거나 물을지) | 업그레이드한 뒤에는, 가리기만 하는 묶음이라도 묶음이 보는 호출이 막힙니다. 묶음을 규칙 파일로 옮기거나 묶음 파일을 지우면 풀립니다. |
+| [개인정보 검사](configuration.md#pii-handling)(영어, `AGENT_GUARD_PII_*` 설정) | `secrets.toml`의 규칙이 됩니다. 외부 서비스 연결(`http`, `pleno`)은 끝납니다. | 업그레이드한 뒤에는, `mask`로 쓰던 경우에도 이 검사가 보는 호출이 막힙니다. 설정을 `secrets.toml`로 옮기거나 끄면 풀립니다. |
+| [컨테이너 보호](configuration.md#containers-other-sessions-own)(영어, `AGENT_GUARD_SESSION_ROLE`과 `protected-containers.txt`). 이름(`agent_type`)에 `review`가 들어간 Claude Code나 Codex 에이전트에는 설정이 없어도 켜져 있습니다. | 그런 에이전트에서도 없어집니다. 이 경우는 세션을 시작할 때 알리지 않습니다. | Claude Code나 Codex의 권한 규칙을 쓰세요. |
+| `AGENT_GUARD_KEY_NAME_REDACT`와 `AGENT_GUARD_WRITE_SECRET_MODE=suggest` | 없어집니다. 차단 메시지가 항상 줄, 규칙, 고치는 법을 알려 줍니다. | 설정을 지우세요. 이름 자체를 가리려면 업그레이드한 뒤 `secrets.toml`에 규칙을 더하세요. |
+| `agent-guard plugin install`, `update`, `uninstall`과 새 릴리스 확인 | 없어집니다. | Claude Code나 Codex의 플러그인 명령을 쓰세요. |
+| gitleaks 선택과 설치: `AGENT_GUARD_GITLEAKS_BIN`, `AGENT_GUARD_GITLEAKS_BIN_DIR`, `AGENT_GUARD_GITLEAKS_HELPER`로 시작하는 설정, `setup --install`, `setup --install-gitleaks-helper`, `checksum`, Action 입력 `gitleaks-version`, `gitleaks-checksum`, `require-checksum` | 필요 없어집니다. 규칙이 agent-guard 안에 들어갑니다. | 업그레이드할 때까지 그대로 두고, 그 뒤에 지우세요. |
+
+두 규칙 파일은 아직 쓸 수 없습니다. 형식은 그 파일을 읽는 버전과 함께 문서로 냅니다.
 
 <a id="removing-an-installation"></a>
 

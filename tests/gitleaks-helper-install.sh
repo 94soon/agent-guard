@@ -940,8 +940,12 @@ if [ -n "$target" ]; then
     shift
     printf '{"hook_event_name":"SessionStart","session_id":"hint-%s","cwd":"%s"}' "$$" "$CASE/work" \
       | env AGENT_GUARD_GITLEAKS_BIN_DIR="$HP" XDG_STATE_HOME="$ss_state" AGENT_GUARD_SHELL_INIT_VERSION="$version" "$@" \
-        "$GUARD" hook-session-start >"$CASE/ss.out" 2>"$CASE/ss.err"
+        "$GUARD" hook-session-start >"$CASE/ss.raw" 2>"$CASE/ss.err"
     echo "$?" >"$CASE/ss.status"
+    # These settings also get the notice of what the next major version drops
+    # (tests/personal-settings.sh); the hint is checked without it.
+    jq -c '.systemMessage |= sub("agent-guard: the next major version .*#before-the-next-major-version ?"; "")
+      | select(.systemMessage != "")' "$CASE/ss.raw" >"$CASE/ss.out"
   }
   quiet() { [ "$(cat "$CASE/ss.status")" = 0 ] && [ ! -s "$CASE/ss.out" ]; }
   S="$CASE/hs1"

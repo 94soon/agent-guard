@@ -1755,6 +1755,9 @@ do_plugin() {
     return 2
   fi
 
+  [ "$plugin_action" = status ] \
+    || info "$PROGRAM: the next major version removes agent-guard plugin install, update and uninstall; use the plugin commands of Claude Code or Codex instead"
+
   plugin_result=0
   case "$plugin_host" in
     claude)
@@ -11657,20 +11660,63 @@ session_start_helper_hint() {
   [ -z "$GITLEAKS_PROBE_CACHE_KEY" ] || [ "$ag_hh_seen" != "other $GITLEAKS_PROBE_CACHE_KEY" ] || return 1
   gitleaks_helper_state_usable && gitleaks_helper_blocker "$GITLEAKS_READY_BIN" || return 1
   if [ -n "$helper_blocker" ]; then
-    [ -z "$GITLEAKS_PROBE_CACHE_KEY" ] || session_start_helper_hint_record "other $GITLEAKS_PROBE_CACHE_KEY"
+    [ -z "$GITLEAKS_PROBE_CACHE_KEY" ] || session_start_record "$ag_hh_file" "other $GITLEAKS_PROBE_CACHE_KEY"
     return 1
   fi
-  session_start_helper_hint_record shown || return 1
+  session_start_record "$ag_hh_file" shown || return 1
   cli_ref_init
   GITLEAKS_HELPER_HINT="agent-guard: the optional warm gitleaks helper makes hooks faster; install it with: $AG_CLI_REF_HOOK setup --install-gitleaks-helper"
 }
 
-session_start_helper_hint_record() {
-  ag_hh_tmp=$(umask 077; mktemp "$ag_hh_file.XXXXXX" 2>/dev/null) || return 1
-  if ! { printf '%s\n' "$1" >"$ag_hh_tmp" && mv -f "$ag_hh_tmp" "$ag_hh_file"; } 2>/dev/null; then
-    rm -f "$ag_hh_tmp" 2>/dev/null || :
+# Replaces private state file $1 with the line $2.
+session_start_record() {
+  ss_tmp=$(umask 077; mktemp "$1.XXXXXX" 2>/dev/null) || return 1
+  if ! { printf '%s\n' "$2" >"$ss_tmp" && mv -f "$ss_tmp" "$1"; } 2>/dev/null; then
+    rm -f "$ss_tmp" 2>/dev/null || :
     return 1
   fi
+}
+
+# Names the features this person has on that the next major version drops, all
+# in one message, and records them, so a version tells each of them once.
+# Without a record (logging off) every session start tells it. Builtins only
+# unless there is something to tell. Sets AG_REMOVAL_NOTICE.
+session_start_removal_notice() {
+  AG_REMOVAL_NOTICE= rn_ids=
+  ! policy_packs_present || removal_notice_add policy 'Policy packs are replaced by two rule files in the agent-guard config folder, secrets.toml (what to find) and rules.toml (what to block or ask); after the upgrade, calls your pack looks at are blocked until you move the pack or remove it.'
+  case ${AGENT_GUARD_PII_HOOK_MODE:-off}${AGENT_GUARD_PII_PROVIDER:-} in
+    off) ;;
+    *) removal_notice_add pii 'Personal data checks (the AGENT_GUARD_PII settings) become rules in a new file, secrets.toml, and the connections to outside services (http and pleno) end; after the upgrade, calls they look at are blocked until you move the settings or switch them off.' ;;
+  esac
+  if [ -n "${AGENT_GUARD_SESSION_ROLE:-}" ] || [ -e "${HOME:-}/.config/agent-guard/protected-containers.txt" ]; then
+    removal_notice_add container 'The container guard (AGENT_GUARD_SESSION_ROLE and protected-containers.txt) is removed; use the permission rules of Claude Code or Codex.'
+  fi
+  case ${AGENT_GUARD_KEY_NAME_REDACT:-off} in
+    off) ;;
+    *) removal_notice_add key-name 'AGENT_GUARD_KEY_NAME_REDACT is removed; delete the setting. A block message will always name the line, the rule and how to fix it.' ;;
+  esac
+  [ "${AGENT_GUARD_WRITE_SECRET_MODE:-}" != suggest ] \
+    || removal_notice_add suggest 'AGENT_GUARD_WRITE_SECRET_MODE=suggest is removed; delete the setting. A block message will always name the line, the rule and how to fix it.'
+  [ -z "${AGENT_GUARD_GITLEAKS_BIN:-}${AGENT_GUARD_GITLEAKS_BIN_DIR:-}${AGENT_GUARD_GITLEAKS_HELPER:-}${AGENT_GUARD_GITLEAKS_HELPER_IDLE_SECONDS:-}${AGENT_GUARD_GITLEAKS_HELPER_MAX_RSS_MIB:-}${AGENT_GUARD_GITLEAKS_HELPER_TRACE:-}" ] \
+    || removal_notice_add gitleaks 'Choosing or installing gitleaks is no longer needed, because the rules come inside agent-guard; after the upgrade, delete your AGENT_GUARD_GITLEAKS_BIN, AGENT_GUARD_GITLEAKS_BIN_DIR and AGENT_GUARD_GITLEAKS_HELPER settings.'
+  [ -n "$rn_ids" ] || return 1
+  if [ -n "$AG_STATE_DIR" ]; then
+    rn_file=$AG_STATE_DIR/removal-notice rn_seen=
+    [ ! -f "$rn_file" ] || IFS= read -r rn_seen <"$rn_file" 2>/dev/null || :
+    case "$rn_seen " in "$VERSION "*) ;; *) rn_seen=$VERSION ;; esac
+    rn_told=$rn_seen
+    for rn_id in $rn_ids; do
+      case "$rn_seen " in *" $rn_id "*) ;; *) rn_seen="$rn_seen $rn_id" ;; esac
+    done
+    [ "$rn_seen" != "$rn_told" ] || return 1
+    session_start_record "$rn_file" "$rn_seen" || :
+  fi
+  AG_REMOVAL_NOTICE="agent-guard: the next major version drops or replaces features you have on. Nothing changes until you upgrade.$AG_REMOVAL_NOTICE How to move: $AG_REPO_URL/blob/main/docs/installation.md#before-the-next-major-version"
+}
+
+removal_notice_add() {
+  rn_ids="$rn_ids $1"
+  AG_REMOVAL_NOTICE="$AG_REMOVAL_NOTICE $2"
 }
 
 hook_session_start() {
@@ -11736,12 +11782,13 @@ hook_session_start() {
     fi
   fi
 
-  # The next two are for the user, so Codex's model context does not get them.
+  # The next three are for the user, so Codex's model context does not get them.
   user_message=$message
   # Only the settings file can set open here (personal_settings_apply).
   if [ "${AGENT_GUARD_INFRA_FAILURE_MODE:-}" = open ]; then
     user_message="${user_message:+$user_message }agent-guard: the next stable release removes AGENT_GUARD_INFRA_FAILURE_MODE=open, so delete that line from ~/.config/agent-guard/settings or change it to closed."
   fi
+  ! session_start_removal_notice || user_message="${user_message:+$user_message }$AG_REMOVAL_NOTICE"
   if session_start_helper_hint; then
     if [ -n "$user_message" ]; then user_message="$user_message $GITLEAKS_HELPER_HINT"; else user_message=$GITLEAKS_HELPER_HINT; fi
   fi

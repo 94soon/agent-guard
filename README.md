@@ -133,6 +133,7 @@ the way back to the shell engine are in
 | I need to… | Start here |
 | --- | --- |
 | Install a Claude Code or Codex plugin, CLI, Git hook, or Action | [Installation](docs/installation.md) |
+| See what the next major version drops and how to move | [Before the next major version](docs/installation.md#before-the-next-major-version) |
 | Understand host coverage and configure an integration | [Integrations](docs/integrations.md) |
 | Know which tool routes output masking reaches and how hosts differ | [Output masking coverage](docs/integrations.md#output-masking-coverage) |
 | Verify a setup and understand what the result proves | [Verification](docs/verification.md) |

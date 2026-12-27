@@ -124,6 +124,20 @@ checksum && grep -Fq 'fetching' "$CASE_ROOT/err" || accepted="no (no argument)"
 checksum '' && grep -Fq 'fetching' "$CASE_ROOT/err" || accepted="no (empty)"
 checksum 8.30.1 && grep -Fq 'fetching' "$CASE_ROOT/err" || accepted="no (version)"
 if [ "$accepted" = yes ]; then ok "checksum accepts no, empty and digits.digits.digits input"; else not_ok "checksum input accepted: $accepted"; fi
+# Each command the next major version removes says so on stderr alone; plugin
+# status and a plain setup stay.
+MOCK_HOSTS="$CASE_ROOT/mock-hosts"
+mkdir "$MOCK_HOSTS"
+printf '#!/bin/sh\nexit 1\n' >"$MOCK_HOSTS/claude"
+chmod +x "$MOCK_HOSTS/claude"
+told=
+for removed in checksum 'plugin install --host claude' 'setup --install' 'setup' 'plugin status --host claude'; do
+  # shellcheck disable=SC2086 # one word per argument
+  ag env AG_PLUGIN_TEST_MODE=1 AGENT_GUARD_GITLEAKS_CHECKSUMS_URL="file://$ROOT/tests/fixtures/gitleaks-checksums-mock.txt" \
+    PATH="$MOCK_HOSTS:$BASE_PATH" "$AG" $removed >"$CASE_ROOT/out" 2>"$CASE_ROOT/err"
+  told="$told$(grep -c 'next major version removes' "$CASE_ROOT/out")$(grep -c 'next major version removes' "$CASE_ROOT/err") "
+done
+if [ "$told" = '01 01 01 00 00 ' ]; then ok "a command that goes away says so on stderr alone"; else not_ok "removal notices of commands (stdout and stderr counts): $told"; fi
 rejected=yes
 reject() {
   checksum "$@"

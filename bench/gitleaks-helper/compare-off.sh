@@ -82,9 +82,12 @@ run() { # $1 cli, $2 fixture, $3 host, $4 log mode, $5 helper (empty: no setting
   mkdir -p "$CASE/home" "$CASE/xs"
   # The environment keeps the helper too: a CLI before the personal settings
   # file reads it there, and an equal value is not one the file overrides.
+  # The gitleaks directory is its default, spelled out: any gitleaks setting
+  # makes SessionStart say that the next major version drops them, so both
+  # sides say it.
   if [ -n "$5" ]; then
     (umask 077 && mkdir -p "$CASE/home/.config/agent-guard" \
-      && printf '%s\n' '# compare-off' ${helper:+"AGENT_GUARD_GITLEAKS_HELPER=$helper"} >"$CASE/home/.config/agent-guard/settings") || exit 1
+      && printf '%s\n' '# compare-off' "AGENT_GUARD_GITLEAKS_BIN_DIR=$CASE/home/.agent-guard/bin" ${helper:+"AGENT_GUARD_GITLEAKS_HELPER=$helper"} >"$CASE/home/.config/agent-guard/settings") || exit 1
   fi
   # The one-time SessionStart hint to install the helper differs with the
   # helper's state by design, and is shown once per install: compare the

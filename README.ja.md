@@ -1,4 +1,4 @@
-<!-- translated-from: README.md; source-blob: 9ae9a53a63e5d5ec7ec96d903a4589cca6f7647d -->
+<!-- translated-from: README.md; source-blob: f21fc7ddecac24f26288a72e20f6ec452c6f16e7 -->
 
 <p align="center">
   <a href="https://github.com/94soon/agent-guard/releases"><img src="docs/assets/icon.png" alt="Agent Guard icon" width="128" height="128"></a>
@@ -74,6 +74,7 @@ macOS arm64のClaude Codeでは、既定でネイティブコアがこのよう�
 | やりたいこと | 最初に読む文書 |
 | --- | --- |
 | Claude Code・Codexプラグイン、CLI、Git hook、Actionの導入 | [インストール](docs/installation.ja.md) |
+| 次のメジャーバージョンでなくなるものと移行方法の確認 | [次のメジャーバージョンで変わること](docs/installation.ja.md#before-the-next-major-version) |
 | hostごとの対応範囲と連携設定の理解 | [連携](docs/integrations.md) |
 | 出力マスキングが届くツール経路とhost間の違いの確認 | [出力マスキングの範囲](docs/integrations.md#output-masking-coverage) |
 | 導入の検証と結果が証明する範囲の理解 | [検証](docs/verification.ja.md) |

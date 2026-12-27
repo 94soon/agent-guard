@@ -1,4 +1,4 @@
-<!-- translated-from: docs/installation.md; source-blob: e5bcf0ff53bcade78a2312dc95683a58612e1d81 -->
+<!-- translated-from: docs/installation.md; source-blob: 631c5d8444b72b33119a0d6b54dee825c296f67a -->
 
 <a id="installing-agent-guard"></a>
 
@@ -275,6 +275,23 @@ agent-guard plugin update --host all
 ```
 
 既存のmarketplaceが以前のリリースに固定されていると、`plugin update` は変更前に停止し、公式のhost管理ツールによる削除と再導入の正確なコマンドを表示します。その復旧手順に従ってhostを再起動し、プラグイン内のセットアップと受け入れチェックをやり直して、変更されたCodexのhookを再度信頼する操作を行ってください。そのマシンに導入されたhostだけを対象にします。Jamf管理下のClaude Codeでは、管理者の展開手順でmanaged marketplaceのタグを進めてください。
+
+<a id="before-the-next-major-version"></a>
+
+## 次のメジャーバージョンで変わること
+
+次のメジャーバージョンでは、以下の機能がなくなるか、別のものに置き換わります。このバージョンではこれまでどおり動作します。有効にしている機能があれば、Claude CodeまたはCodexのセッション開始時に、バージョンごとに一度だけ知らせます（記録を残さない `AGENT_GUARD_LOG_MODE=off` では、セッションを開始するたびに知らせます）。コマンドは実行するたびに標準エラーで知らせ、Actionの入力についてはworkflowの実行時にGitHubが警告します。
+
+| 現在の機能 | 次のメジャーバージョンでは | 必要な対応 |
+| --- | --- | --- |
+| [ポリシーパック](configuration.md#policy-packs)（英語） | agent-guardの設定フォルダーにある二つのルールファイルに置き換わります。`secrets.toml`（何を見つけるか）と `rules.toml`（何をブロックし、何を確認するか）です。 | アップグレード後は、マスキングだけを行うパックでも、パックが見ている呼び出しがブロックされます。パックをルールファイルへ移すか、パックのファイルを削除すると解除されます。 |
+| [個人情報の検査](configuration.md#pii-handling)（英語、`AGENT_GUARD_PII_*` の設定） | `secrets.toml` のルールになります。外部サービスへの接続（`http` と `pleno`）は終了します。 | アップグレード後は、`mask` で使っていた場合でも、この検査が見ている呼び出しがブロックされます。設定を `secrets.toml` へ移すか、無効にすると解除されます。 |
+| [コンテナーの保護](configuration.md#containers-other-sessions-own)（英語、`AGENT_GUARD_SESSION_ROLE` と `protected-containers.txt`）。名前（`agent_type`）に `review` を含むClaude CodeまたはCodexのエージェントでは、設定がなくても有効です。 | そのようなエージェントでもなくなります。この場合は、セッション開始時には知らせません。 | Claude CodeまたはCodexの権限ルールを使ってください。 |
+| `AGENT_GUARD_KEY_NAME_REDACT` と `AGENT_GUARD_WRITE_SECRET_MODE=suggest` | なくなります。ブロック時のメッセージが、常に行、ルール、直し方を示します。 | 設定を削除してください。名前そのものをマスキングするには、アップグレード後に `secrets.toml` にルールを追加してください。 |
+| `agent-guard plugin install`、`update`、`uninstall` と、新しいリリースの確認 | なくなります。 | Claude CodeまたはCodexのプラグインコマンドを使ってください。 |
+| gitleaksの選択とインストール: `AGENT_GUARD_GITLEAKS_BIN`、`AGENT_GUARD_GITLEAKS_BIN_DIR`、`AGENT_GUARD_GITLEAKS_HELPER` で始まる設定、`setup --install`、`setup --install-gitleaks-helper`、`checksum`、Actionの入力 `gitleaks-version`、`gitleaks-checksum`、`require-checksum` | 不要になります。ルールはagent-guardに含まれます。 | アップグレードするまではそのまま残し、その後で削除してください。 |
+
+二つのルールファイルはまだ使えません。形式は、それらを読み込むバージョンと一緒に文書化します。
 
 <a id="removing-an-installation"></a>
 
