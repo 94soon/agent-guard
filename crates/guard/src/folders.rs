@@ -547,7 +547,7 @@ impl Searches<'_> {
         };
         let raw = &text[words[at].span.start..words[words.len() - 1].span.end];
         // Where a name is not trusted, no command behind it is read.
-        let xargs = name == b"xargs" || command.wrappers.iter().any(|w| w == b"xargs");
+        let xargs = name == b"xargs" || command.has_wrapper("xargs");
         let also_readers = self.also_readers;
         let opens = |raw| mentions(raw, false) || also_readers && reads(raw);
         if xargs && opens(raw) {

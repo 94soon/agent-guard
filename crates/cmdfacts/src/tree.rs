@@ -88,6 +88,13 @@ pub struct Command {
     pub cwd: Rc<Cwd>,
 }
 
+impl Command {
+    /// Whether the command runs behind `name`, as in `xargs cat`.
+    pub fn has_wrapper(&self, name: &str) -> bool {
+        self.wrappers.iter().any(|w| w == name.as_bytes())
+    }
+}
+
 /// `fd`, `op` and `target` in this order, blanks between the last two. The
 /// target of a here-document is its delimiter.
 #[derive(Clone, Debug, PartialEq)]

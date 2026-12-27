@@ -185,7 +185,7 @@ impl Spread {
             _ => b"$",
         };
         // What it reads becomes words of the command.
-        given |= stdin && command.wrappers.iter().any(|w| w == b"xargs");
+        given |= stdin && command.has_wrapper("xargs");
         let is_device = |w: &Word| literal(w).is_some_and(|w| w.starts_with(b"/dev/"));
         match name {
             _ if has_script => {}

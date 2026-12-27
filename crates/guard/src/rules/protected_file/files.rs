@@ -795,8 +795,8 @@ impl Files {
             Fact::Known(name) => name,
             _ => b"$",
         };
-        self.unordered |= is_one_of(name, "trap alias source . eval exec")
-            || command.wrappers.iter().any(|w| w == b"exec");
+        self.unordered |=
+            is_one_of(name, "trap alias source . eval exec") || command.has_wrapper("exec");
         let is_git = name == b"git";
         self.rest_now().git |= is_git;
         self.rest_now().fetches |= is_one_of(name, "curl wget");
@@ -834,7 +834,7 @@ impl Files {
         let is_target = |at: usize, w: &Word| {
             row.is_some() && w.role == Role::Write && (name != b"ln" || at == last)
         };
-        let by_xargs = command.wrappers.iter().any(|w| w == b"xargs");
+        let by_xargs = command.has_wrapper("xargs");
         let mut any = false;
         for (at, word) in words.iter().enumerate() {
             if is_target(at, word) || !self.may_be_any(word, text) {
@@ -894,7 +894,7 @@ impl Files {
         text: &[u8],
         stdin: Source,
     ) -> Source {
-        let is_wrapped = |name: &[u8]| command.wrappers.iter().any(|w| w == name);
+        let by_xargs = command.has_wrapper("xargs");
         let name: &[u8] = match &command.name {
             Fact::Known(name) => name,
             _ => b"$",
@@ -931,13 +931,13 @@ impl Files {
             }
         }
         self.give(b"_", words);
-        if (is_wrapped(b"exec") || name == b"exec") && words_of(command).count() == 1 {
+        if (command.has_wrapper("exec") || name == b"exec") && words_of(command).count() == 1 {
             self.exec.add(stdin);
         }
         let has_script = words_of(command).any(|w| w.script.is_some());
         let is_shell = is_one_of(name, "sh bash dash zsh ksh ash");
         // Names, or commands, from the standard input.
-        if is_wrapped(b"xargs") || is_shell && !has_script {
+        if by_xargs || is_shell && !has_script {
             self.name(stdin);
         }
         match name {
@@ -957,7 +957,7 @@ impl Files {
         if has_script {
             return runs;
         }
-        if command.trusted && !is_wrapped(b"xargs") {
+        if command.trusted && !by_xargs {
             match name {
                 b"read" | b"mapfile" | b"readarray" | b"getopts" => {
                     let from = stdin.and(words).and(self.value_of(b"@"));
@@ -988,7 +988,7 @@ impl Files {
         let mut printed = match row.map(|r| r.prints) {
             Some(Prints::Nothing) => return Source::NONE,
             // `xargs echo` prints its names.
-            Some(Prints::Words | Prints::Outside) if is_wrapped(b"xargs") => {
+            Some(Prints::Words | Prints::Outside) if by_xargs => {
                 return words.and(stdin);
             }
             Some(Prints::Words | Prints::Outside) => return words,
@@ -999,7 +999,7 @@ impl Files {
         for word in words_of(command).filter(|w| w.role == Role::Read) {
             printed.add(self.reads(word, text));
         }
-        if name == b"find" || is_wrapped(b"xargs") || name == b"git" || walks(command, name) {
+        if name == b"find" || by_xargs || name == b"git" || walks(command, name) {
             printed.add(Source::ANY);
         }
         printed

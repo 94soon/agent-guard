@@ -235,7 +235,7 @@ impl Uses {
             let redirect = |n: &Node| matches!(n.kind, Kind::Redirect(_));
             command.nodes.iter().any(redirect)
         };
-        self.by_xargs += usize::from(runs_by_xargs(command));
+        self.by_xargs += usize::from(command.has_wrapper("xargs"));
         // Also `docker exec x sh -c ...`.
         self.runs_text |= words_of(command)
             .filter_map(literal)
@@ -300,8 +300,7 @@ impl Uses {
                 | b"mkdir"
         );
         self.readers += usize::from(!named && !deaf);
-        self.output_moves |=
-            (name == b"exec" || command.wrappers.iter().any(|w| w == b"exec")) && redirects();
+        self.output_moves |= (name == b"exec" || command.has_wrapper("exec")) && redirects();
         self.reads_variables |= match name.as_slice() {
             b"trap" | b"alias" | b"source" | b"." | b"eval" => !scripts,
             b"set" | b"setopt" | b"shopt" => words_of(command).any(exports_all),
@@ -349,7 +348,7 @@ fn may_run(command: &Command, text: &[u8]) -> bool {
     let subcommand = words_of(command).filter(known).nth(1).is_some();
     let listed = is_listed(name) && !words_of(command).any(|w| w.role == Role::Unknown);
     !(command.trusted
-        && !command.wrappers.iter().any(|w| w == b"xargs")
+        && !command.has_wrapper("xargs")
         && !words_of(command).any(program)
         && !runs_files(name)
         && (listed || subcommand || is_quiet(name)))
@@ -378,10 +377,6 @@ fn runs_files(name: &[u8]) -> bool {
             | b"osascript"
             | b"ssh"
     )
-}
-
-fn runs_by_xargs(command: &Command) -> bool {
-    command.wrappers.iter().any(|w| w == b"xargs")
 }
 
 fn is_shell(name: &[u8]) -> bool {
@@ -731,7 +726,7 @@ impl Judge<'_> {
         };
         if reads
             && command.trusted
-            && !command.wrappers.iter().any(|w| w == b"xargs")
+            && !command.has_wrapper("xargs")
             && words_of(command).all(only_text)
         {
             out.clone()
@@ -896,7 +891,7 @@ impl Judge<'_> {
             }
         }
         // An operand xargs adds can be `-e`, or a file of the list.
-        let xargs = command.wrappers.iter().any(|w| w == b"xargs");
+        let xargs = command.has_wrapper("xargs");
         let last = words_of(command).last();
         let mut programs = 0;
         // What only the shell knows can be `-exec`.
@@ -1104,7 +1099,7 @@ impl Judge<'_> {
         command.trusted
             && !self.uses.runs_text
             // What it prints may be the words of another command.
-            && self.uses.by_xargs == usize::from(runs_by_xargs(command))
+            && self.uses.by_xargs == usize::from(command.has_wrapper("xargs"))
             && self.names.are_protected()
             && !is_listed(name)
             && !expands_braces(name)
@@ -1536,8 +1531,7 @@ fn loop_words(nodes: &[Node], text: &[u8]) -> Out {
     Out::Vars(name.into_iter().collect())
 }
 
-// Whether a here-document or a search gives the text. The shell engine lets
-// that go to a file of any name.
+// Whether a here-document or a search gives the text.
 fn is_fed(nodes: &[Node], text: &[u8]) -> bool {
     nodes.iter().any(|n| match &n.kind {
         Kind::Redirect(r) => matches!(&text[r.op.clone()], b"<<" | b"<<-"),
