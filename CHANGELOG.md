@@ -1,5 +1,17 @@
 ## Unreleased
 
+- 바뀐 동작: 셸 스크립트로 된 검사를 Rust 프로그램 하나로 바꿨습니다. macOS(Apple silicon, Intel)와 Linux(x86_64, arm64)에서 Claude Code와 Codex의 모든 훅, Git 훅, GitHub Action, CLI가 같은 프로그램으로 판정합니다. `gitleaks`와 `jq`는 필요 없습니다. 옮기는 법은 [설치 안내](https://github.com/94soon/agent-guard/blob/main/docs/installation.ko.md#moving-to-version-40)에 있습니다. (94S-4064, 94S-4022)
+  - 먼저 할 일: 정책 묶음(policy pack)이나 `AGENT_GUARD_PII_HOOK_MODE`가 남아 있으면 그 검사가 보던 호출이 막힙니다. `agent-guard rules check`가 옮기는 법을 알려 줍니다. Codex에서는 훅을 한 번 다시 신뢰해야 합니다. 셸 연동을 쓰면 `agent-guard setup-shell`을 한 번 다시 실행하세요.
+  - 보호 파일: 명령을 한 번 읽어 낱말마다 맡은 역할로 판정합니다. 파일을 여는 자리면 막고, 검색어나 커밋 메시지 같은 글이면 통과하고, 읽지 못하면 막습니다. 폴더 검색은 보호 파일을 빼고 실행합니다. 이름의 대소문자가 달라도 같은 이름으로 보고, 보호 파일이 있는 폴더에서 `cat *`처럼 읽는 것도 막습니다. 뒤의 둘은 `AGENT_GUARD_DENY_ANY_CASE=off`, `AGENT_GUARD_DENY_GLOB_READS=off`로 끕니다.
+  - 끝나지 않은 검사는 막습니다. `AGENT_GUARD_INFRA_FAILURE_MODE`는 없어졌습니다.
+  - 차단 메시지의 첫 줄은 `agent-guard: blocked; reason=<이유>; retry=<다시 할 수 있는지>`입니다. 이유는 일곱 가지입니다.
+  - 회사와 개인이 규칙을 더할 수 있습니다. `rules.toml`은 명령, 도구, 파일마다 막기, 묻기, 알리기를 정하고, `secrets.toml`은 찾을 비밀 값을 정합니다. `agent-guard rules check 폴더 --try '명령'`으로 쓰기 전에 시험합니다.
+  - 설정이 15개로 줄었습니다. 없어진 설정은 세션을 시작할 때 이름을 알려 주고 무시합니다.
+  - `AGENT_GUARD_DENY_BASH_PATTERNS`의 파일은 내장 검사를 대신하지 않고 더해집니다. 가린 보기의 표시는 `[MASKED]`에서 `[REDACTED]`로 바뀌었습니다.
+  - 없앤 동작(Removed): `setup --install`, `setup --install-gitleaks-helper`, `checksum`, `agent-guard plugin …`, 컨테이너 보호, 이름 가리기(`KEY_NAME_REDACT`), 쓰기 제안(`WRITE_SECRET_MODE`), 정책 묶음의 `read` 예외와 `value_shape` 예외.
+
+## v3.23.0 - 2026-12-27
+
 - 폐기 예정: 다음 메이저 버전에서 아래 기능이 빠지거나 바뀝니다. 켜 둔 기능이 있으면 세션을 시작할 때 버전마다 한 번 알리고, 없으면 아무것도 나오지 않습니다. 이번 릴리스의 판정과 가리기는 그대로입니다. 옮기는 법은 [설치 안내](https://github.com/94soon/agent-guard/blob/main/docs/installation.ko.md#before-the-next-major-version)에 있습니다. (94S-4065)
   - 정책 묶음(policy pack): agent-guard 설정 폴더의 규칙 파일 두 개, `secrets.toml`(무엇을 찾을지)과 `rules.toml`(무엇을 막거나 물을지)로 바뀝니다. 업그레이드한 뒤에는 가리기만 하는 묶음이라도, 옮기거나 그 파일을 지울 때까지 묶음이 보는 호출이 막힙니다.
   - 개인정보 검사(`AGENT_GUARD_PII_*`): `secrets.toml`의 규칙이 되고, 외부 서비스 연결 두 개(`http`, `pleno`)는 끝납니다. 업그레이드한 뒤에는 `mask`로 쓰던 경우에도, 옮기거나 끌 때까지 이 검사가 보는 호출이 막힙니다.
@@ -21,6 +33,25 @@
 - 없앤 동작(Removed): `agent-guard doctor`가 설치 인자(`--install`, `--install-gitleaks-helper`, `--gitleaks-version`, `--gitleaks-checksum`)를 받지 않습니다. 아무것도 진단하거나 설치하지 않고 종료 상태 2로 끝나며 `setup` 명령을 알려 줍니다. `doctor --install …`을 쓰던 스크립트는 같은 인자로 `agent-guard setup`을 부르세요. 인자 없는 `doctor`와 `doctor --help`는 그대로입니다. (94S-3161)
 - 없앤 동작(Removed): 환경 변수 `AGENT_GUARD_PII_HOOK_REQUEST`를 읽지 않습니다. 이 값을 `1`로 두고 `agent-guard pii-filter`를 직접 부르던 사람은 요청 제한 시간이 5초에서 `AGENT_GUARD_PII_TIMEOUT_SECONDS`(기본 30초)로 바뀝니다. 5초를 유지하려면 `AGENT_GUARD_PII_TIMEOUT_SECONDS=5`를 설정하세요. 훅이 보내는 요청은 지금처럼 5초를 넘지 않습니다. (94S-3161)
 - `agent-guard update`가 시험용 설정 없이 설치 스크립트를 시작합니다. (94S-3161)
+
+- docs: name the exact version and v3 in the GitHub Actions guide (94S-4087) (#1051)
+- 다음 메이저 버전에서 빠지는 기능을 켜 둔 사람에게 미리 알립니다 (94S-4065) (#1048)
+- 판정 사례의 macOS 불일치 두 건을 고칩니다 (94S-4030) (#1050)
+- core가 명령의 옵션을 프로그램과 같은 방식으로 읽습니다 (94S-4030) (#1042)
+- bash 3.2에서 백그라운드로 저장한 cat의 파일이 비지 않습니다 (94S-4048) (#1047)
+- 셸 래퍼가 파일로 저장하는 글을 바꾸지 않습니다 (94S-4017) (#1046)
+- fix: 이전 버전으로 되돌리는 update에 gitleaks 폴더를 다시 넘깁니다 (94S-3161) (#1045)
+- feat!: v3.14.0에서 알린 옛 동작 네 가지를 없앱니다 (94S-3161) (#1044)
+- cd가 이어진 명령에서 core가 셸처럼 폴더를 따라갑니다 (94S-4004) (#1041)
+- 가리기 기록만 켠 개인 설정 파일이 있어도 core가 도구 호출을 판정합니다 (94S-4001) (#1040)
+- 다른 폴더로 가는 cd가 많은 명령도 core가 제한 시간 안에 판정합니다 (94S-3990) (#1039)
+- Claude의 Bash 호출을 기본으로 native core가 판정합니다 (94S-3320) (#1033)
+- test: 판정 사례의 명령을 GitHub 러너의 닫힌 샌드박스에서만 실행합니다 (94S-3969) (#1034)
+- ci: hold the whole mutation concurrency block and correct the culprit guide (94S-3986) (#1037)
+- ci: main push mutation 실행을 가장 새 commit 하나로 모읍니다 (94S-3982) (#1035)
+- native core가 보호 경로를 명령 나무로 판정하고, 폴더 검색에서 보호 파일을 뺍니다 (94S-3765, 94S-3793) (#1014)
+- fix: 검사가 답하지 못하면 셸로 다시 검사하지 않고 막습니다 (94S-3720, 94S-3626, 94S-3774) (#1013)
+- Bash 밖의 도구는 경로 칸으로만 판정하고, 폴더 검색은 보호 파일을 빼고 실행합니다 (94S-3792) (#1011)
 
 ## v3.22.7 - 2026-12-25
 

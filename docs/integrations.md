@@ -89,12 +89,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: 94soon/agent-guard@v3.22.7
+      - uses: 94soon/agent-guard@v3.23.0
         with:
           paths: "."
 ```
 
-`@v3.22.7` is an exact version: it never changes, so you raise it yourself, while
+`@v3.23.0` is an exact version: it never changes, so you raise it yourself, while
 `@v3` receives fixes by itself, but what it points to can change. You can also pin
 a commit SHA.
 
