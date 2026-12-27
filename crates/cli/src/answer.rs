@@ -1,5 +1,6 @@
 //! What a hook answers, in the form that each host reads.
 
+use guard::added::{Effect, Rule};
 use guard::mask;
 use guard::{Block, Change, Host, Reason};
 use serde_json::{Value, json};
@@ -20,6 +21,8 @@ pub struct Answer {
     pub outcome: Outcome,
     /// The code of the rule that blocked.
     pub rule: Option<&'static str>,
+    /// The added rules that fit, each as `effect:id`.
+    pub added: Vec<String>,
 }
 
 impl Answer {
@@ -57,6 +60,66 @@ impl Answer {
         let mut answer = Answer::default();
         answer.say(json!({"hookSpecificOutput": output}));
         answer
+    }
+
+    /// Adds what the rules of a company or the user do with a call that passes.
+    /// `may_ask` tells whether the user sees a question.
+    pub fn apply(&mut self, host: Host, rules: &[&Rule], may_ask: Result<(), &str>) {
+        let event = Event::PreTool;
+        self.added = (rules.iter())
+            .map(|rule| {
+                let effect = match rule.effect {
+                    _ if rule.counts_only => "count",
+                    Effect::Warn => "warn",
+                    Effect::Ask => "ask",
+                    Effect::Deny => "deny",
+                };
+                format!("{effect}:{}", rule.id)
+            })
+            .collect();
+        let active = || rules.iter().filter(|rule| !rule.counts_only);
+        let Some(effect) = active().map(|rule| rule.effect).max() else {
+            return;
+        };
+        let strictest = active().filter(|rule| rule.effect == effect);
+        let named: Vec<String> = strictest.map(ToString::to_string).collect();
+        let named = named.join(", and ");
+        let denied = match (effect, may_ask) {
+            (Effect::Deny, _) => Some(format!("{named}, blocks this call.")),
+            (Effect::Ask, Err(why)) => Some(format!(
+                "{named}, asks the user about this call, and nobody can answer here: {why}."
+            )),
+            _ => None,
+        };
+        if let Some(why) = denied {
+            let text = format!("{why}\nDo not try another way. Tell the user about it.");
+            *self = Answer {
+                added: std::mem::take(&mut self.added),
+                ..Answer::blocked(host, event, &Block::new(Reason::AddedRule, text))
+            };
+            return;
+        }
+        let mut output = self
+            .stdout
+            .parse()
+            .unwrap_or_else(|_| json!({"hookSpecificOutput": {"hookEventName": event.name()}}));
+        let fields = &mut output["hookSpecificOutput"];
+        if effect == Effect::Ask {
+            fields["permissionDecision"] = "ask".into();
+            fields["permissionDecisionReason"] =
+                format!("agent-guard: {named}, asks for your decision.").into();
+        } else {
+            let text = format!("agent-guard: {named}, warns about this call.");
+            fields["additionalContext"] = match fields["additionalContext"].as_str() {
+                Some(note) => format!("{note}\n{text}").into(),
+                None => text.as_str().into(),
+            };
+            if host == Host::Claude {
+                output["systemMessage"] = text.into();
+            }
+        }
+        self.outcome = Outcome::Warned;
+        self.say(output);
     }
 
     /// Puts another result in the place of the one a tool gave. `why` is for the
@@ -173,6 +236,32 @@ pub fn unfinished(host: Host, event: Event, why: &str, input: &[u8]) -> Answer {
             let text = format!("agent-guard: {}", block.text.replace('\n', " "));
             failed(Answer::shown(host, event, &text, None))
         }
+    }
+}
+
+/// Whether a hook can have the user asked about a call, or why not. Codex goes
+/// on with a call that a hook asks about, and so does a Claude Code without a
+/// terminal.
+pub fn may_ask(host: Host, permission_mode: &str) -> Result<(), &'static str> {
+    // In each of these, Claude Code 2.1.337 showed the question of a hook.
+    const MODES: [&str; 6] = [
+        "default",
+        "plan",
+        "acceptEdits",
+        "auto",
+        "dontAsk",
+        "bypassPermissions",
+    ];
+    if host == Host::Codex {
+        Err("Codex shows no question of a hook")
+    } else if !reads_reason() {
+        Err("this Claude Code is older than 2.1.214, or its version is not known")
+    } else if std::env::var_os("CLAUDE_CODE_ENTRYPOINT").is_none_or(|entry| entry != "cli") {
+        Err("this is no Claude Code session in a terminal")
+    } else if !MODES.contains(&permission_mode) {
+        Err("it is not known whether this permission mode shows a question")
+    } else {
+        Ok(())
     }
 }
 

@@ -22,6 +22,7 @@ regex = "1"
 secret-filter = { git = "https://github.com/94soon/secret-filter.git", tag = "v0.4.0" }
 # Makes the secrets of the tests while they run. No program holds it.
 secret-filter-fake = { git = "https://github.com/94soon/secret-filter.git", tag = "v0.4.0" }
+serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
 toml = { version = "0.9", default-features = false, features = ["parse", "serde", "std"] }
 

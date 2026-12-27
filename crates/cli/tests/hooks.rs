@@ -360,6 +360,124 @@ fn a_session_starts_with_what_the_settings_do_not_do() {
     }
 }
 
+const RULES: &str = r#"
+version = 1
+
+[[rule]]
+id = "publish-asks"
+tool = "mcp__docs__publish_page"
+input = { visibility = "public" }
+effect = "ask"
+message = "This page can be read outside."
+
+[[rule]]
+id = "no-prod-apply"
+command = "terraform apply"
+args = ["-var-file=prod*"]
+effect = "deny"
+mode = "count"
+
+[[rule]]
+id = "no-destroy"
+command = "terraform destroy"
+effect = "deny"
+
+[[rule]]
+id = "searches"
+command = "rg"
+effect = "warn"
+
+[[rule]]
+id = "customer-exports"
+file = "**/exports/customers/**"
+effect = "deny"
+"#;
+
+#[test]
+fn an_added_rule_answers_in_the_form_of_the_host() {
+    for host in ["claude", "codex"] {
+        let session = Session::new("rules", host);
+        session.set("");
+        let folder = session.folder.path().join(".config/agent-guard");
+        fs::write(folder.join("rules.toml"), RULES).unwrap();
+        let publish = json!({
+            "tool_name": "mcp__docs__publish_page", "permission_mode": "default",
+            "tool_input": {"visibility": "public"},
+        });
+        let terminal = [("CLAUDE_CODE_ENTRYPOINT", "cli")];
+        let answer = session.send("hook-pre-tool", &publish.to_string(), &terminal);
+        let asked = answer.output("permissionDecision") == "ask";
+        assert_eq!(asked, host == "claude", "{}", answer.stdout);
+        assert_eq!(answer.code, if asked { 0 } else { 2 });
+        // Nobody can answer here.
+        let answer = session.hook("hook-pre-tool", publish);
+        assert_eq!(answer.code, 2);
+        assert!(answer.stderr.contains("reason=added_rule"));
+        assert!(answer.stderr.contains("This page can be read outside."));
+
+        for (command, code) in [
+            ("terraform apply -var-file=prod.json", 0),
+            ("terraform destroy", 2),
+            ("cat exports/customers/a.csv", 2),
+            ("git log --grep 'terraform destroy'", 0),
+        ] {
+            let answer = session.hook("hook-pre-tool", bash(command));
+            assert_eq!(answer.code, code, "{command}\n{}", answer.stderr);
+        }
+        session.write(".env", "A=1\n");
+        let answer = session.hook("hook-pre-tool", bash("rg x"));
+        assert_eq!(
+            answer.output("updatedInput")["command"],
+            "rg x --iglob='!.env'"
+        );
+        let note = answer.output("additionalContext").as_str().unwrap();
+        assert!(
+            note.contains(".env") && note.contains("`searches`"),
+            "{note}"
+        );
+
+        let log = session.command(env!("CARGO_BIN_EXE_agent-guard"));
+        let log = { log }.args(["logs", "export"]).output().unwrap().stdout;
+        let log = String::from_utf8(log).unwrap();
+        for id in [
+            "ask:publish-asks",
+            "count:no-prod-apply",
+            "deny:no-destroy",
+            "warn:searches",
+        ] {
+            assert!(log.contains(&format!(r#""added":["{id}"]"#)), "{id}\n{log}");
+        }
+    }
+}
+
+#[test]
+fn what_an_older_release_checked_blocks_until_it_is_moved() {
+    let session = Session::new("left-behind", "claude");
+    let blocks = |events: [bool; 4]| {
+        let names = [
+            "hook-pre-tool",
+            "hook-post-tool",
+            "hook-user-prompt",
+            "hook-stop",
+        ];
+        for (event, expected) in names.into_iter().zip(events) {
+            let answer = session.hook(event, json!({"prompt": "hi", "tool_name": "Agent"}));
+            assert_eq!(answer.code == 2, expected, "{event} {}", answer.stderr);
+        }
+        let start = session.hook("hook-session-start", json!({}));
+        let message = start.stdout["systemMessage"].as_str().unwrap_or_default();
+        assert_eq!(message.contains("Every call is blocked"), events[0]);
+    };
+    session.set("AGENT_GUARD_PII_HOOK_MODE=mask");
+    blocks([true, true, true, false]);
+    session.set("AGENT_GUARD_PII_HOOK_MODE=off");
+    blocks([false; 4]);
+    let packs = session.folder.path().join(".config/agent-guard/policies");
+    fs::create_dir(&packs).unwrap();
+    fs::write(packs.join("a.json"), "{}").unwrap();
+    blocks([true, true, false, false]);
+}
+
 #[test]
 fn settings_that_cannot_be_used_block_calls_and_prompts() {
     let session = Session::new("settings", "claude");

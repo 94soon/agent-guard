@@ -36,6 +36,7 @@ pub enum Reason {
     Unreadable,
     CheckFailed,
     GuardConfig,
+    AddedRule,
 }
 
 impl Reason {
@@ -47,6 +48,7 @@ impl Reason {
             Reason::Unreadable => "unreadable",
             Reason::CheckFailed => "check_failed",
             Reason::GuardConfig => "guard_config",
+            Reason::AddedRule => "added_rule",
         }
     }
 
@@ -56,7 +58,8 @@ impl Reason {
             Reason::ProtectedFile
             | Reason::SecretCommand
             | Reason::CheckFailed
-            | Reason::GuardConfig => "no",
+            | Reason::GuardConfig
+            | Reason::AddedRule => "no",
             Reason::SecretValue => "after-fix",
             Reason::Unreadable => "other-tool",
         }

@@ -51,6 +51,7 @@ dependencies = [
  "regex",
  "secret-filter",
  "secret-filter-fake",
+ "serde",
  "serde_json",
  "toml",
 ]

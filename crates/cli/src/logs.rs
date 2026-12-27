@@ -12,7 +12,8 @@ use serde_json::Value;
 use crate::state::{self, State};
 
 /// What an export holds of a record. A log that somebody changed can have more.
-const FIELDS: [&str; 13] = [
+const FIELDS: [&str; 14] = [
+    "added",
     "schema",
     "run_id",
     "time",
@@ -123,18 +124,20 @@ fn checked(line: &str) -> Option<Value> {
         return None;
     };
     line.retain(|name, _| FIELDS.contains(&name.as_str()));
-    let is_plain = |value: &Value| match value {
-        Value::Null | Value::Number(_) => true,
-        Value::String(word) => {
-            word.len() <= 64
-                && word
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-        }
-        _ => false,
-    };
     let version = line.get("schema").and_then(Value::as_u64);
     (version == Some(1) && line.values().all(is_plain)).then(|| line.into())
+}
+
+fn is_plain(value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Number(_) => true,
+        Value::String(word) => {
+            let mut bytes = word.bytes();
+            word.len() <= 64 && bytes.all(|b| b.is_ascii_alphanumeric() || b":._-".contains(&b))
+        }
+        Value::Array(words) => words.iter().all(is_plain),
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -148,7 +151,7 @@ mod tests {
         assert_eq!(kept.to_string(), r#"{"schema":1,"rule":"secret_value"}"#);
         for line in [
             r#"{"schema":1,"rule":"a b"}"#,
-            r#"{"schema":1,"rule":["a"]}"#,
+            r#"{"schema":1,"added":["a b"]}"#,
             r#"{"schema":2}"#,
             "{}",
             "a",

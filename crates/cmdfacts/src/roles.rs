@@ -380,6 +380,11 @@ pub fn assign(name: &[u8], args: &[Arg<'_>]) -> Vec<(Role, usize)> {
                     }
                 }
             }
+            // `echo` prints an option that it does not know.
+            Opt::Unlisted if under.iter().any(|r| r.role == Some(Role::Printed)) => {
+                operands.push(out.len());
+                out.push((Role::Unknown, 0));
+            }
             Opt::Unlisted => return unknown(words),
         }
     }
@@ -619,6 +624,8 @@ mod tests {
             ("grep a ONE", [Pattern, Read]),
             ("jq MANY .a", [Program("jq"), Read]),
             ("echo ANY a", [Printed, Printed]),
+            ("echo a --b=c", [Printed, Printed]),
+            ("printf -v a", [Option, Unknown]),
             ("ls ANY a", [Look, Look]),
         ] {
             assert_eq!(roles(line), expected, "{line}");

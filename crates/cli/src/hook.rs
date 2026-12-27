@@ -11,14 +11,14 @@ use guard::secrets::{Error, Scanner};
 use guard::{Block, Guard, Host, Lists, Patterns, Reason, World};
 use serde_json::Value;
 
-use crate::answer::{Answer, unfinished};
+use crate::answer::{self, Answer, unfinished};
 use crate::deadline::Run;
 use crate::event::{Event, Input};
 use crate::injected::{self, Injected};
 use crate::install::Install;
 use crate::settings::{self, Settings};
 use crate::state::{Outcome, State};
-use crate::{shell, view};
+use crate::{rules, shell, view};
 
 /// The kind of note that tells what was left out of a folder search.
 const SEARCH_NOTE: &str = "search";
@@ -70,12 +70,20 @@ impl Hook {
         let input = Input::read(text)?;
         let settings =
             settings.map_err(|why| format!("the personal settings cannot be used: {why}"))?;
+        let folder = Path::new(OsStr::from_bytes(&home));
+        if let Some(why) = left_behind(run.event, &settings, folder) {
+            return Err(why);
+        }
+        let mut guard = guard(run.host, &settings)?;
+        if run.event == Event::PreTool {
+            guard.add(rules::of_user(folder)?);
+        }
         Ok(Hook {
             host: run.host,
             event: run.event,
             text,
             input,
-            guard: guard(run.host, &settings)?,
+            guard,
             settings,
             state,
             home,
@@ -107,7 +115,7 @@ impl Hook {
         unfinished(self.host, self.event, why, self.text)
     }
 
-    fn before_tool(&mut self) -> Result<Answer, Block> {
+    fn before_tool(&self) -> Result<Answer, Block> {
         let (guard, world) = (&self.guard, self.world());
         let (command, input) = (self.input.command(), &self.input.tool_input);
         let checked = match command {
@@ -124,8 +132,15 @@ impl Hook {
             }
             block
         });
-        let Some(change) = checked? else {
-            return Ok(Answer::default());
+        let change = checked?;
+        let added = guard.added((&self.input.tool, command, input), &world);
+        let may_ask = answer::may_ask(self.host, self.input.text("permission_mode"));
+        let apply = |mut answer: Answer| {
+            answer.apply(self.host, &added, may_ask);
+            answer
+        };
+        let Some(change) = change else {
+            return Ok(apply(Answer::default()));
         };
         // Another hook can put the old command back, so the hook after the tool
         // looks whether the names were left out.
@@ -138,9 +153,9 @@ impl Hook {
                 ))
             })?;
         }
-        let field = self.input.command.unwrap_or("glob");
-        self.input.tool_input[field] = change.text.as_str().into();
-        Ok(Answer::changed(self.host, &self.input.tool_input, &change))
+        let mut input = input.clone();
+        input[self.input.command.unwrap_or("glob")] = change.text.as_str().into();
+        Ok(apply(Answer::changed(self.host, &input, &change)))
     }
 
     fn after_tool(&mut self) -> Answer {
@@ -313,6 +328,11 @@ impl Hook {
                 names(&self.settings.retired)
             ));
         }
+        let home = Path::new(OsStr::from_bytes(&self.home));
+        let blocks = left_behind(Event::PreTool, &self.settings, home);
+        if let Some(why) = blocks.or_else(|| rules::of_user(home).err()) {
+            said.push(format!("Every call is blocked until this is fixed: {why}."));
+        }
         // What the shell loads finds the program through the link.
         _ = Install::find().and_then(|install| install.select());
         if self.host == Host::Claude {
@@ -351,6 +371,28 @@ impl Hook {
     }
 }
 
+/// Why an event does not pass although nothing is wrong with it: an older release
+/// had a check on that this version does not have. It must not go in silence.
+pub fn left_behind(event: Event, settings: &Settings, home: &Path) -> Option<String> {
+    let folder = settings::FOLDER;
+    let has_checked = |events: &[Event]| events.contains(&event);
+    if settings.checked_personal_data
+        && has_checked(&[Event::PreTool, Event::PostTool, Event::Prompt])
+    {
+        return Some(format!(
+            "AGENT_GUARD_PII_HOOK_MODE asks for the check of personal data, which left in version \
+             4.0. A rule with class = \"personal\" in ~/{folder}/secrets.toml masks such data. Put \
+             the rules you need there and remove the setting"
+        ));
+    }
+    let pack = rules::old_pack(home).filter(|_| has_checked(&[Event::PreTool, Event::PostTool]))?;
+    Some(format!(
+        "{} is a policy pack, which version 4.0 does not read. Put its rules into a rules.toml, \
+         with the help of `agent-guard rules check`, and remove the pack",
+        pack.display()
+    ))
+}
+
 /// The values that are masked because a protected file of this folder holds
 /// them. Only a user who lets agent-guard read these files has any.
 pub fn known_values(guard: &Guard, settings: &Settings, folder: &Path) -> Vec<String> {
@@ -383,6 +425,7 @@ pub fn guard(host: Host, settings: &Settings) -> Result<Guard, String> {
             format!("line {line} of the file in AGENT_GUARD_DENY_BASH_PATTERNS is no expression")
         })?,
         scanner: scanner(settings, false)?,
+        rules: Vec::new(),
     })
 }
 

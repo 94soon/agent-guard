@@ -9,6 +9,7 @@ use std::path::Path;
 use secret_filter::Found;
 use serde_json::Value;
 
+use crate::added::{Call, Rule};
 use crate::block::{Block, Host, Reason};
 use crate::changes;
 use crate::folders::tool::{self, LeftOut};
@@ -34,6 +35,7 @@ pub struct Guard {
     /// What the user's own file adds to the commands that block.
     pub patterns: Patterns,
     pub scanner: Scanner,
+    pub rules: Vec<Rule>,
 }
 
 /// A folder search as it may run, without the protected files.
@@ -295,23 +297,64 @@ impl Guard {
 
     /// Judges a name of a file to read.
     pub fn check_read(&self, read: &Read, world: &World<'_>) -> Result<(), Block> {
-        let (name, held) = match read {
-            Read::File(name) => {
-                let path = normalize(name.as_bytes(), world.home);
-                let passes = self.lists.is_safe(&path, world.folder())
-                    || self.lists.is_committed(&path, world.folder(), world.path);
-                (name, !passes)
-            }
-            Read::Glob(glob) => (glob, Names::new(&self.lists).held(glob.as_bytes())),
-        };
-        if !held {
+        if !opens(read, &self.lists, world) {
             return Ok(());
         }
-        let entry = self.lists.entry_in(name.as_bytes());
-        Err(protected_block(&format!(
-            "a protected file{}",
-            named(entry)
-        )))
+        let (Read::File(name) | Read::Glob(name)) = read;
+        let entry = self.entry(name.as_bytes());
+        Err(protected_block(&format!("a protected file{entry}")))
+    }
+
+    // The entry of the list that a text names, for a message.
+    fn entry(&self, text: &[u8]) -> String {
+        let Some(entry) = self.lists.entry_in(text) else {
+            return String::new();
+        };
+        match self.lists.rule_of(entry) {
+            Some(rule) => format!(" (`{entry}`, from {rule})"),
+            None => format!(" (`{entry}`)"),
+        }
+    }
+
+    /// Adds the rules of a file. One that denies a file is one more line in the
+    /// list of protected files.
+    pub fn add(&mut self, rules: Vec<Rule>) {
+        for rule in rules {
+            match rule.into_protected() {
+                Ok((files, rule)) => self.lists.add(files, &rule),
+                Err(rule) => self.rules.push(rule),
+            }
+        }
+    }
+
+    /// The added rules that fit a call which nothing else blocks.
+    pub fn added(
+        &self,
+        (tool, command, input): (&str, Option<&str>, &Value),
+        world: &World<'_>,
+    ) -> Vec<&Rule> {
+        if self.rules.is_empty() {
+            return Vec::new();
+        }
+        let reading = command.map(|text| Reading::new(text.as_bytes(), world, &self.lists));
+        let calls = reading.as_ref().map(Call::all).unwrap_or_default();
+        let opens_file = |files: &Lists| {
+            let reads = tools::reads(tool, input).unwrap_or_default();
+            reads.iter().any(|read| opens(read, files, world))
+                || tool == "Grep"
+                    && !matches!(
+                        tool::left_out(input, files, world),
+                        LeftOut::Nothing | LeftOut::Names { is_whole: true, .. }
+                    )
+        };
+        let fits = |rule: &&Rule| {
+            rule.fits_call(tool, input)
+                || match &reading {
+                    Some(reading) => rule.fits_command(reading, &calls),
+                    None => rule.files().is_some_and(opens_file),
+                }
+        };
+        self.rules.iter().filter(fits).collect()
     }
 
     fn check_text(&self, text: &[u8], path: Option<&str>, what: &str) -> Result<(), Block> {
@@ -324,7 +367,7 @@ impl Guard {
     }
 
     fn protected_name(&self, command: &[u8], hit: &Hit) -> Block {
-        let entry = named(self.lists.entry_in(&hit.text));
+        let entry = self.entry(&hit.text);
         let place = word_place(command, &hit.text);
         if hit.unread {
             return Block::new(
@@ -399,8 +442,15 @@ fn left_out_note(names: Option<&BTreeSet<String>>) -> String {
 const ASK_FOR_SECRET: &str = "Let the program that needs the secret read it by itself, from its \
                               environment or its own settings. If you need the value, ask the user.";
 
-fn named(entry: Option<&str>) -> String {
-    entry.map_or(String::new(), |entry| format!(" (`{entry}`)"))
+fn opens(read: &Read, lists: &Lists, world: &World<'_>) -> bool {
+    match read {
+        Read::File(name) => {
+            let path = normalize(name.as_bytes(), world.home);
+            !lists.is_safe(&path, world.folder())
+                && !lists.is_committed(&path, world.folder(), world.path)
+        }
+        Read::Glob(glob) => Names::new(lists).held(glob.as_bytes()),
+    }
 }
 
 fn protected_block(what: &str) -> Block {
@@ -517,6 +567,7 @@ mod tests {
             lists: Lists::default(),
             patterns: Patterns::read("# mine\n\ndrop table\n").unwrap(),
             scanner: Scanner::default(),
+            rules: Vec::new(),
         }
     }
 

@@ -3,6 +3,7 @@
 //! A command is read once, by `cmdfacts`, and judged by the tree alone. Every
 //! check that cannot be finished ends as a block, never as a pass.
 
+pub mod added;
 mod block;
 mod changes;
 mod files;

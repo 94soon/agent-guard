@@ -63,8 +63,11 @@ const NAMES: [(&str, Kind); 13] = [
     (TRACKED_FILE_EXCEPTION, Kind::Ranked(&["on", "off"], "on")),
 ];
 
+/// It turned a check on that this version does not have.
+const PII_HOOK_MODE: &str = "PII_HOOK_MODE";
+
 /// The settings of releases before 4.0 that do nothing now.
-const RETIRED: [&str; 18] = [
+const RETIRED: [&str; 24] = [
     "BIN",
     "EXPERIMENTAL_REDACTOR",
     "GITLEAKS_BIN",
@@ -78,6 +81,12 @@ const RETIRED: [&str; 18] = [
     "KEY_NAME_REDACT",
     "MASK_MEASURE",
     "NATIVE_HOOKS",
+    PII_HOOK_MODE,
+    "PII_LANGUAGE",
+    "PII_PROVIDER",
+    "PII_REDACT_URL",
+    "PII_SKIP",
+    "PII_TIMEOUT_SECONDS",
     "RELEASE_CHECK",
     "RUST_CORE_BIN",
     "SCAN_CACHE",
@@ -92,6 +101,8 @@ pub struct Settings {
     pub ignored: Vec<&'static str>,
     /// What is set and does nothing now.
     pub retired: Vec<&'static str>,
+    /// Whether the user had the check for personal data on.
+    pub checked_personal_data: bool,
 }
 
 impl Settings {
@@ -150,10 +161,13 @@ impl Settings {
         let is_retired =
             |name: &&&'static str| in_file.contains_key(**name) || variable(name).is_some();
         let retired = RETIRED.iter().filter(is_retired).copied().collect();
+        let modes = [in_file.get(PII_HOOK_MODE).cloned(), variable(PII_HOOK_MODE)];
+        let is_on = |mode: &String| !mode.is_empty() && mode != "off";
         Settings {
             values: in_file,
             ignored,
             retired,
+            checked_personal_data: modes.iter().flatten().any(is_on),
         }
     }
 
@@ -360,6 +374,15 @@ mod tests {
         let file = "# mine\n\nAGENT_GUARD_INFRA_FAILURE_MODE=open\n";
         let settings = merged(file, &[("GITLEAKS_HELPER", "off")]);
         assert_eq!(settings.retired, ["GITLEAKS_HELPER", "INFRA_FAILURE_MODE"]);
+        assert!(!settings.checked_personal_data);
+        for (file, variable, was_on) in [
+            ("AGENT_GUARD_PII_HOOK_MODE=mask", "off", true),
+            ("AGENT_GUARD_PII_HOOK_MODE=off", "block", true),
+            ("AGENT_GUARD_PII_HOOK_MODE=off", "", false),
+        ] {
+            let settings = merged(file, &[(PII_HOOK_MODE, variable)]);
+            assert_eq!(settings.checked_personal_data, was_on, "{file} {variable}");
+        }
     }
 
     #[test]

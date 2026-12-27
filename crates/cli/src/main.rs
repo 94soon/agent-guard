@@ -11,6 +11,7 @@ mod injected;
 mod install;
 mod logs;
 mod owned;
+mod rules;
 mod scan;
 mod settings;
 mod shell;

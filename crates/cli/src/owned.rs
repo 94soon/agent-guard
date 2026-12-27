@@ -31,6 +31,31 @@ pub fn check(file: &Path) -> Result<PathBuf, String> {
     }) {
         return Err("it is inside a Git repository".to_owned());
     }
+    belongs_to(user(), &real, folder)?;
+    Ok(real)
+}
+
+/// Whether `owner` alone can change a file that stands in this very folder, with
+/// no link in place of either. The administrator of the computer has the owner
+/// 0.
+pub fn check_in_place(file: &Path, owner: u32) -> Result<(), String> {
+    let folder = file.parent().unwrap_or(file);
+    for path in [folder, file] {
+        let meta = fs::symlink_metadata(path);
+        let meta = meta.map_err(|e| format!("{} cannot be read: {e}", path.display()))?;
+        if meta.is_symlink() {
+            return Err(format!("{} is a link", path.display()));
+        }
+    }
+    let real = file
+        .canonicalize()
+        .map_err(|e| format!("it cannot be read: {e}"))?;
+    belongs_to(owner, &real, real.parent().unwrap_or(&real))
+}
+
+// Whether a file and its folder belong to `owner`, and nobody but the
+// administrator can change what is above them.
+fn belongs_to(owner: u32, real: &Path, folder: &Path) -> Result<(), String> {
     for path in real.ancestors() {
         let failed = |e| format!("{} cannot be read: {e}", path.display());
         let meta = fs::metadata(path).map_err(failed)?;
@@ -39,7 +64,7 @@ pub fn check(file: &Path) -> Result<PathBuf, String> {
             return Err("it is not a file".to_owned());
         }
         let shown = path.display();
-        if meta.uid() != user() && (own || meta.uid() != 0) {
+        if meta.uid() != owner && (own || meta.uid() != 0) {
             return Err(format!("{shown} belongs to another user"));
         }
         let is_shared = meta.mode() & SHARED != 0 && (own || meta.mode() & STICKY == 0);
@@ -47,7 +72,7 @@ pub fn check(file: &Path) -> Result<PathBuf, String> {
             return Err(format!("other users can change {shown}"));
         }
     }
-    Ok(real)
+    Ok(())
 }
 
 /// Whether an access control list may let somebody else in.

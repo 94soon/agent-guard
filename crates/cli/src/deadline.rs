@@ -85,6 +85,7 @@ impl Run {
                 command: self.event.command(),
                 outcome: answer.outcome,
                 rule: answer.rule,
+                added: &answer.added,
                 exit_code: answer.code,
                 start: self.start,
             });

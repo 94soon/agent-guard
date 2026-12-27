@@ -101,6 +101,7 @@ pub fn run(args: &[OsString]) -> Option<ExitCode> {
             command: "exec",
             outcome: of_errors.max(of_text),
             rule: None,
+            added: &[],
             exit_code: code,
             start,
         });

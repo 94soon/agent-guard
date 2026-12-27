@@ -33,6 +33,7 @@ const RELAXED: [&str; 9] = [
 const MOST_LINKS: usize = 40;
 
 /// The files that no command may open.
+#[derive(Debug)]
 pub struct Lists {
     protected: Vec<Entry>,
     /// Whether a file may be read while the last commit holds it as it is.
@@ -41,12 +42,15 @@ pub struct Lists {
 
 /// A name, or the end of a path. `*` stands for any text and `?` for one
 /// character.
+#[derive(Debug)]
 struct Entry {
     name: String,
     /// Patterns for a path with a `/` put before it: the entry at its end, and
     /// above something.
     itself: String,
     above: String,
+    /// The added rule it comes from, for the message.
+    rule: Option<String>,
 }
 
 impl Default for Lists {
@@ -68,12 +72,29 @@ impl Lists {
                 itself: format!("*/{name}"),
                 above: format!("*/{name}/*"),
                 name,
+                rule: None,
             }
         };
         Lists {
             protected: lines.map(entry).collect(),
             allows_committed: true,
         }
+    }
+
+    /// Also protects the files of another list, which an added rule names.
+    pub(crate) fn add(&mut self, files: Lists, rule: &str) {
+        let of_rule = |entry| Entry {
+            rule: Some(rule.to_owned()),
+            ..entry
+        };
+        self.protected
+            .extend(files.protected.into_iter().map(of_rule));
+    }
+
+    /// The added rule that an entry comes from.
+    pub(crate) fn rule_of(&self, name: &str) -> Option<&str> {
+        let entry = self.protected.iter().find(|entry| entry.name == name);
+        entry?.rule.as_deref()
     }
 
     pub(crate) fn names(&self) -> impl Iterator<Item = &str> {

@@ -52,13 +52,15 @@ impl Outcome {
 }
 
 /// What the log keeps of one run.
-pub struct Record {
+pub struct Record<'a> {
     /// `claude`, `codex` or `cli`.
     pub host: &'static str,
     pub command: &'static str,
     pub outcome: Outcome,
     /// The code of the rule that blocked.
     pub rule: Option<&'static str>,
+    /// The added rules that fit.
+    pub added: &'a [String],
     pub exit_code: u8,
     pub start: SystemTime,
 }
@@ -88,7 +90,7 @@ impl State {
     }
 
     /// Adds a record to the log and removes old ones.
-    pub fn record(&self, record: &Record) -> io::Result<()> {
+    pub fn record(&self, record: &Record<'_>) -> io::Result<()> {
         let folder = self.0.as_ref().ok_or(ErrorKind::NotFound)?;
         let start = seconds(record.start);
         prune(folder, record.start);
@@ -119,6 +121,9 @@ impl State {
             record.exit_code.into(),
         );
         finished["rule"] = record.rule.into();
+        if !record.added.is_empty() {
+            finished["added"] = record.added.into();
+        }
         finished["duration_ms"] = (took.as_millis() as u64).into();
         let started = line(start, "started", "pending", Value::Null);
         let text = format!("{started}\n{finished}\n");
@@ -250,12 +255,13 @@ mod tests {
     use super::*;
     use crate::tests::Folder;
 
-    fn record(outcome: Outcome, start: SystemTime) -> Record {
+    fn record(outcome: Outcome, start: SystemTime) -> Record<'static> {
         Record {
             host: "claude",
             command: "hook-pre-tool",
             outcome,
             rule: Some("protected_file"),
+            added: &[],
             exit_code: 2,
             start,
         }
