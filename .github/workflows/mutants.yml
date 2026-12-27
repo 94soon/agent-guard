@@ -27,6 +27,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Install zsh, for the tests of the shell integration
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends zsh
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
       - name: Install cargo-mutants
         run: |
@@ -42,6 +46,9 @@ jobs:
         run: |
           # A change can make a loop that never ends and takes all the memory.
           ulimit -v 8000000
+          # The tool tries only the tests of one package before it changes anything.
+          # Another test that always fails would make every change look noticed.
+          cargo test --workspace
           cargo mutants --no-shuffle --package guard --file 'crates/guard/src/**' --shard "$SHARD/16" \
             --test-workspace=true --output "$RUNNER_TEMP" || case $? in 2 | 3) ;; *) exit 1 ;; esac
           cat "$RUNNER_TEMP/mutants.out/missed.txt" "$RUNNER_TEMP/mutants.out/timeout.txt"
