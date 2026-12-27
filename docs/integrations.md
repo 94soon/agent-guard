@@ -113,17 +113,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: 94soon/agent-guard@v3
+      - uses: 94soon/agent-guard@v3.22.7
         with:
           paths: "."
           gitleaks-version: "8.30.1"
           gitleaks-checksum: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
 ```
 
-`@v3` is a moving major-version tag and receives compatible updates. For a
-managed rollout, replace it with the exact release tag you reviewed, written as
-`@vX.Y.Z`, and advance that pin through a reviewed pull request. A commit SHA
-provides an even tighter immutable pin when your organization requires it.
+`@v3.22.7` is an exact version: it never changes, so you raise it yourself, while
+`@v3` receives fixes by itself, but what it points to can change. Raise an exact
+version through a reviewed pull request. You can also pin a commit SHA when your
+organization requires one.
 
 The Action runs `agent-guard scan-path` and fails the job on any nonzero
 [exit status](verification.md#read-results-correctly). It needs neither `jq`

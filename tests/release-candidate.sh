@@ -24,7 +24,10 @@ tree() {
   cp "$ROOT/.claude-plugin/marketplace.json" "$t/.claude-plugin/"
   cp "$ROOT/.agents/plugins/marketplace.json" "$t/.agents/plugins/"
   cp "$ROOT/deployment/claude-managed-settings.example.json" "$t/deployment/"
-  cp "$ROOT/README.md" "$t/"
+  cp "$ROOT/README.md" "$ROOT/SECURITY.md" "$t/"
+  mkdir "$t/docs"
+  cp "$ROOT/docs/integrations.md" "$t/docs/"
+  cp "$ROOT/plugins/agent-guard/SECURITY.md" "$t/plugins/agent-guard/"
   sums "$t" >"$t/native/hook-core/reviewed-cli.sha256"
 }
 sums() { (cd "$1" && shasum -a 256 plugins/agent-guard/bin/agent-guard plugins/agent-guard/bin/lib/*); }
@@ -82,6 +85,15 @@ if [ "$(cat "$t/native/hook-core/reviewed-cli.sha256")" = "$(sums "$t")" ] \
   ok "a pin that named the CLI names it after the bump, so the core builds at the candidate version"
 else
   bad "a pin that named the CLI names it after the bump, so the core builds at the candidate version"
+fi
+
+# The GitHub Action guidance never names a version that only a candidate has.
+if cmp -s "$t/docs/integrations.md" "$ROOT/docs/integrations.md" \
+    && cmp -s "$t/SECURITY.md" "$ROOT/SECURITY.md" \
+    && cmp -s "$t/plugins/agent-guard/SECURITY.md" "$ROOT/plugins/agent-guard/SECURITY.md"; then
+  ok "a candidate leaves the GitHub Action guidance naming the last release"
+else
+  bad "a candidate leaves the GitHub Action guidance naming the last release"
 fi
 
 # A release bump alone points both catalogs at the release tag it creates.
