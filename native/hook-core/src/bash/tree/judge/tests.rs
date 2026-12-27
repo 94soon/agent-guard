@@ -1048,6 +1048,14 @@ fn a_file_is_looked_for_in_every_folder_a_series_of_cd_may_end_in() {
         "trap \"$move\" USR1; cd /w/plain && @",
         "chpwd() { cd /w/held; }; cd /w/plain && @",
         "TRAPDEBUG() { cd /w/held; }; cd /w/plain && @",
+        // An option takes the program there.
+        "env --chdir=held @",
+        "env --chdir held @",
+        "env -C held -u X A=1 sh -c \"@\"",
+        "env -S \"-C held @\"",
+        "sudo -D held A=1 @",
+        "sudo --odd held @",
+        "find held -name x -execdir @ \\;",
     ];
     let is_elsewhere = [
         "cd /w/no1\ncd /w/no2\ncd /w/plain\n@",
@@ -1075,7 +1083,176 @@ fn a_file_is_looked_for_in_every_folder_a_series_of_cd_may_end_in() {
             assert_eq!(hit.is_some(), blocked, "{text}");
         }
     }
+    // A program that is not in the table may work in any folder it gets.
+    for text in [
+        "tar -C @ -cf - .env.example",
+        "tar -C@ -cf - .env.example",
+        "tar --directory=@ -cf - .env.example",
+        "make -C @ .env.example",
+        "make -C @ show F=.env.example",
+        "x --file=@/.env.example",
+    ] {
+        for (dir, blocked) in [("held", true), ("$D", true), ("plain", false)] {
+            let text = text.replace('@', dir);
+            let hit = judge(text.as_bytes(), &world, &mut Names::default());
+            assert_eq!(hit.is_some(), blocked, "{text}");
+        }
+    }
+    // `@` stands for a program that is not in the table, and what it gets.
+    std::fs::create_dir(folder.join("plain/src")).unwrap();
+    for (text, blocked) in [
+        // A glob stands for the folders that are there.
+        ("make -C he* @", true),
+        ("make -C ./h?l[a-e]/ @", true),
+        ("cd plain && make -C ../he* @", true),
+        ("for d in he*; do make -C \"$d\" @; done", true),
+        ("for d in he*; do make --directory=\"$d\" @; done", true),
+        ("make -C pl* @", false),
+        ("make plain/*.txt @", false),
+        ("make -C none* @", false),
+        // Each folder can go on from the one before.
+        ("make -C plain -C ../held @", true),
+        ("make -C plain -C src -C ../../held @", true),
+        ("make -C plain -C link/.. @", true),
+        ("make -C plain -C src @", false),
+        ("make plain src plain @", false),
+        // Only git does so with its own option.
+        ("env -C plain -C held cat .env.example", true),
+        ("env -C held --chdir=plain cat .env.example", false),
+        ("env -C plain env -C link/.. cat .env.example", true),
+        ("env -S '-C plain -C held cat .env.example'", true),
+        ("env -C plain -S '-C held cat .env.example'", true),
+        ("env -C plain -S 'cat .env.example'", false),
+        ("env -S '-C held' cat .env.example", true),
+        ("sudo -D plain -D held cat .env.example", true),
+        ("git -C plain -C src show .env.example", false),
+        // What xargs and find fill in can be any folder.
+        ("ls | xargs -I{} make -C {} @", true),
+        ("ls | xargs -I % make -C % @", true),
+        ("ls | xargs -0I% env -C % cat .env.example", true),
+        ("ls | xargs -I \"$R\" env -C x cat .env.example", true),
+        ("ls | xargs -I{} cat {}/.env.example", true),
+        ("ls | xargs -J % make -C % @", true),
+        ("ls | xargs make @ -C", true),
+        ("ls | xargs -I{} sh -c 'cd {} && cat .env.example'", true),
+        ("ls | xargs -I{} sh -c 'cat {}/.env.example | wc'", true),
+        ("ls | xargs -I{} sh -c 'make -C {} @'", true),
+        ("ls | xargs -I{} grep {} .env.example", false),
+        ("ls | xargs grep a .env.example", false),
+        ("ls | xargs -I{} sh -c 'grep {} .env.example'", false),
+        ("find . -exec make -C {} @ \\;", true),
+        ("find . -exec cat {}/.env.example \\;", true),
+        ("find . -exec sh -c 'cd {} && cat .env.example' \\;", true),
+        (
+            "find . -exec sh -c 'cd \"$1\" && cat .env.example' x {} \\;",
+            true,
+        ),
+        ("find plain -name .env.example -exec cat {} \\;", false),
+        // A folder the command links first.
+        ("mkdir n; ln -s ../held n/x; make -C n/x @", true),
+        ("ln -s held \"$N\"; make -C n @", true),
+        ("ln -s held n; make -C plain @", false),
+        ("mkdir -p n; make -C n @", false),
+        ("ln -s held zz; make -C z* @", true),
+        ("ln -s held zz; for d in ./z?; do make -C $d @; done", true),
+        ("ln -s held zz; make -C pl* @", false),
+        ("ln -s \"$PWD/held\" zz; cat zz/.env.example", true),
+        ("ln -s held zz && head -1 < ./zz/.env.example", true),
+        ("ln -s held zz; A=zz/.env.example; cat $A", true),
+        (
+            "ln -s held zz; for f in z*/.env.example; do cat $f; done",
+            true,
+        ),
+        ("ln -s \"$X/a\" .; cat a/.env.example", true),
+        ("ln -s \"$X\" y; cat plain/.env.example", false),
+        ("ln -s held zz; cat plain/.env.example", false),
+        ("ln -s ../held plain/zz; cat plain/.env.example", false),
+        ("ln -s held zz; echo see zz/.env.example", false),
+        // A command in the text of `env -S` moves too.
+        ("env -S 'env -C held cat' .env.example", true),
+        ("env -S 'A=1 env -C held cat' .env.example", true),
+        ("env -S 'make -C held show' F=.env.example", true),
+        ("env -S'tar -C held -hcf -' .env.example", true),
+        ("env --split-string='env -C held cat' .env.example", true),
+        ("env -vS '-C held cat .env.example'", true),
+        ("env -vS 'env -C held cat' .env.example", true),
+        ("env -S 'cat .env.example'", false),
+        // Other programs fill in `{}` too.
+        ("parallel cat {}/.env.example ::: a", true),
+        ("ls | parallel make -C {} @", true),
+        ("ls | parallel 'cd {} && cat .env.example'", true),
+        ("ls | parallel make -C {//} @", true),
+        ("parallel make -C {1} @ ::: a", true),
+        ("fd -t d -x env -C {} cat .env.example", true),
+        ("gfind plain -exec cat {}/.env.example \\;", true),
+        ("busybox find plain -exec make -C {} @ \\;", true),
+        ("gfind plain -name .env.example -exec cat {} \\;", false),
+        ("x --set '{a}' .env.example", false),
+        // Brackets.
+        ("make -C [[:alpha:]]eld @", true),
+        ("make -C []h]eld @", true),
+        ("make -C [!]x]eld @", true),
+        ("make -C [^]x]eld @", true),
+        ("make -C [[.h.]]eld @", true),
+        ("make -C [[:alpha:]]lain @", false),
+        ("cat held/*.ke[[:alpha:]]", true),
+        ("cat held/*.[[:alpha:]]ey", true),
+        ("cat < held/tls.[]k]ey", true),
+        ("cd held && cat tls.[[:lower:]]ey", true),
+        ("cat plain/tls.[[:alpha:]]xt", false),
+        ("ls held/*.[[:alpha:]]ey", false),
+    ] {
+        let text = text.replace('@', "show F=.env.example");
+        let hit = judge(text.as_bytes(), &world, &mut Names::default());
+        assert_eq!(hit.is_some(), blocked, "{text}");
+    }
+    // Where there are too many names to look for, any folder is possible.
+    let list = |most: u32, before: &str| -> String {
+        let names = (0..most).map(|n| n.to_string());
+        names.flat_map(|n| [before.to_string(), n]).collect()
+    };
+    for dir in 0..4 {
+        std::fs::create_dir(folder.join(format!("d{dir}"))).unwrap();
+    }
+    // 16 folders: each `cd` may fail.
+    let cds = list(4, "; cd d");
+    for (most, blocked) in [(6_100, false), (6_300, true)] {
+        let text = format!("ls{cds}; x .env.example{}", list(most, " a"));
+        let hit = judge(text.as_bytes(), &world, &mut Names::default());
+        assert_eq!(hit.is_some(), blocked, "{most}");
+    }
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_variable_that_changes_how_options_read_leaves_the_words_open() {
+    for (text, blocked) in [
+        ("POSIXLY_CORRECT=1 sh -c 'cat .env.example; cat .env'", true),
+        ("set -a; set -o posix; grep a -e .env", true),
+        ("(set -ao posix); grep a -e .env", true),
+        ("SHELLOPTS=allexport:posix bash -c 'grep a -e .env'", true),
+        ("bash -o allexport -o posix -c 'grep a -e .env'", true),
+        ("A=POSIXLY; export ${A}_CORRECT=1; grep a -e .env", true),
+        ("export \"$X\"; grep a -e .env", true),
+        ("declare -x \"$X\"; grep a -e .env", true),
+        ("export A=\"$X\"; grep a -e .env", false),
+        ("export \"A=b\"; grep a -e .env", false),
+        // Quotes around the name: the shell may make more words of it.
+        ("export \"FOO=\"$(cat x); grep a -e .env", true),
+        ("export \"FOO=$@\"; grep a -e .env", true),
+        ("export -- \"PATH=$X\"; grep .env list.txt", true),
+        ("declare -x -- \"PATH=$X\"; grep .env list.txt", true),
+        ("declare \"$X\"; grep a -e b", false),
+        ("set -eo pipefail; grep a -e .env", false),
+        ("POSIXLY_CORRECT=1 grep a -e .env", true),
+        ("export POSIXLY_CORRECT=1; grep a -e .env", true),
+        ("POSIXLY_CORRECT=1 sh -c 'grep a -e .env'", true),
+        ("GREP_OPTIONS='-e a' sh -c 'grep .env b'", true),
+        ("GREP_OPTIONS='-e a' rg .env b", false),
+        ("LC_ALL=C grep a -e .env", false),
+    ] {
+        assert_eq!(hit(text).is_some(), blocked, "{text}");
+    }
 }
 
 #[test]
@@ -1161,6 +1338,16 @@ fn words_and_entries_meet_where_both_can_be_one_name() {
         ("a/*", "a/b/c", false),
         ("conf", "config", false),
         ("", "config", false),
+        ("confi[[:alpha:]]", "config", true),
+        ("[[:alpha:][:digit:]_]onfig", "config", true),
+        ("[![:digit:]]onfi[[=g=]]", "config", true),
+        ("[]c]onfig", "config", true),
+        ("[!]x]onfig", "config", true),
+        ("[^]x]onfig", "config", true),
+        ("c[[:x]fig", "config", true),
+        ("[[:alpha:]]onfig", "a/config", false),
+        ("[[:alpha:]]onfi", "config", false),
+        ("a[b/config", "a[b/config", true),
     ] {
         assert_eq!(meets(word.as_bytes(), name.as_bytes()), both, "{word}");
     }
@@ -1175,9 +1362,17 @@ fn words_and_entries_meet_where_both_can_be_one_name() {
 // they ran in a folder like this one.
 #[test]
 fn every_command_that_opened_a_protected_file_blocks() {
-    let folder = crate::tests::fresh_dir("judge-cases");
-    for name in [".env", "tls.key"] {
-        std::fs::write(folder.join(name), "").unwrap();
+    let base = std::fs::canonicalize(crate::tests::fresh_dir("judge-cases")).unwrap();
+    let folder = base.join("w");
+    for dir in ["w", "l/held", "l/p/held", "l/plain"] {
+        std::fs::create_dir_all(base.join(dir)).unwrap();
+    }
+    for name in ["w/.env", "w/tls.key", "l/plain/.env.example"] {
+        std::fs::write(base.join(name), "").unwrap();
+    }
+    for dir in ["l/held", "l/p/held"] {
+        let link = base.join(dir).join(".env.example");
+        std::os::unix::fs::symlink(folder.join(".env"), link).unwrap();
     }
     let world = World {
         home: b"/h",
@@ -1198,7 +1393,7 @@ fn every_command_that_opened_a_protected_file_blocks() {
             );
         }
     }
-    std::fs::remove_dir_all(folder).unwrap();
+    std::fs::remove_dir_all(base).unwrap();
     assert!(opened > 200);
 }
 

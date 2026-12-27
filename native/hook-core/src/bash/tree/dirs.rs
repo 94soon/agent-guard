@@ -6,6 +6,7 @@
 //! path leads into the deny list is all that counts for that, and it is the
 //! same for nearly all.
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs;
@@ -15,6 +16,7 @@ use std::rc::Rc;
 
 use indexmap::IndexSet;
 
+use super::judge::meets;
 use crate::bash::allow;
 use crate::bash::lines::{Matcher, Place};
 
@@ -107,12 +109,123 @@ impl Cwd {
         to
     }
 
+    /// Where a program is that goes to `path` from here. It follows links before
+    /// it takes `..`.
+    pub(super) fn entered(&self, path: &[u8]) -> Self {
+        if climbs(path) {
+            return Cwd::unknown();
+        }
+        self.below(path)
+    }
+
+    /// The same, but only for the directories that have a folder `path`.
+    pub(super) fn folder(&self, path: &[u8], looks: &Looks) -> Self {
+        let there = |dir: &&Vec<u8>| {
+            looks.spend(1)
+                && Path::new(OsStr::from_bytes(dir))
+                    .join(OsStr::from_bytes(path))
+                    .is_dir()
+        };
+        let dirs: Vec<_> = self.dirs.iter().filter(there).cloned().collect();
+        if dirs.is_empty() {
+            return Cwd::default();
+        }
+        let from = Cwd {
+            dirs,
+            ..Cwd::default()
+        };
+        from.entered(path)
+    }
+
+    /// The names of the folders that a shell here puts in place of `glob`.
+    pub(super) fn folders(&self, glob: &[u8], looks: &Looks) -> Vec<Vec<u8>> {
+        let mut names = Vec::new();
+        for dir in &self.dirs {
+            let from = if glob.starts_with(b"/") {
+                b"/"
+            } else {
+                &dir[..]
+            };
+            let from = Path::new(OsStr::from_bytes(from));
+            looks.spend(LOOKS_OF_A_GLOB);
+            walk(from, glob, &mut |path, last| {
+                if last && path.is_dir() {
+                    let name = path.strip_prefix(from).unwrap_or(path);
+                    names.push(match glob.starts_with(b"/") {
+                        true => path.as_os_str().as_bytes().to_vec(),
+                        false => name.as_os_str().as_bytes().to_vec(),
+                    });
+                }
+                !looks.spend(LOOKS_OF_A_GLOB)
+            });
+        }
+        names
+    }
+
     /// Whether it can be a directory that is not among `dirs`, or one of them
     /// that holds what only the running shell knows.
     pub(super) fn is_open(&self) -> bool {
         let missing = |dir: &Vec<u8>| !Path::new(OsStr::from_bytes(dir)).is_dir();
         self.unsure || self.made != Made::Nothing && self.dirs.iter().any(missing)
     }
+}
+
+/// How often the folders that words name may still be looked for on disk, for
+/// the whole text. Then any folder is possible.
+pub(super) struct Looks(Cell<usize>);
+
+const MOST_FOLDER_LOOKS: usize = 100_000;
+/// What reading a folder costs next to a look at one name.
+const LOOKS_OF_A_GLOB: usize = 20;
+
+impl Default for Looks {
+    fn default() -> Self {
+        Looks(Cell::new(MOST_FOLDER_LOOKS))
+    }
+}
+
+impl Looks {
+    // Whether there were as many left.
+    fn spend(&self, looks: usize) -> bool {
+        let left = self.0.get().checked_sub(looks);
+        self.0.set(left.unwrap_or(0));
+        left.is_some()
+    }
+
+    pub(super) fn are_over(&self) -> bool {
+        self.0.get() == 0
+    }
+}
+
+/// Whether one of the paths below `dir` that `glob` stands for is `found`, which
+/// also gets the folders on the way there. `last` tells the two apart.
+pub(super) fn walk(dir: &Path, glob: &[u8], found: &mut dyn FnMut(&Path, bool) -> bool) -> bool {
+    let glob = &glob[glob.iter().take_while(|b| **b == b'/').count()..];
+    let end = glob.iter().position(|b| *b == b'/').unwrap_or(glob.len());
+    let (first, rest) = glob.split_at(end);
+    if !first.iter().any(|b| b"*?[".contains(b)) {
+        let path = dir.join(OsStr::from_bytes(first));
+        return if rest.is_empty() {
+            path.exists() && found(&path, true)
+        } else {
+            walk(&path, rest, found)
+        };
+    }
+    let Ok(names) = fs::read_dir(dir) else {
+        return false;
+    };
+    names.flatten().any(|entry| {
+        let name = entry.file_name();
+        let hidden = name.as_bytes().starts_with(b".") && !first.starts_with(b".");
+        !hidden && meets(first, name.as_bytes()) && {
+            let path = entry.path();
+            found(&path, rest.is_empty()) || !rest.is_empty() && walk(&path, rest, found)
+        }
+    })
+}
+
+pub(super) fn climbs(path: &[u8]) -> bool {
+    path.split(|b| *b == b'/').any(|name| name == b"..")
 }
 
 /// `path` without `.`, and without `..` but at the start of a relative one.
