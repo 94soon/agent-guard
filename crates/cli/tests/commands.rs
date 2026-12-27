@@ -1,7 +1,7 @@
 //! Runs the commands that a user or a build server runs.
 
 use std::fs;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::MetadataExt;
 use std::process::Command;
 
 use secret_filter_fake::{fake, seed};
@@ -9,7 +9,7 @@ use secret_filter_fake::{fake, seed};
 #[path = "../src/tests.rs"]
 mod common;
 
-use common::Folder;
+use common::{Folder, write_program};
 
 /// The status and the two outputs of a command that runs in `folder`.
 fn run(folder: &Folder, args: &[&str], variables: &[(&str, &str)]) -> (i32, String, String) {
@@ -206,8 +206,7 @@ fn the_doctor_fails_for_what_has_to_be_changed() {
              \"errors\":[]}}]}}}}'\nsleep 60\n",
             hooks.join(",")
         );
-        fs::write(&codex, script).unwrap();
-        fs::set_permissions(&codex, fs::Permissions::from_mode(0o755)).unwrap();
+        write_program(&codex, &script);
         doctor(&format!("{}:{usual}", bin.display()))
     };
     let (code, said) = answers("trusted");

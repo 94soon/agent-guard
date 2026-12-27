@@ -10,7 +10,7 @@ use secret_filter_fake::{fake, seed};
 #[path = "../src/tests.rs"]
 mod common;
 
-use common::Folder;
+use common::{Folder, copy_program, write_program};
 
 const SHELLS: [&str; 2] = ["bash", "zsh"];
 const MASK: &str = "[REDACTED]";
@@ -39,11 +39,10 @@ impl Shell {
             fs::create_dir_all(version.join(part)).unwrap();
         }
         let program = version.join("libexec/system/agent-guard");
-        fs::copy(env!("CARGO_BIN_EXE_agent-guard"), program).unwrap();
+        copy_program(Path::new(env!("CARGO_BIN_EXE_agent-guard")), &program);
         let shim = "#!/bin/sh\nexec \"${0%/*}/../libexec/system/agent-guard\" \"$@\"\n";
         let command = version.join("bin/agent-guard");
-        fs::write(&command, shim).unwrap();
-        make_executable(&command);
+        write_program(&command, shim);
         for part in ["home", "work", "claude-501/project/session/tasks"] {
             fs::create_dir_all(folder.path().join(part)).unwrap();
         }
@@ -130,11 +129,6 @@ impl Shell {
         let files = files.collect();
         Left { code, told, files }
     }
-}
-
-fn make_executable(file: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 fn is_there(shell: &str) -> bool {
@@ -308,8 +302,7 @@ fn the_functions_find_another_version_or_say_that_there_is_none() {
         fs::create_dir(shell.path("bin")).unwrap();
         let command = shell.path("bin/agent-guard");
         let shim = "#!/bin/sh\nexec \"$HOME/../it's a cache/gone/bin/agent-guard\" \"$@\"\n";
-        fs::write(&command, shim).unwrap();
-        make_executable(&command);
+        write_program(&command, shim);
         let left = shell.call("PATH=$HOME/../bin:$PATH; cat secret");
         assert_eq!(left.told, format!("DB_PASSWORD={MASK}\n"));
     }

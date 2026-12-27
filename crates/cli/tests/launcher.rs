@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
@@ -28,16 +28,15 @@ fn plugin(name: &str, program: Option<&str>) -> common::Folder {
     for file in ["bin/agent-guard", "hooks/launch.sh", "hooks/run"] {
         let place = folder.path().join(file);
         fs::create_dir_all(place.parent().unwrap()).unwrap();
-        fs::copy(Path::new(PLUGIN).join(file), place).unwrap();
+        common::copy_program(&Path::new(PLUGIN).join(file), &place);
     }
     if let Some(program) = program {
         let system = Command::new("uname").arg("-sm").output().unwrap().stdout;
         let system = String::from_utf8(system).unwrap();
         let place = folder.path().join("libexec").join(system.trim_end());
         fs::create_dir_all(&place).unwrap();
-        let place = place.join("agent-guard");
-        fs::write(&place, format!("#!/bin/sh\n{program}\n")).unwrap();
-        fs::set_permissions(&place, fs::Permissions::from_mode(0o755)).unwrap();
+        let text = format!("#!/bin/sh\n{program}\n");
+        common::write_program(&place.join("agent-guard"), &text);
     }
     folder
 }
