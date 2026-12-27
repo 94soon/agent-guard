@@ -631,48 +631,14 @@ impl State<'_> {
                 at += 1;
             }
         }
-        // A program that is not in the table, or gets an option that is not, may
-        // work in any folder its words name.
-        let around = self.around;
-        let is_placed = |w: &Word| around.names_placed(w);
         let args = words.get_mut(at + 1..).unwrap_or_default();
-        if args.iter().any(|w| is_placed(w)) {
-            // The command that find runs is among its words, and that of xargs
-            // where the table lacks one of its options.
-            let is_exec = |w: &Word| literal(w).is_some_and(|w| is_one_of(w, EXEC));
-            let is = |known: &[u8]| matches!(&command.name, Fact::Known(name) if name == known);
-            let finds = matches!(&command.name, Fact::Known(name)
-                if name.ends_with(b"find") || name == b"bfs")
-                || args.first().is_some_and(|w| literal(w) == Some(b"find"));
-            let runs = match args.iter().position(|w| is_exec(w)) {
-                Some(at) if finds => at,
-                None if finds => args.len(),
-                _ => 0,
+        if args.iter().any(|w| self.around.names_placed(w)) {
+            let name = match &command.name {
+                Fact::Known(name) => Some(&name[..]),
+                _ => None,
             };
-            let fills_in = |name: &[u8]| is_one_of(basename(name), FILLS);
-            let takes_place = finds
-                || is(b"xargs")
-                || !matches!(&command.name, Fact::Known(name) if !fills_in(name))
-                || args.iter().any(|w| literal(w).is_some_and(fills_in));
-            let has_place = |w: &Word| takes_place && has_place(w);
-            let run = &args[runs..];
-            let fills_folder = appends
-                || is(b"xargs")
-                || args.iter().any(|w| is_filled(w, &fills))
-                || run.iter().any(|w| is_placed(w)) && run.iter().any(|w| has_place(w));
-            let is_open = |w: &Word| w.role == Role::Option && is_placed(w);
-            if args.iter().any(|w| w.role == Role::Unknown || is_open(w)) {
-                let cwd = match fills_folder {
-                    true => Cwd::unknown(),
-                    false => self.named_folders(&command.cwd, is(b"env"), args),
-                };
+            if let Some(cwd) = self.other_folder(name, &command.cwd, args, &fills, appends) {
                 command.cwd = Rc::new(cwd);
-            }
-            // The name of a file that is not there as it is written.
-            for (i, word) in args.iter_mut().enumerate() {
-                let runs_it = i >= runs && matches!(word.role, Role::Unknown | Role::Option);
-                word.hidden |= is_filled(word, &fills)
-                    || runs_it && (has_place(word) || (finds || is(b"xargs")) && moves_first(word));
             }
         }
         if !command.trusted && enters(words.iter().map(|w| &**w)) {
@@ -695,6 +661,55 @@ impl State<'_> {
         self.fills = around;
         self.physical = physical;
         self.effects(command, text);
+    }
+
+    // Where a program with these arguments may work, if that can be another
+    // folder than `from`. One that is not in the table, or gets an option that is
+    // not, may work in any folder its words name. Also marks the words that do
+    // not reach it as they are written.
+    fn other_folder(
+        &self,
+        name: Option<&[u8]>,
+        from: &Cwd,
+        args: &mut [&mut Word],
+        fills: &[Vec<u8>],
+        appends: bool,
+    ) -> Option<Cwd> {
+        let is_placed = |w: &Word| self.around.names_placed(w);
+        // The command that find runs is among its words, and that of xargs where
+        // the table lacks one of its options.
+        let is_exec = |w: &Word| literal(w).is_some_and(|w| is_one_of(w, EXEC));
+        let is_xargs = name == Some(b"xargs");
+        let finds = name.is_some_and(|name| name.ends_with(b"find") || name == b"bfs")
+            || args.first().is_some_and(|w| literal(w) == Some(b"find"));
+        let runs = match args.iter().position(|w| is_exec(w)) {
+            Some(at) if finds => at,
+            None if finds => args.len(),
+            _ => 0,
+        };
+        let fills_in = |name: &[u8]| is_one_of(basename(name), FILLS);
+        let takes_place = finds
+            || is_xargs
+            || name.is_none_or(fills_in)
+            || args.iter().any(|w| literal(w).is_some_and(fills_in));
+        let has_place = |w: &Word| takes_place && has_place(w);
+        let run = &args[runs..];
+        let fills_folder = appends
+            || is_xargs
+            || args.iter().any(|w| is_filled(w, fills))
+            || run.iter().any(|w| is_placed(w)) && run.iter().any(|w| has_place(w));
+        let is_open = |w: &Word| w.role == Role::Unknown || w.role == Role::Option && is_placed(w);
+        let is_elsewhere = args.iter().any(|w| is_open(w));
+        let folder = is_elsewhere.then(|| match fills_folder {
+            true => Cwd::unknown(),
+            false => self.named_folders(from, name == Some(b"env"), args),
+        });
+        for (i, word) in args.iter_mut().enumerate() {
+            let runs_it = i >= runs && matches!(word.role, Role::Unknown | Role::Option);
+            word.hidden |= is_filled(word, fills)
+                || runs_it && (has_place(word) || (finds || is_xargs) && moves_first(word));
+        }
+        folder
     }
 
     // The command that `c='rg x'; $c .` runs, where the value of the first word

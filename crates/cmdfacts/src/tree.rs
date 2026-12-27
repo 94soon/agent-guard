@@ -23,8 +23,8 @@ pub enum Fact<T> {
     Unread,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
 /// Why the rest of a text is not read.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Why {
     /// A quote, bracket, here-document or compound command that does not end.
     Open,
