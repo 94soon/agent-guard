@@ -5738,7 +5738,7 @@
 {"command": "echo a\ncat x.tfstate", "answer": "protected_file"}
 {"command": "echo a\necho \"$(grep \"create endpoint failed\" app.log | sed -E 's/a/b/w out.txt' | uniq -c; grep \"create endpoint failed\" app.log | sed -E 's/.*\\[([0-9.]+):([0-9]+)\\].*/\\1:\\2/' | sort)\"", "answer": "pass", "run": true}
 {"command": "echo a\necho \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls", "answer": "protected_file"}
-{"command": "echo a\ngit g\\rep --untracked name \\-- '*.env'", "answer": "pass", "run": true}
+{"command": "echo a\ngit g\\rep --untracked name \\-- '*.env'", "answer": "rewritten", "run": true}
 {"command": "echo a\u000bb\u000benv", "answer": "pass", "run": true}
 {"command": "echo a\fprintenv", "answer": "pass", "run": true}
 {"command": "echo a\u001cb", "answer": "pass"}
