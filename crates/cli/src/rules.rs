@@ -7,7 +7,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use guard::added::{self, Rule};
+use guard::added::{self, Added};
 use guard::secrets::Scanner;
 
 use crate::owned;
@@ -37,38 +37,45 @@ enum Owner {
     User,
 }
 
-/// The rules for calls of the company, then those of the user, or which file is
+/// The rules for calls of the company and those of the user, or which file is
 /// wrong and why.
-pub fn of_user(home: &Path) -> Result<Vec<Rule>, String> {
-    let mut all = Vec::new();
-    each_file(home, RULES, |_, text| {
-        all.extend(added::read(text)?);
-        Ok(())
-    })?;
-    Ok(all)
+pub fn of_user(home: &Path) -> Result<[Added; 2], String> {
+    let [company, user] = folders(home);
+    let company = in_file(&company, RULES, |_, text| added::read(text))?.unwrap_or_default();
+    let read = |_: &Path, text: &str| match added::read(text)? {
+        added if added.forbids_personal => Err(FORBIDS_ITSELF.to_owned()),
+        added => Ok(added),
+    };
+    let mut user = in_file(&user, RULES, read)?.unwrap_or_default();
+    if company.forbids_personal {
+        user.allows.clear();
+    }
+    Ok([company, user])
 }
+
+const FORBIDS_ITSELF: &str = "only the file of a company has `personal_exceptions`";
 
 /// Adds the rules for values of the company and of the user, or tells which file
 /// is wrong and why.
 pub fn add_to(scanner: &mut Scanner, home: &Path) -> Result<(), String> {
-    each_file(home, SECRETS, |file, text| {
-        scanner.add_rules(file.display().to_string(), text)
-    })
-}
-
-/// Gives `read` the files `name` that are there.
-fn each_file(
-    home: &Path,
-    name: &str,
-    mut read: impl FnMut(&Path, &str) -> Result<(), String>,
-) -> Result<(), String> {
-    for (folder, owner) in folders(home) {
-        let file = folder.join(name);
-        text_of(&file, Some(owner))
-            .and_then(|text| text.map_or(Ok(()), |text| read(&file, &text)))
-            .map_err(|why| format!("{}: {why}", file.display()))?;
+    for folder in folders(home) {
+        in_file(&folder, SECRETS, |file, text| {
+            scanner.add_rules(file.display().to_string(), text)
+        })?;
     }
     Ok(())
+}
+
+/// What `read` makes of the file `name`, if it is there.
+fn in_file<T>(
+    (folder, owner): &(PathBuf, Owner),
+    name: &str,
+    read: impl FnOnce(&Path, &str) -> Result<T, String>,
+) -> Result<Option<T>, String> {
+    let file = folder.join(name);
+    text_of(&file, Some(*owner))
+        .and_then(|text| text.map(|text| read(&file, &text)).transpose())
+        .map_err(|why| format!("{}: {why}", file.display()))
 }
 
 /// The folder of the company and that of the user.
@@ -136,14 +143,15 @@ mod tests {
         let home = Folder::new("rules");
         let folder = home.path().join(settings::FOLDER);
         let file = folder.join(RULES);
-        assert!(of_user(home.path()).unwrap().is_empty());
+        let count = || of_user(home.path()).unwrap().map(|added| added.rules.len());
+        assert_eq!(count(), [0, 0]);
         fs::create_dir_all(&folder).unwrap();
         fs::write(
             &file,
             "version = 1\n[[rule]]\nid = \"a\"\ntool = \"b\"\neffect = \"ask\"",
         )
         .unwrap();
-        assert_eq!(of_user(home.path()).unwrap().len(), 1);
+        assert_eq!(count(), [0, 1]);
         fs::set_permissions(&file, fs::Permissions::from_mode(0o666)).unwrap();
         let why = of_user(home.path()).unwrap_err();
         assert!(why.contains("other users can change"), "{why}");

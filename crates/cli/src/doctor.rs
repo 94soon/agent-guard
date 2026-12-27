@@ -86,6 +86,16 @@ pub fn run() -> ExitCode {
         Err(why) => report.wrong(&format!("every call is blocked, because {why}")),
     }
     let settings = settings.unwrap_or_default();
+    let [company, user] = rules::of_user(&home()).unwrap_or_default();
+    if company.forbids_personal {
+        report.note("your company lets no exception of yours count");
+    }
+    for (whose, added) in [("your company", company), ("you", user)] {
+        for allow in added.allows {
+            let (id, does) = (&allow.id, allow.explain());
+            report.note(&format!("an exception of {whose}, {id}, {does}"));
+        }
+    }
     for name in &settings.ignored {
         report.note(&format!(
             "AGENT_GUARD_{name} of the environment would make a check looser, so the hooks do not \

@@ -182,6 +182,7 @@ mod tests {
             };
             let rules = added::read(&format!("version = 1\n{text}")).unwrap();
             rules
+                .rules
                 .iter()
                 .map(|r| format!("{}: {}", r.id, r.explain()))
                 .collect()
@@ -218,7 +219,7 @@ mod tests {
         let Move::ToRules(text) = target("a", &rule, false) else {
             panic!();
         };
-        let rules = added::read(&format!("version = 1\n{text}")).unwrap();
+        let rules = added::read(&format!("version = 1\n{text}")).unwrap().rules;
         assert_eq!(
             rules[0].explain(),
             r#"asks the user about calls of A with the input {"to":{"kind":"public"}}"#

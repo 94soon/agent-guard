@@ -5,6 +5,7 @@ use std::fs;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
 use std::process::ExitCode;
+use std::time::SystemTime;
 
 use guard::mask;
 use guard::secrets::{Error, Scanner};
@@ -17,7 +18,7 @@ use crate::event::{Event, Input};
 use crate::injected::{self, Injected};
 use crate::install::Install;
 use crate::settings::{self, Settings};
-use crate::state::{Outcome, State};
+use crate::state::{Outcome, Record, State};
 use crate::{rules, shell, view};
 
 /// The kind of note that tells what was left out of a folder search.
@@ -76,7 +77,13 @@ impl Hook {
         }
         let mut guard = guard(run.host, folder, &settings)?;
         if run.event == Event::PreTool {
-            guard.add(rules::of_user(folder)?);
+            for mut added in rules::of_user(folder)? {
+                // Each use of an exception has to be in the log.
+                if settings.is_off(settings::LOG_MODE) {
+                    added.allows.clear();
+                }
+                guard.add(added);
+            }
         }
         Ok(Hook {
             host: run.host,
@@ -122,6 +129,15 @@ impl Hook {
             Some(command) => guard.check_command(command, &world),
             None => guard.check_call(&self.input.tool, input, &world),
         };
+        let checked = match checked {
+            Err(block) if block.reason == Reason::SecretValue && command.is_none() => {
+                match self.allow_by_exception(&world) {
+                    true => Ok(None),
+                    false => Err(block),
+                }
+            }
+            checked => checked,
+        };
         let shows_keys = self.settings.word(settings::DENY_READ_MODE) == "mask";
         let checked = checked.map_err(|mut block| {
             if shows_keys {
@@ -156,6 +172,26 @@ impl Hook {
         let mut input = input.clone();
         input[self.input.command.unwrap_or("glob")] = change.text.as_str().into();
         Ok(apply(Answer::changed(self.host, &input, &change)))
+    }
+
+    /// Whether exceptions let the secrets in this edit pass. They do so only when
+    /// the log holds it.
+    fn allow_by_exception(&self, world: &World<'_>) -> bool {
+        let used = (self.guard).exceptions(&self.input.tool, &self.input.tool_input, world);
+        let Some(used) = used else {
+            return false;
+        };
+        let used: Vec<String> = used.iter().map(|id| format!("allow:{id}")).collect();
+        let recorded = self.state.record(&Record {
+            host: self.host.name(),
+            command: self.event.command(),
+            outcome: Outcome::Pass,
+            rule: Some(Reason::SecretValue.code()),
+            added: &used,
+            exit_code: 0,
+            start: SystemTime::now(),
+        });
+        recorded.is_ok()
     }
 
     fn after_tool(&mut self) -> Answer {
@@ -330,8 +366,16 @@ impl Hook {
         }
         let home = Path::new(OsStr::from_bytes(&self.home));
         let blocks = left_behind(Event::PreTool, &self.settings, home);
-        if let Some(why) = blocks.or_else(|| rules::of_user(home).err()) {
-            said.push(format!("Every call is blocked until this is fixed: {why}."));
+        match blocks.map_or_else(|| rules::of_user(home), Err) {
+            Err(why) => said.push(format!("Every call is blocked until this is fixed: {why}.")),
+            Ok([company, _]) if !company.allows.is_empty() => {
+                let ids: Vec<&str> = company.allows.iter().map(|allow| &*allow.id).collect();
+                said.push(format!(
+                    "Your company lets some values pass in files, by the exceptions {}.",
+                    ids.join(", ")
+                ));
+            }
+            Ok(_) => {}
         }
         // What the shell loads finds the program through the link.
         _ = Install::find().and_then(|install| install.select());
@@ -419,15 +463,13 @@ pub fn guard(host: Host, home: &Path, settings: &Settings) -> Result<Guard, Stri
         read(settings::DENY_READ_PATHS)?.map_or_else(Lists::default, |t| Lists::new(&t));
     lists.allows_committed = settings.word(settings::TRACKED_FILE_EXCEPTION) == "on";
     let patterns = read(settings::DENY_BASH_PATTERNS)?.unwrap_or_default();
-    Ok(Guard {
-        host,
-        lists,
-        patterns: Patterns::read(&patterns).map_err(|line| {
-            format!("line {line} of the file in AGENT_GUARD_DENY_BASH_PATTERNS is no expression")
-        })?,
-        scanner: scanner(home, settings, false)?,
-        rules: Vec::new(),
-    })
+    let mut guard = Guard::new(host);
+    guard.lists = lists;
+    guard.patterns = Patterns::read(&patterns).map_err(|line| {
+        format!("line {line} of the file in AGENT_GUARD_DENY_BASH_PATTERNS is no expression")
+    })?;
+    guard.scanner = scanner(home, settings, false)?;
+    Ok(guard)
 }
 
 /// The rules for secret values. `trusted` tells whether the working folder may

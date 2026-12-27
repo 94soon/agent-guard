@@ -1,5 +1,6 @@
 //! The rules that a company or a user adds in a `rules.toml`. They only make the
-//! guard stricter: they are asked about calls that all its own rules pass.
+//! guard stricter: they are asked about calls that all its own rules pass. The
+//! file can also hold exceptions, see [`crate::allow`].
 
 use std::collections::HashSet;
 use std::fmt;
@@ -11,6 +12,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use toml::{Spanned, Table};
 
+use crate::allow::Allow;
 use crate::folders::{self, Plan};
 use crate::lists::Lists;
 use crate::names::Names;
@@ -60,8 +62,26 @@ enum On {
 #[serde(deny_unknown_fields)]
 struct FileText {
     version: Spanned<u32>,
+    personal_exceptions: Option<Forbid>,
     #[serde(default)]
     rule: Vec<Spanned<RuleText>>,
+    #[serde(default)]
+    allow: Vec<Spanned<Allow>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Forbid {
+    Forbid,
+}
+
+/// What a `rules.toml` holds.
+#[derive(Debug, Default)]
+pub struct Added {
+    pub rules: Vec<Rule>,
+    pub allows: Vec<Allow>,
+    /// Whether the exceptions of the user do not count.
+    pub forbids_personal: bool,
 }
 
 #[derive(Deserialize)]
@@ -85,7 +105,7 @@ enum Mode {
 }
 
 /// Reads the text of a `rules.toml`, or tells which line is wrong and why.
-pub fn read(text: &str) -> Result<Vec<Rule>, String> {
+pub fn read(text: &str) -> Result<Added, String> {
     let line = |at: usize| 1 + text[..at].matches('\n').count();
     let file: FileText = toml::from_str(text).map_err(|e| {
         let at = e.span().map_or(0, |span| span.start);
@@ -96,24 +116,41 @@ pub fn read(text: &str) -> Result<Vec<Rule>, String> {
         return Err(format!("line {at}: this agent-guard reads version 1 only"));
     }
     let mut ids = HashSet::new();
-    let rules = file.rule.into_iter().map(|rule| {
+    let mut check_id = |id: &str| {
+        let is_plain = |b: u8| b.is_ascii_alphanumeric() || b"._-".contains(&b);
+        if id.is_empty() || !id.bytes().all(is_plain) {
+            return Err("an id is made of letters, digits, `.`, `_` and `-`");
+        }
+        match ids.insert(id.to_owned()) {
+            true => Ok(()),
+            false => Err("this id is there twice"),
+        }
+    };
+    let mut added = Added {
+        forbids_personal: file.personal_exceptions.is_some(),
+        ..Added::default()
+    };
+    for rule in file.rule {
         let at = line(rule.span().start);
-        let rule = Rule::of(rule.into_inner());
-        rule.and_then(|rule| match ids.insert(rule.id.clone()) {
-            true => Ok(rule),
-            false => Err("another rule has this id".to_owned()),
-        })
-        .map_err(|why| format!("line {at}: {why}"))
-    });
-    rules.collect()
+        let rule = rule.into_inner();
+        let checked = check_id(&rule.id).map_err(str::to_owned);
+        let rule = checked.and_then(|()| Rule::of(rule));
+        added
+            .rules
+            .push(rule.map_err(|why| format!("line {at}: {why}"))?);
+    }
+    for allow in file.allow {
+        let at = line(allow.span().start);
+        let allow = allow.into_inner();
+        let checked = check_id(&allow.id).and_then(|()| allow.check());
+        checked.map_err(|why| format!("line {at}: {why}"))?;
+        added.allows.push(allow);
+    }
+    Ok(added)
 }
 
 impl Rule {
     fn of(text: RuleText) -> Result<Self, String> {
-        let is_plain = |b: u8| b.is_ascii_alphanumeric() || b"._-".contains(&b);
-        if text.id.is_empty() || !text.id.bytes().all(is_plain) {
-            return Err("an id is made of letters, digits, `.`, `_` and `-`".into());
-        }
         if (text.message.iter()).any(|message| message.contains(char::is_control)) {
             return Err("a message is one line of text".into());
         }
@@ -422,7 +459,7 @@ fn names(program: &str, text: &[u8]) -> bool {
 }
 
 /// Whether all of a text fits a pattern, where only `*` has a meaning.
-fn fits(pattern: &str, text: &[u8]) -> bool {
+pub(crate) fn fits(pattern: &str, text: &[u8]) -> bool {
     let mut parts = pattern.split('*').map(str::as_bytes);
     let first = parts.next().unwrap_or_default();
     let Some(mut rest) = text.strip_prefix(first) else {
@@ -464,18 +501,11 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::secrets::Scanner;
     use crate::tests::Folder;
-    use crate::{Guard, Host, Patterns, World};
+    use crate::{Guard, Host, World};
 
     fn guard(rules: &str) -> Guard {
-        let mut guard = Guard {
-            host: Host::Claude,
-            lists: Lists::default(),
-            patterns: Patterns::default(),
-            scanner: Scanner::default(),
-            rules: Vec::new(),
-        };
+        let mut guard = Guard::new(Host::Claude);
         guard.add(read(&format!("version = 1\n{rules}")).unwrap());
         guard
     }
@@ -668,7 +698,13 @@ mod tests {
             ),
             (
                 format!("version = 1\n{rule}tool = \"a\"\n{rule}tool = \"b\""),
-                "line 6: another rule has this id",
+                "line 6: this id is there twice",
+            ),
+            (
+                "version = 1\n[[allow]]\nid = \"a\"\nvalue_sha256 = \"12\"\n\
+                 repository = \"example.com/a/b\"\npath = \"a\""
+                    .into(),
+                "line 2: `value_sha256`",
             ),
             (
                 format!("version = 1\n{rule}tool = \"a\"\nmessage = \"a\\nb\""),

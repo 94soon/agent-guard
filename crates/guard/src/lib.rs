@@ -4,6 +4,7 @@
 //! check that cannot be finished ends as a block, never as a pass.
 
 pub mod added;
+mod allow;
 mod block;
 mod changes;
 mod files;

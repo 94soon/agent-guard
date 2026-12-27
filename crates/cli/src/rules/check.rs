@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use guard::added;
-use guard::secrets::{Scanner, explain_rules};
-use guard::{Guard, Host, Lists, Patterns, World};
+use guard::secrets::explain_rules;
+use guard::{Guard, Host, World};
 use serde_json::json;
 
 use super::old_pack::{self, Move};
@@ -42,13 +42,7 @@ pub fn run(args: &[&str]) -> Option<ExitCode> {
         },
     };
     let mut check = Check {
-        guard: Guard {
-            host: Host::Claude,
-            lists: Lists::default(),
-            patterns: Patterns::read("").unwrap_or_else(|_| unreachable!("no line")),
-            scanner: Scanner::default(),
-            rules: Vec::new(),
-        },
+        guard: Guard::new(Host::Claude),
         has_failed: false,
     };
     let is_in_use = folders.len() > 1;
@@ -106,11 +100,17 @@ impl Check {
 
     fn file(&mut self, name: &str, text: &str) -> Result<(), String> {
         if name == RULES {
-            let rules = added::read(text)?;
-            for rule in &rules {
+            let added = added::read(text)?;
+            for rule in &added.rules {
                 println!("  ok    {name}: {} {}", rule.id, rule.explain());
             }
-            self.guard.add(rules);
+            for allow in &added.allows {
+                println!("  ok    {name}: {} {}", allow.id, allow.explain());
+            }
+            if added.forbids_personal {
+                println!("  ok    {name}: the exceptions of a user do not count");
+            }
+            self.guard.add(added);
             return Ok(());
         }
         for rule in explain_rules(text)? {

@@ -9,7 +9,8 @@ use std::path::Path;
 use secret_filter::Found;
 use serde_json::Value;
 
-use crate::added::{Call, Rule};
+use crate::added::{Added, Call, Rule};
+use crate::allow::Allow;
 use crate::block::{Block, Host, Reason};
 use crate::changes;
 use crate::folders::tool::{self, LeftOut};
@@ -35,7 +36,8 @@ pub struct Guard {
     /// What the user's own file adds to the commands that block.
     pub patterns: Patterns,
     pub scanner: Scanner,
-    pub rules: Vec<Rule>,
+    rules: Vec<Rule>,
+    pub(crate) allows: Vec<Allow>,
 }
 
 /// A folder search as it may run, without the protected files.
@@ -50,6 +52,18 @@ pub struct Change {
 }
 
 impl Guard {
+    /// With the built-in rules alone.
+    pub fn new(host: Host) -> Self {
+        Guard {
+            host,
+            lists: Lists::default(),
+            patterns: Patterns::default(),
+            scanner: Scanner::default(),
+            rules: Vec::new(),
+            allows: Vec::new(),
+        }
+    }
+
     /// Judges a shell command. It may have to run in another form.
     pub fn check_command(&self, command: &str, world: &World<'_>) -> Result<Option<Change>, Block> {
         let text = command.as_bytes();
@@ -318,8 +332,9 @@ impl Guard {
 
     /// Adds the rules of a file. One that denies a file is one more line in the
     /// list of protected files.
-    pub fn add(&mut self, rules: Vec<Rule>) {
-        for rule in rules {
+    pub fn add(&mut self, added: Added) {
+        self.allows.extend(added.allows);
+        for rule in added.rules {
             match rule.into_protected() {
                 Ok((files, rule)) => self.lists.add(files, &rule),
                 Err(rule) => self.rules.push(rule),
@@ -563,11 +578,8 @@ mod tests {
 
     fn guard() -> Guard {
         Guard {
-            host: Host::Claude,
-            lists: Lists::default(),
             patterns: Patterns::read("# mine\n\ndrop table\n").unwrap(),
-            scanner: Scanner::default(),
-            rules: Vec::new(),
+            ..Guard::new(Host::Claude)
         }
     }
 

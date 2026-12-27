@@ -164,6 +164,12 @@ impl Repository {
         added.into_iter().try_for_each(each)
     }
 
+    /// The address of the remote `origin`.
+    pub fn origin(&self) -> Result<Option<String>, Error> {
+        let answer = self.git.ask(&["config", "--get", "remote.origin.url"])?;
+        Ok(answer.and_then(|url| String::from_utf8(url).ok()))
+    }
+
     /// The lines that the files that git knows add to the index.
     pub fn changed(&self, specs: &[OsString], each: Each<'_>) -> Result<(), Error> {
         self.diff(&[&["--".into()], specs].concat(), each)

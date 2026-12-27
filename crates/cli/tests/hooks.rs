@@ -493,6 +493,67 @@ fn an_added_class_decides_what_a_found_value_does() {
 }
 
 #[test]
+fn an_exception_lets_an_edit_pass_and_is_logged() {
+    let session = Session::new("allow", "claude");
+    let guess = fake("generic-api-key", seed());
+    let hash = session
+        .command("sh")
+        .args([
+            "-c",
+            "printf %s \"$1\" | shasum -a 256",
+            "sh",
+            guess.value(),
+        ])
+        .output();
+    let hash = String::from_utf8(hash.unwrap().stdout).unwrap();
+    let hash = hash.split(' ').next().unwrap();
+    let top = session.repository().canonicalize().unwrap();
+    let folder = session.folder.path().join(".config/agent-guard");
+    let file = format!(
+        "version = 1\n[[allow]]\nid = \"fixture\"\nvalue_sha256 = \"{hash}\"\n\
+         repository = \"{}\"\npath = \"tests/*\"\n",
+        top.display()
+    );
+    let write = |path: &str| {
+        let input = json!({"file_path": path, "content": guess.text});
+        let answer = session.hook(
+            "hook-pre-tool",
+            json!({"tool_name": "Write", "tool_input": input}),
+        );
+        answer.code
+    };
+    session.set("");
+    assert_eq!(write("tests/a.txt"), 2, "seed {}", seed());
+    fs::write(folder.join("rules.toml"), &file).unwrap();
+    assert_eq!(write("tests/a.txt"), 0, "seed {}", seed());
+    assert_eq!(write("a.txt"), 2);
+    let run = |command: &str| {
+        let mut program = session.command(env!("CARGO_BIN_EXE_agent-guard"));
+        let output = program.args(command.split(' ')).output().unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let log = run("logs export");
+    assert_eq!(log.matches("allow:fixture").count(), 1, "{log}");
+    assert!(run("doctor").contains("an exception of you, fixture, lets"));
+    // Without a log there is no exception.
+    session.set("AGENT_GUARD_LOG_MODE=off");
+    assert_eq!(write("tests/a.txt"), 2);
+    // Only a company can forbid the exceptions of others.
+    session.set("");
+    fs::write(
+        folder.join("rules.toml"),
+        "version = 1\npersonal_exceptions = \"forbid\"\n",
+    )
+    .unwrap();
+    let answer = session.hook("hook-pre-tool", bash("ls"));
+    assert!(
+        answer.stderr.contains("only the file of a company"),
+        "{}",
+        answer.stderr
+    );
+}
+
+#[test]
 fn what_an_older_release_checked_blocks_until_it_is_moved() {
     let session = Session::new("left-behind", "claude");
     let blocks = |events: [bool; 4]| {

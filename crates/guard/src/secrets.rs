@@ -85,6 +85,11 @@ fn blocks(found: &Found) -> bool {
     }
 }
 
+/// Whether a built-in rule judged a value by the text around it.
+pub(crate) fn is_guess(found: &Found) -> bool {
+    found.origin != Origin::RuleFile && found.class != Class::Key
+}
+
 fn is_checksum(text: &[u8], path: Option<&str>, found: &Found) -> bool {
     let lockfile = path.and_then(Kind::of);
     lockfile.is_some_and(|kind| kind.is_checksum(text, found.start, found.end))
@@ -194,18 +199,35 @@ impl Scanner {
     /// Finds the secrets that block a command or an edit of the file `path`. An
     /// allow comment in it hides nothing, because the agent wrote it.
     pub fn find_in_input(&self, text: &[u8], path: Option<&str>) -> Result<Vec<Found>, Error> {
-        let options = FindOptions::default();
-        let is_wrong = |item: &Found| blocks(item) && !is_checksum(text, path, item);
-        let mut found = find(&self.filter, text, &options)?;
-        found.retain(is_wrong);
+        let (found, added) = self.search_input(text, path)?;
         if found.is_empty() {
-            let added = self.find_added(text, &options, &mut found);
-            found.retain(is_wrong);
-            if found.is_empty() {
-                added?;
-            }
+            added?;
         }
         Ok(found)
+    }
+
+    /// The same, but an error also if only the added rules did not finish.
+    pub(crate) fn find_all_in_input(
+        &self,
+        text: &[u8],
+        path: Option<&str>,
+    ) -> Result<Vec<Found>, Error> {
+        let (found, added) = self.search_input(text, path)?;
+        added.map(|()| found)
+    }
+
+    // What the added rules did comes apart.
+    fn search_input(
+        &self,
+        text: &[u8],
+        path: Option<&str>,
+    ) -> Result<(Vec<Found>, Result<(), Error>), Error> {
+        let options = FindOptions::default();
+        let mut found = find(&self.filter, text, &options)?;
+        let added = self.find_added(text, &options, &mut found);
+        found.retain(|item| blocks(item) && !is_checksum(text, path, item));
+        found.sort_by_key(|item| item.start);
+        Ok((found, added))
     }
 
     /// Finds the secrets of every class in what the user wrote.

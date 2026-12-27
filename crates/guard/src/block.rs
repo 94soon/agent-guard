@@ -10,6 +10,14 @@ pub enum Host {
 }
 
 impl Host {
+    /// Its name in the commands and the log.
+    pub fn name(self) -> &'static str {
+        match self {
+            Host::Claude => "claude",
+            Host::Codex => "codex",
+        }
+    }
+
     /// The tool that writes a file.
     pub(crate) fn writer(self) -> &'static str {
         match self {

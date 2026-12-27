@@ -1,7 +1,7 @@
 //! Finds the `git commit` and `git push` of a command, and looks for secrets in
 //! what they would record.
 
-mod content;
+pub(crate) mod content;
 mod options;
 #[cfg(test)]
 mod tests;

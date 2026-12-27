@@ -78,10 +78,7 @@ impl Run {
         if let Some(log) = LOG.get() {
             // The log is no part of the check.
             _ = log.record(&Record {
-                host: match self.host {
-                    Host::Claude => "claude",
-                    Host::Codex => "codex",
-                },
+                host: self.host.name(),
                 command: self.event.command(),
                 outcome: answer.outcome,
                 rule: answer.rule,
