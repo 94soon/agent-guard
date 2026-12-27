@@ -44,8 +44,24 @@ NEW="$CASE/new-bin"   # named by AGENT_GUARD_GITLEAKS_BIN_DIR
 make_gitleaks "$LINKS"
 make_gitleaks "$NEW"
 mkdir "$LINKS/gitleaks-helper"
-printf '#!/bin/sh\nexit 0\n' >"$LINKS/gitleaks-helper/agent-guard-scan"
+cat >"$LINKS/gitleaks-helper/agent-guard-scan" <<'STUB'
+#!/bin/sh
+printf '%s client\n' "$0" >>"$AGENT_GUARD_TEST_GITLEAKS_LOG"
+gitleaks=$2
+while [ "$1" != -- ]; do shift; done
+shift
+exec "$gitleaks" "$@"
+STUB
 chmod +x "$LINKS/gitleaks-helper/agent-guard-scan"
+# The CLI runs a helper whose recorded sums are its pins for this platform.
+case "$(uname -s)-$(uname -m)" in
+  Darwin-arm64) target=aarch64-apple-darwin ;;
+  Linux-x86_64) target=x86_64-unknown-linux-musl ;;
+  Linux-aarch64|Linux-arm64) target=aarch64-unknown-linux-musl ;;
+  *) target= ;;
+esac
+[ -z "$target" ] || sed -n "s|  $target/|  |p" "$ROOT/plugins/agent-guard/config/gitleaks-helper.sha256" \
+  >"$LINKS/gitleaks-helper/SHA256SUMS"
 
 run() { # $1 home, then settings and the command; stdin is $CASE/in
   home=$1; shift
@@ -93,6 +109,18 @@ for command in setup doctor "scan-path $CASE/clean"; do
 done
 run "$H" AGENT_GUARD_GITLEAKS_BIN_DIR="$LINKS" "$GUARD" scan-path "$CASE/clean"
 expect "scan-path uses the same directory when AGENT_GUARD_GITLEAKS_BIN_DIR names it" 'scanned_with "$LINKS" dir'
+# The helper runs only with the log on. The second case proves it could run.
+if [ -n "$target" ]; then
+  run "$H" AGENT_GUARD_LOG_MODE=on AGENT_GUARD_BIN_DIR="$LINKS" "$GUARD" scan-path "$CASE/clean"
+  expect "scan-path does not run the warm helper in AGENT_GUARD_BIN_DIR" 'scanned_with "$H/.agent-guard/bin" dir'
+  run "$H" AGENT_GUARD_LOG_MODE=on AGENT_GUARD_GITLEAKS_BIN_DIR="$LINKS" "$GUARD" scan-path "$CASE/clean"
+  expect "scan-path runs that warm helper when AGENT_GUARD_GITLEAKS_BIN_DIR names the directory" \
+    '[ "$(status)" = 0 ] && grep -qxF "$LINKS/gitleaks-helper/agent-guard-scan client" "$CASE/log"'
+else
+  printf 'skip - no warm helper is pinned for this platform\n'
+fi
+run "$H" AGENT_GUARD_BIN_DIR="$LINKS" AGENT_GUARD_GITLEAKS_BIN="$NEW/gitleaks" env -u HOME "$GUARD" scan-path "$CASE/clean"
+expect "without HOME scan-path uses the chosen AGENT_GUARD_GITLEAKS_BIN" 'scanned_with "$NEW" dir'
 
 # --- setup --install: where gitleaks goes ------------------------------------
 ARCH="$CASE/archive"
