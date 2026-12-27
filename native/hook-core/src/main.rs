@@ -23,6 +23,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 mod bash;
 #[cfg(test)]
 mod golden;
+mod secrets;
 mod verdict;
 use verdict::Verdict;
 
@@ -288,11 +289,14 @@ fn watch(cpu_seconds: u64) {
 }
 
 fn main() {
+    let args: Vec<OsString> = std::env::args_os().collect();
+    if args.get(1).is_some_and(|word| word == "secrets") {
+        exit(secrets::run(&args[2..]));
+    }
     // A handler, not a blocked signal or a resource limit: a child, and the
     // scanner's helper it may leave running, would inherit those.
     unsafe { signal(SIGTERM, terminated as extern "C" fn(c_int) as usize) };
     watch(CPU_LIMIT_SECONDS);
-    let args: Vec<OsString> = std::env::args_os().collect();
     let code = match hook_of(&args).and_then(|hook| run(hook, &args[1])) {
         Ok(verdict) => {
             // The answer is out: a TERM now ends the process at once.

@@ -6,6 +6,15 @@ rust-version = "1.85"
 publish = false
 
 [dependencies]
+# Finds the secrets.
+secret-filter = { git = "https://github.com/94soon/secret-filter", rev = "c74fbd4f5cba4e3d213b865d67fe186ade17f5e2" }
+# These two are also dependencies of secret-filter. The first finds every place
+# of the found values in one pass, the second reads what a configuration extends.
+aho-corasick = "1.1"
+toml = { version = "0.9", default-features = false, features = ["parse", "serde", "std"] }
+serde = { version = "1", features = ["derive"] }
+# Personal exceptions can name a value by its SHA-256.
+sha2 = "0.10"
 serde_json = { version = "=1.0.145", features = ["preserve_order", "arbitrary_precision", "unbounded_depth"] }
 # serde_json's own search of a text.
 memchr = "=2.8.3"
