@@ -20,16 +20,10 @@ After installing the plugin, run the host setup skill:
 $agent-guard:setup-agent-guard
 ```
 
-The guided flow diagnoses dependencies, runs `check` and `smoke-test`, and asks
-before downloading software. Lifecycle hooks never run an installation on their
-own. Setup proves local dependencies and deterministic behavior; finish the
-harmless live probes in the public [verification guide](https://github.com/94soon/agent-guard/blob/main/docs/verification.md)
-to establish that the current host route dispatches hooks.
-
-런타임에는 `sh`, `awk`, `git`, `jq`, gitleaks 8.30 이상과 함께 gitleaks 버전
-프로브를 격리할 `setsid`(Linux의 `util-linux`) 또는 Perl 중 하나가 필요합니다.
-`setup`과 `doctor`는 격리 도구가 없을 때 gitleaks 재설치 대신 운영체제별
-복구 명령을 안내합니다.
+It runs `doctor` and `smoke-test`, and then two harmless probes that show whether
+the host starts the hooks in this session. The
+[verification guide](https://github.com/94soon/agent-guard/blob/main/docs/verification.md)
+has more. Agent Guard needs no other program than `git`.
 
 For Claude Code’s optional shell-output protection, run:
 
@@ -52,15 +46,11 @@ plugin update or when a tool is wrapped by orchestration.
 also receive a direct post-write scan; patch envelopes do not reliably provide a
 target path. Git and CI remain the backstops for repository-wide coverage.
 
-A secret scan that could not run blocks by default. Other infrastructure
-failures warn and continue, unless you set
-`AGENT_GUARD_INFRA_FAILURE_MODE=closed`. The value `open`, which lets every
-failure continue, is deprecated and the next stable release removes it. Secret
-detections block. A degraded scan is never evidence of a clean result.
+A check that did not finish blocks a tool call or a prompt and withholds a tool's
+output. It never counts as a clean result.
 
-Default processing is local and ephemeral. PII hook handling is off by default;
-endpoint-backed PII processing is opt-in. Read the packaged [privacy policy](PRIVACY.md)
-before enabling it.
+Everything runs on this computer, and nothing is sent anywhere. The
+[privacy policy](PRIVACY.md) has the details.
 
 ## Documentation and support
 

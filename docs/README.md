@@ -1,22 +1,13 @@
 # Documentation
 
-Start with the user guides. Contributor workflow, test layers and CI partitions
-are in [CONTRIBUTING.md](../CONTRIBUTING.md).
-
-## Use and operate Agent Guard
-
 | Task | Guide |
 | --- | --- |
 | Install or update | [English](installation.md) · [한국어](installation.ko.md) · [日本語](installation.ja.md) |
-| Verify the installed setup | [English](verification.md) · [한국어](verification.ko.md) · [日本語](verification.ja.md) |
-| Understand host coverage | [Integrations](integrations.md) |
-| Configure policy and masking | [Configuration](configuration.md) |
-| Deploy or troubleshoot | [Operations](operations.md) |
-| Speed up scans with the warm gitleaks helper | [Warm gitleaks helper](gitleaks-helper.md) (English) |
+| See whether the setup works | [English](verification.md) · [한국어](verification.ko.md) · [日本語](verification.ja.md) |
+| Know what is covered in each host | [Integrations](integrations.md) |
+| Change settings and add rules | [Configuration](configuration.md) |
+| Roll out or solve a problem | [Operations](operations.md) |
 
-## Repository and release documents
-
-Standalone releases contain the user guides in the table above except the warm
-gitleaks helper guide, which the installation guide links on GitHub. This index and CONTRIBUTING.md
-are repository documentation. A change updates an existing guide instead of
-adding one; see [Measurements](../CONTRIBUTING.md#measurements).
+These guides are part of each release. How to work on Agent Guard is in
+[CONTRIBUTING.md](../CONTRIBUTING.md), and how a release is made is in
+[release.md](release.md).

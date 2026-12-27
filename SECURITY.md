@@ -26,18 +26,11 @@ once a fix or mitigation is available.
 
 ## Scope
 
-Agent Guard is a deterministic, thin guardrail — not a DLP system, EDR, or
-vault. It has documented blind spots by design (see
-[Known Limitations](https://github.com/94soon/agent-guard/blob/main/docs/integrations.md#limits-and-backstops)):
-working-tree scans cover only tracked additions and non-ignored untracked
-files, not content outside the repository (direct write-target scans and
-`scan-path` are the exceptions),
-path/command blocking uses fixed lists, tool-output masking is best-effort,
-Bash detection is pattern-based, and commands a user runs through the host's
-interactive shell escape (for example, a `!`-prefixed command) never reach a
-tool hook and so are not scanned or masked.
+Agent Guard is one layer of protection. It is no vault, DLP system or EDR. Its
+[limits](https://github.com/94soon/agent-guard/blob/main/docs/integrations.md#limits-and-backstops)
+are documented: it does not see what a script opens by itself, output that no hook
+of the host covers, or a value that no rule describes.
 
-Behavior that falls within those documented limitations is expected, not a
-vulnerability. Suggestions to narrow a blind spot are welcome as regular
-issues or pull requests. Reports of a bypass that defeats a control the project
-claims to enforce are in scope — please report those privately as above.
+Behavior within those limits is expected and is no vulnerability. Ideas to narrow
+them are welcome as issues or pull requests. A way around something that the
+documents say is blocked or masked is in scope. Please report it privately.
