@@ -8,8 +8,7 @@
 # approves workflow runs and merges the two pull requests. The workflow makes
 # the tag and the release. The script never pushes a branch, never creates or
 # moves a tag and never reads a secret. It keeps no state of its own: GitHub
-# says where a release stands. It needs gh, jq and shasum, and a checkout of
-# main.
+# says where a release stands. It needs gh and jq, and a checkout of main.
 #
 #   --preflight   run the checks before the dispatch, or name the release that
 #                 a full run would continue, and stop there
@@ -25,7 +24,7 @@ POLL=${RELEASE_POLL_SECONDS:-120}
 TIMEOUT=${RELEASE_TIMEOUT_SECONDS:-21600}
 # The workflows that hold the required checks of main. The other runs of a
 # release pull request stay unapproved: they would take macOS runners.
-REQUIRED_WORKFLOWS='["CI", "HOL Plugin Scanner", "Plugin Validation", "PR ticket", "Performance evidence"]'
+REQUIRED_WORKFLOWS='["CI", "HOL Plugin Scanner", "Plugin Validation", "PR ticket"]'
 
 halt() {
   printf 'release: HALT: %s\n' "$*" >&2
@@ -188,11 +187,8 @@ check_bump() {
 }
 
 # pass_candidates: wait until every run that release.yml dispatched on the
-# release branch passes, and rerun those that failed from a runner shortage. A
-# complete measurement over the performance threshold is a warning, as it is in
-# release.yml.
+# release branch passes, and rerun those that failed from a runner shortage.
 pass_candidates() {
-  over_threshold=0
   # The candidate runs the workflows of this checkout; one made from another
   # main is never merged.
   collecting=$(awk -f scripts/collecting-steps.awk .github/workflows/*.yml | jq -Rsc 'split("\n")')
@@ -203,18 +199,11 @@ pass_candidates() {
     unfinished=$(ask run list -R "$REPO" --branch "$branch" --event workflow_dispatch --limit 100 \
       --json databaseId,headSha,workflowName,status,conclusion --jq "
         map(select(.headSha == \"$head\")) | group_by(.workflowName) | map(max_by(.databaseId)) | .[]
-        | select(.conclusion != \"success\" and .databaseId != $over_threshold)
-        | \"\(.databaseId) \(.status) \(.workflowName)\"") \
+        | select(.conclusion != \"success\") | \"\(.databaseId) \(.status)\"") \
       || unread "the candidate runs of $branch"
     [ -n "$unfinished" ] || return 0
-    while read -r id status workflow; do
+    while read -r id status; do
       [ "$status" = completed ] || continue
-      if [ "$workflow" = 'Performance evidence' ] \
-        && evidence=$(patiently env GITHUB_REPOSITORY="$REPO" sh .github/scripts/release-performance.sh "$head" 0); then
-        say "warning: ${evidence##*::}"
-        over_threshold=$id
-        continue
-      fi
       # A job that never got a runner ends cancelled with no steps, and the
       # jobs that count it fail in the one step that reads its result. Anything
       # else is a real failure.
@@ -272,9 +261,6 @@ if [ "$stage" = new ]; then
     || unread 'the main CI run'
   [ "$ci" = "$main_sha completed success" ] || halt "main CI is not green at $main_sha (got: $ci)"
 
-  shasum -a 256 -c --strict native/hook-core/reviewed-cli.sha256 >/dev/null 2>&1 \
-    || halt "native/hook-core/reviewed-cli.sha256 does not match plugins/agent-guard/bin"
-
   published=$(ask release list -R "$REPO" --exclude-drafts --exclude-pre-releases --limit 1 \
     --json publishedAt --jq '.[0].publishedAt // empty') || unread 'the newest stable release'
   [ "${published%%T*}" != "$(date -u +%Y-%m-%d)" ] || halt "a stable release was already published today ($published)"
@@ -306,7 +292,7 @@ if [ "$stage" != publish ]; then
     # The verify job fails as soon as one candidate job is cancelled.
     failed=$(failed_jobs "$run" 'map("\(.name): \(failed_steps | join(", "))") | join("; ")') \
       || unread "the jobs of run $run"
-    [ "$failed" = 'verify: Wait for candidate checks and measurement' ] \
+    [ "$failed" = 'verify: Wait for the checks' ] \
       || halt "release run $run failed ($failed)"
     find_release_pr
     pass_candidates

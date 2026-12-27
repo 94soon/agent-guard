@@ -1,45 +1,10 @@
 ci.yml	Agent Guard
-ci.yml	Test (ubuntu-latest)
-ci.yml	Test (macos-latest)
-ci.yml	Core, host adapters and Git (partition 3) (macos-latest)
-ci.yml	Large hook inputs (mawk)
-ci.yml	Large hook inputs (gawk)
-ci.yml	Large hook inputs (busybox)
+ci.yml	Rust (ubuntu-24.04)
+ci.yml	Rust (macos-15)
+ci.yml	What commands open (ubuntu-24.04)
+ci.yml	What commands open (macos-15)
+ci.yml	Installer and release scripts
 ci.yml	Lint
 plugin-validation.yml	Plugin Layout
 hol-plugin-scanner.yml	HOL Plugin Scanner
 native-platforms.yml	Native platform artifacts
-gitleaks-helper.yml	Warm gitleaks helper (macos-15)
-gitleaks-helper.yml	Warm gitleaks helper (ubuntu-24.04)
-gitleaks-helper.yml	Unusable helper equals unset in the same tree
-legacy-tools.yml	Legacy jq and awk contracts
-legacy-tools.yml	Same assignments on mawk, gawk and busybox awk
-legacy-tools.yml	Key-name masking hooks on mawk
-native-redaction.yml	Native redactor contracts
-native-redaction.yml	Native scanner partition (part 2)
-native-redaction.yml	Native scanner partition (part 3)
-native-redaction.yml	Native hook core tests (aarch64 Linux)
-native-redaction.yml	Developer tools (macos-latest, part 1)
-native-redaction.yml	Developer tools (macos-latest, part 2)
-native-redaction.yml	Native hook core differential (macos-latest)
-ci.yml	Core, host adapters and Git (partition 6) (macos-latest)
-ci.yml	Command policies (partition 7) (macos-latest)
-ci.yml	Command policies (partition 8) (macos-latest)
-mutation-check.yml	Rule mutations fail a test (core-1)
-mutation-check.yml	Rule mutations fail a test (core-2)
-mutation-check.yml	Rule mutations fail a test (core-3)
-mutation-check.yml	Rule mutations fail a test (core-4)
-mutation-check.yml	Rule mutations fail a test (core-5)
-mutation-check.yml	Rule mutations fail a test (core-6)
-mutation-check.yml	Rule mutations fail a test (handback)
-mutation-check.yml	Rule mutations fail a test (bash-1)
-mutation-check.yml	Rule mutations fail a test (bash-2)
-mutation-check.yml	Rule mutations fail a test (bash-3)
-mutation-check.yml	Rule mutations fail a test (bash-4)
-mutation-check.yml	Rule mutations fail a test (bash-5)
-mutation-check.yml	Rule mutations fail a test (bash-6)
-mutation-check.yml	Rule mutations fail a test (bash-7)
-mutation-check.yml	Rule mutations fail a test (bash-8)
-mutation-check.yml	Rule mutations fail a test (deny-chars-1)
-mutation-check.yml	Rule mutations fail a test (deny-chars-2)
-mutation-check.yml	Rule mutations fail a test (deny-chars-3)

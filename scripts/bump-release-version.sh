@@ -1,7 +1,6 @@
 #!/bin/sh
 # bump-release-version.sh X.Y.Z [candidate]: write the release version into every
-# tracked file that names it. release.yml runs it before opening the release PR,
-# native-redaction.yml runs it to test the native core against a bumped CLI, and
+# tracked file that names it. release.yml runs it before opening the release PR.
 # prepare-release-candidate.sh passes "candidate", which leaves the GitHub Action
 # guidance naming the last release.
 set -eu
@@ -13,14 +12,6 @@ case $v in
 esac
 [ -n "$v" ] || { echo "release version must be X.Y.Z (got: $1)" >&2; exit 2; }
 CDPATH= cd -- "$(dirname -- "$0")/.."
-# The native hook core's pin (scripts/build-hook-core.sh) names bin/agent-guard
-# and bin/lib byte for byte. A pin that names them now is written again after
-# the version lines change, so the core stays reviewed against the same CLI;
-# one that does not is left for the review it is waiting for.
-pin=native/hook-core/reviewed-cli.sha256
-cli_sums() { shasum -a 256 plugins/agent-guard/bin/agent-guard plugins/agent-guard/bin/lib/*; }
-pinned=
-if [ -f "$pin" ] && [ "$(cat "$pin")" = "$(cli_sums)" ]; then pinned=1; fi
 new=
 trap 'rm -f "$new"' EXIT
 # rewrite FILE COMMAND...: replace FILE with what COMMAND prints for it, by a
@@ -38,7 +29,7 @@ for f in plugins/agent-guard/.claude-plugin/plugin.json plugins/agent-guard/.cod
   rewrite "$f" jq --arg v "$v" '.version=$v'
 done
 # Marketplace catalogs: the agent-guard entry names the release tag, which the
-# release creates on a commit beside main that adds the hook core.
+# release creates on a commit beside main that adds the programs.
 mp=.claude-plugin/marketplace.json
 if [ -f "$mp" ]; then
   rewrite "$mp" jq --arg v "$v" '(.plugins[] | select(.name=="agent-guard")) |= (.version = $v | .source.ref = "v" + $v)'
@@ -59,18 +50,14 @@ fi
 # Replace any pinned semver in README install snippets (no-op if none).
 rewrite README.md sed -E "s|agent-guard@[0-9]+\.[0-9]+\.[0-9]+|agent-guard@${v}|g"
 # The exact version the GitHub Action guidance names. tests/repo-rules.sh holds
-# the same file list and fails when one disagrees with VERSION below.
+# the same file list and fails when one disagrees with the plugin's version.
 if [ "${2-}" != candidate ]; then
   for f in docs/integrations.md SECURITY.md plugins/agent-guard/SECURITY.md; do
     rewrite "$f" sed -E "s|@v[0-9]+\.[0-9]+\.[0-9]+|@v${v}|g"
   done
 fi
-# Bump the VERSION constant the CLI reports via 'agent-guard version'.
-# Without this the binary ships a stale literal even after a tag bump
-# (v1.1.1 shipped with VERSION=1.0.0 because this step was missing).
-rewrite plugins/agent-guard/bin/agent-guard sed -E "s|^VERSION=[0-9]+\.[0-9]+\.[0-9]+$|VERSION=${v}|"
-# The program's own version, and the crates of this tree in the lock file, which
-# are the ones without a source.
+# The version that `agent-guard version` prints, and the crates of this tree in
+# the lock file, which are the ones without a source.
 rewrite Cargo.toml sed -E "s|^version = \"[0-9.]+\"$|version = \"${v}\"|"
 rewrite Cargo.lock awk -v v="$v" '
   function put() { if (own) sub(/\nversion = "[0-9.]+"/, "\nversion = \"" v "\"", part); printf "%s", part }
@@ -78,9 +65,3 @@ rewrite Cargo.lock awk -v v="$v" '
   /^source = / { own = 0 }
   { part = part $0 "\n" }
   END { put() }'
-# Each bin/lib file names its release on its last line, and the CLI
-# refuses one that names another.
-for f in plugins/agent-guard/bin/lib/*.sh; do
-  rewrite "$f" sed -E "s|^AG_LIB_VERSION=[0-9]+\.[0-9]+\.[0-9]+$|AG_LIB_VERSION=${v}|"
-done
-[ -z "$pinned" ] || rewrite "$pin" cli_sums

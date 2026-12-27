@@ -31,9 +31,6 @@ permissions:
   checks: read
   contents: read
   pull-requests: read
-env:
-  GITLEAKS_VERSION: "8.30.1"
-  GITLEAKS_CHECKSUM_LINUX_X64: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
 concurrency:
   group: release
   cancel-in-progress: false
@@ -191,7 +188,7 @@ jobs:
         run: |
           set -euo pipefail
           v="$RELEASE_VERSION"
-          # A release tag is a commit beside main that adds the hook core, so
+          # A release tag is a commit beside main that adds the programs, so
           # git describe on main no longer sees it; its merge base with main
           # is the release commit (or the tag itself for older releases).
           last=$(git merge-base "v$PREVIOUS_VERSION" HEAD 2>/dev/null || git rev-list --max-parents=0 HEAD)
@@ -216,26 +213,12 @@ jobs:
           } > CHANGELOG.new
           mv CHANGELOG.new CHANGELOG.md
 
-      - name: Install pinned gitleaks for release validation
-        run: |
-          set -euo pipefail
-          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
-          url="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${archive}"
-          tmp=$(mktemp -d)
-          curl -fsSL "$url" -o "${tmp}/${archive}"
-          echo "${GITLEAKS_CHECKSUM_LINUX_X64}  ${tmp}/${archive}" | sha256sum -c -
-          tar -xzf "${tmp}/${archive}" -C "$tmp" gitleaks
-          mkdir -p "${RUNNER_TEMP}/agent-guard-bin"
-          mv "${tmp}/gitleaks" "${RUNNER_TEMP}/agent-guard-bin/gitleaks"
-          chmod +x "${RUNNER_TEMP}/agent-guard-bin/gitleaks"
-          echo "${RUNNER_TEMP}/agent-guard-bin" >> "$GITHUB_PATH"
-
+      - name: Build the program, which git ignores
+        uses: ./.github/actions/build-program
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/target
       - name: Validate release candidate before opening PR
-        run: |
-          set -euo pipefail
-          scripts/validate-plugin-layout.sh --all
-          scripts/validate-submission-readiness.sh
-          plugins/agent-guard/bin/agent-guard smoke-test
+        run: scripts/validate-plugin-layout.sh
 
       - name: Open release PR
         id: pr
@@ -283,10 +266,9 @@ jobs:
           {
             printf '<!-- agent-guard-release:%s -->\n\n' "$marker"
             printf 'v%s 릴리스 준비 PR입니다.\n\n' "$v"
-            printf 'CI는 workflow가 직접 실행하고 필수 검사와 성능 측정 완료를 기다립니다.\n'
+            printf 'CI는 workflow가 직접 실행하고 필수 검사의 완료를 기다립니다.\n'
             printf '이 PR은 자동 병합되지 않으며, 사람의 병합이 유일한 게시 승인입니다.\n'
             printf '동일한 tree의 필수 검사 결과를 재사용하고, tree가 다르면 main 검사를 요구합니다.\n'
-            printf '성능 기준 초과는 경고이며 측정 미완료·출력 검증 실패는 게시를 막습니다.\n'
             printf '\nDry run: %s. dry_run 후보는 병합해도 게시하지 않습니다.\n' "$DRY_RUN"
             printf '\n실행: %s/%s/actions/runs/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
           } > "$body"
@@ -306,8 +288,8 @@ jobs:
       always() && needs.plan.result == 'success' &&
       (needs.plan.outputs.mode == 'publish' || needs.prepare.result == 'success')
     runs-on: ubuntu-latest
-    # The checks wait plus the measurement wait, with room for the steps.
-    timeout-minutes: 210
+    # The wait for the checks, with room for the steps.
+    timeout-minutes: 100
     permissions:
       actions: write
       checks: read
@@ -333,7 +315,7 @@ jobs:
           else
             sh .github/scripts/release-target.sh "$PR_NUMBER" "$RELEASE_VERSION" false >> "$GITHUB_OUTPUT"
           fi
-      - name: Dispatch candidate verification or changed-tree measurement
+      - name: Dispatch the checks that no push started
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_BRANCH: ${{ needs.prepare.outputs.branch || 'main' }}
@@ -350,18 +332,14 @@ jobs:
                 gh workflow run "$workflow" --ref "$RELEASE_BRANCH"
               fi
             done
-            gh workflow run performance.yml --ref "$RELEASE_BRANCH"
             # The release PR starts no pull_request run; this is its PR ticket check.
             gh workflow run pr-ticket.yml --ref "$RELEASE_BRANCH"
           elif [ "$SOURCE_SHA" = "$RELEASE_SHA" ]; then
             git fetch origin main
             [ "$(git rev-parse origin/main)" = "$SOURCE_SHA" ] || exit 1
-            # Dispatch the required workflows that do not start on the merge push,
-            # and mutation-check.yml: its main push runs queue in one group, so this
-            # commit's run can wait behind an earlier one until the checks wait ends.
+            # Dispatch the required workflows that do not start on the merge push.
             cut -f1 .github/release-checks.tsv | sort -u | while IFS= read -r workflow; do
-              if [ "$workflow" != mutation-check.yml ] \
-                && awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on' ".github/workflows/$workflow" | grep -Eq '^  push:'; then
+              if awk '/^on:$/ { on = 1; next } on && /^[a-z]/ { exit } on' ".github/workflows/$workflow" | grep -Eq '^  push:'; then
                 continue
               fi
               if sh .github/scripts/release-checks.sh "$SOURCE_SHA" 0 "$workflow" > /dev/null 2>&1; then
@@ -373,18 +351,14 @@ jobs:
                 gh workflow run "$workflow" --ref main
               fi
             done
-            gh workflow run performance.yml --ref main
           fi
-      - name: Wait for candidate checks and measurement
+      - name: Wait for the checks
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_HEAD_SHA: ${{ steps.source.outputs.source_sha }}
-        # The capped matrices (six mutation groups, four macOS legs at a time)
-        # took up to 105 minutes in the runs measured with two macOS legs at
-        # a time; 150 leaves room for a queue on the runners.
-        run: |
-          sh .github/scripts/release-checks.sh "$RELEASE_HEAD_SHA" 9000
-          sh .github/scripts/release-performance.sh "$RELEASE_HEAD_SHA" 3000
+          SOURCE_SHA: ${{ steps.source.outputs.source_sha }}
+        # The longest job may take 30 minutes; the rest is for the queue of the
+        # macOS runners.
+        run: sh .github/scripts/release-checks.sh "$SOURCE_SHA" 5400
   publish:
     needs: [plan, prepare, verify]
     if: >-
@@ -412,13 +386,11 @@ jobs:
           CANDIDATE: ${{ needs.plan.outputs.mode == 'prepare' }}
         run: |
           sh .github/scripts/release-target.sh "$PR_NUMBER" "$RELEASE_VERSION" "$CANDIDATE" >> "$GITHUB_OUTPUT"
-      - name: Require checks and completed performance evidence
+      - name: Require the checks
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_SHA: ${{ steps.target.outputs.source_sha }}
-        run: |
-          sh .github/scripts/release-checks.sh "$SOURCE_SHA"
-          sh .github/scripts/release-performance.sh "$SOURCE_SHA"
+        run: sh .github/scripts/release-checks.sh "$SOURCE_SHA"
       - name: Qualify and publish the reviewed tree
         env:
           GH_TOKEN: ${{ github.token }}
@@ -440,7 +412,7 @@ jobs:
             exit 1
           fi
 
-          cli_version=$(sed -n 's/^VERSION=//p' plugins/agent-guard/bin/agent-guard)
+          cli_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
           claude_version=$(jq -r '.version // ""' plugins/agent-guard/.claude-plugin/plugin.json)
           codex_version=$(jq -r '.version // ""' plugins/agent-guard/.codex-plugin/plugin.json)
           catalog_version=$(jq -r '.plugins[] | select(.name == "agent-guard") | .version // ""' .claude-plugin/marketplace.json)
@@ -450,7 +422,7 @@ jobs:
               exit 1
             fi
           done
-          scripts/validate-plugin-layout.sh --marketplace
+          scripts/validate-plugin-layout.sh
 
           # Publish the reviewed version entry, including its limitations.
           # Validate it before creating any tag or release asset.
@@ -466,29 +438,23 @@ jobs:
           ' CHANGELOG.md > "$release_notes"
 
           # Qualify and assemble everything before creating any version tag.
-          # These artifacts were executed on all three native platforms at this
-          # checked source SHA; reuse requires an identical release tree.
-          native_release_dir="$RUNNER_TEMP/qualified-native"
-          sh scripts/prepare-native-release.sh "$SOURCE_SHA" "$native_release_dir" "$head_sha"
+          # The programs ran the tests on their platforms at this checked source
+          # SHA. The tag commit beside main adds them and nothing else, and a
+          # dry run makes it without pushing.
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          tag_commit=$(sh scripts/commit-release-programs.sh "$SOURCE_SHA")
+          [ "$(plugins/agent-guard/bin/agent-guard version)" = "agent-guard $v" ]
+          {
+            printf 'Tag commit for v%s: %s beside main at %s\n\n' "$v" "$tag_commit" "$head_sha"
+            git diff --stat "$head_sha" "$tag_commit" | sed 's/^/    /'
+          } >> "$GITHUB_STEP_SUMMARY"
           tarball_tmp=$(mktemp -d)/agent-guard-${v}.tar.gz
-          AGENT_GUARD_NATIVE_ARTIFACT_DIR="$native_release_dir" \
-            scripts/build-release-tarball.sh "$v" "$tarball_tmp"
+          scripts/build-release-tarball.sh "$v" "$tarball_tmp"
           mv "$tarball_tmp" "agent-guard-${v}.tar.gz"
           sha256sum "agent-guard-${v}.tar.gz" > "agent-guard-${v}.tar.gz.sha256"
           tarball_sha=$(awk '{print $1}' "agent-guard-${v}.tar.gz.sha256")
           scripts/render-homebrew-formula.sh "$v" "$tarball_sha" > agent-guard.rb
-
-          # Only after the tarball has copied the plugin tree does it gain the
-          # core: the tag commit beside main adds libexec/agent-guard-hook and
-          # nothing else, and a dry run builds it without pushing.
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          core_sha=$(sh scripts/commit-release-core.sh "$native_release_dir/hook-core")
-          {
-            printf 'Tag commit for v%s: %s beside main at %s\n\n' "$v" "$core_sha" "$head_sha"
-            git diff --stat "$head_sha" "$core_sha" | sed 's/^/    /'
-            printf '\n    %s\n' "$(cat plugins/agent-guard/libexec/agent-guard-hook.sha256)"
-          } >> "$GITHUB_STEP_SUMMARY"
 
           if [ "$DRY_RUN" = true ]; then
             echo "Dry run qualified the reviewed tree and release assets; publication skipped"
@@ -516,26 +482,26 @@ jobs:
             fi
           fi
 
-          # Idempotent tag create. A retry rebuilds the core commit with a new
-          # date, so an existing tag is kept only when it is a core commit on
-          # the reviewed release commit with the same tree; otherwise abort
-          # instead of silently retagging.
+          # Idempotent tag create. A retry makes the tag commit again with a new
+          # date, so an existing tag is kept only when it is on the reviewed
+          # release commit with the same tree; otherwise abort instead of
+          # silently retagging.
           if git rev-parse --verify --quiet "refs/tags/v${v}" >/dev/null; then
             tag_sha=$(git rev-parse "v${v}^{commit}")
             if [ "$(git rev-parse "$tag_sha^")" = "$head_sha" ] \
-                && [ "$(git rev-parse "$tag_sha^{tree}")" = "$(git rev-parse "$core_sha^{tree}")" ]; then
-              echo "tag v${v} already at the core commit $tag_sha - skip create"
-              core_sha=$tag_sha
+                && [ "$(git rev-parse "$tag_sha^{tree}")" = "$(git rev-parse "$tag_commit^{tree}")" ]; then
+              echo "tag v${v} already at the tag commit $tag_sha - skip create"
+              tag_commit=$tag_sha
             else
-              echo "tag v${v} exists at $tag_sha, not at the core commit on $head_sha - aborting"
+              echo "tag v${v} exists at $tag_sha, not at the tag commit on $head_sha - aborting"
               exit 1
             fi
           else
-            git tag "v${v}" "$core_sha"
+            git tag "v${v}" "$tag_commit"
             git push origin "v${v}"
           fi
           # Major moving tag is idempotent by design (-f always replaces).
-          git tag -f "${maj}" "$core_sha"
+          git tag -f "${maj}" "$tag_commit"
           git push origin "${maj}" --force
           if [ -n "$legacy_v1_before" ]; then
             legacy_v1_after=$(git ls-remote origin refs/tags/v1 | awk '{print $1; exit}')
@@ -556,10 +522,7 @@ jobs:
             --notes-file "$release_notes" \
             "agent-guard-${v}.tar.gz" \
             "agent-guard-${v}.tar.gz.sha256" \
-            agent-guard.rb install.sh bootstrap.sh THIRD_PARTY_NOTICES.md \
-            "$native_release_dir"/agent-guard-redact-* \
-            "$native_release_dir"/agent-guard-gitleaks-helper-* \
-            "$native_release_dir/native-validation.json"
+            agent-guard.rb install.sh bootstrap.sh THIRD_PARTY_NOTICES.md
 
       # The tap lives in another repository, so GITHUB_TOKEN cannot write to
       # it. The release is already public when this runs; a failure here leaves

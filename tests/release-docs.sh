@@ -18,7 +18,7 @@ tar -xzf "$archive" -C "$stage"
 [ -f "$stage/CHANGELOG.md" ] \
   || { printf '%s\n' 'release archive is missing CHANGELOG.md' >&2; exit 1; }
 
-for internal in README.md gitleaks-helper.md; do
+for internal in README.md release.md; do
   [ ! -e "$stage/docs/$internal" ] \
     || { printf '%s\n' "release archive includes repository-only documentation: $internal" >&2; exit 1; }
 done

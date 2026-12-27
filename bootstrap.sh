@@ -69,40 +69,6 @@ resolve_latest_version() {
   printf '%s' "$v"
 }
 
-validate_payload_layout() {
-  # The archive is extracted once into a private staging directory before it
-  # reaches the installation. Do not allow special files or links to be carried
-  # from a release asset into ~/.agent-guard: a link can turn a later update
-  # into a write outside the owned payload directory.
-  if find "$stage" -mindepth 1 ! -type f ! -type d -print | grep -q .; then
-    die "archive contains a symlink or special file"
-  fi
-
-  # A release archive is the plugin payload plus the standalone installer and
-  # deployment examples. Reject unexpected top-level entries rather than
-  # extracting a checksum-valid but malformed asset into an existing install.
-  for entry in "$stage"/.[!.]* "$stage"/..?* "$stage"/*; do
-    [ -e "$entry" ] || continue
-    case ${entry##*/} in
-      .claude-plugin|.codex-plugin|CHANGELOG.md|LICENSE|PRIVACY.md|README.md|README.ko.md|README.ja.md|SECURITY.md|SUPPORT.md|THIRD_PARTY_NOTICES.md|assets|bin|codex-skills|commands|config|deployment|docs|hooks|hooks.json|install.sh|libexec|scripts|skills) ;;
-      *) die "archive contains an unexpected top-level entry: ${entry##*/}" ;;
-    esac
-  done
-  if [ -e "$stage/libexec" ]; then
-    [ -d "$stage/libexec" ] || die "native payload is not a directory"
-    for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl \
-      aarch64-apple-darwin; do
-      name="agent-guard-redact-$target"
-      [ -f "$stage/libexec/$name" ] && [ -x "$stage/libexec/$name" ] \
-        && [ -f "$stage/libexec/$name.sha256" ] || die "incomplete native payload: $name"
-      expected=$(cat "$stage/libexec/$name.sha256")
-      actual=$(CDPATH= cd -- "$stage/libexec" && shasum -a 256 "$name") \
-        || die "cannot verify native payload: $name"
-      [ "$actual" = "$expected" ] || die "native checksum mismatch: $name"
-    done
-  fi
-}
-
 main() {
   require curl
   require shasum
@@ -133,45 +99,17 @@ main() {
   ( cd "$tmp" && shasum -a 256 -c "$archive.sha256" ) >&2 \
     || die "checksum verification failed for $archive"
 
-  # Validate the downloaded payload before touching a working installation.
+  # Run the downloaded program before touching a working installation. It also
+  # says when the release has no program for this computer.
   stage="$tmp/payload"
   mkdir "$stage"
   tar -xzf "$tmp/$archive" -C "$stage" || die "archive extraction failed"
-  validate_payload_layout
-  [ -f "$stage/bin/agent-guard" ] && [ ! -L "$stage/bin/agent-guard" ] \
-    && [ -x "$stage/bin/agent-guard" ] || die "expected regular executable not found in archive"
-  [ -f "$stage/install.sh" ] && [ ! -L "$stage/install.sh" ] \
-    && [ -x "$stage/install.sh" ] || die "expected regular installer not found in archive"
-  sh -n "$stage/bin/agent-guard" && sh -n "$stage/install.sh" \
-    || die "archive contains invalid shell scripts"
-  for lib_file in "$stage"/bin/lib/*.sh; do
-    [ -e "$lib_file" ] || continue
-    sh -n "$lib_file" || die "archive contains invalid shell scripts"
-  done
-  # The bin/lib files the CLI names on the line after VERSION must come from
-  # this archive, whole and of its release: the merge below would otherwise
-  # keep a same-named file of the installation it replaces.
-  stage_version=$(awk '/^VERSION=/ { sub(/^VERSION=/, ""); print; exit }' "$stage/bin/agent-guard")
-  stage_lib=$(awk '/^VERSION=/ { if ((getline line) > 0) print line; exit }' "$stage/bin/agent-guard")
-  case "$stage_lib" in
-    AG_LIB_FILES=*)
-      stage_lib=${stage_lib#AG_LIB_FILES=}
-      stage_lib=${stage_lib#\'}
-      stage_lib=${stage_lib%\'}
-      case "$stage_lib" in *[!a-z0-9.\ -]*) die "archive names unusable bin/lib files" ;; esac
-      [ -d "$stage/bin/lib" ] && [ ! -L "$stage/bin/lib" ] || die "archive has no bin/lib directory"
-      for lib_name in $stage_lib; do
-        lib_file="$stage/bin/lib/$lib_name"
-        [ -f "$lib_file" ] && [ ! -L "$lib_file" ] \
-          && [ "$(tail -n 1 "$lib_file")" = "AG_LIB_VERSION=$stage_version" ] \
-          || die "archive has no complete bin/lib/$lib_name"
-      done
-      ;;
-  esac
-  for policy in gitleaks.toml deny-read-paths.txt deny-bash-patterns.txt; do
-    [ -f "$stage/config/$policy" ] && [ ! -L "$stage/config/$policy" ] \
-      && [ -r "$stage/config/$policy" ] || die "archive has no regular policy file: $policy"
-  done
+  # A link in the archive could lead a later update out of the installation.
+  if find "$stage" -mindepth 1 ! -type f ! -type d -print | grep -q .; then
+    die "archive contains a symlink or special file"
+  fi
+  "$stage/bin/agent-guard" version >/dev/null || die "the downloaded program does not run"
+  [ -x "$stage/install.sh" ] || die "archive has no installer"
 
   info "$prog: extracting to $HOME_DIR"
   mkdir -p "$HOME_DIR/bin"
@@ -187,18 +125,13 @@ main() {
     || die "cannot create installation transaction"
   mkdir "$transaction/next"
   cp -R "$HOME_DIR/." "$transaction/next/" || die "cannot stage existing installation"
-  # Drop the Intel macOS helper of v3.8.2 and earlier before extraction; an
-  # archive that still ships it (a pinned older version) restores it.
+  # The programs of version 3. An archive that still has them brings them back.
   if [ -d "$transaction/next/libexec" ] && [ ! -L "$transaction/next/libexec" ]; then
-    rm -f "$transaction/next/libexec/agent-guard-redact-x86_64-apple-darwin" \
-      "$transaction/next/libexec/agent-guard-redact-x86_64-apple-darwin.sha256" \
-      || die "cannot remove retired Intel macOS helper"
+    rm -f "$transaction/next/libexec"/agent-guard-* || die "cannot remove the programs of the old version"
   fi
   # Retain tar's replacement semantics for old symlinks, but perform every
   # extraction write in the staged copy, never in the working installation.
   tar -xzf "$tmp/$archive" -C "$transaction/next" || die "installation extraction failed"
-  "$transaction/next/bin/agent-guard" version >/dev/null \
-    || die "staged executable failed validation"
   mv "$HOME_DIR" "$transaction/previous" || die "cannot preserve previous installation"
   mv "$transaction/next" "$HOME_DIR" || die "cannot commit staged installation"
   # tar may replace a pre-existing HOME_DIR/bin symlink with the archive's real
@@ -229,11 +162,10 @@ main() {
       ;;
   esac
 
-  info "$prog: running 'agent-guard setup' to report dependency status"
+  info "$prog: running 'agent-guard doctor'"
   info ""
-  # 'setup' may exit 1 if deps are missing; that's expected and not a bootstrap
-  # failure -- the user just gets the install hints.
-  "$bin_path" setup || true
+  # What it finds is for the user to read; the installation is complete.
+  "$bin_path" doctor || true
   info ""
 
   # An explicit value wins. Otherwise ask the installed CLI for the choice an
@@ -266,13 +198,6 @@ main() {
       ;;
   esac
   info ""
-  if [ "$(uname -s):$(uname -m)" = Darwin:x86_64 ]; then
-    info "$prog: NOTICE: Intel Mac (x86_64) support ended after v3.8.2."
-    info "  Later releases ship no Intel native helper and are not tested on Intel;"
-    info "  redaction uses the shell/jq fallback. To stay on the last supported release:"
-    info "  curl -fsSL https://github.com/${REPO}/releases/latest/download/bootstrap.sh | AGENT_GUARD_VERSION=3.8.2 sh"
-    info ""
-  fi
   info "$prog: done. v${VERSION} installed at $HOME_DIR."
 }
 

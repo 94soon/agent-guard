@@ -36,38 +36,31 @@ CLAUDE_PRE_MATCHER='Write|Edit|MultiEdit|NotebookEdit|Read|NotebookRead|Grep|Glo
 # no recorded transcript has an Eval event yet.
 CLAUDE_POST_MATCHER='^(Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell|apply_patch|Read|NotebookRead|Grep|Glob|WebFetch|WebSearch|Agent|Task|Skill|Monitor|LSP|ListMcpResourcesTool|ReadMcpResourceTool|REPL|Eval|Poll|mcp__.*)$'
 
-# Plugin command: the host exports a versioned plugin-cache root. The command
-# only finds a v1 launcher (hooks/launch.sh) in that root, then in `current`,
-# then in any semver sibling, and execs it with the ORIGINAL root: the launcher
-# owns root selection, deleted-root recovery, the no-substitution rule for an
-# existing incomplete root, the host pin and the once-per-session warning.
-# The inline policy runs only when no launcher exists anywhere (root unset or
-# cache gone): it drains stdin, warns on EVERY call when it continues, and
-# exits 2 with the reason when it blocks. Unset blocks, except for Stop and
-# SessionStart, whose events carry no text to the agent; open and closed
-# apply to every event, as in the launcher. The line has to stay short, so it
-# tells those two by their subcommands being the only ones that start with
-# hook-s (tests/hook-launcher.sh checks every event's default). Keep `${@ROOT_VAR@:-}`: Claude substitutes
-# the exact text `${CLAUDE_PLUGIN_ROOT}` before running the command, and the
-# `:-` form never matches it, so the path arrives only through the environment
-# and cannot break the single-quoted script. The command itself only execs;
-# the launcher stays as the binary's parent for a hook that blocks.
-# @ROOT_VAR@ = plugin-root env var the host exports, @HOST@ = hook-contract
-# host tag, @SUB@ = agent-guard hook subcommand for the event.
+# Plugin command: hooks/run in the version folder that the host names, or in the
+# `current` link beside it when an update removed that folder during a session.
+# Where neither is there, it says so and ends with @STATUS@: a hook that stands
+# between the agent and a tool, a result or a prompt blocks it.
+# Keep `${@ROOT_VAR@:-}`: Claude writes the path in place of the exact text
+# `${CLAUDE_PLUGIN_ROOT}`, and in this form the path comes from the environment
+# alone, where no character of it is read as shell. Codex runs the command in
+# the shell of the user, which may not be a POSIX one.
 PLUGIN_TEMPLATE=$(cat <<'EOF'
-sh -c 'r=${@ROOT_VAR@:-}; [ -n "$r" ] && for q in "$r" "${r%/*}/current" "${r%/*}"/[0-9]*.[0-9]*.[0-9]*; do [ -f "$q/hooks/launch.sh" ] && exec sh "$q/hooks/launch.sh" @HOST@ @SUB@ "$r"; done; while read -r l; do :; done; m=${AGENT_GUARD_INFRA_FAILURE_MODE:-}; case $m:@SUB@ in closed:*) ;; *:hook-s*) m=open ;; *) m=unset ;; esac; a=blocking; [ $m = open ] && a=continuing; echo "agent-guard: @ROOT_VAR@ env not set or no hook launcher was found; $a because AGENT_GUARD_INFRA_FAILURE_MODE=$m" >&2; [ $m = open ] && exit 0; exit 2'
+r=${@ROOT_VAR@:-}; [ -f "$r/hooks/run" ] || r=${r%/*}/current; [ -f "$r/hooks/run" ] && exec sh "$r/hooks/run" @HOST@ @SUB@; cat >/dev/null; echo "agent-guard: the plugin is not where @ROOT_VAR@ says, so nothing was checked; start a new session or install the plugin again" >&2; exit @STATUS@
 EOF
 )
 
-# Example commands: a standalone install points at the binary directly, so there
-# is no plugin cache to resolve. Claude omits AGENT_GUARD_HOOK_HOST because
-# `claude` is the binary's default host; Codex must set it.
-CLAUDE_EXAMPLE_TEMPLATE='/absolute/path/to/agent-guard/plugins/agent-guard/bin/agent-guard @SUB@'
-CODEX_EXAMPLE_TEMPLATE='AGENT_GUARD_HOOK_HOST=codex ./plugins/agent-guard/bin/agent-guard @SUB@'
+# Example commands: an installation without a plugin names the program itself.
+CLAUDE_EXAMPLE_TEMPLATE='/absolute/path/to/agent-guard/plugins/agent-guard/bin/agent-guard hook claude @SUB@'
+CODEX_EXAMPLE_TEMPLATE='./plugins/agent-guard/bin/agent-guard hook codex @SUB@'
 
 render_command() { # $1 = root env var, $2 = host tag, $3 = hook subcommand, $4 = plugin|example
+  case "$3" in
+    hook-stop | hook-session-start | hook-post-tool-failure) status=0 ;;
+    *) status=2 ;;
+  esac
   case "$4:$2" in
-    plugin:*) template=$PLUGIN_TEMPLATE ;;
+    plugin:claude) template=$PLUGIN_TEMPLATE ;;
+    plugin:codex) template="sh -c '$PLUGIN_TEMPLATE'" ;;
     example:claude) template=$CLAUDE_EXAMPLE_TEMPLATE ;;
     example:codex) template=$CODEX_EXAMPLE_TEMPLATE ;;
     *)
@@ -76,12 +69,12 @@ render_command() { # $1 = root env var, $2 = host tag, $3 = hook subcommand, $4 
       ;;
   esac
   rendered=$(printf '%s\n' "$template" \
-    | sed -e "s/@ROOT_VAR@/$1/g" -e "s/@HOST@/$2/g" -e "s/@SUB@/$3/g") || return 1
+    | sed -e "s/@ROOT_VAR@/$1/g" -e "s/@HOST@/$2/g" -e "s/@SUB@/$3/g" -e "s/@STATUS@/$status/g") || return 1
   # A sed that fails to substitute exits 0, so also refuse an empty result or a
   # leftover placeholder: silently rendering a broken hook command would
   # disable the protections these manifests install.
   case "$rendered" in
-    ''|*@ROOT_VAR@*|*@HOST@*|*@SUB@*)
+    ''|*@ROOT_VAR@*|*@HOST@*|*@SUB@*|*@STATUS@*)
       printf '%s\n' "render-hook-manifests: bad render for $2 $3" >&2
       return 1
       ;;
