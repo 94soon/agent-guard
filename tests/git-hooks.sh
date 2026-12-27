@@ -1,8 +1,9 @@
 #!/usr/bin/env sh
-# The native pre-commit hook written by `install.sh git-hooks` must keep
-# blocking commits after the agent-guard executable it names is removed, and
-# say why and how to fix or remove the hook. Every repository, installer copy
-# and HOME is private to this run.
+# The pre-commit hook that `install.sh git-hooks` writes: it stops a commit of a
+# secret, runs the hook that was there before, and goes on blocking after the
+# agent-guard executable it names is removed. It needs the built program in the
+# plugin's libexec. Every repository, installer copy and HOME is private to this
+# run.
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 CASE_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-hook-missing.XXXXXX") || exit 1
@@ -16,8 +17,7 @@ fail=0
 ok() { printf 'ok - %s\n' "$*"; }
 not_ok() { fail=1; printf 'not ok - %s\n' "$*"; }
 export HOME="$CASE_ROOT/home" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
-export AGENT_GUARD_LOG_MODE=off AGENT_GUARD_RELEASE_CHECK=off
-export AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks"
+export AGENT_GUARD_LOG_MODE=off
 mkdir -p "$HOME"
 BEGIN='# >>> agent-guard missing-executable check >>>'
 
@@ -57,6 +57,43 @@ if commit_one "$REPO"; then
 else
   not_ok "hook with the executable present lets a clean commit through: $(cat "$CASE_ROOT/commit.err")"
 fi
+secret=$(openssl rand -hex 20)
+(cd "$REPO" && printf 'api_token=%s\n' "$secret" >config.txt && git add config.txt \
+  && git commit -q -m x) >"$CASE_ROOT/commit.out" 2>&1
+status=$?
+if [ "$status" -ne 0 ] && grep -Fq 'config.txt:' "$CASE_ROOT/commit.out" \
+   && ! grep -Fq "$secret" "$CASE_ROOT/commit.out"; then
+  ok "a commit of a secret is stopped, and the message names its place and not its value"
+else
+  not_ok "a commit of a secret is stopped, and the message names its place and not its value (status $status)"
+fi
+(cd "$REPO" && git rm -q -f config.txt)
+
+OTHER="$CASE_ROOT/other"
+new_repo "$OTHER"
+(cd "$OTHER" && git config core.hooksPath someone-elses-hooks \
+  && sh "$PAYLOAD/install.sh" git-hooks) >"$CASE_ROOT/install.out" 2>&1
+status=$?
+if [ "$status" -eq 2 ] && [ "$(cd "$OTHER" && git config core.hooksPath)" = someone-elses-hooks ]; then
+  ok "the installer keeps a hooks folder that is already set"
+else
+  not_ok "the installer keeps a hooks folder that is already set (status $status)"
+fi
+
+# The second installation finds its own hook where the first found the old one.
+CHAIN="$CASE_ROOT/chain"
+new_repo "$CHAIN"
+mkdir -p "$CHAIN/.git/hooks"
+printf '#!/bin/sh\necho ran >>"%s/before"\n' "$CASE_ROOT" >"$CHAIN/.git/hooks/pre-commit"
+chmod +x "$CHAIN/.git/hooks/pre-commit"
+for run in 1 2; do
+  (cd "$CHAIN" && sh "$PAYLOAD/install.sh" git-hooks) >"$CASE_ROOT/install.out" 2>&1
+  if commit_one "$CHAIN" && [ "$(grep -c ran "$CASE_ROOT/before")" = "$run" ]; then
+    ok "installation $run runs the hook that was there before"
+  else
+    not_ok "installation $run runs the hook that was there before: $(cat "$CASE_ROOT/commit.err")"
+  fi
+done
 
 # 2. Remove the payload, as the documented uninstall does. The commit stays
 # blocked with exit 1 and the message names the cause and both remedies.

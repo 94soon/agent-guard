@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/absolute/path/to/agent-guard/plugins/agent-guard/bin/agent-guard hook-pre-tool",
+            "command": "/absolute/path/to/agent-guard/plugins/agent-guard/bin/agent-guard hook claude hook-pre-tool",
             "timeout": 60,
             "statusMessage": "agent-guard: checking tool call",
             "onFailure": "block"
@@ -20,7 +20,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/absolute/path/to/agent-guard/plugins/agent-guard/bin/agent-guard hook-post-tool",
+            "command": "/absolute/path/to/agent-guard/plugins/agent-guard/bin/agent-guard hook claude hook-post-tool",
             "timeout": 20,
             "statusMessage": "agent-guard: scanning tool output"
           }
@@ -33,7 +33,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/absolute/path/to/agent-guard/plugins/agent-guard/bin/agent-guard hook-post-tool-failure",
+            "command": "/absolute/path/to/agent-guard/plugins/agent-guard/bin/agent-guard hook claude hook-post-tool-failure",
             "timeout": 20,
             "statusMessage": "agent-guard: scanning failed tool output"
           }
@@ -46,7 +46,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/absolute/path/to/agent-guard/plugins/agent-guard/bin/agent-guard hook-stop",
+            "command": "/absolute/path/to/agent-guard/plugins/agent-guard/bin/agent-guard hook claude hook-stop",
             "timeout": 20,
             "statusMessage": "agent-guard: scanning changes"
           }
@@ -59,7 +59,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/absolute/path/to/agent-guard/plugins/agent-guard/bin/agent-guard hook-session-start",
+            "command": "/absolute/path/to/agent-guard/plugins/agent-guard/bin/agent-guard hook claude hook-session-start",
             "timeout": 5,
             "statusMessage": "agent-guard: checking setup"
           }
@@ -72,7 +72,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/absolute/path/to/agent-guard/plugins/agent-guard/bin/agent-guard hook-user-prompt",
+            "command": "/absolute/path/to/agent-guard/plugins/agent-guard/bin/agent-guard hook claude hook-user-prompt",
             "timeout": 10,
             "statusMessage": "agent-guard: scanning prompt",
             "onFailure": "block"

@@ -38,10 +38,9 @@ for wf in "$ROOT"/.github/workflows/*.yml; do
       case "$group" in *github.event_name*) ;; *) fail "$name: group must include the event name" ;; esac ;;
   esac
 done
-[ "$checked" -ge 10 ] || fail "only $checked workflows checked"
+[ "$checked" -ge 9 ] || fail "only $checked workflows checked"
 
-# CI runs its macOS legs on main only for a release merge, and a push of any
-# kind must replace superseded pushes.
+# A push to main replaces the run of an earlier one.
 wf="$ROOT/.github/workflows/ci.yml"
 grep -Fq "github.event_name == 'push' && github.ref" "$wf" || fail "ci.yml: main push runs are not grouped by ref"
 grep -Fq 'cancel-in-progress: ${{ github.event_name == '"'pull_request'"' || github.event_name == '"'push'"' }}' "$wf" || fail "ci.yml: main push runs do not cancel superseded runs"
@@ -59,46 +58,3 @@ has_push "$mutant" || fail 'control: a push trigger is not seen'
 rm -f "$mutant"
 printf 'ok - dispatch runs never share a cancellable group (%s workflows)\n' "$checked"
 
-# Main pushes of the mutation check share one group and never cancel a running
-# run; schedule and dispatch keep a group per run. The whole block is compared:
-# a key such as `queue: max` would keep every waiting run.
-mutation_block="  group: \${{ github.workflow }}-\${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
-  cancel-in-progress: \${{ github.event_name == 'pull_request' }}"
-mutation_queues() {
-  [ "$(awk '/^concurrency:/ { on = 1; next } on && /^(#|$)/ { next } on && /^[^ ]/ { exit } on' "$1")" = "$mutation_block" ]
-}
-mutation="$ROOT/.github/workflows/mutation-check.yml"
-mutation_queues "$mutation" || fail 'mutation-check.yml: main pushes queue, other events keep their own group'
-# Must fail: a per-run push group, a cancelled push run, an unguarded ref, a
-# queue that keeps every waiting run.
-mutant=$(mktemp)
-for change in "s/(github.event_name == 'push' && github.ref) || //" \
-  "s/cancel-in-progress: .*/cancel-in-progress: \${{ github.event_name == 'pull_request' || github.event_name == 'push' }}/" \
-  "s/(github.event_name == 'push' \&\& github.ref)/github.ref/" \
-  's/^  cancel-in-progress: .*/&\
-  queue: max/'; do
-  sed "$change" "$mutation" > "$mutant"
-  if mutation_queues "$mutant"; then fail "control: not seen: $change"; fi
-done
-rm -f "$mutant"
-printf 'ok - main mutation runs queue in one group\n'
-
-# The runners are shared with other repositories: the long matrices of a
-# release verification hold at most these many runners at a time.
-job_block() { awk -v job="  $2:" '$0 == job { on = 1; next } on && /^  [a-z][a-z0-9-]*:$/ { exit } on' "$ROOT/.github/workflows/$1"; }
-job_block mutation-check.yml mutation-check | grep -Fxq '      max-parallel: 6' || fail 'mutation groups run six at a time'
-job_block ci.yml test-shard-macos | grep -Fxq '      max-parallel: 4' || fail 'macOS legs run four at a time'
-job_block ci.yml test-shard | grep -Fxq '        os: [ubuntu-latest]' || fail 'the uncapped shard job is Linux only'
-# Native platform artifacts runs its macOS jobs one after another, except the
-# three hook core parts: the hook core build waits for the platform and
-# installation matrices, and still runs when they were skipped on a reused
-# release tree; the parts wait for the build.
-hook=$(job_block native-platforms.yml hook-core-build)
-printf '%s\n' "$hook" | grep -Fxq '    needs: [scope, platform, installation]' \
-  && printf '%s\n' "$hook" | grep -Fxq '    if: ${{ !cancelled() && needs.scope.outputs.run == '"'true'"' }}' \
-  || fail 'the native hook core waits for the other macOS jobs and is never skipped by them'
-parts=$(job_block native-platforms.yml hook-core-part)
-printf '%s\n' "$parts" | grep -Fxq '    needs: [scope, hook-core-build]' \
-  && printf '%s\n' "$parts" | grep -Fxq '        part: [1, 2, 3]' \
-  || fail 'only the three hook core parts run beside each other'
-printf 'ok - long matrices hold a bounded share of the shared runners\n'

@@ -1,8 +1,8 @@
-//! Runs `hooks/run`, which each host starts, with programs that end in every way.
+//! Runs what a host and a user start, with programs that end in every way.
 
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
@@ -20,12 +20,16 @@ const EVENTS: [&str; 6] = [
     "hook-user-prompt",
 ];
 
+const PLUGIN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins/agent-guard");
+
 /// A plugin folder whose program is this shell script, or is missing.
 fn plugin(name: &str, program: Option<&str>) -> common::Folder {
     let folder = common::Folder::new(name);
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/agent-guard/hooks/run");
-    fs::create_dir(folder.path().join("hooks")).unwrap();
-    fs::copy(source, folder.path().join("hooks/run")).unwrap();
+    for file in ["bin/agent-guard", "hooks/launch.sh", "hooks/run"] {
+        let place = folder.path().join(file);
+        fs::create_dir_all(place.parent().unwrap()).unwrap();
+        fs::copy(Path::new(PLUGIN).join(file), place).unwrap();
+    }
     if let Some(program) = program {
         let system = Command::new("uname").arg("-sm").output().unwrap().stdout;
         let system = String::from_utf8(system).unwrap();
@@ -39,9 +43,12 @@ fn plugin(name: &str, program: Option<&str>) -> common::Folder {
 }
 
 fn run(plugin: &common::Folder, host: &str, event: &str) -> Output {
-    let mut child = Command::new("sh")
-        .arg(plugin.path().join("hooks/run"))
-        .args([host, event])
+    let run = plugin.path().join("hooks/run");
+    answer(Command::new("sh").arg(run).args([host, event]))
+}
+
+fn answer(command: &mut Command) -> Output {
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -62,6 +69,68 @@ fn an_answer_of_the_program_goes_to_the_host_as_it_is() {
         assert_eq!(output.stdout, b"hook codex hook-stop: the input\n");
         assert_eq!(output.stderr, b"note\n");
     }
+}
+
+#[test]
+fn each_hook_of_a_host_starts_the_program_of_its_plugin() {
+    for (host, manifest, variable) in [
+        ("claude", "hooks/hooks.json", "CLAUDE_PLUGIN_ROOT"),
+        ("codex", "hooks.json", "PLUGIN_ROOT"),
+    ] {
+        let versions = plugin(&format!("versions-{host}"), Some("echo \"$@: $(cat)\""));
+        symlink(".", versions.path().join("current")).unwrap();
+        let empty = common::Folder::new(&format!("empty-{host}"));
+        let manifest = fs::read(Path::new(PLUGIN).join(manifest)).unwrap();
+        let manifest: Value = serde_json::from_slice(&manifest).unwrap();
+        let mut events = 0;
+        for groups in manifest["hooks"].as_object().unwrap().values() {
+            events += 1;
+            let command = groups[0]["hooks"][0]["command"].as_str().unwrap();
+            let start =
+                |root: &Path| answer(Command::new("sh").args(["-c", command]).env(variable, root));
+            // An update removed the folder of the version that the session knows.
+            for root in [versions.path(), &versions.path().join("1.0.0")] {
+                let output = start(root);
+                let said = String::from_utf8(output.stdout).unwrap();
+                let event = said.strip_prefix(&format!("hook {host} ")).expect(&said);
+                let event = event.strip_suffix(": the input\n").expect(&said);
+                assert!(EVENTS.contains(&event) && command.contains(event), "{said}");
+            }
+            let output = start(&empty.path().join("1.0.0"));
+            let blocks = ["hook-pre-tool", "hook-post-tool;", "hook-user-prompt"];
+            let blocks = blocks.iter().any(|event| command.contains(event));
+            let code = if blocks { 2 } else { 0 };
+            assert_eq!(output.status.code(), Some(code), "{command}");
+            assert!(String::from_utf8_lossy(&output.stderr).contains("nothing was checked"));
+        }
+        assert_eq!(events, if host == "claude" { 6 } else { 5 });
+    }
+}
+
+#[test]
+fn a_session_of_an_older_release_starts_the_program() {
+    let plugin = plugin("older-session", Some("echo \"$@\""));
+    let launcher = plugin.path().join("hooks/launch.sh");
+    let args = ["claude", "hook-pre-tool", "/x/3.23.0"];
+    let output = answer(Command::new("sh").arg(launcher).args(args));
+    assert_eq!(output.stdout, b"hook claude hook-pre-tool\n");
+}
+
+#[test]
+fn the_command_starts_the_program_through_links() {
+    let with = plugin("command", Some("printf '%s|' \"$@\"; exit 7"));
+    let folder = common::Folder::new("command-links");
+    let [first, second] = ["first", "second"].map(|name| folder.path().join(name));
+    symlink(with.path().join("bin/agent-guard"), &first).unwrap();
+    symlink("first", &second).unwrap();
+    let output = answer(Command::new(&second).args(["exec", "a b", ""]));
+    assert_eq!(output.stdout, b"exec|a b||");
+    assert_eq!(output.status.code(), Some(7));
+
+    let without = plugin("command-missing", None);
+    let output = answer(Command::new(without.path().join("bin/agent-guard")).arg("check"));
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("there is no program for"));
 }
 
 #[test]

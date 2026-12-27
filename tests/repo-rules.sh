@@ -19,19 +19,13 @@ OLD_REPO_PATH=$(printf '%s/%s' JeongJaeSoon agent-guard)
 # prompt file | code file or directory | message the prompt tells an agent to
 # expect. The message must stay in both, so a renamed message fails here
 # instead of leaving the prompt describing output that no longer exists.
-PROMPT_MESSAGES='plugins/agent-guard/skills/setup-agent-guard/SKILL.md|plugins/agent-guard/bin|host hook protection: unverified
-plugins/agent-guard/skills/setup-agent-guard/SKILL.md|plugins/agent-guard/bin|gitleaks version isolation requires setsid or perl
-plugins/agent-guard/skills/setup-agent-guard/SKILL.md|plugins/agent-guard/bin|install a gitleaks process-isolation helper:
-plugins/agent-guard/skills/setup-agent-guard/SKILL.md|plugins/agent-guard/bin|agent-guard live probe
-plugins/agent-guard/commands/verify.md|plugins/agent-guard/bin|scan-working-tree
-plugins/agent-guard/commands/verify.md|plugins/agent-guard/bin|required command not found
-plugins/agent-guard/commands/verify.md|plugins/agent-guard/bin|gitleaks config not found
-plugins/agent-guard/commands/verify.md|plugins/agent-guard/bin|working tree added lines
-plugins/agent-guard/commands/verify.md|plugins/agent-guard/bin|untracked files
-plugins/agent-guard/commands/checksum.md|plugins/agent-guard/scripts/gitleaks-checksum.sh|failed to fetch
-plugins/agent-guard/commands/checksum.md|plugins/agent-guard/scripts/gitleaks-checksum.sh|missing one or more required entries
-plugins/agent-guard/commands/checksum.md|plugins/agent-guard/scripts/gitleaks-checksum.sh|curl is required
-plugins/agent-guard/commands/checksum.md|plugins/agent-guard/scripts/gitleaks-checksum.sh|expected [VERSION] as digits.digits.digits'
+PROMPT_MESSAGES='plugins/agent-guard/commands/verify.md|plugins/agent-guard/bin/agent-guard|there is no program
+plugins/agent-guard/commands/verify.md|crates/cli/src|scan-working-tree
+plugins/agent-guard/commands/verify.md|crates/cli/src|file:rule:line
+plugins/agent-guard/skills/setup-agent-guard/SKILL.md|crates/guard/src/block.rs|protected_file
+plugins/agent-guard/skills/setup-agent-guard/SKILL.md|crates/guard/src/block.rs|check_failed
+plugins/agent-guard/skills/setup-agent-guard/SKILL.md|crates/cli/src|smoke-test
+plugins/agent-guard/skills/setup-shell/SKILL.md|crates/cli/src|--no-command-wrapping'
 
 CASE=$(mktemp -d "${TMPDIR:-/tmp}/ag-repo-rules.XXXXXX") || exit 1
 [ -n "$CASE" ] || exit 1
@@ -126,83 +120,24 @@ check_doc_layout() {
     case $f in
       AGENTS.md|CHANGELOG.md|CONTRIBUTING.md|PRIVACY.md|SECURITY.md|SUPPORT.md|THIRD_PARTY_NOTICES.md) ;;
       README.md|README.ko.md|README.ja.md) ;;
-      docs/README.md|docs/configuration.md|docs/gitleaks-helper.md|docs/integrations.md|docs/operations.md|docs/release.md) ;;
+      docs/README.md|docs/configuration.md|docs/integrations.md|docs/operations.md|docs/release.md) ;;
       docs/installation.md|docs/installation.ko.md|docs/installation.ja.md) ;;
       docs/verification.md|docs/verification.ko.md|docs/verification.ja.md) ;;
       plugins/agent-guard/PRIVACY.md|plugins/agent-guard/README.md|plugins/agent-guard/SECURITY.md) ;;
       plugins/agent-guard/SUPPORT.md|plugins/agent-guard/THIRD_PARTY_NOTICES.md) ;;
       plugins/agent-guard/skills/*/SKILL.md|plugins/agent-guard/codex-skills/*/SKILL.md|plugins/agent-guard/commands/*.md) ;;
-      *) echo "doc-layout: $f (update an existing guide, or allow a new one in check_doc_layout of tests/repo-rules.sh; reports and plan notes go to bench/local/, a release asset or a CI artifact)"; bad=1 ;;
+      *) echo "doc-layout: $f (update an existing guide, or allow a new one in check_doc_layout of tests/repo-rules.sh; reports, measurements and plan notes are not committed)"; bad=1 ;;
     esac
-  done
-  for f in $(git -C "$d" ls-files bench/local bench/results); do
-    echo "doc-layout: $f (measurement output is not committed)"; bad=1
   done
   return "$bad"
 }
 
 check_old_repo_path() {
   d=$1 bad=0
-  for f in $(git -C "$d" grep -lF -- "$OLD_REPO_PATH"); do
-    case $f in
-      CHANGELOG.md|tests/fixtures/handback-bot-mail.json) ;;
-      plugins/agent-guard/bin/agent-guard)
-        git -C "$d" grep -hF -- "$OLD_REPO_PATH" "$f" | grep -vq '^AG_LEGACY_REPO=' \
-          && { echo "old-repo-path: $f outside the AG_LEGACY_REPO line"; bad=1 ;}
-        ;;
-      *) echo "old-repo-path: $f"; bad=1 ;;
-    esac
+  for f in $(git -C "$d" grep -lF -- "$OLD_REPO_PATH" ':!CHANGELOG.md'); do
+    echo "old-repo-path: $f"; bad=1
   done
   return "$bad"
-}
-
-config_table() {
-  awk -v h="$2" '$0 == h { on = 1; next } on && /^#/ { exit } on && /^\| `/ { split($0, c, "`"); print c[2] }' "$1/docs/configuration.md"
-}
-
-check_compat_switches() {
-  d=$1 bad=0
-  switches=$(config_table "$d" '### Compatibility and hardening switches')
-  [ -n "$switches" ] || { echo 'compat-switch: no switch table found in docs/configuration.md'; return 1; }
-  config_table "$d" '### Unrecognized values' >"$CASE/unrecognized"
-  for switch in $switches; do
-    grep -Fxq -- "$switch" "$CASE/unrecognized" || { echo "compat-switch: $switch has no Unrecognized values row"; bad=1; }
-  done
-  return "$bad"
-}
-
-check_levels() {
-  d=$1 bad=0
-  [ -s "$d/tests/levels.tsv" ] || { echo 'levels: tests/levels.tsv is missing'; return 1; }
-  sed 1d "$d/tests/levels.tsv" | cut -f1 | sort -u >"$CASE/listed"
-  for f in "$d"/tests/*.sh; do
-    name=${f##*/}
-    [ "$name" = run.sh ] || grep -Fxq -- "$name" "$CASE/listed" \
-      || { echo "levels: tests/$name has no line in tests/levels.tsv"; bad=1; }
-  done
-  while IFS= read -r name; do
-    [ -f "$d/tests/$name" ] || { echo "levels: $name has no file in tests/"; bad=1; }
-  done <"$CASE/listed"
-  problems=$(awk -F'\t' '
-    NR == 1 { next }
-    seen[$1]++ { print "levels: " $1 " has more than one line"; next }
-    $2 !~ /^(unit|integration|e2e|meta)$/ { print "levels: " $1 " has unknown level " $2 }
-    $3 !~ /^[0-9]+$/ { print "levels: " $1 " has budget " $3 " that is not a whole number of seconds" }
-  ' "$d/tests/levels.tsv")
-  [ -z "$problems" ] || { printf '%s\n' "$problems"; bad=1; }
-  return "$bad"
-}
-
-# The Bash check's shell code is what the Rust core ports, and the golden
-# tables of tests/fixtures/bash-fn are made from it; SOURCES holds the
-# checksums they were made from. A change to that code carries the tables
-# (macOS: sh tests/bash-fn-golden.sh --update, then bash-parity.yml compares
-# them with the shell code), and the Rust port where one exists.
-check_bash_parity() {
-  d=$1
-  sh "$d/tests/helpers/bash-parity-sources.sh" "$d" >"$CASE/parity" 2>&1 || { echo 'bash-parity: cannot list the Bash check sources'; cat "$CASE/parity"; return 1; }
-  cmp -s "$CASE/parity" "$d/tests/fixtures/bash-fn/SOURCES" \
-    || { echo 'bash-parity: the Bash check shell code changed since tests/fixtures/bash-fn was made; on macOS run sh tests/bash-fn-golden.sh --update and commit the tables'; return 1; }
 }
 
 # release.sh excuses a failure in these steps when a runner was missing, so a
@@ -236,10 +171,11 @@ check_prompt_messages() {
 }
 
 # The release PR writes the exact version of the GitHub Action guidance and the
-# CLI's VERSION together (scripts/bump-release-version.sh).
+# plugin's version together (scripts/bump-release-version.sh).
+version_of() { sed -n 's/^  "version": "\(.*\)",$/\1/p' "$1/plugins/agent-guard/.claude-plugin/plugin.json"; }
 check_action_version() {
   d=$1 bad=0
-  want=@v$(sed -n 's/^VERSION=//p' "$d/plugins/agent-guard/bin/agent-guard")
+  want=@v$(version_of "$d")
   for f in docs/integrations.md SECURITY.md plugins/agent-guard/SECURITY.md; do
     [ "$(grep -oE '@v[0-9]+\.[0-9]+\.[0-9]+' "$d/$f" | sort -u)" = "$want" ] \
       || { echo "action-version: $f does not name $want alone"; bad=1; }
@@ -249,10 +185,8 @@ check_action_version() {
 
 check_all() {
   all=0
-  sh "$1/scripts/build-hook-core.sh" --check-reviewed-cli || all=1
   for check in check_translations check_english check_links check_doc_layout \
-      check_old_repo_path check_compat_switches check_levels check_bash_parity \
-      check_collecting_steps check_prompt_messages check_action_version; do
+      check_old_repo_path check_collecting_steps check_prompt_messages check_action_version; do
     "$check" "$1" || all=1
   done
   return "$all"
@@ -273,11 +207,7 @@ fi
 fixture_git() { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$@"; }
 PRISTINE=$CASE/pristine
 mkdir "$PRISTINE"
-# tests/ is most of the tree and no rule reads it beyond these files (the
-# fixtures' JSON files are the seeds check_bash_parity hashes).
-(cd "$ROOT" && { git ls-files -z -- . ':(exclude)tests'
-  git ls-files -z -- 'tests/*.sh' tests/levels.tsv 'tests/fixtures/*.json' tests/fixtures/bash-fn/SOURCES "$STEP_TEXTS" \
-    tests/helpers/bash-parity-sources.sh tests/helpers/extract-functions.sh; } | tar --null -T - -cf -) | tar -xf - -C "$PRISTINE" || { not_ok 'copy the tracked tree'; exit 1; }
+(cd "$ROOT" && git ls-files -z | tar --null -T - -cf -) | tar -xf - -C "$PRISTINE" || { not_ok 'copy the tracked tree'; exit 1; }
 fixture_git "$PRISTINE" init -q && fixture_git "$PRISTINE" add -A || { not_ok 'index the copy'; exit 1; }
 if check_all "$PRISTINE" >"$CASE/out" 2>&1; then ok 'an unchanged copy passes'; else not_ok 'an unchanged copy passes'; sed 's/^/  /' "$CASE/out"; fi
 
@@ -308,8 +238,6 @@ drop_line() { awk -v n="$2" 'NR != n' "$1" >"$1.tmp" && mv "$1.tmp" "$1"; }
 drop_exact() { awk -v l="$2" '$0 != l' "$1" >"$1.tmp" && mv "$1.tmp" "$1"; }
 in_first_block() { awk 'done || !/^[[:space:]]*```/ { print; next } { print; print "# changed"; done = 1 }' "$1" >"$1.tmp" && mv "$1.tmp" "$1"; }
 replace_text() { awk -v a="$2" -v b="$3" '{ while ((i = index($0, a)) > 0) $0 = substr($0, 1, i - 1) b substr($0, i + length(a)); print }' "$1" >"$1.tmp" && mv "$1.tmp" "$1"; }
-drop_row_after() { awk -v h="$2" -v p="$3" '$0 == h { on = 1 } on && index($0, p) == 1 { next } { print }' "$1" >"$1.tmp" && mv "$1.tmp" "$1"; }
-set_row() { awk -F'\t' -v OFS='\t' -v s="$1" -v l="$2" -v b="$3" '$1 == s { $2 = l; $3 = b } { print }' tests/levels.tsv >tests/levels.tsv.tmp && mv tests/levels.tsv.tmp tests/levels.tsv; }
 add_file() { mkdir -p "$(dirname -- "$1")" && printf '%s\n' "$2" >"$1" && fixture_git . add -f -- "$1"; }
 
 control 'an edited source without a refreshed translation' 'translation: README.ko.md' append README.md 'One more line.'
@@ -319,78 +247,37 @@ control 'a translation without language navigation' 'language-nav: docs/installa
 control 'a translated code example that differs' 'code-block: README.ja.md' in_first_block README.ja.md
 control 'Korean prose in an English guide' 'english-only: docs/operations.md' append docs/operations.md '한국어 문장입니다.'
 control 'an action version that is not the release' 'action-version: docs/integrations.md' \
-  replace_text docs/integrations.md "agent-guard@v$(sed -n 's/^VERSION=//p' "$ROOT/plugins/agent-guard/bin/agent-guard")" agent-guard@v99.0.1
+  replace_text docs/integrations.md "agent-guard@v$(version_of "$ROOT")" agent-guard@v99.0.1
 control 'a link to a missing file' 'link: CONTRIBUTING.md -> docs/missing.md' append CONTRIBUTING.md '[x](docs/missing.md)'
 control 'a link to a missing heading' 'anchor: CONTRIBUTING.md -> docs/configuration.md#no-such-heading' append CONTRIBUTING.md '[x](docs/configuration.md#no-such-heading)'
 control 'a new per-PR document' 'doc-layout: docs/plan-notes.md' add_file docs/plan-notes.md '# Plan'
-control 'committed measurement output' 'doc-layout: bench/results/run.json' add_file bench/results/run.json '{}'
 control 'the old repository path in a new file' 'old-repo-path: notes.txt' add_file notes.txt "$OLD_REPO_PATH"
-control 'the old repository path elsewhere in the CLI' 'old-repo-path: plugins/agent-guard/bin/agent-guard outside' append plugins/agent-guard/bin/agent-guard "# $OLD_REPO_PATH"
-sw=$(config_table "$PRISTINE" '### Compatibility and hardening switches' | sed -n 1p)
-control 'a compatibility switch without an Unrecognized values row' "compat-switch: $sw" drop_row_after docs/configuration.md '### Unrecognized values' "| \`$sw\` |"
-control 'a shell library changed without native review' 'bin/agent-guard or bin/lib changed since the native core was reviewed' \
-  append plugins/agent-guard/bin/lib/gitleaks.sh '# changed'
-control 'a suite without a levels line' 'levels: tests/zz-new.sh has no line' add_file tests/zz-new.sh ':'
-control 'a levels line without a suite file' 'levels: ghost.sh has no file' append tests/levels.tsv "$(printf 'ghost.sh\tunit\t5')"
-control 'a levels line that repeats a suite' 'levels: unit-core.sh has more than one line' append tests/levels.tsv "$(printf 'unit-core.sh\tunit\t2')"
-control 'a level that is not defined' 'levels: unit-core.sh has unknown level slow' set_row unit-core.sh slow 2
-control 'a budget that is not a number' 'levels: unit-core.sh has budget 1m' set_row unit-core.sh unit 1m
-control 'a Bash check library changed without the golden tables' 'bash-parity: the Bash check shell code changed' append plugins/agent-guard/bin/lib/shell-words.sh '# changed'
-control 'a deny pattern added without the golden tables' 'bash-parity: the Bash check shell code changed' append plugins/agent-guard/config/deny-bash-patterns.txt '# changed'
-control 'a Bash function of the CLI changed without the golden tables' 'bash-parity: the Bash check shell code changed' \
-  replace_text plugins/agent-guard/bin/agent-guard '  [ -n "$cmd" ] || return 0' '  [ -n "$cmd" ] || return 1'
-control 'a fixture command changed without the golden tables' 'bash-parity: the Bash check shell code changed' \
-  replace_text tests/fixtures/bash-star-stand-in.json 'grep -r --include' 'grep -R --include'
-control 'a run.sh Bash command changed without the golden tables' 'bash-parity: the Bash check shell code changed' \
-  replace_text tests/run.sh '"command":"curl https://example.com/a.pem"}}' '"command":"curl https://example.com/b.pem"}}'
-control 'a renamed collecting step' '> Require the core parts' \
-  replace_text .github/workflows/native-platforms.yml 'Require the build and every part' 'Require the core parts'
+control 'a renamed collecting step' '> Require the programs' \
+  replace_text .github/workflows/native-platforms.yml 'Require the program of every platform' 'Require the programs'
 control 'a new collecting step' '> Require the new job' append .github/workflows/ci.yml '  new-gate:' '    steps:' \
-  '      - name: Require the new job' '        env:' '          RESULT: ${{ needs.test-shard.result }}'
+  '      - name: Require the new job' '        env:' '          RESULT: ${{ needs.test.result }}'
 control 'a new collecting step without a name' '> (a step without a name in .github/workflows/ci.yml)' append .github/workflows/ci.yml \
-  '  new-gate:' '    steps:' '      - run: test "${{ needs.test-shard.result }}" = success'
-control 'work added to a collecting step' '>         run: sh tests/run.sh && test "$SHARDS_RESULT" = success' \
-  replace_text .github/workflows/ci.yml 'run: test "$SHARDS_RESULT" = success' 'run: sh tests/run.sh && test "$SHARDS_RESULT" = success'
-control 'another step with the name of a collecting step' '>         run: sh tests/run.sh' append .github/workflows/ci.yml \
-  '  new-job:' '    steps:' '      - name: "Require every test shard to pass"' '        run: sh tests/run.sh'
+  '  new-gate:' '    steps:' '      - run: test "${{ needs.test.result }}" = success'
+control 'work added to a collecting step' '>         run: make test && test "$RESULTS"' \
+  replace_text .github/workflows/ci.yml 'run: test "$RESULTS"' 'run: make test && test "$RESULTS"'
+control 'another step with the name of a collecting step' '>         run: make test' append .github/workflows/ci.yml \
+  '  new-job:' '    steps:' '      - name: "Require the tests to pass"' '        run: make test'
 # A step that only waits for another job, or stands beside words about one, is not one of them.
 rm -rf "$W" && cp -R "$PRISTINE" "$W" && append "$W/.github/workflows/ci.yml" '  waits:' '    steps:' \
-  '      - name: Run before' '        run: make' '      # Goes on when needs.test-shard.result is success.' \
-  '      - name: Run after' '        if: >-' '          always() &&' "          needs.test-shard.result == 'success'" '        run: make' \
-  '      - if: |' "          needs.test-shard.result == 'success'" '        name: Run last' '        run: make'
+  '      - name: Run before' '        run: make' '      # Goes on when needs.test.result is success.' \
+  '      - name: Run after' '        if: >-' '          always() &&' "          needs.test.result == 'success'" '        run: make' \
+  '      - if: |' "          needs.test.result == 'success'" '        name: Run last' '        run: make'
 if check_collecting_steps "$W" >"$CASE/out"; then
   ok 'an if: over several lines and a comment make no collecting step'
 else
   not_ok 'an if: over several lines and a comment make no collecting step'; sed 's/^/  /' "$CASE/out"
 fi
-# SOURCES can be brought up to date without the tables. Outside check_all: the
-# tables are 12 MB, too much to copy and read again for every control.
-stale_tables() { python3 -I -B "$1/tests/helpers/bash-fn-golden.py" --stale 2>&1; }
-stale=$(stale_tables "$ROOT")
-if [ -z "$stale" ]; then
-  ok 'every golden table holds the inputs a run would use'
-else
-  not_ok 'every golden table holds the inputs a run would use; on macOS run sh tests/bash-fn-golden.sh --update and commit the tables. Stale:'
-  printf '%s\n' "$stale" | sed 's/^/  /'
-fi
-# The set of all commands stays the same here, so only the table that takes the
-# commands of the fixture files alone may be named.
-rm -rf "$W" && cp -R "$PRISTINE" "$W" && cp "$ROOT/tests/helpers/bash-fn-golden.py" "$W/tests/helpers/" \
-  && cp "$ROOT"/tests/fixtures/bash-fn/*.jsonl "$W/tests/fixtures/bash-fn/" \
-  && replace_text "$W/tests/run.sh" '"command":"curl https://example.com/a.pem"' '"command":"env"' \
-  && echo '{"command": "curl https://example.com/a.pem"}' >"$W/tests/fixtures/moved.json"
-if [ "$(stale_tables "$W")" = bash_fixture_paths ]; then
-  ok 'a command moved from run.sh to a fixture file'
-else
-  not_ok 'a command moved from run.sh to a fixture file: not reported'
-fi
-msg=$(printf '%s\n' "$PROMPT_MESSAGES" | sed -n '1s/^[^|]*|[^|]*|//p')
-break_message() { for f in $(grep -rlF -- "$msg" plugins/agent-guard/bin); do replace_text "$f" "$msg" 'message removed'; done; }
-control 'a prompt quoting a message the CLI no longer prints' "prompt-message: plugins/agent-guard/bin no longer has: $msg" break_message
+control 'a prompt quoting a message the program no longer prints' 'prompt-message: plugins/agent-guard/bin/agent-guard no longer has: there is no program' \
+  replace_text plugins/agent-guard/bin/agent-guard 'there is no program' 'message removed'
 
 # scripts/validate-plugin-layout.sh holds the permission rules of the commands
 # and the setup-shell skill; its checks are broken the same way.
-layout() { sh "$1/scripts/validate-plugin-layout.sh" --codex --claude >"$CASE/out" 2>&1; }
+layout() { sh "$1/scripts/validate-plugin-layout.sh" >"$CASE/out" 2>&1; }
 layout_control() {
   label=$1 expect=$2
   shift 2
@@ -399,18 +286,16 @@ layout_control() {
 }
 if layout "$PRISTINE"; then ok 'an unchanged copy passes the plugin layout'; else not_ok 'an unchanged copy passes the plugin layout'; grep '^not ok' "$CASE/out"; fi
 P=plugins/agent-guard
-layout_control 'a command that allows every Bash call' 'verify.md allows only its plugin script' \
+layout_control 'a command that allows every Bash call' "verify.md may run only the plugin's program" \
   replace_text $P/commands/verify.md 'allowed-tools: Bash(' 'allowed-tools: Bash, Bash('
-layout_control 'a version input outside its tagged line' 'checksum.md keeps the version input check' \
-  append $P/commands/checksum.md '!`true $ARGUMENTS`'
-layout_control 'a version input without its check' 'checksum.md keeps the version input check' \
-  replace_text $P/commands/checksum.md 'run nothing' 'run it'
-layout_control 'a Claude setup-shell skill the model may start' 'Claude setup-shell skill is explicit-only' \
+layout_control 'a command that takes what the user types' 'verify.md takes no arguments' \
+  append $P/commands/verify.md '!`true $ARGUMENTS`'
+layout_control 'a Claude setup-shell skill the model may start' 'only the user starts the Claude skill setup-shell' \
   drop_exact $P/skills/setup-shell/SKILL.md 'disable-model-invocation: true'
-layout_control 'a Codex setup-shell skill Codex may start' 'Codex setup-shell UI metadata is explicit-only' \
+layout_control 'a Codex setup-shell skill Codex may start' 'only the user starts the Codex skill setup-shell' \
   replace_text $P/codex-skills/setup-shell/agents/openai.yaml 'allow_implicit_invocation: false' 'allow_implicit_invocation: true'
 for skill in setup-agent-guard setup-shell; do
-  layout_control "a Codex $skill prompt without the plugin name" "Codex $skill UI metadata is explicit-only" \
+  layout_control "a Codex $skill prompt without the plugin name" "only the user starts the Codex skill $skill" \
     replace_text "$P/codex-skills/$skill/agents/openai.yaml" "\$agent-guard:$skill" "\$$skill"
 done
 

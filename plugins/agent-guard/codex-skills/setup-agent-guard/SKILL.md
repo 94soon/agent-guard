@@ -1,11 +1,10 @@
 ---
 name: setup-agent-guard
-description: Diagnose, install, and verify Agent Guard's plugin-local binary, jq and gitleaks dependencies, the active host integration, and live hook protection. Use when Agent Guard reports degraded protection, a SessionStart warning asks for setup, plugin hooks fail or appear bypassed, or a user asks to finish or repair Agent Guard installation.
+description: Check that Agent Guard works in this session. Use when Agent Guard says that a check did not finish or that its program is missing, when hooks fail or appear to be skipped, or when a user asks to set up or repair Agent Guard.
 ---
 
-# Setup Agent Guard
+# Set Up Agent Guard
 
-Read and follow the canonical instructions in
-`../../skills/setup-agent-guard/SKILL.md`, relative to this file. That source is
-also the Claude Code entry point; the shared executable, configuration,
-approval requirements, and host-boundary limitations are identical.
+Read and follow `../../skills/setup-agent-guard/SKILL.md`, relative to this file.
+Claude Code uses the same instructions. Where they name a host, follow the part
+for Codex.

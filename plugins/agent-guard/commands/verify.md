@@ -1,29 +1,33 @@
 ---
 allowed-tools: Bash("${CLAUDE_PLUGIN_ROOT}/bin/agent-guard" scan-working-tree)
-description: Run a deterministic one-shot secret scan over the repository's pending changes (staged content, unstaged worktree edits, and untracked files; gitignored paths excluded). Use for a quick "does the current state contain secrets?" check without going through hook triggers. It is a point-in-time check, not a gate, so it does not replace the pre-commit hook. For gitignored paths or a tree outside the repository, use `agent-guard scan-path <dir>` instead.
+description: Look once for secrets in what the repository has not committed yet, which is staged content, edits in the working tree and untracked files that are not ignored. Use it for a quick "does the current state contain secrets?". It does not replace the pre-commit hook. For ignored files or a folder outside the repository, use `agent-guard scan-path <dir>` instead.
 ---
 
 # /agent-guard:verify
 
-One-shot secret scan over everything the repository has pending: the worktree (`git diff HEAD`) and the index (`git diff --cached`), **both compared against `HEAD`**, plus untracked files. Backed by the bundled gitleaks rule set the agent-guard hooks already use.
+Looks once for secrets in what differs from `HEAD`, in the working tree and in the
+index, and in untracked files.
 
-The index is covered. Stage a secret and then restore the file on disk to its `HEAD` contents and the staged copy is still flagged, so the tracked input is a superset of what `agent-guard scan-staged` sees. Keeping `HEAD` as the base for both diffs is what makes that safe in the other direction too: stage the *removal* of a committed secret and then undo it on disk and nothing is reported, because relative to `HEAD` nothing was added. It remains a snapshot of the moment it ran, not a gate: the pre-commit hook runs `scan-staged` at commit time and is what actually blocks a commit.
+It does not look at:
 
-What it does **not** cover:
-
-- **gitignored paths** — deliberately. Untracked input comes from `git ls-files --others --exclude-standard`, and flagging a local `.env` every run would bury the findings that do matter. "Is there a secret anywhere in this directory?" is a different question: answer it with `agent-guard scan-path <dir>`, which reads the filesystem directly and does cover gitignored paths and trees outside the repository.
-- **history** — only content that differs from `HEAD` is diffed. A secret already committed in `HEAD` or an earlier commit is not re-reported here.
+- **ignored files.** A local `.env` would be found on every run. To look at a
+  whole folder, use `agent-guard scan-path <dir>`.
+- **commits.** A secret in `HEAD` or before it is not reported here.
 
 ## Run
 
 !`"${CLAUDE_PLUGIN_ROOT}/bin/agent-guard" scan-working-tree`
 
-## Interpretation
+## Read the result
 
-- **Exit 0, no output** → no secrets detected in what was scanned. Say that, not "the directory is clean" or "safe to commit" — gitignored paths and committed history were not covered, and the result goes stale with the next edit. Then stop.
-- **Exit 1** → a secret-like value was detected. The output names only the input that matched (`working tree added lines` or `untracked files`), not a file path or rule, because findings are redacted. Report that line verbatim; to locate the value, suggest `agent-guard scan-path <path>` or a gitleaks run the user controls. Do not propose fixes unless the user asks.
-- **Exit 3** → the scan could not run. This is neither clean nor a detection; report the `agent-guard:` message verbatim. Two common causes:
-  - **`required command not found: gitleaks`** → suggest `agent-guard setup --install --gitleaks-checksum <SHA>` and stop.
-  - **`gitleaks config not found`** → the plugin install is incomplete; suggest reinstalling or updating Agent Guard through the owning host plugin manager, then reload the host and stop. A standalone bootstrap install does not repair a plugin cache.
+- **Exit 0**: no secret was found in what was looked at. Say that, and not "the
+  directory is clean" or "safe to commit". The next edit can change it.
+- **Exit 1**: a secret was found. The output names each one as `file:rule:line`,
+  never its value. Report the lines as they are. Propose a fix only when the user
+  asks.
+- **Exit 3**: the check did not finish. This is neither clean nor a finding.
+  Report the message as it is.
+- **Exit 2** with "there is no program": the installation is incomplete. Suggest
+  `/agent-guard:setup-agent-guard`.
 
-Stay terse: the scan output is the answer.
+Keep the answer short.

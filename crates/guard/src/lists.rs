@@ -14,8 +14,7 @@ use crate::matcher::Matcher;
 use crate::names::Mode;
 use crate::repository;
 
-const PROTECTED_FILES: &str =
-    include_str!("../../../plugins/agent-guard/config/deny-read-paths.txt");
+const PROTECTED_FILES: &str = include_str!("protected-names.txt");
 
 /// The entries an exempt name is no match for.
 const RELAXED: [&str; 9] = [

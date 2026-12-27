@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "AGENT_GUARD_HOOK_HOST=codex ./plugins/agent-guard/bin/agent-guard hook-pre-tool",
+            "command": "./plugins/agent-guard/bin/agent-guard hook codex hook-pre-tool",
             "timeout": 60,
             "statusMessage": "agent-guard: checking tool call"
           }
@@ -19,7 +19,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "AGENT_GUARD_HOOK_HOST=codex ./plugins/agent-guard/bin/agent-guard hook-post-tool",
+            "command": "./plugins/agent-guard/bin/agent-guard hook codex hook-post-tool",
             "timeout": 20,
             "statusMessage": "agent-guard: scanning tool output"
           }
@@ -32,7 +32,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "AGENT_GUARD_HOOK_HOST=codex ./plugins/agent-guard/bin/agent-guard hook-stop",
+            "command": "./plugins/agent-guard/bin/agent-guard hook codex hook-stop",
             "timeout": 20,
             "statusMessage": "agent-guard: scanning changes"
           }
@@ -45,7 +45,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "AGENT_GUARD_HOOK_HOST=codex ./plugins/agent-guard/bin/agent-guard hook-session-start",
+            "command": "./plugins/agent-guard/bin/agent-guard hook codex hook-session-start",
             "timeout": 5,
             "statusMessage": "agent-guard: checking setup"
           }
@@ -58,7 +58,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "AGENT_GUARD_HOOK_HOST=codex ./plugins/agent-guard/bin/agent-guard hook-user-prompt",
+            "command": "./plugins/agent-guard/bin/agent-guard hook codex hook-user-prompt",
             "timeout": 10,
             "statusMessage": "agent-guard: scanning prompt"
           }

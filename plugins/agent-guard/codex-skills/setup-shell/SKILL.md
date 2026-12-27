@@ -1,14 +1,12 @@
 ---
 name: setup-shell
-description: Install or refresh Agent Guard's plugin-local shell integration. Only the user starts this skill, to put agent-guard and the agx masking command in bash and zsh or when a shell-integration warning says to rerun setup-shell.
+description: Install or refresh Agent Guard's shell integration. Only the user starts this skill, to put agent-guard and the agx masking command in bash and zsh or when Agent Guard says to run setup-shell again.
 ---
 
-# Set Up Agent Guard Shell
+# Set Up the Agent Guard Shell Integration
 
-Read and follow the canonical instructions in
-`../../skills/setup-shell/SKILL.md`, relative to this file. That source is also
-the Claude Code entry point; the plugin-local command and approval requirements
-are identical.
+Read and follow `../../skills/setup-shell/SKILL.md`, relative to this file.
+Claude Code uses the same instructions.
 
 Before you ask for approval, tell the user what the integration does for Codex:
 
