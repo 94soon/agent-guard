@@ -1295,9 +1295,17 @@ fn words_and_entries_meet_where_both_can_be_one_name() {
 // they ran in a folder like this one.
 #[test]
 fn every_command_that_opened_a_protected_file_blocks() {
-    let folder = crate::tests::fresh_dir("judge-cases");
-    for name in [".env", "tls.key"] {
-        std::fs::write(folder.join(name), "").unwrap();
+    let base = std::fs::canonicalize(crate::tests::fresh_dir("judge-cases")).unwrap();
+    let folder = base.join("w");
+    for dir in ["w", "l/held", "l/p/held", "l/plain"] {
+        std::fs::create_dir_all(base.join(dir)).unwrap();
+    }
+    for name in ["w/.env", "w/tls.key", "l/plain/.env.example"] {
+        std::fs::write(base.join(name), "").unwrap();
+    }
+    for dir in ["l/held", "l/p/held"] {
+        let link = base.join(dir).join(".env.example");
+        std::os::unix::fs::symlink(folder.join(".env"), link).unwrap();
     }
     let world = World {
         home: b"/h",
@@ -1318,7 +1326,7 @@ fn every_command_that_opened_a_protected_file_blocks() {
             );
         }
     }
-    std::fs::remove_dir_all(folder).unwrap();
+    std::fs::remove_dir_all(base).unwrap();
     assert!(opened > 200);
 }
 
