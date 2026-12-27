@@ -1,9 +1,8 @@
 #!/bin/sh
-# O-4: hooks cap a remote PII request at 5 seconds. That flag is internal: the
-# hook passes it to the adapter as an argument, not through the environment,
-# so a caller of pii-filter cannot set it. During the deprecation period an
-# outside AGENT_GUARD_PII_HOOK_REQUEST=1 still caps the request, with a warning
-# that names the setting. A stand-in curl records the --max-time it was given.
+# Hooks cap a remote PII request at 5 seconds. The hook tells the adapter
+# through an argument, and nothing in the environment sets the cap:
+# AGENT_GUARD_PII_HOOK_REQUEST, which did before, has no effect. A stand-in
+# curl records the --max-time it was given.
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 GUARD="$ROOT/plugins/agent-guard/bin/agent-guard"
@@ -23,11 +22,10 @@ while [ "$#" -gt 0 ]; do
   [ "$1" = --max-time ] && { shift; printf '%s\n' "$1" >>"$AG_TEST_TIMES"; }
   shift
 done
-printf '%s\n' "${AGENT_GUARD_PII_HOOK_REQUEST-unset}" >>"$AG_TEST_FLAG"
 jq -c '{redacted_text: .text}'
 STUB
 chmod +x "$CASE/bin/curl"
-export AG_TEST_TIMES="$CASE/times" AG_TEST_FLAG="$CASE/flag"
+export AG_TEST_TIMES="$CASE/times"
 # Inherited PII settings would change what is tested.
 PII_UNSET="-u AGENT_GUARD_PII_HOOK_REQUEST -u AGENT_GUARD_PII_SKIP -u AGENT_GUARD_PII_LANGUAGE"
 pii() { # settings... -> pii-filter on a fixed text
@@ -37,22 +35,23 @@ pii() { # settings... -> pii-filter on a fixed text
     AGENT_GUARD_PII_TIMEOUT_SECONDS=30 "$@" "$GUARD" pii-filter >"$CASE/out" 2>"$CASE/err"
   echo "$?" >"$CASE/status"
 }
-warned() { grep -F AGENT_GUARD_PII_HOOK_REQUEST "$CASE/err" | grep -qF deprecated; }
+# The text comes back, the request had $1 seconds, and stderr is empty.
+filtered_in() {
+  [ "$(cat "$CASE/status")" = 0 ] && [ "$(cat "$CASE/out")" = "plain text" ] \
+    && [ "$(cat "$CASE/times")" = "$1" ] && [ ! -s "$CASE/err" ]
+}
 
 pii
-expect "control: pii-filter uses AGENT_GUARD_PII_TIMEOUT_SECONDS, without a warning" \
-  '[ "$(cat "$CASE/status")" = 0 ] && [ "$(cat "$CASE/out")" = "plain text" ] && [ "$(cat "$CASE/times")" = 30 ] && ! warned'
+expect "pii-filter uses AGENT_GUARD_PII_TIMEOUT_SECONDS" 'filtered_in 30'
 pii AGENT_GUARD_PII_HOOK_REQUEST=1
-expect "deprecated: an outside AGENT_GUARD_PII_HOOK_REQUEST=1 still caps the request at 5 seconds, with a warning" \
-  '[ "$(cat "$CASE/status")" = 0 ] && [ "$(cat "$CASE/times")" = 5 ] && warned'
-pii AGENT_GUARD_PII_HOOK_REQUEST=0
-expect "a value other than 1 changes nothing and is not warned about" '[ "$(cat "$CASE/times")" = 30 ] && ! warned'
+expect "AGENT_GUARD_PII_HOOK_REQUEST=1 has no effect: the timeout setting stands, without a warning" 'filtered_in 30'
+pii AGENT_GUARD_PII_TIMEOUT_SECONDS=5
+expect "AGENT_GUARD_PII_TIMEOUT_SECONDS=5 gives the 5 seconds the flag gave" 'filtered_in 5'
 
-# Each host's hook caps its own request, and the flag never reaches the
-# provider request's environment. The hook takes the provider and scanner only
-# from the personal settings file the shim writes under HOME.
+# Each host's hook caps its own request. The hook takes the provider and
+# scanner only from the personal settings file the shim writes under HOME.
 for host in claude codex; do
-  : >"$CASE/times"; : >"$CASE/flag"
+  : >"$CASE/times"
   jq -nc --arg s "pii-request-$host-$$" '{hook_event_name:"UserPromptSubmit",session_id:$s,prompt:"plain text"}' \
     | env $PII_UNSET PATH="$CASE/bin:$PATH" HOME="$CASE/home" XDG_STATE_HOME="$CASE/state" \
       AGENT_GUARD_LOG_MODE=off AGENT_GUARD_HOOK_HOST=$host AGENT_GUARD_GITLEAKS_BIN="$ROOT/tests/fixtures/mock-gitleaks" \
@@ -61,10 +60,8 @@ for host in claude codex; do
       AG_TEST_CLI="$GUARD" AG_TEST_HOME_ROOT="$CASE" \
       "$ROOT/tests/helpers/agent-guard-personal" hook-user-prompt >"$CASE/out" 2>"$CASE/err"
   hook_status=$?
-  expect "$host: a hook's PII request is capped at 5 seconds and warns about nothing" \
-    '[ "$hook_status" = 0 ] && [ -s "$CASE/times" ] && ! grep -qvx 5 "$CASE/times" && ! warned'
-  expect "$host: the flag is not in the provider request's environment" \
-    '[ -s "$CASE/flag" ] && ! grep -qvx unset "$CASE/flag"'
+  expect "$host: a hook's PII request is capped at 5 seconds" \
+    '[ "$hook_status" = 0 ] && [ -s "$CASE/times" ] && ! grep -qvx 5 "$CASE/times"'
 done
 
 printf '\npassed: %s\nfailed: %s\n' "$pass" "$fail"

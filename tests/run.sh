@@ -300,7 +300,7 @@ for file in \
   "$ROOT/tests/deny-read-mask-allow.sh" \
   "$ROOT/tests/gitleaks-resolution.sh" \
   "$ROOT/tests/test-only-sources.sh" \
-  "$ROOT/tests/gitleaks-bin-dir-deprecation.sh" \
+  "$ROOT/tests/gitleaks-bin-dir.sh" \
   "$ROOT/tests/scan-failure-default.sh" \
   "$ROOT/tests/gitleaks-probe-cache.sh" \
   "$ROOT/tests/gitleaks-clean-cache.sh" \
@@ -359,7 +359,7 @@ run_expect 0 "known dotenv values are masked only in deny-read mask mode" sh "$R
 # suite with one set, as an agent worker does, so it cannot depend on it (#619).
 run_expect 0 "CLI guidance names a command that runs for plugin-only installs" \
   env AGENT_GUARD_SHELL_INIT_VERSION=0.0.1 sh "$ROOT/tests/cli-guidance.sh"
-run_expect 0 "doctor install arguments are deprecated: still passed to setup, with a warning" \
+run_expect 0 "doctor refuses the install arguments of setup and names it" \
   sh "$ROOT/tests/doctor-install-args.sh"
 run_expect 0 "doctor reports the settings it reads, values only when safe" \
   sh "$ROOT/tests/doctor-settings.sh"
@@ -7787,8 +7787,8 @@ run_expect 0 "regular and linked executable paths select the same payload" \
   "$REAL_SH" "$ROOT/tests/script-location.sh"
 run_expect 0 "deterministic gitleaks resolution and capability diagnostics" \
   "$REAL_SH" "$ROOT/tests/gitleaks-resolution.sh"
-run_expect 0 "AGENT_GUARD_BIN_DIR is read as the gitleaks directory only while deprecated, with a notice" \
-  "$REAL_SH" "$ROOT/tests/gitleaks-bin-dir-deprecation.sh"
+run_expect 0 "AGENT_GUARD_GITLEAKS_BIN_DIR alone selects the private gitleaks directory" \
+  "$REAL_SH" "$ROOT/tests/gitleaks-bin-dir.sh"
 run_expect 0 "a secret scan that did not run blocks by default and other infrastructure failures stay open" \
   "$REAL_SH" "$ROOT/tests/scan-failure-default.sh"
 run_expect 0 "agent-facing commands take a looser setting only from the personal settings file" \
@@ -11322,7 +11322,7 @@ else
   sed 's/^/  /' "$ERR"
 fi
 
-run_expect 0 "checksum URL and installer repository overrides are test seams, deprecated outside tests" \
+run_expect 0 "checksum URL and installer repository overrides are read only in test mode" \
   sh "$ROOT/tests/test-only-sources.sh"
 run_expect 0 "framed leaf fast path preserves detector records and errors" sh "$ROOT/tests/framed-leaves.sh"
 run_expect 0 "redaction plan preserves ordering, context and output budgets" sh "$ROOT/tests/redaction-plan.sh"
@@ -15052,7 +15052,7 @@ fi
 
 run_expect 0 "PII settings the guard cannot honor stop every entry point" \
   sh "$ROOT/tests/pii-config.sh"
-run_expect 0 "the hook PII request cap is an internal argument; the environment flag is deprecated" \
+run_expect 0 "only a hook caps its PII request; the environment cannot" \
   sh "$ROOT/tests/pii-hook-request.sh"
 
 # An empty skip set must leave endpoint providers exactly as they were:
