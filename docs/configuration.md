@@ -137,7 +137,9 @@ does:
 
 It cannot follow what is only known when the command runs. A file name that comes
 out of another program, or a script that the command starts, is not looked into.
-The output is still masked when the tool returns it.
+Its output is still checked, and the secret values that a rule finds there are
+masked. A value that stands alone, without a name such as `API_TOKEN`, is found only
+if it has a known form, such as a GitHub token.
 
 ### Folder searches
 

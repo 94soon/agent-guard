@@ -40,6 +40,8 @@ jobs:
       - name: Test each change
         # 2 stands for changes that no test noticed, 3 for tests that took too long.
         run: |
+          # A change can make a loop that never ends and takes all the memory.
+          ulimit -v 8000000
           cargo mutants --no-shuffle --package guard --file 'crates/guard/src/**' --shard "$SHARD/16" \
             --output "$RUNNER_TEMP" -- --lib || [ $? -eq 2 ] || [ $? -eq 3 ]
           cat "$RUNNER_TEMP/mutants.out/missed.txt" "$RUNNER_TEMP/mutants.out/timeout.txt"
