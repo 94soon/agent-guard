@@ -3,16 +3,22 @@
 //! A command is read once, by `cmdfacts`, and judged by the tree alone. Every
 //! check that cannot be finished ends as a block, never as a pass.
 
+mod block;
+mod guard;
 mod lists;
+mod lockfile;
 mod matcher;
 mod names;
 mod reading;
 mod rules;
+pub mod secrets;
 #[cfg(test)]
 mod tests;
+mod tools;
 mod world;
 
-pub use lists::Lists;
+pub use block::{Block, Host, Reason};
+pub use guard::Guard;
+pub use lists::{Lists, Patterns};
 pub use reading::Reading;
-pub use rules::{guard_config, protected_file, secret_command};
 pub use world::World;

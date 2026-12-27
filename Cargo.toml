@@ -16,10 +16,12 @@ guard = { path = "crates/guard" }
 # The ordered map that serde_json also uses.
 indexmap = "2"
 memchr = "2.7"
+regex = "1"
 secret-filter = { git = "https://github.com/94soon/secret-filter.git", tag = "v0.3.0" }
 # Makes the secrets of the tests while they run. No program holds it.
 secret-filter-fake = { git = "https://github.com/94soon/secret-filter.git", rev = "ddf84e79505c047673b1f10345950911793a1c4f" }
-serde_json ={ version = "1", features = ["preserve_order", "arbitrary_precision"] }
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
+toml = { version = "0.9", default-features = false, features = ["parse", "serde", "std"] }
 
 [profile.release]
 lto = true

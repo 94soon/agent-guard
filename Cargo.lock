@@ -6,7 +6,7 @@ version = 4
 name = "agent-guard"
 version = "0.0.0"
 dependencies = [
- "secret-filter",
+ "guard",
  "serde_json",
 ]
 
@@ -45,8 +45,11 @@ dependencies = [
  "cmdfacts",
  "indexmap",
  "memchr",
+ "regex",
+ "secret-filter",
  "secret-filter-fake",
  "serde_json",
+ "toml",
 ]
 
 [[package]]

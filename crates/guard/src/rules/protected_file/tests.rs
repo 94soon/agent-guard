@@ -117,7 +117,11 @@ fn text_blocks_where_it_can_become_a_file_or_a_command() {
             "bash <<'EOF'\ncat .env\nEOF",
             "frobnicate <<'EOF'\n.env\nEOF",
             "python3 -c 'open(\".env\")'",
-            "find . -name .env",
+            "find . -name .env | xargs cat",
+            "find . -name .env -exec cat {} +",
+            "find . -name .env $more",
+            "cat $(find . -name .env)",
+            "awk -v f=.env 'BEGIN { getline < f }'",
             "grep --include=.env -r x .",
         ],
         true,
@@ -134,7 +138,11 @@ fn text_blocks_where_it_can_become_a_file_or_a_command() {
             "echo .env >> notes.md",
             "cat > notes.md <<'EOF'\nsee .env\nEOF",
             "git commit -F - <<'EOF'\nsee .env\nEOF",
+            "find . -name .env",
+            "find . -name '*.key' | wc -l",
             "find . -not -name .env",
+            "jq -n --arg k .env '$k'",
+            "basename a/.env",
             "rg x -g '!.env'",
             "git grep x -- ':!.env'",
             "echo .env.example; cat .env.example",
@@ -787,7 +795,8 @@ fn text_no_shell_can_read_blocks_only_with_a_protected_name_and_says_so() {
         assert_eq!(unread(text), None, "{text}");
     }
     assert_eq!(unread("cat .env"), Some(false));
-    assert_eq!(unread("cat .env; cat 'open"), Some(false));
+    // What follows may give `cat` another meaning.
+    assert_eq!(unread("cat .env; cat 'open"), Some(true));
 }
 
 #[test]

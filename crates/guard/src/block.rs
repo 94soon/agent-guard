@@ -1,0 +1,109 @@
+//! Why a call does not pass, and what the agent is told about it.
+
+use std::fmt;
+
+/// The program that runs the agent. Its tools have other names.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Host {
+    Claude,
+    Codex,
+}
+
+impl Host {
+    /// The tool that writes a file.
+    pub(crate) fn writer(self) -> &'static str {
+        match self {
+            Host::Claude => "the Write tool",
+            Host::Codex => "apply_patch",
+        }
+    }
+
+    /// How to read an ordinary file.
+    pub(crate) fn reader(self) -> &'static str {
+        match self {
+            Host::Claude => "the Read tool",
+            Host::Codex => "a shell command on that file alone",
+        }
+    }
+}
+
+/// The rule that blocks. The code is in the message and in the audit log.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Reason {
+    ProtectedFile,
+    SecretCommand,
+    SecretValue,
+    Unreadable,
+    CheckFailed,
+    GuardConfig,
+}
+
+impl Reason {
+    pub fn code(self) -> &'static str {
+        match self {
+            Reason::ProtectedFile => "protected_file",
+            Reason::SecretCommand => "secret_command",
+            Reason::SecretValue => "secret_value",
+            Reason::Unreadable => "unreadable",
+            Reason::CheckFailed => "check_failed",
+            Reason::GuardConfig => "guard_config",
+        }
+    }
+
+    // Whether the agent may try again, and how.
+    fn retry(self) -> &'static str {
+        match self {
+            Reason::ProtectedFile
+            | Reason::SecretCommand
+            | Reason::CheckFailed
+            | Reason::GuardConfig => "no",
+            Reason::SecretValue => "after-fix",
+            Reason::Unreadable => "other-tool",
+        }
+    }
+}
+
+/// A call that does not pass.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Block {
+    pub reason: Reason,
+    /// What was found and what to do, in lines without a line break at the end.
+    /// It never holds a secret value.
+    pub text: String,
+}
+
+impl Block {
+    pub fn new(reason: Reason, text: impl Into<String>) -> Self {
+        Block {
+            reason,
+            text: text.into(),
+        }
+    }
+
+    /// The block for a check that did not finish.
+    pub fn check_failed(why: impl fmt::Display) -> Self {
+        Block::new(
+            Reason::CheckFailed,
+            format!(
+                "the check did not finish: {why}. The content of this call is not the cause, so \
+                 another form of it changes nothing.\n\
+                 Tell the user, who can run `agent-guard doctor`."
+            ),
+        )
+    }
+}
+
+impl fmt::Display for Block {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "agent-guard: blocked; reason={}; retry={}",
+            self.reason.code(),
+            self.reason.retry()
+        )?;
+        for line in self.text.lines() {
+            write!(f, "\nagent-guard: {line}")?;
+        }
+        Ok(())
+    }
+}

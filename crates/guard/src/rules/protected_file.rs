@@ -84,6 +84,7 @@ pub(crate) fn judge<'a>(reading: &'a Reading<'_>, names: Names<'a>) -> Option<Hi
         piped: RefCell::default(),
         at: 0,
         printed: Out::Loose,
+        unread: false,
     };
     let out = if judge.uses.output_moves {
         Out::Loose
@@ -472,6 +473,8 @@ struct Judge<'a> {
     at: usize,
     // Where the command that is read now prints to, but for its own files.
     printed: Out,
+    // Whether the text that is read now is no name of a file for sure.
+    unread: bool,
 }
 
 impl Judge<'_> {
@@ -561,7 +564,7 @@ impl Judge<'_> {
         let hit = Hit {
             text,
             advice,
-            unread: false,
+            unread: self.unread,
         };
         match out {
             Out::Text => {}
@@ -871,8 +874,8 @@ impl Judge<'_> {
         let last = words_of(command).last();
         let mut programs = 0;
         // What only the shell knows can be `-exec`.
-        let whole = command.name != Fact::Known(b"find".to_vec())
-            || words_of(command).all(|w| matches!(w.value, Fact::Known(_)));
+        let finds = command.name == Fact::Known(b"find".to_vec());
+        let whole = !finds || words_of(command).all(|w| matches!(w.value, Fact::Known(_)));
         // The words before this one: `-not -path` of find, but not `! ! -path`.
         let mut before: [Option<&[u8]>; 3] = [None; 3];
         for word in words_of(command) {
@@ -883,10 +886,17 @@ impl Judge<'_> {
             if leaves_out(word, command) && whole {
                 // No output holds a name that is left out.
                 self.text(word, text, &Out::Text);
-            } else if word.role == Role::Filter && not && whole {
+            } else if word.role == Role::Filter && (not || finds) && whole {
+                // `find` prints the names it finds and opens no file.
                 self.text(word, text, out);
             } else {
+                let around = self.unread;
+                self.unread = !matches!(
+                    word.role,
+                    Role::Read | Role::Write | Role::Folder | Role::Chdir | Role::List | Role::Name
+                );
                 self.operand(word, command, text, out, &input);
+                self.unread = around;
             }
             if matches!(word.role, Role::Program(language) if language != "sh" && opens_files(language, word))
             {
@@ -1016,10 +1026,10 @@ impl Judge<'_> {
                 self.text(word, text, &Out::Vars([name].into()));
             }
             Role::Value => {
-                if let Some(held) = self.holds_name(word, text) {
-                    self.found(&Out::Loose, held, None);
-                }
-                self.inside(word, text, &Out::Text);
+                // `awk -v f=NAME` gives the name to the program.
+                let given = words_of(command)
+                    .any(|w| matches!(w.role, Role::Program(language) if opens_files(language, w)));
+                self.text(word, text, if given { &Out::Loose } else { out });
             }
             _ => self.text(word, text, &Out::Loose),
         }
@@ -1104,7 +1114,9 @@ impl Judge<'_> {
         }
         let out = self.bodies.get(&body.id).cloned().unwrap_or(Out::Loose);
         self.any_opened |= body.text.role == Role::Program("sh");
+        let around = std::mem::replace(&mut self.unread, true);
         self.text(&body.text, text, &out);
+        self.unread = around;
     }
 
     fn script(&mut self, script: Option<&Script>, around: &[u8], out: &Out) {

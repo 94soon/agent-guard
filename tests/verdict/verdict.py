@@ -347,7 +347,7 @@ class Judge:
 
     def reason(self, text):
         if self.kind == "exec":
-            match = re.match(r"reason=([a-z][a-z0-9_]{0,63})\n", text)
+            match = re.match(r"(?:agent-guard: blocked; )?reason=([a-z][a-z0-9_]{0,63})[;\n]", text)
             return match[1] if match else "no_reason"
         for word in re.findall(r"reason=([a-z][a-z0-9_]+)", text):
             if word in REASONS:

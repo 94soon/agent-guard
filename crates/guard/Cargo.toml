@@ -11,7 +11,10 @@ publish.workspace = true
 cmdfacts.workspace = true
 indexmap.workspace = true
 memchr.workspace = true
+regex.workspace = true
+secret-filter.workspace = true
+serde_json.workspace = true
+toml.workspace = true
 
 [dev-dependencies]
 secret-filter-fake.workspace = true
-serde_json.workspace = true

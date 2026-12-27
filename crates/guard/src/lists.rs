@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use cmdfacts::glob::{bracket, fits};
 use cmdfacts::text::basename;
+use regex::bytes::Regex;
 
 use crate::matcher::Matcher;
 use crate::names::Mode;
@@ -102,6 +103,37 @@ impl Lists {
         !self.protects(path)
             && real_path(cwd.join(OsStr::from_bytes(path)))
                 .is_none_or(|real| !self.protects(real.as_os_str().as_bytes()))
+    }
+}
+
+/// The regular expressions of the user that block a command.
+#[derive(Default)]
+pub struct Patterns {
+    /// Each with the number of its line.
+    lines: Vec<(usize, Regex)>,
+}
+
+impl Patterns {
+    /// Reads one expression a line, or tells the number of a line that is none.
+    pub fn read(text: &str) -> Result<Self, usize> {
+        let mut lines = Vec::new();
+        for (at, line) in text.lines().enumerate() {
+            let start = line.trim_start();
+            if !start.is_empty() && !start.starts_with('#') {
+                lines.push((at + 1, Regex::new(line).map_err(|_| at + 1)?));
+            }
+        }
+        Ok(Patterns { lines })
+    }
+
+    /// The first line whose expression is in a line of `text`.
+    pub(crate) fn line_in(&self, text: &[u8]) -> Option<usize> {
+        let held = |pattern: &Regex| {
+            text.split(|b| *b == b'\n')
+                .any(|line| pattern.is_match(line))
+        };
+        let mut lines = self.lines.iter();
+        lines.find(|(_, p)| held(p)).map(|(number, _)| *number)
     }
 }
 
@@ -274,6 +306,20 @@ mod tests {
         ] {
             assert_eq!(lists.protects(path.as_bytes()), protected, "{path}");
         }
+    }
+
+    #[test]
+    fn a_pattern_of_the_user_is_told_by_its_line() {
+        let patterns = Patterns::read("# mine\n\n^drop[[:space:]]+table$\nx\\.y\n").unwrap();
+        for (text, line) in [
+            ("a\ndrop  table\nb", Some(3)),
+            ("drop table x", None),
+            ("x.y", Some(4)),
+            ("xzy", None),
+        ] {
+            assert_eq!(patterns.line_in(text.as_bytes()), line, "{text}");
+        }
+        assert_eq!(Patterns::read("a\n(b\n").err(), Some(2));
     }
 
     #[test]

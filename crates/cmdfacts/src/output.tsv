@@ -69,6 +69,7 @@ git	add	-p --patch --intent-to-add --force --verbose --dry-run	-	name	words	-
 git	status	-b --branch --ignored --untracked-files -uno -uall --porcelain=v1 --porcelain=v2	-	name	words	-
 git	ls-files	-k --modified --deleted --stage --full-name --directory	-	name	words	-
 git	rev-parse	--show-toplevel --abbrev-ref --short --verify --quiet -q --git-dir --git-common-dir --absolute-git-dir --git-path --is-inside-work-tree --is-inside-git-dir --is-bare-repository --show-prefix --show-cdup --symbolic-full-name --path-format	-	name	words	-
+git	check-ignore	-	-	name	words	-
 git	branch	--show-current -a -r -d -D -m -M -f -u --list --contains --merged --no-merged --all --remotes --delete --move --force --set-upstream-to --unset-upstream -q --quiet	-	name	words	-
 git	tag	-d -l -f --list --delete --contains --merged --no-merged --points-at --sort	-	name	words	-
 git	remote	-v --verbose --push --all	-	name	words	-

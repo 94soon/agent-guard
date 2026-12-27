@@ -2,6 +2,7 @@
 
 use std::sync::OnceLock;
 
+use crate::glob::bracket;
 use crate::text::holds;
 
 const TABLE: &str = include_str!("roles.tsv");
@@ -492,16 +493,29 @@ pub fn can_open(language: &str, text: &[u8]) -> bool {
 // A script of addresses, `s` and `y` without the flags that write or run, and
 // the commands that print, delete or move lines.
 fn sed_only_edits(script: &[u8]) -> bool {
-    // The seds disagree about a separator between brackets.
-    if script.contains(&b'[') {
-        return false;
-    }
     let mut at = 0;
     // The rest of a section that `end` closes, a backslash escaping it.
     let section = |mut at: usize, end: u8| loop {
         match script.get(at)? {
             b'\\' => at += 2,
             b if *b == end => return Some(at + 1),
+            _ => at += 1,
+        }
+    };
+    // The same for a regular expression. The seds disagree about a separator and
+    // about a backslash before the end of a bracket.
+    let expression = |mut at: usize, end: u8| loop {
+        match script.get(at)? {
+            b'\\' => at += 2,
+            b if *b == end => return Some(at + 1),
+            b'[' => {
+                let len = bracket(&script[at..])?;
+                let held = &script[at..at + len - 1];
+                if held.contains(&end) || held.ends_with(b"\\") {
+                    return None;
+                }
+                at += len;
+            }
             _ => at += 1,
         }
     };
@@ -512,7 +526,11 @@ fn sed_only_edits(script: &[u8]) -> bool {
                 let Some(&end) = script.get(at).filter(|b| b.is_ascii_punctuation()) else {
                     return false;
                 };
-                let Some(mut after) = section(at + 1, end).and_then(|at| section(at, end)) else {
+                let first = match c {
+                    b's' => expression(at + 1, end),
+                    _ => section(at + 1, end),
+                };
+                let Some(mut after) = first.and_then(|at| section(at, end)) else {
                     return false;
                 };
                 while script
@@ -526,7 +544,7 @@ fn sed_only_edits(script: &[u8]) -> bool {
                 }
                 Some(after)
             }
-            b'/' => section(at, b'/'),
+            b'/' => expression(at, b'/'),
             b'0'..=b'9'
             | b'$'
             | b','
@@ -686,10 +704,23 @@ mod tests {
             "s|a|b|;s/c/d/p",
             "$!N",
             "/a\\/b/,/c/{p;d}",
+            "s/.*\\[([0-9.]+)[[:blank:]\\t]*/[\\1/",
+            "y/[/x/",
         ] {
             assert!(sed_only_edits(script.as_bytes()), "{script}");
         }
-        for script in ["r x", "s/a/b/w x", "s/a/b/e", "1e x", "w x", "s/a/b", "a x"] {
+        for script in [
+            "r x",
+            "s/a/b/w x",
+            "s/a/b/e",
+            "1e x",
+            "w x",
+            "s/a/b",
+            "a x",
+            "s/[/]/w x/p",
+            "s/[\\]/w x/]/p/",
+            "s/[a/b/",
+        ] {
             assert!(!sed_only_edits(script.as_bytes()), "{script}");
         }
     }
