@@ -136,37 +136,12 @@ timing_write() {
   # The CLI's plain_absolute_path, before anything is created: absolute, no
   # control character, no empty, . or .. component, and no symlink on the way.
   tg=${XDG_STATE_HOME:-${HOME:-}/.local/state}/agent-guard
-  case "$tg" in
-    /*) ;;
-    *) return 0 ;;
-  esac
-  case "$tg" in *[[:cntrl:]]*) return 0 ;; esac
-  ta=
-  tr=${tg#/}
-  while [ -n "$tr" ]; do
-    tc=${tr%%/*}
-    case "$tc" in ''|.|..) return 0 ;; esac
-    ta=$ta/$tc
-    [ ! -L "$ta" ] || return 0
-    case "$tr" in
-      */*) tr=${tr#*/} ;;
-      *) tr= ;;
-    esac
-  done
+  plain_path "$tg" || return 0
   [ -d "$tg" ] || (umask 077; mkdir -p "$tg") 2>/dev/null || return 0
   # Check and write from inside the directory, so the writes stay in the
   # directory that passed the checks even if an ancestor is renamed after.
   (
-    cd -P "$tg" 2>/dev/null || exit 0
-    # test -O is in dash, bash, ksh and busybox; a shell without it writes
-    # nothing.
-    # shellcheck disable=SC3067
-    [ "$(pwd -P)" = "$tg" ] && [ -O . ] || exit 0
-    timing_ls . || exit 0
-    case "$tm" in
-      drwx------|drwx------[@.]) ;;
-      *) exit 0 ;;
-    esac
+    enter_private "$tg" || exit 0
     # One writer at a time: the lock covers the file checks, the retention and
     # the append. A writer waits about three seconds for it, then drops its
     # record. A lock older than a minute was left by a killed writer. Earlier
@@ -213,37 +188,96 @@ timing_write() {
     fi
   ) 2>/dev/null || :
 }
+# plain_path PATH: absolute, no control character, no empty, . or .. component,
+# and no symlink on the way.
+plain_path() {
+  case "$1" in
+    /*) ;;
+    *) return 1 ;;
+  esac
+  case "$1" in *[[:cntrl:]]*) return 1 ;; esac
+  ta=
+  tr=${1#/}
+  while [ -n "$tr" ]; do
+    tc=${tr%%/*}
+    case "$tc" in ''|.|..) return 1 ;; esac
+    ta=$ta/$tc
+    [ ! -L "$ta" ] || return 1
+    case "$tr" in
+      */*) tr=${tr#*/} ;;
+      *) tr= ;;
+    esac
+  done
+}
+# enter_private DIR: goes into DIR, which only the current user may use.
+enter_private() {
+  cd -P "$1" 2>/dev/null || return 1
+  # test -O is in dash, bash, ksh and busybox; a shell without it writes
+  # nothing.
+  # shellcheck disable=SC3067
+  [ "$(pwd -P)" = "$1" ] && [ -O . ] || return 1
+  timing_ls . || return 1
+  case "$tm" in
+    drwx------|drwx------[@.]) ;;
+    *) return 1 ;;
+  esac
+}
 # The program of 4.0 checks a copy of the saved input in the background, and its
 # answer is thrown away. agent-guard-compare/answers.log beside the state
 # directory gets one line for each call: the time, host, hook, tool, the status
 # this launcher gave, "pass" or the reason code of the program, and its
-# milliseconds.
+# milliseconds. That file is all it leaves on the disk.
 compared=
 compare_run() {
   umask 077
   cd=${XDG_STATE_HOME:-${HOME:-}/.local/state}/agent-guard
   # The first call finds no folder there, as before: the CLI makes it.
-  [ -d "$cd" ] || exit 0
-  cd=$cd-compare
-  # shellcheck disable=SC3067
-  mkdir -p "$cd" && [ ! -L "$cd" ] && [ -O "$cd" ] || exit 0
-  ct=$(timing_tool 9<&-)
+  plain_path "$cd" && plain_path "$cd-compare" && [ -d "$cd" ] || exit 0
+  ct=$(timing_tool)
   c0=$(now_ms)
-  # What one hook leaves for a later one is kept apart: the call that ran is the
-  # one the launcher answered.
-  cw=$(XDG_STATE_HOME="$cd/$sub" "$cx" hook "$host" "$sub" 2>&1 >/dev/null 6<&- 9<&-)
+  cw=$(compare_program 6<&- 9<&-)
   cs=$?
   c1=$(now_ms)
   case "$cs:$cw" in
     0:*) cw=pass ;;
-    2:*'; reason='*) cw=${cw#*; reason=} cw=${cw%%;*} ;;
+    2:*'; reason='*)
+      cw=${cw#*; reason=}
+      cw=${cw%%;*}
+      case "$cw" in
+        protected_file|secret_command|secret_value|unreadable|check_failed|guard_config|added_rule) ;;
+        *) cw=unknown ;;
+      esac
+      ;;
     *) cw="status $cs" ;;
   esac
-  case "$cw" in *[!a-z0-9_\ -]*) cw=unknown ;; esac
   # Nothing is read when the launcher was killed.
   read -r cs <&9 || cs=-
-  [ ! -e "$cd/answers.log" ] || [ "$(wc -c <"$cd/answers.log")" -lt 16777216 ] || exit 0
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$((c0 / 1000))" "$host" "$sub" "${ct:--}" "$cs" "$cw" "$((c1 - c0))" >>"$cd/answers.log"
+  [ -d "$cd-compare" ] || mkdir "$cd-compare" || [ -d "$cd-compare" ] || exit 0
+  enter_private "$cd-compare" || exit 0
+  [ -e answers.log ] || [ -L answers.log ] || timing_ready answers.log
+  timing_file_ok answers.log && [ "$tz" -lt 16777216 ] || exit 0
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$((c0 / 1000))" "$host" "$sub" "${ct:--}" "$cs" "$cw" "$((c1 - c0))" >>answers.log
+}
+# compare_program: the errors and the status of the program, which reads fd 7.
+# It ends by itself after 40, 14 or 7 seconds. One that hangs before it can do
+# that is killed a little later.
+compare_program() {
+  case "$sub" in
+    hook-pre-tool) cl=45 ;;
+    hook-post-tool) cl=20 ;;
+    *) cl=10 ;;
+  esac
+  AGENT_GUARD_COMPARE=1 "$cx" hook "$host" "$sub" <&7 2>&1 >/dev/null 7<&- &
+  cp=$!
+  (
+    trap 'kill "$!"; exit 0' TERM
+    sleep "$cl" &
+    wait "$!" && kill -KILL "$cp"
+  ) >/dev/null 2>&1 </dev/null 7<&- &
+  wait "$cp"
+  cs=$?
+  kill "$!"
+  return "$cs"
 }
 # timing_take NAME: creates the lock file NAME, for one caller only. The shell
 # does it: with the mkdir of uutils coreutils (Ubuntu 26.04) several callers at
@@ -702,7 +736,7 @@ start_timer() {
       sleep "$n" &
       wait "$!" && kill -USR1 "$$" || exit 0
     done
-  ) >/dev/null 2>&1 </dev/null 3<&- 4<&- 5<&- 6<&- 7<&- &
+  ) >/dev/null 2>&1 </dev/null 3<&- 4<&- 5<&- 6<&- 7<&- 8<&- &
   timer=$!
   trap 'kill "$timer" 2>/dev/null' 0
 }
@@ -913,7 +947,9 @@ native_run() {
   cx="$nr/libexec/Darwin arm64/agent-guard"
   if [ -x "$cx" ] && [ ! -e /dev/fd/9 ] && { mkfifo -m 600 "$nd/status" \
       && command exec 6<"$nd/input" 7<"$nd/input" 8<>"$nd/status" 9<"$nd/status"; } 2>/dev/null; then
-    compare_run <&7 >/dev/null 2>&1 3<&- 4<&- 5<&- 7<&- 8<&- &
+    # In ( ), since dash keeps what a function call redirects open for as long as
+    # the function runs: the host would wait for its pipes.
+    ( compare_run ) </dev/null >/dev/null 2>&1 3<&- 4<&- 5<&- 8<&- &
     exec 6<&- 7<&- 9<&-
     compared=1
   fi
@@ -957,9 +993,9 @@ native_run() {
     start_timer
   fi
   if [ -n "$nti" ]; then
-    AGENT_GUARD_NATIVE_TRACE=$ntf "$nb" "$nr" "$host" "$sub" <&4 3<&- 4<&- 5<&- 6<&- 7<&- &
+    AGENT_GUARD_NATIVE_TRACE=$ntf "$nb" "$nr" "$host" "$sub" <&4 3<&- 4<&- 5<&- 6<&- 7<&- 8<&- &
   else
-    "$nb" "$nr" "$host" "$sub" <&4 3<&- 4<&- 5<&- 6<&- &
+    "$nb" "$nr" "$host" "$sub" <&4 3<&- 4<&- 5<&- 6<&- 8<&- &
   fi
   child=$!
   [ -z "$got" ] || kill -KILL "$child" 2>/dev/null
@@ -982,7 +1018,7 @@ native_run() {
         [ "$n" -lt 3 ] || { child=$stopping; stop_tree KILL; }
       done
       [ -z "$nti" ] || rm -f "$ntf"
-    ) >/dev/null 2>&1 </dev/null 3<&- 4<&- 5<&- 6<&- 7<&- &
+    ) >/dev/null 2>&1 </dev/null 3<&- 4<&- 5<&- 6<&- 7<&- 8<&- &
   else
     [ -z "$nti" ] || rm -f "$ntf" 7<&- 2>/dev/null
   fi

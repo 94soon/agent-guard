@@ -276,45 +276,101 @@ for shell in $shells; do
   cat >"$NX/Darwin arm64/agent-guard" <<'EOF'
 #!/bin/sh
 cat >"$CORE_LOG.compared"
+if [ -z "${AGENT_GUARD_COMPARE:-}" ]; then
+  mkdir -p "$XDG_STATE_HOME/agent-guard"
+  echo note >"$XDG_STATE_HOME/agent-guard/note"
+fi
 echo '{"not":"for the host"}'
-[ "${NEW_MODE:-}" = pass ] && exit 0
-[ "${NEW_MODE:-}" = crash ] && exit 7
+case "${NEW_MODE:-}" in
+  pass) exit 0 ;;
+  crash) exit 7 ;;
+  hang) exec sleep 60 ;;
+  other) echo 'agent-guard: blocked; reason=not_a_code; retry=no' >&2; exit 2 ;;
+esac
 sleep 2
 echo 'agent-guard: blocked; reason=protected_file; retry=no' >&2
 exit 2
 EOF
   chmod 755 "$NX/Darwin arm64/agent-guard"
+  CA="$CS/agent-guard-compare/answers.log"
+  compare_call() { # compare_call MODE NEW SUB [STATE]
+    # The host reads both pipes to their end. Not through "native", which waits
+    # for what the launcher leaves behind.
+    (
+      {
+        printf '%s' "$payload" | env TMPDIR="$NT" CORE_LOG="$CL" CORE_MODE="$1" \
+          XDG_STATE_HOME="${4:-$CS}" NEW_MODE="$2" \
+          "$PERSONAL" --run "$shell" "$NL" claude "$3" "$NC/3.0.9" 2>&1 >&3 3>&-
+        echo "$?" >"$CASE/compare-status"
+      } 2>/dev/null | cat >"$ERR"
+    ) 3>&1 | cat >"$OUT"
+  }
+  # Waits for the shells of the launcher to end.
+  compare_ends() {
+    cc_tries=0
+    while case $(ps -A -ww -o args=) in *"$NL"*) ;; *) false ;; esac; do
+      cc_tries=$((cc_tries + 1))
+      [ "$cc_tries" -lt 200 ] || return 1
+      sleep 0.1
+    done
+  }
   compare_bad=
   # compare_case MODE NEW STATUS SUB LINE
   compare_case() {
     rm -rf "$CS"
     # Without the folder it is a first call, which is not compared.
     mkdir -p "$CS/agent-guard"
-    # Not through "native", which waits for what the launcher leaves behind.
-    printf '%s' "$payload" | env TMPDIR="$NT" CORE_LOG="$CL" CORE_MODE="$1" \
-      XDG_STATE_HOME="$CS" NEW_MODE="$2" \
-      "$PERSONAL" --run "$shell" "$NL" claude "$4" "$NC/3.0.9" >"$OUT" 2>"$ERR"
-    cc_status=$?
-    [ "$2" = slow ] && [ -e "$CS/agent-guard-compare/answers.log" ] && compare_bad="$compare_bad ($1 $2: waited)"
+    compare_call "$1" "$2" "$4"
+    case "$2" in slow|hang) [ ! -e "$CA" ] || compare_bad="$compare_bad ($1 $2: the host waited)" ;; esac
     cc_tries=0
-    until [ -s "$CS/agent-guard-compare/answers.log" ] || [ "$cc_tries" -ge 100 ]; do
+    until [ -s "$CA" ] || [ "$cc_tries" -ge 200 ]; do
       cc_tries=$((cc_tries + 1))
       sleep 0.1
     done
-    [ "$cc_status" -eq "$3" ] && ! grep -q 'for the host' "$OUT" && [ ! -s "$ERR" ] && no_leftover \
+    [ "$(cat "$CASE/compare-status")" -eq "$3" ] && ! grep -q 'for the host' "$OUT" && [ ! -s "$ERR" ] \
+      && { [ "$1" = orphan ] || { no_leftover && compare_ends; }; } \
       && [ "$(cat "$CL.compared")" = "$payload" ] \
-      && [ "$(cut -f 2-6 "$CS/agent-guard-compare/answers.log" | tr '\t' '|')" = "claude|$4|$5" ] \
+      && [ "$(cut -f 2-6 "$CA" | tr '\t' '|')" = "claude|$4|$5" ] \
       || compare_bad="$compare_bad ($1 $2 $4)"
+    [ "$(cd "$CS" && find . ! -type d)" = ./agent-guard-compare/answers.log ] \
+      || compare_bad="$compare_bad ($1 $2: not only the log)"
   }
   compare_case allow slow 0 hook-pre-tool 'Read|0|protected_file'
   compare_case block pass 2 hook-pre-tool 'Read|2|pass'
   compare_case defer pass 0 hook-pre-tool 'Read|0|pass'
   compare_case allow crash 0 hook-post-tool 'Read|0|status 7'
-  rm -rf "$NX/Darwin arm64"
+  compare_case allow other 0 hook-pre-tool 'Read|0|unknown'
+  compare_case allow hang 0 hook-user-prompt 'Read|0|status 137'
+  compare_case orphan pass 137 hook-pre-tool 'Read|-|pass'
   if [ -z "$compare_bad" ]; then
     ok "$shell: the answers of the 4.0 program are logged beside the launcher's and change nothing"
   else
     bad "$shell: the answers of the 4.0 program are logged beside the launcher's and change nothing:$compare_bad"
+  fi
+
+  compare_bad=
+  for place in linked-log linked-folder open-folder relative fifo; do
+    rm -rf "$CS"
+    mkdir -p "$CS/agent-guard" "$CS/other"
+    chmod 700 "$CS/other"
+    cc_state=$CS
+    [ "$place" = linked-folder ] || (umask 077; mkdir "$CS/agent-guard-compare")
+    case "$place" in
+      linked-log) : >"$CS/other/file"; ln -s ../other/file "$CA" ;;
+      fifo) mkfifo "$CA" ;;
+      linked-folder) ln -s other "$CS/agent-guard-compare" ;;
+      open-folder) chmod 777 "$CS/agent-guard-compare" ;;
+      relative) cc_state=${CS##*/} ;;
+    esac
+    (cd "$CASE" && compare_call allow pass hook-pre-tool "$cc_state")
+    [ "$(cat "$CASE/compare-status")" -eq 0 ] && compare_ends && [ ! -s "$CA" ] \
+      || compare_bad="$compare_bad ($place)"
+  done
+  rm -rf "$NX/Darwin arm64"
+  if [ -z "$compare_bad" ]; then
+    ok "$shell: the comparison writes only to its own file in a private folder"
+  else
+    bad "$shell: the comparison writes only to its own file in a private folder:$compare_bad"
   fi
 done
 

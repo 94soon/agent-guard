@@ -196,6 +196,35 @@ fn a_search_that_cannot_be_checked_afterwards_does_not_run() {
 }
 
 #[test]
+fn a_compared_run_answers_the_same_and_leaves_nothing() {
+    for host in HOSTS {
+        let session = Session::new("compared", host);
+        session.write(".env", "A=1\n");
+        let message = format!("<agent-message from=\"a1\">\n{}\n</agent-message>", token());
+        let calls = [
+            ("hook-pre-tool", bash("rg x")),
+            ("hook-pre-tool", bash("cat .env")),
+            (
+                "hook-user-prompt",
+                json!({"prompt": message, "session_id": "s1"}),
+            ),
+        ];
+        let state = session.folder.path().join(".local");
+        let send = |variables: &[(&str, &str)]| {
+            let answers = calls.iter().map(|(event, input)| {
+                let answer = session.send(event, &input.to_string(), variables);
+                (answer.code, answer.stdout, answer.stderr)
+            });
+            answers.collect::<Vec<_>>()
+        };
+        let compared = send(&[("AGENT_GUARD_COMPARE", "1")]);
+        assert!(!state.exists());
+        assert_eq!(compared, send(&[]), "seed {}", seed());
+        assert!(state.exists());
+    }
+}
+
+#[test]
 fn an_output_is_masked_in_the_form_of_the_host() {
     let token = token();
     for host in HOSTS {

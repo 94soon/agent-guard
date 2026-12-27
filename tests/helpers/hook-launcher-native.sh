@@ -67,6 +67,7 @@ case "${CORE_MODE:-defer}" in
   (late-defer) trap 'echo "defer scan-status" >>"$AGENT_GUARD_NATIVE_TRACE"; exit 3' TERM
     sleep 30 >/dev/null & wait "$!" ;;
   (spin) while :; do :; done ;;
+  (orphan) kill -KILL "$PPID" ;;
 esac
 exit 3
 EOF

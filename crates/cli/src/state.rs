@@ -80,6 +80,7 @@ impl State {
         let set = |name| std::env::var_os(name).filter(|value| !value.is_empty());
         let home = || set("HOME").map(|home| Path::new(&home).join(".local/state"));
         match set("XDG_STATE_HOME").map(PathBuf::from).or_else(home) {
+            _ if is_compared() => State(None),
             Some(base) if base.is_absolute() => State::open(&base),
             _ => State(None),
         }
@@ -91,6 +92,9 @@ impl State {
 
     /// Adds a record to the log and removes old ones.
     pub fn record(&self, record: &Record<'_>) -> io::Result<()> {
+        if is_compared() {
+            return Ok(());
+        }
         let folder = self.0.as_ref().ok_or(ErrorKind::NotFound)?;
         let start = seconds(record.start);
         prune(folder, record.start);
@@ -132,6 +136,9 @@ impl State {
 
     /// Keeps a note until [`State::take`] or for a day.
     pub fn keep(&self, kind: &str, id: &str, text: &str) -> io::Result<()> {
+        if is_compared() {
+            return Ok(());
+        }
         let folder = self.notes()?;
         let name = name(kind, id)?;
         for entry in fs::read_dir(&folder)?.take(MOST_ENTRIES).flatten() {
@@ -166,6 +173,12 @@ impl State {
         private(&folder)?;
         Ok(folder)
     }
+}
+
+/// Whether the launcher only compares this answer with its own. Such a run
+/// answers as any other and leaves nothing on the disk.
+fn is_compared() -> bool {
+    std::env::var_os("AGENT_GUARD_COMPARE").is_some()
 }
 
 /// Makes a folder that nobody else can use, or tells that it is not one.
