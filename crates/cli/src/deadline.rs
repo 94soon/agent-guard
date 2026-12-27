@@ -1,0 +1,98 @@
+//! Gives the answer of a hook exactly once: the one of the check, or the one for
+//! a check that did not finish when the time runs out or the program fails.
+
+use std::io::{self, Read, Write};
+use std::panic;
+use std::process;
+use std::sync::OnceLock;
+use std::thread;
+use std::time::{Duration, SystemTime};
+
+use guard::Host;
+
+use crate::answer::{Answer, unfinished};
+use crate::event::Event;
+use crate::state::{Record, State};
+
+/// The status of the first answer.
+static ANSWERED: OnceLock<u8> = OnceLock::new();
+static INPUT: OnceLock<Vec<u8>> = OnceLock::new();
+static LOG: OnceLock<State> = OnceLock::new();
+
+/// One run of a hook.
+#[derive(Clone, Copy)]
+pub struct Run {
+    pub host: Host,
+    pub event: Event,
+    start: SystemTime,
+}
+
+impl Run {
+    /// From here on the hook answers, whatever happens to the check.
+    pub fn begin(host: Host, event: Event) -> Self {
+        let run = Run {
+            host,
+            event,
+            start: SystemTime::now(),
+        };
+        panic::set_hook(Box::new(move |_| run.give_up("the program failed")));
+        thread::spawn(move || {
+            thread::sleep(event.limit());
+            run.give_up("it took too long");
+        });
+        run
+    }
+
+    /// What the host sent.
+    pub fn input(&self) -> Result<&'static [u8], String> {
+        let mut text = Vec::new();
+        let read = io::stdin().lock().read_to_end(&mut text);
+        let text = INPUT.get_or_init(|| text);
+        read.map_err(|e| format!("the input cannot be read: {e}"))?;
+        Ok(text)
+    }
+
+    /// Answers for a check that does not finish.
+    pub fn give_up(&self, why: &str) -> ! {
+        let input = INPUT.get().map_or(&[][..], Vec::as_slice);
+        self.answer(&unfinished(self.host, self.event, why, input))
+    }
+
+    /// Keeps a record of the answer.
+    pub fn log_to(&self, log: State) {
+        _ = LOG.set(log);
+    }
+
+    /// Prints the answer and ends the program.
+    pub fn answer(&self, answer: &Answer) -> ! {
+        if ANSWERED.set(answer.code).is_err() {
+            // The first answer ends the program, unless the log holds it up.
+            thread::sleep(Duration::from_secs(1));
+            process::exit(ANSWERED.get().map_or(2, |code| (*code).into()));
+        }
+        _ = io::stderr().write_all(answer.stderr.as_bytes());
+        let mut out = io::stdout();
+        let written = out
+            .write_all(answer.stdout.as_bytes())
+            .and_then(|()| out.flush());
+        if let Some(log) = LOG.get() {
+            // The log is no part of the check.
+            _ = log.record(&Record {
+                host: match self.host {
+                    Host::Claude => "claude",
+                    Host::Codex => "codex",
+                },
+                command: self.event.command(),
+                outcome: answer.outcome,
+                rule: answer.rule,
+                exit_code: answer.code,
+                start: self.start,
+            });
+        }
+        // Without the text, only the status tells that a call may not go on.
+        process::exit(match written {
+            Ok(()) => answer.code.into(),
+            Err(_) => 2,
+        })
+    }
+}

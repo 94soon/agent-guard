@@ -1,0 +1,326 @@
+//! What stays between two calls: the log of what the checks answered, and notes
+//! from one hook of a session to a later one.
+//!
+//! The log holds only the words and numbers of [`Record`]. Releases before 4.0
+//! read the same files.
+
+use std::fs::{self, DirBuilder, OpenOptions};
+use std::io::{self, ErrorKind, Read, Write};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde_json::{Value, json};
+
+use crate::owned;
+
+const WEEK: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+const HOUR: Duration = Duration::from_secs(60 * 60);
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Once more records than this exist, or one is older than a week, a batch goes,
+/// so that the calls after it find nothing to do.
+const MOST_RECORDS: usize = 999;
+const KEPT_RECORDS: usize = 899;
+/// No folder is read further than this.
+const MOST_ENTRIES: usize = 2000;
+
+/// How a check ended.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Outcome {
+    #[default]
+    Pass,
+    Warned,
+    Masked,
+    /// A check did not finish, and the call went on.
+    Degraded,
+    Blocked,
+}
+
+impl Outcome {
+    fn word(self) -> &'static str {
+        match self {
+            Outcome::Pass => "pass",
+            Outcome::Warned => "warned",
+            Outcome::Masked => "masked",
+            Outcome::Degraded => "degraded",
+            Outcome::Blocked => "blocked",
+        }
+    }
+}
+
+/// What the log keeps of one run.
+pub struct Record {
+    /// `claude`, `codex` or `cli`.
+    pub host: &'static str,
+    pub command: &'static str,
+    pub outcome: Outcome,
+    /// The code of the rule that blocked.
+    pub rule: Option<&'static str>,
+    pub exit_code: u8,
+    pub start: SystemTime,
+}
+
+/// The private folder of the user. None where it cannot be used.
+#[derive(Clone)]
+pub struct State(Option<PathBuf>);
+
+impl State {
+    /// `base` is `XDG_STATE_HOME`, or `.local/state` in the home folder.
+    pub fn open(base: &Path) -> Self {
+        let folder = base.join("agent-guard");
+        State(private(&folder).ok().map(|()| folder))
+    }
+
+    pub fn of_user() -> Self {
+        let set = |name| std::env::var_os(name).filter(|value| !value.is_empty());
+        let home = || set("HOME").map(|home| Path::new(&home).join(".local/state"));
+        match set("XDG_STATE_HOME").map(PathBuf::from).or_else(home) {
+            Some(base) if base.is_absolute() => State::open(&base),
+            _ => State(None),
+        }
+    }
+
+    /// Adds a record to the log and removes old ones.
+    pub fn record(&self, record: &Record) -> io::Result<()> {
+        let folder = self.0.as_ref().ok_or(ErrorKind::NotFound)?;
+        let start = seconds(record.start);
+        prune(folder, record.start);
+        let id = format!("{start}-{}", suffix()?);
+        let end = SystemTime::now();
+        let took = end.duration_since(record.start).unwrap_or_default();
+        let line = |time: u64, phase, outcome, exit_code: Value| {
+            json!({
+                "schema": 1,
+                "run_id": id,
+                "time": time,
+                "version": env!("CARGO_PKG_VERSION"),
+                "command": record.command,
+                "host": record.host,
+                "phase": phase,
+                "outcome": outcome,
+                "exit_code": exit_code,
+                "duration_seconds": time - start,
+                // The releases before 4.0 drop a record with a word they do not
+                // know here.
+                "reason": null,
+            })
+        };
+        let mut finished = line(
+            seconds(end).max(start),
+            "finished",
+            record.outcome.word(),
+            record.exit_code.into(),
+        );
+        finished["rule"] = record.rule.into();
+        finished["duration_ms"] = (took.as_millis() as u64).into();
+        let started = line(start, "started", "pending", Value::Null);
+        let text = format!("{started}\n{finished}\n");
+        write_new(&folder.join(format!("event-{id}")), text.as_bytes())
+    }
+
+    /// Keeps a note until [`State::take`] or for a day.
+    pub fn keep(&self, kind: &str, id: &str, text: &str) -> io::Result<()> {
+        let folder = self.notes()?;
+        let name = name(kind, id)?;
+        for entry in fs::read_dir(&folder)?.take(MOST_ENTRIES).flatten() {
+            let changed = entry.metadata().and_then(|data| data.modified());
+            let age = changed.ok().and_then(|at| at.elapsed().ok());
+            if age.is_some_and(|age| age > DAY) {
+                _ = fs::remove_file(entry.path());
+            }
+        }
+        // The name appears once all of the text is there.
+        let part = folder.join(format!(".{name}.{}", suffix()?));
+        write_new(&part, text.as_bytes())?;
+        fs::rename(&part, folder.join(name)).inspect_err(|_| _ = fs::remove_file(&part))
+    }
+
+    /// The note of this kind for `id`, which is gone after that.
+    pub fn take(&self, kind: &str, id: &str) -> io::Result<Option<String>> {
+        let file = match (self.notes(), name(kind, id)) {
+            (Ok(folder), Ok(name)) => folder.join(name),
+            // Nothing can be kept there either.
+            _ => return Ok(None),
+        };
+        match fs::read_to_string(&file) {
+            Ok(text) => fs::remove_file(&file).map(|()| Some(text)),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn notes(&self) -> io::Result<PathBuf> {
+        let folder = self.0.as_ref().ok_or(ErrorKind::NotFound)?.join("notes");
+        private(&folder)?;
+        Ok(folder)
+    }
+}
+
+/// Makes a folder that nobody else can use, or tells that it is not one.
+fn private(folder: &Path) -> io::Result<()> {
+    let data = match fs::symlink_metadata(folder) {
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(folder)?;
+            fs::symlink_metadata(folder)?
+        }
+        data => data?,
+    };
+    let is_private = data.is_dir() && data.uid() == owned::user() && data.mode() & 0o777 == 0o700;
+    is_private
+        .then_some(())
+        .ok_or_else(|| ErrorKind::PermissionDenied.into())
+}
+
+fn write_new(file: &Path, text: &[u8]) -> io::Result<()> {
+    let mut options = OpenOptions::new();
+    let mut file = options
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(file)?;
+    file.write_all(text)
+}
+
+fn name(kind: &str, id: &str) -> io::Result<String> {
+    let is_plain = |b: u8| b.is_ascii_alphanumeric() || b"_-".contains(&b);
+    match !id.is_empty() && id.len() <= 128 && id.bytes().all(is_plain) {
+        true => Ok(format!("{kind}-{id}")),
+        false => Err(ErrorKind::InvalidInput.into()),
+    }
+}
+
+fn seconds(time: SystemTime) -> u64 {
+    let since = time.duration_since(UNIX_EPOCH);
+    since.unwrap_or_default().as_secs()
+}
+
+// Six letters and digits, as `mktemp` makes them.
+fn suffix() -> io::Result<String> {
+    const FROM: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    let mut bytes = [0; 6];
+    fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    let letter = |b: &u8| char::from(FROM[usize::from(*b) % FROM.len()]);
+    Ok(bytes.iter().map(letter).collect())
+}
+
+/// The names of the records in the folder, with the time of each.
+pub fn records(folder: &Path) -> Vec<(u64, String)> {
+    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+    let time = |name: &str| {
+        let (time, suffix) = name.strip_prefix("event-")?.split_once('-')?;
+        let is_name = suffix.len() == 6 && suffix.bytes().all(|b| b.is_ascii_alphanumeric());
+        time.parse().ok().filter(|_| is_name)
+    };
+    let names = entries
+        .take(MOST_ENTRIES)
+        .filter_map(|entry| entry.file_name().into_string().ok());
+    names
+        .filter_map(|name| Some((time(&name)?, name)))
+        .collect()
+}
+
+fn prune(folder: &Path, now: SystemTime) {
+    let oldest = seconds(now).saturating_sub(WEEK.as_secs());
+    let mut records = records(folder);
+    if records.len() <= MOST_RECORDS && records.iter().all(|(time, _)| *time >= oldest) {
+        return;
+    }
+    records.sort_unstable_by(|a, b| b.cmp(a));
+    let fresh = |(time, _): &(u64, String)| *time >= oldest + HOUR.as_secs();
+    let kept = records.iter().take(KEPT_RECORDS).take_while(|r| fresh(r));
+    for (_, name) in &records[kept.count()..] {
+        _ = fs::remove_file(folder.join(name));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+    use crate::tests::Folder;
+
+    fn record(outcome: Outcome, start: SystemTime) -> Record {
+        Record {
+            host: "claude",
+            command: "hook-pre-tool",
+            outcome,
+            rule: Some("protected_file"),
+            exit_code: 2,
+            start,
+        }
+    }
+
+    #[test]
+    fn a_run_is_two_lines_that_older_releases_read() {
+        let base = Folder::new("state-record");
+        let state = State::open(base.path());
+        let now = SystemTime::now();
+        state.record(&record(Outcome::Blocked, now)).unwrap();
+        let folder = state.0.as_deref().unwrap();
+        let [(time, name)] = &records(folder)[..] else {
+            panic!("one record")
+        };
+        assert_eq!(*time, seconds(now));
+        let text = fs::read_to_string(folder.join(name)).unwrap();
+        let lines: Vec<Value> = text.lines().map(|l| l.parse().unwrap()).collect();
+        assert_eq!(lines[0]["outcome"], "pending");
+        assert_eq!(lines[1]["outcome"], "blocked");
+        assert_eq!(lines[1]["rule"], "protected_file");
+        assert_eq!(lines[1]["reason"], Value::Null);
+        assert_eq!(
+            format!("event-{}", lines[1]["run_id"].as_str().unwrap()),
+            *name
+        );
+    }
+
+    #[test]
+    fn old_records_go_in_a_batch() {
+        let base = Folder::new("state-prune");
+        let state = State::open(base.path());
+        let folder = state.0.as_deref().unwrap();
+        let now = SystemTime::now();
+        let add = |time: u64, count: usize| {
+            for at in 0..count {
+                fs::write(folder.join(format!("event-{time}-{at:06}")), "").unwrap();
+            }
+        };
+        let time = seconds(now);
+        add(time - 60, 3);
+        add(time - WEEK.as_secs() + 60, 2);
+        prune(folder, now);
+        assert_eq!(records(folder).len(), 5);
+        add(time - WEEK.as_secs() - 60, 1);
+        prune(folder, now);
+        assert_eq!(records(folder).len(), 3);
+        add(time - 30, 1000);
+        prune(folder, now);
+        assert_eq!(records(folder).len(), KEPT_RECORDS);
+    }
+
+    #[test]
+    fn a_note_is_taken_once_and_only_from_a_private_folder() {
+        let base = Folder::new("state-notes");
+        let state = State::open(base.path());
+        state.keep("search", "toolu_1", "a\nb").unwrap();
+        assert_eq!(state.take("search", "toolu_1").unwrap().unwrap(), "a\nb");
+        assert_eq!(state.take("search", "toolu_1").unwrap(), None);
+        assert!(state.keep("search", "../x", "a").is_err());
+        assert!(state.keep("search", "", "a").is_err());
+
+        let folder = state.0.as_deref().unwrap();
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o755)).unwrap();
+        let state = State::open(base.path());
+        assert!(state.0.is_none());
+        assert!(state.keep("search", "toolu_1", "a").is_err());
+        assert!(
+            state
+                .record(&record(Outcome::Pass, SystemTime::now()))
+                .is_err()
+        );
+    }
+}

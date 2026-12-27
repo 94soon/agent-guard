@@ -1,6 +1,15 @@
 //! The agent-guard program behind every hook and command.
 
+mod answer;
+mod deadline;
+mod event;
 mod hook;
+mod injected;
+mod owned;
+mod settings;
+mod state;
+#[cfg(test)]
+mod tests;
 
 use std::process::ExitCode;
 

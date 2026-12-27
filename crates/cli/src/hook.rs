@@ -1,193 +1,338 @@
-//! Answers one hook of Claude Code or Codex.
+//! Answers the hooks of Claude Code and Codex.
 
 use std::ffi::OsStr;
-use std::io::{self, Read, Write};
+use std::fs;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 
+use guard::mask;
 use guard::secrets::Scanner;
-use guard::{Block, Guard, Host, Lists, Patterns, World};
-use serde_json::{Value, json};
+use guard::{Block, Guard, Host, Lists, Patterns, Reason, World};
 
-/// The first Claude Code that reads the reason to block from the standard
-/// output of a hook.
-const READS_REASON: [u32; 3] = [2, 1, 214];
+use crate::answer::{Answer, unfinished};
+use crate::deadline::Run;
+use crate::event::{Event, Input};
+use crate::injected::{self, Injected};
+use crate::settings::{self, Settings};
+use crate::state::{Outcome, State};
 
-/// What a hook prints and how it ends.
-#[derive(Default)]
-struct Answer {
-    stdout: String,
-    stderr: String,
-    code: u8,
-}
+/// The kind of note that tells what was left out of a folder search.
+const SEARCH_NOTE: &str = "search";
 
-pub fn run(host: &str, event: &str) -> ExitCode {
+pub fn run(host: &str, command: &str) -> ExitCode {
     let host = match host {
         "claude" => Host::Claude,
         "codex" => Host::Codex,
         _ => return ExitCode::SUCCESS,
     };
-    let answer = match event {
-        "hook-pre-tool" => pre_tool(host).unwrap_or_else(|block| blocked(host, &block)),
-        _ => Answer::default(),
+    // A later version of a host may have events that this one does not know.
+    let Some(event) = Event::of(command) else {
+        return ExitCode::SUCCESS;
     };
-    _ = io::stderr().write_all(answer.stderr.as_bytes());
-    _ = io::stdout().write_all(answer.stdout.as_bytes());
-    ExitCode::from(answer.code)
+    let run = Run::begin(host, event);
+    let hook = Hook::new(run).unwrap_or_else(|why| run.give_up(&why));
+    let answer = hook.answer();
+    let answer = answer.unwrap_or_else(|block| Answer::blocked(host, event, &block));
+    run.answer(&answer)
 }
 
-fn pre_tool(host: Host) -> Result<Answer, Block> {
-    let mut call = Call::read()?;
-    let variable = |name: &str| std::env::var_os(name).unwrap_or_default().into_vec();
-    let (home, path) = (variable("HOME"), variable("PATH"));
-    let world = World {
-        home: &home,
-        cwd: call.folder.as_os_str().as_bytes(),
-        path: &path,
-        is_set: &|name| std::env::var_os(OsStr::from_bytes(name)).is_some(),
-    };
-    let guard = Guard {
-        host,
-        lists: Lists::default(),
-        patterns: Patterns::default(),
-        scanner: Scanner::default(),
-    };
-    let change = match call.command {
-        Some(field) => {
-            let command = call.input[field].as_str().unwrap_or_default();
-            guard.check_command(command, &world)?
+/// One event with what it is judged by.
+struct Hook {
+    host: Host,
+    event: Event,
+    /// What the host sent, as it came.
+    text: &'static [u8],
+    input: Input,
+    settings: Settings,
+    guard: Guard,
+    state: State,
+    home: Vec<u8>,
+    path: Vec<u8>,
+}
+
+impl Hook {
+    fn new(run: Run) -> Result<Self, String> {
+        let variable = |name: &str| std::env::var_os(name).unwrap_or_default().into_vec();
+        let home = variable("HOME");
+        let state = State::of_user();
+        let settings = Settings::of_user(Path::new(OsStr::from_bytes(&home)));
+        if !settings
+            .as_ref()
+            .is_ok_and(|s| s.is_off(settings::LOG_MODE))
+        {
+            run.log_to(state.clone());
         }
-        None => guard.check_call(&call.tool, &call.input, &world)?,
-    };
-    let Some(change) = change else {
-        return Ok(Answer::default());
-    };
-    call.input[call.command.unwrap_or("glob")] = Value::String(change.text);
-    let mut output = json!({
-        "hookEventName": "PreToolUse",
-        "updatedInput": call.input,
-        "additionalContext": change.note,
-    });
-    // Codex takes a new input only from a hook that also allows the call.
-    if host == Host::Codex {
-        output["permissionDecision"] = "allow".into();
-    }
-    Ok(Answer {
-        stdout: format!("{}\n", json!({"hookSpecificOutput": output})),
-        ..Answer::default()
-    })
-}
-
-/// A call of a tool.
-struct Call {
-    tool: String,
-    input: Value,
-    /// The field with the command, if the tool is a shell.
-    command: Option<&'static str>,
-    /// Where the call runs.
-    folder: PathBuf,
-}
-
-impl Call {
-    fn read() -> Result<Self, Block> {
-        let mut text = Vec::new();
-        let read = io::stdin().lock().read_to_end(&mut text);
-        read.map_err(|e| Block::check_failed(format!("the input cannot be read: {e}")))?;
-        let event: Value = serde_json::from_slice(&text)
-            .map_err(|e| Block::check_failed(format!("the input is not valid JSON: {e}")))?;
-        Ok(Call::of(event))
-    }
-
-    fn of(mut event: Value) -> Self {
-        let mut input = event["tool_input"].take();
-        // Some versions of Codex give the input as text.
-        if let Some(Ok(object @ Value::Object(_))) = input.as_str().map(serde_json::from_str) {
-            input = object;
-        }
-        let first = |value: &Value, names: &[&str]| {
-            let mut texts = names.iter().filter_map(|name| value[*name].as_str());
-            texts.find(|text| !text.is_empty()).map(str::to_owned)
-        };
-        let tool = first(&event, &["tool_name", "tool", "name"]).unwrap_or_default();
-        let is_shell = matches!(tool.as_str(), "Bash" | "shell" | "local_shell");
-        let is_given = |field: &&str| input[*field].as_str().is_some_and(|text| !text.is_empty());
-        let command = ["command", "cmd"].into_iter().find(is_given);
-        let command = command.filter(|_| is_shell);
-        let here = std::env::current_dir().unwrap_or_default();
-        let folder = here.join(first(&event, &["cwd"]).unwrap_or_default());
-        let folder = folder.join(first(&input, &["workdir", "cwd"]).unwrap_or_default());
-        Call {
-            tool,
+        let text = run.input()?;
+        let input = Input::read(text)?;
+        let settings =
+            settings.map_err(|why| format!("the personal settings cannot be used: {why}"))?;
+        Ok(Hook {
+            host: run.host,
+            event: run.event,
+            text,
             input,
-            command,
-            folder: Path::new(&folder).components().collect(),
+            guard: guard(run.host, &settings, false)?,
+            settings,
+            state,
+            home,
+            path: variable("PATH"),
+        })
+    }
+
+    fn answer(mut self) -> Result<Answer, Block> {
+        match self.event {
+            Event::PreTool => self.before_tool(),
+            Event::PostTool => Ok(self.after_tool()),
+            Event::PostToolFailure => Ok(self.after_failure()),
+            Event::Prompt => self.prompt(),
+            Event::Stop => self.stop(),
+            Event::SessionStart => Ok(self.session_start()),
+        }
+    }
+
+    fn world(&self) -> World<'_> {
+        World {
+            home: &self.home,
+            cwd: self.input.folder.as_os_str().as_bytes(),
+            path: &self.path,
+            is_set: &|name| std::env::var_os(OsStr::from_bytes(name)).is_some(),
+        }
+    }
+
+    fn unfinished(&self, why: &str) -> Answer {
+        unfinished(self.host, self.event, why, self.text)
+    }
+
+    fn before_tool(&mut self) -> Result<Answer, Block> {
+        let (guard, world) = (&self.guard, self.world());
+        let change = match self.input.command() {
+            Some(command) => guard.check_command(command, &world)?,
+            None => guard.check_call(&self.input.tool, &self.input.tool_input, &world)?,
+        };
+        let Some(change) = change else {
+            return Ok(Answer::default());
+        };
+        // Another hook can put the old command back, so the hook after the tool
+        // looks whether the names were left out.
+        let id = self.input.text("tool_use_id");
+        if !id.is_empty() {
+            let kept = self.state.keep(SEARCH_NOTE, id, &change.added.join("\n"));
+            kept.map_err(|e| {
+                Block::check_failed(format!(
+                    "what this search leaves out cannot be kept for the check after it: {e}"
+                ))
+            })?;
+        }
+        let field = self.input.command.unwrap_or("glob");
+        self.input.tool_input[field] = change.text.as_str().into();
+        Ok(Answer::changed(self.host, &self.input.tool_input, &change))
+    }
+
+    fn after_tool(&mut self) -> Answer {
+        let mut result = self.input.take("tool_response");
+        let mut answer = match self.ran_as_told() {
+            false => {
+                let outcome = mask::withhold(&mut result);
+                let why = "agent-guard: withheld the output of this search, because it ran \
+                           without what leaves the protected files out. Another hook may have \
+                           changed the call";
+                Answer {
+                    code: 2,
+                    outcome: Outcome::Blocked,
+                    rule: Some(Reason::ProtectedFile.code()),
+                    ..Answer::replaced(self.host, &result, outcome, Some(why))
+                }
+            }
+            true if self.settings.word(settings::OUTPUT_REDACT) == "off" => Answer::default(),
+            true => {
+                let (tool, input) = (&self.input.tool, &self.input.tool_input);
+                match self.guard.mask_result(tool, input, &mut result, &[]) {
+                    Ok(mask::Outcome::Unchanged) => Answer::default(),
+                    Ok(outcome) => Answer::replaced(self.host, &result, outcome, None),
+                    Err(e) => self.unfinished(&e.to_string()),
+                }
+            }
+        };
+        let (guard, world) = (&self.guard, self.world());
+        if guard.may_change_files(&self.input.tool, self.input.command(), &world) {
+            if let Err(block) = guard.check_changes(&self.input.folder, &self.path) {
+                answer.stderr = format!("{block}\n{}", answer.stderr);
+                answer.code = 2;
+                answer.outcome = match block.reason {
+                    Reason::SecretValue => Outcome::Blocked,
+                    _ => Outcome::Degraded,
+                };
+                answer.rule = Some(block.reason.code());
+            }
+        }
+        answer
+    }
+
+    /// Whether a search ran with all that was put into it before.
+    fn ran_as_told(&self) -> bool {
+        let added = match self.state.take(SEARCH_NOTE, self.input.text("tool_use_id")) {
+            Ok(None) => return true,
+            Ok(Some(added)) => added,
+            Err(_) => return false,
+        };
+        let ran = self
+            .input
+            .command()
+            .or(self.input.tool_input["glob"].as_str());
+        let mut rest = ran.unwrap_or_default();
+        !added.is_empty()
+            && added.lines().all(|word| {
+                let at = rest.find(word);
+                at.inspect(|at| rest = &rest[at + word.len()..]).is_some()
+            })
+    }
+
+    fn after_failure(&mut self) -> Answer {
+        if self.settings.word(settings::OUTPUT_REDACT) == "off" {
+            return Answer::default();
+        }
+        let mut error = self.input.take("error");
+        let (tool, input) = (&self.input.tool, &self.input.tool_input);
+        match self.guard.mask_result(tool, input, &mut error, &[]) {
+            Ok(mask::Outcome::Unchanged) => Answer::default(),
+            Ok(_) => Answer {
+                outcome: Outcome::Warned,
+                rule: Some(Reason::SecretValue.code()),
+                ..Answer::told(
+                    self.event,
+                    "agent-guard: the output of this failed call holds a secret value, and Claude \
+                     Code lets no hook mask it. Do not repeat or use that value, also not in a \
+                     later call. Tell the user that it was shown and may need to be replaced.",
+                )
+            },
+            Err(e) => self.unfinished(&e.to_string()),
+        }
+    }
+
+    fn prompt(&mut self) -> Result<Answer, Block> {
+        let guard = &self.guard;
+        let text = self.input.text("prompt");
+        let session = self.input.text("session_id");
+        let mode = self.settings.word(settings::PROMPT_GUARD_MODE);
+        let checked = match mode {
+            "off" => Ok(()),
+            _ => guard.check_prompt(text),
+        };
+        let blocked = match guard.check_mentions(text, &self.world()) {
+            Err(block) => Some(block),
+            Ok(()) if mode == "warn" => None,
+            Ok(()) => checked.clone().err(),
+        };
+        if let Some(block) = blocked {
+            let mut answer = Answer::blocked(self.host, self.event, &block);
+            // The names in the frame are said again, so they must hold no secret.
+            let is_clean = |i: &Injected| guard.check_prompt(&i.told_to_agent()).is_ok();
+            if let Some(injected) = Injected::read(text).filter(is_clean) {
+                let old = self.state.take(injected::NOTE, session);
+                let note = old.ok().flatten().unwrap_or_default() + &injected.told_to_agent();
+                // The next prompt says nothing of it then.
+                if self.state.keep(injected::NOTE, session, &note).is_ok() {
+                    answer.stderr = answer.stderr.trim_end().to_owned();
+                    answer.stderr += &injected.told_to_user();
+                    answer.stderr += "\n";
+                }
+            }
+            return Ok(answer);
+        }
+        let note = self.state.take(injected::NOTE, session);
+        let note = note.ok().flatten().unwrap_or_default();
+        let Err(block) = checked else {
+            return Ok(Answer::told(self.event, note.trim_end()));
+        };
+        let what = match block.reason {
+            Reason::SecretValue => "this prompt holds a secret value and went through",
+            _ => "this prompt was not checked for secret values and went through",
+        };
+        let text = format!("agent-guard: {what}, because AGENT_GUARD_PROMPT_GUARD_MODE is warn.");
+        Ok(Answer {
+            outcome: Outcome::Warned,
+            rule: Some(block.reason.code()),
+            ..Answer::shown(self.host, self.event, &text, Some(&(note + &text)))
+        })
+    }
+
+    fn stop(&mut self) -> Result<Answer, Block> {
+        // The session goes on after a block, and this is its next end.
+        if self.input.is_set("stop_hook_active") {
+            return Ok(Answer::default());
+        }
+        match self.guard.check_changes(&self.input.folder, &self.path) {
+            // The work of the session does not wait for a check that fails.
+            Err(block) if block.reason != Reason::SecretValue => {
+                let text = format!("agent-guard: {}", block.text.replace('\n', " "));
+                Ok(Answer {
+                    outcome: Outcome::Degraded,
+                    rule: Some(block.reason.code()),
+                    ..Answer::shown(self.host, self.event, &text, None)
+                })
+            }
+            checked => checked.map(|()| Answer::default()),
+        }
+    }
+
+    fn session_start(&self) -> Answer {
+        let mut said = Vec::new();
+        let names = |names: &[&str]| {
+            let names: Vec<String> = names.iter().map(|n| format!("AGENT_GUARD_{n}")).collect();
+            names.join(", ")
+        };
+        if !self.settings.ignored.is_empty() {
+            said.push(format!(
+                "{} in the environment would make a check looser and does not count. Put it in \
+                 ~/{}/settings, if you want it.",
+                names(&self.settings.ignored),
+                settings::FOLDER
+            ));
+        }
+        if !self.settings.retired.is_empty() {
+            said.push(format!(
+                "{} does nothing since version 4.0. You can remove it.",
+                names(&self.settings.retired)
+            ));
+        }
+        if said.is_empty() {
+            return Answer::default();
+        }
+        let text = format!("agent-guard: {}", said.join(" "));
+        let for_agent = (self.host == Host::Codex).then_some(&*text);
+        Answer {
+            outcome: Outcome::Warned,
+            ..Answer::shown(self.host, self.event, &text, for_agent)
         }
     }
 }
 
-fn blocked(host: Host, block: &Block) -> Answer {
-    let reason = block.to_string();
-    let stdout = if host == Host::Claude && reads_reason() {
-        let output = json!({"hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "permissionDecision": "deny",
-            "permissionDecisionReason": reason,
-        }});
-        format!("{output}\n")
-    } else {
-        String::new()
+/// What the settings say a call is judged by. `trusted` tells whether the
+/// working folder may choose the rules.
+pub fn guard(host: Host, settings: &Settings, trusted: bool) -> Result<Guard, String> {
+    let read = |name: &str| {
+        let Some(path) = settings.path(name) else {
+            return Ok(None);
+        };
+        let text = fs::read_to_string(path);
+        text.map(Some)
+            .map_err(|e| format!("the file in AGENT_GUARD_{name} cannot be read: {e}"))
     };
-    Answer {
-        stdout,
-        stderr: reason + "\n",
-        code: 2,
-    }
-}
-
-// Claude Code names its version in `AI_AGENT`: claude-code_2-1-289_harness.
-fn reads_reason() -> bool {
-    let agent = std::env::var("AI_AGENT").unwrap_or_default();
-    is_new_enough(&agent)
-}
-
-fn is_new_enough(agent: &str) -> bool {
-    let version = agent.strip_prefix("claude-code_");
-    let version = version.and_then(|rest| rest.split('_').next());
-    let numbers = version.map(|version| version.split('-').map(str::parse).collect());
-    matches!(numbers, Some(Ok::<Vec<u32>, _>(numbers)) if numbers.len() == 3 && numbers >= READS_REASON.to_vec())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_reason_goes_to_the_versions_that_read_it() {
-        for (agent, reads) in [
-            ("claude-code_2-1-214_harness", true),
-            ("claude-code_3-0-0", true),
-            ("claude-code_2-1-99_harness", false),
-            ("claude-code_2-1_harness", false),
-            ("claude-code_2-1-x_harness", false),
-            ("codex_9-9-9", false),
-            ("", false),
-        ] {
-            assert_eq!(is_new_enough(agent), reads, "{agent}");
-        }
-    }
-
-    #[test]
-    fn a_call_is_read_in_the_forms_of_both_hosts() {
-        let call = Call::of(json!({
-            "tool_name": "Bash", "cwd": "/w", "tool_input": {"command": "ls", "workdir": "a"},
-        }));
-        assert_eq!(call.command, Some("command"));
-        assert_eq!(call.folder, Path::new("/w/a"));
-        let call = Call::of(json!({"name": "shell", "tool_input": r#"{"cmd": "ls"}"#}));
-        assert_eq!(call.command, Some("cmd"));
-        assert_eq!(call.folder, std::env::current_dir().unwrap());
-        let call = Call::of(json!({"tool_name": "Write", "tool_input": {"command": "ls"}}));
-        assert_eq!((call.tool.as_str(), call.command), ("Write", None));
-    }
+    let mut lists =
+        read(settings::DENY_READ_PATHS)?.map_or_else(Lists::default, |t| Lists::new(&t));
+    lists.allows_committed = settings.word(settings::TRACKED_FILE_EXCEPTION) == "on";
+    let patterns = read(settings::DENY_BASH_PATTERNS)?.unwrap_or_default();
+    let scanner = settings.path(settings::GITLEAKS_CONFIG);
+    Ok(Guard {
+        host,
+        lists,
+        patterns: Patterns::read(&patterns).map_err(|line| {
+            format!("line {line} of the file in AGENT_GUARD_DENY_BASH_PATTERNS is no expression")
+        })?,
+        scanner: match scanner {
+            Some(file) => Scanner::with_config(file, trusted).map_err(|e| e.to_string())?,
+            None => Scanner::default(),
+        },
+    })
 }

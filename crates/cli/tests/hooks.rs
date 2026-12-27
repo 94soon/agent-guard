@@ -1,0 +1,356 @@
+//! Runs the program the way each host does: one JSON object on the standard
+//! input, and an answer in the output and the exit status.
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use secret_filter_fake::{fake, seed};
+use serde_json::{Value, json};
+
+#[path = "../src/tests.rs"]
+mod common;
+
+/// A home folder with a repository in it.
+struct Session {
+    folder: common::Folder,
+    host: &'static str,
+}
+
+struct Answer {
+    code: i32,
+    stdout: Value,
+    stderr: String,
+}
+
+impl Answer {
+    fn output(&self, name: &str) -> &Value {
+        &self.stdout["hookSpecificOutput"][name]
+    }
+}
+
+impl Session {
+    fn new(name: &str, host: &'static str) -> Self {
+        let session = Session {
+            folder: common::Folder::new(&format!("{name}-{host}")),
+            host,
+        };
+        fs::create_dir(session.repository()).unwrap();
+        session.git(&["init", "-q"]);
+        session
+    }
+
+    fn repository(&self) -> PathBuf {
+        self.folder.path().join("work")
+    }
+
+    fn git(&self, args: &[&str]) {
+        let mut git = self.command("git");
+        assert!(git.args(args).status().unwrap().success(), "{args:?}");
+    }
+
+    fn command(&self, program: &str) -> Command {
+        let mut command = Command::new(program);
+        command
+            .env_clear()
+            .env("HOME", self.folder.path())
+            .env("PATH", "/usr/bin:/bin")
+            .env("AI_AGENT", "claude-code_2-1-300_harness")
+            .current_dir(self.repository());
+        command
+    }
+
+    fn set(&self, line: &str) {
+        let folder = self.folder.path().join(".config/agent-guard");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("settings"), line).unwrap();
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        fs::write(self.repository().join(name), text).unwrap();
+    }
+
+    fn hook(&self, event: &str, input: Value) -> Answer {
+        self.send(event, &input.to_string(), &[])
+    }
+
+    fn send(&self, event: &str, input: &str, variables: &[(&str, &str)]) -> Answer {
+        let mut child = self
+            .command(env!("CARGO_BIN_EXE_agent-guard"))
+            .args(["hook", self.host, event])
+            .envs(variables.iter().copied())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        // A program that answers without the input closes it.
+        _ = stdin.write_all(input.as_bytes());
+        drop(stdin);
+        let output = child.wait_with_output().unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        Answer {
+            code: output.status.code().unwrap(),
+            stdout: match stdout.as_str() {
+                "" => Value::Null,
+                text => text.parse().unwrap(),
+            },
+            stderr: String::from_utf8(output.stderr).unwrap(),
+        }
+    }
+}
+
+fn bash(command: &str) -> Value {
+    json!({"tool_name": "Bash", "tool_use_id": "t1", "tool_input": {"command": command}})
+}
+
+fn token() -> String {
+    fake("github-pat", seed()).value().to_owned()
+}
+
+const HOSTS: [&str; 2] = ["claude", "codex"];
+
+#[test]
+fn a_call_blocks_in_the_form_of_the_host() {
+    for host in HOSTS {
+        let session = Session::new("pre", host);
+        let passed = session.hook("hook-pre-tool", bash("ls"));
+        assert_eq!((passed.code, passed.stdout), (0, Value::Null));
+
+        let blocked = session.hook("hook-pre-tool", bash("cat .env"));
+        let first = "agent-guard: blocked; reason=protected_file; retry=";
+        assert_eq!(blocked.code, 2);
+        assert!(blocked.stderr.starts_with(first), "{}", blocked.stderr);
+        match host {
+            "claude" => {
+                assert_eq!(blocked.output("permissionDecision"), "deny");
+                let reason = blocked.output("permissionDecisionReason");
+                assert_eq!(reason.as_str().unwrap(), blocked.stderr.trim_end());
+            }
+            _ => assert_eq!(blocked.stdout, Value::Null),
+        }
+    }
+}
+
+#[test]
+fn an_input_that_cannot_be_read_blocks_a_call_and_a_prompt() {
+    for host in HOSTS {
+        let session = Session::new("broken", host);
+        for event in ["hook-pre-tool", "hook-user-prompt"] {
+            let answer = session.send(event, "{", &[]);
+            assert_eq!(answer.code, 2, "{event}");
+            assert!(answer.stderr.contains("reason=check_failed"), "{event}");
+        }
+        let answer = session.send("hook-of-a-later-version", "{", &[]);
+        assert_eq!((answer.code, answer.stdout), (0, Value::Null));
+    }
+}
+
+#[test]
+fn a_changed_search_must_run_as_it_was_changed() {
+    for host in HOSTS {
+        let session = Session::new("search", host);
+        session.write(".env", "A=1\n");
+        let ran = |command: &str| {
+            let mut input = bash(command);
+            input["tool_response"] = json!({"stdout": "a line"});
+            session.hook("hook-post-tool", input)
+        };
+        let search = || {
+            let answer = session.hook("hook-pre-tool", bash("rg x"));
+            assert_eq!(answer.code, 0, "{}", answer.stderr);
+            let command = &answer.output("updatedInput")["command"];
+            command.as_str().unwrap().to_owned()
+        };
+        let command = search();
+        assert_ne!(command, "rg x");
+        assert_eq!(ran(&command).code, 0);
+
+        search();
+        let withheld = ran("rg x");
+        assert_eq!(withheld.code, 2);
+        assert!(!withheld.stdout.to_string().contains("a line"));
+        // The note is gone, and a search of nobody is not looked at.
+        assert_eq!(ran("rg x").code, 0);
+    }
+}
+
+#[test]
+fn an_output_is_masked_in_the_form_of_the_host() {
+    let token = token();
+    for host in HOSTS {
+        let session = Session::new("post", host);
+        let mut input = bash("cat notes");
+        input["tool_response"] = json!({"stdout": format!("a {token}\n"), "stderr": ""});
+        let masked = session.hook("hook-post-tool", input.clone());
+        assert_eq!(masked.code, 0, "seed {}: {}", seed(), masked.stderr);
+        assert!(!masked.stdout.to_string().contains(&token));
+        match host {
+            "claude" => {
+                let expected = json!({"stdout": "a [REDACTED]\n", "stderr": ""});
+                assert_eq!(*masked.output("updatedToolOutput"), expected);
+            }
+            _ => {
+                assert_eq!(masked.stdout["decision"], "block");
+                let text = masked.output("additionalContext").as_str().unwrap();
+                assert!(text.contains(r#"{"stdout":"a [REDACTED]\n","stderr":""}"#));
+            }
+        }
+        session.set("AGENT_GUARD_OUTPUT_REDACT=off\n");
+        assert_eq!(session.hook("hook-post-tool", input).stdout, Value::Null);
+    }
+}
+
+#[test]
+fn a_secret_in_a_changed_file_is_told_after_the_call_and_at_the_end() {
+    let token = token();
+    for host in HOSTS {
+        let session = Session::new("disk", host);
+        let after = |command: &str| {
+            let mut input = bash(command);
+            input["tool_response"] = json!({"stdout": token});
+            session.hook("hook-post-tool", input)
+        };
+        assert_eq!(after("make").code, 0);
+        assert_eq!(session.hook("hook-stop", json!({})).code, 0);
+
+        session.write("made", &format!("x\n{token}\n"));
+        let told = after("make");
+        assert_eq!(told.code, 2);
+        assert!(told.stderr.contains("made, line 2"), "{}", told.stderr);
+        assert!(!(told.stderr + &told.stdout.to_string()).contains(&token));
+        assert_eq!(after("ls").code, 0);
+
+        assert_eq!(session.hook("hook-stop", json!({})).code, 2);
+        let again = json!({"stop_hook_active": true});
+        assert_eq!(session.hook("hook-stop", again).code, 0);
+    }
+}
+
+#[test]
+fn a_failed_call_that_shows_a_secret_is_told() {
+    let session = Session::new("failure", "claude");
+    let failed = |error: &str| {
+        let mut input = bash("make");
+        input["error"] = error.into();
+        session.hook("hook-post-tool-failure", input)
+    };
+    assert_eq!(failed("Exit code 1").stdout, Value::Null);
+    let told = failed(&format!("Exit code 1\n{}", token()));
+    assert_eq!(told.code, 0);
+    let text = told.output("additionalContext").as_str().unwrap();
+    assert!(text.contains("holds a secret value"), "seed {}", seed());
+}
+
+#[test]
+fn a_prompt_passes_by_the_mode_of_the_user() {
+    let secret = json!({"prompt": format!("use {}", token()), "session_id": "s1"});
+    for host in HOSTS {
+        let session = Session::new("prompt", host);
+        let send = || session.hook("hook-user-prompt", secret.clone());
+        assert_eq!(
+            session
+                .hook("hook-user-prompt", json!({"prompt": "hi"}))
+                .code,
+            0
+        );
+        assert_eq!(send().code, 2, "seed {}", seed());
+        session.set("AGENT_GUARD_PROMPT_GUARD_MODE=warn\n");
+        let warned = send();
+        assert_eq!(warned.code, 0);
+        let text = warned.output("additionalContext").as_str().unwrap();
+        assert!(text.contains("went through"), "{text}");
+        session.set("AGENT_GUARD_PROMPT_GUARD_MODE=off\n");
+        assert_eq!(send().stdout, Value::Null);
+        // A variable cannot make it looser.
+        session.set("");
+        let off = [("AGENT_GUARD_PROMPT_GUARD_MODE", "off")];
+        let answer = session.send("hook-user-prompt", &secret.to_string(), &off);
+        assert_eq!(answer.code, 2);
+    }
+}
+
+#[test]
+fn a_mention_of_a_protected_file_blocks_in_claude_code_only() {
+    for (host, code) in [("claude", 2), ("codex", 0)] {
+        let session = Session::new("mention", host);
+        session.write(".env", "A=1\n");
+        session.set("AGENT_GUARD_PROMPT_GUARD_MODE=off\n");
+        let answer = session.hook("hook-user-prompt", json!({"prompt": "see @.env"}));
+        assert_eq!(answer.code, code, "{host}");
+    }
+}
+
+#[test]
+fn a_blocked_message_that_nobody_typed_is_told_with_the_next_prompt() {
+    let session = Session::new("injected", "claude");
+    let send = |prompt: &str| {
+        let input = json!({"prompt": prompt, "session_id": "s1"});
+        session.hook("hook-user-prompt", input)
+    };
+    let message = format!("<agent-message from=\"a1\">\n{}\n</agent-message>", token());
+    let blocked = send(&message);
+    assert_eq!(blocked.code, 2, "seed {}", seed());
+    assert!(blocked.stderr.contains("a message from a1"));
+    let next = send("go on");
+    let text = next.output("additionalContext").as_str().unwrap();
+    assert!(text.contains("ask a1 to send it again"), "{text}");
+    assert_eq!(send("go on").stdout, Value::Null);
+}
+
+#[test]
+fn a_session_starts_with_what_the_settings_do_not_do() {
+    for host in HOSTS {
+        let session = Session::new("start", host);
+        let start = |variables: &[(&str, &str)]| {
+            let answer = session.send("hook-session-start", "{}", variables);
+            assert_eq!(answer.code, 0);
+            answer.stdout["systemMessage"].to_string()
+        };
+        assert_eq!(start(&[]), "null");
+        let loose = start(&[("AGENT_GUARD_OUTPUT_REDACT", "off")]);
+        assert!(loose.contains("AGENT_GUARD_OUTPUT_REDACT"), "{loose}");
+        let retired = start(&[("AGENT_GUARD_NATIVE_HOOKS", "0")]);
+        assert!(retired.contains("does nothing"), "{retired}");
+    }
+}
+
+#[test]
+fn settings_that_cannot_be_used_block_calls_and_prompts() {
+    let session = Session::new("settings", "claude");
+    session.set("nonsense\n");
+    for event in ["hook-pre-tool", "hook-user-prompt"] {
+        let answer = session.hook(event, bash("ls"));
+        assert_eq!(answer.code, 2, "{event}");
+        assert!(
+            answer.stderr.contains("settings: line 1"),
+            "{}",
+            answer.stderr
+        );
+    }
+    let start = session.hook("hook-session-start", json!({}));
+    assert_eq!(start.code, 0);
+    let text = start.stdout["systemMessage"].as_str().unwrap();
+    assert!(text.contains("settings: line 1"), "{text}");
+}
+
+#[test]
+fn each_run_is_logged_unless_the_log_is_off() {
+    let session = Session::new("log", "claude");
+    let folder = session.folder.path().join(".local/state/agent-guard");
+    let count = |folder: &Path| {
+        let entries = fs::read_dir(folder).unwrap();
+        let names = entries.map(|entry| entry.unwrap().file_name());
+        names
+            .filter(|name| name.to_string_lossy().starts_with("event-"))
+            .count()
+    };
+    session.hook("hook-pre-tool", bash("ls"));
+    session.hook("hook-pre-tool", bash("cat .env"));
+    assert_eq!(count(&folder), 2);
+    let off = [("AGENT_GUARD_LOG_MODE", "off")];
+    session.send("hook-pre-tool", &bash("ls").to_string(), &off);
+    assert_eq!(count(&folder), 2);
+}

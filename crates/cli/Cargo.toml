@@ -8,4 +8,8 @@ publish.workspace = true
 
 [dependencies]
 guard.workspace = true
+libc.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+secret-filter-fake.workspace = true

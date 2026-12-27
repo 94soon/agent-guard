@@ -1,0 +1,240 @@
+//! What a hook answers, in the form that each host reads.
+
+use guard::mask;
+use guard::{Block, Change, Host, Reason};
+use serde_json::{Value, json};
+
+use crate::event::Event;
+use crate::state::Outcome;
+
+/// The first Claude Code that reads the reason to block from the standard
+/// output of a hook.
+const READS_REASON: [u32; 3] = [2, 1, 214];
+
+/// What a hook prints and how it ends.
+#[derive(Clone, Debug, Default)]
+pub struct Answer {
+    pub stdout: String,
+    pub stderr: String,
+    pub code: u8,
+    pub outcome: Outcome,
+    /// The code of the rule that blocked.
+    pub rule: Option<&'static str>,
+}
+
+impl Answer {
+    /// Stops the call, the prompt or the end of the session.
+    pub fn blocked(host: Host, event: Event, block: &Block) -> Self {
+        let reason = block.to_string();
+        let mut answer = Answer {
+            code: 2,
+            outcome: Outcome::Blocked,
+            rule: Some(block.reason.code()),
+            ..Answer::default()
+        };
+        if event == Event::PreTool && host == Host::Claude && reads_reason() {
+            answer.say(json!({"hookSpecificOutput": {
+                "hookEventName": event.name(),
+                "permissionDecision": "deny",
+                "permissionDecisionReason": reason,
+            }}));
+        }
+        answer.stderr = reason + "\n";
+        answer
+    }
+
+    /// Lets a folder search run in another form. `input` has it already.
+    pub fn changed(host: Host, input: &Value, change: &Change) -> Self {
+        let mut output = json!({
+            "hookEventName": Event::PreTool.name(),
+            "updatedInput": input,
+            "additionalContext": change.note,
+        });
+        // Codex takes a new input only from a hook that also allows the call.
+        if host == Host::Codex {
+            output["permissionDecision"] = "allow".into();
+        }
+        let mut answer = Answer::default();
+        answer.say(json!({"hookSpecificOutput": output}));
+        answer
+    }
+
+    /// Puts another result in the place of the one a tool gave. `why` is for the
+    /// agent, where the mark in the result does not tell enough.
+    pub fn replaced(host: Host, result: &Value, outcome: mask::Outcome, why: Option<&str>) -> Self {
+        let mut answer = Answer {
+            outcome: Outcome::Masked,
+            ..Answer::default()
+        };
+        let said =
+            why.unwrap_or("agent-guard: masked the secret values in the output of this tool");
+        let mut output = json!({"hookEventName": Event::PostTool.name()});
+        match host {
+            Host::Claude => {
+                output["updatedToolOutput"] = result.clone();
+                if let Some(why) = why {
+                    output["additionalContext"] = why.into();
+                }
+                answer.say(json!({"hookSpecificOutput": output}));
+            }
+            // Codex shows the feedback of the hook and not the result.
+            Host::Codex => {
+                output["additionalContext"] =
+                    format!("Agent Guard sanitized tool output:\n{result}").into();
+                let reason = format!("{said}. The text that may be shown is in additionalContext.");
+                answer.say(json!({
+                    "decision": "block",
+                    "reason": reason,
+                    "hookSpecificOutput": output,
+                }));
+            }
+        }
+        answer.stderr = match outcome {
+            mask::Outcome::Refusable => format!(
+                "{said}. The new output changes a field that the host checks, so the host may \
+                 drop it and show the old one.\n"
+            ),
+            _ => format!("{said}\n"),
+        };
+        answer
+    }
+
+    /// Adds a text for the agent and lets the event pass.
+    pub fn told(event: Event, text: &str) -> Self {
+        let mut answer = Answer::default();
+        if !text.is_empty() {
+            answer.say(json!({"hookSpecificOutput": {
+                "hookEventName": event.name(),
+                "additionalContext": text,
+            }}));
+        }
+        answer
+    }
+
+    /// Shows a text to the user, and to the agent as far as `for_agent` goes.
+    pub fn shown(host: Host, event: Event, text: &str, for_agent: Option<&str>) -> Self {
+        let mut answer = Answer::told(event, for_agent.unwrap_or_default());
+        let mut output: Value = answer.stdout.parse().unwrap_or_else(|_| json!({}));
+        // Codex shows the user a message at the start of a session only.
+        if host == Host::Claude || event == Event::SessionStart {
+            output["systemMessage"] = text.into();
+        }
+        answer.say(output);
+        answer.stderr = format!("{text}\n");
+        answer
+    }
+
+    fn say(&mut self, output: Value) {
+        self.stdout = format!("{output}\n");
+    }
+}
+
+/// The answer to an event whose check did not finish. `input` is what the host
+/// sent, as far as it was read.
+pub fn unfinished(host: Host, event: Event, why: &str, input: &[u8]) -> Answer {
+    let block = Block::check_failed(why);
+    let failed = |answer: Answer| Answer {
+        outcome: Outcome::Degraded,
+        rule: Some(Reason::CheckFailed.code()),
+        ..answer
+    };
+    match event {
+        Event::PreTool | Event::Prompt => Answer::blocked(host, event, &block),
+        Event::PostTool => {
+            let input: Value = serde_json::from_slice(input).unwrap_or_default();
+            let mut result = match &input["tool_response"] {
+                // Most calls are shell commands.
+                Value::Null => json!({
+                    "stdout": "?", "stderr": "", "interrupted": false,
+                    "isImage": false, "noOutputExpected": false,
+                }),
+                result => result.clone(),
+            };
+            let outcome = mask::withhold(&mut result);
+            let why = format!(
+                "agent-guard: masked the whole output of this tool, because the check of it did \
+                 not finish: {why}. This does not mean that it held a secret. The tool did run. \
+                 Ask for less at a time, such as a part of a file, or run it again"
+            );
+            Answer {
+                code: 2,
+                ..failed(Answer::replaced(host, &result, outcome, Some(&why)))
+            }
+        }
+        Event::PostToolFailure => failed(Answer::told(
+            event,
+            &format!(
+                "agent-guard: the output of this failed call was not checked for secret values \
+                 and is shown as it is: {why}. Do not repeat a secret value that it holds, and \
+                 tell the user about it."
+            ),
+        )),
+        Event::Stop | Event::SessionStart => {
+            let text = format!("agent-guard: {}", block.text.replace('\n', " "));
+            failed(Answer::shown(host, event, &text, None))
+        }
+    }
+}
+
+// Claude Code names its version in `AI_AGENT`: claude-code_2-1-289_harness.
+fn reads_reason() -> bool {
+    let agent = std::env::var("AI_AGENT").unwrap_or_default();
+    is_new_enough(&agent)
+}
+
+fn is_new_enough(agent: &str) -> bool {
+    let version = agent.strip_prefix("claude-code_");
+    let version = version.and_then(|rest| rest.split('_').next());
+    let numbers = version.map(|version| version.split('-').map(str::parse).collect());
+    matches!(numbers, Some(Ok::<Vec<u32>, _>(numbers)) if numbers.len() == 3 && numbers >= READS_REASON.to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reason_goes_to_the_versions_that_read_it() {
+        for (agent, reads) in [
+            ("claude-code_2-1-214_harness", true),
+            ("claude-code_3-0-0", true),
+            ("claude-code_2-1-99_harness", false),
+            ("claude-code_2-1_harness", false),
+            ("claude-code_2-1-x_harness", false),
+            ("codex_9-9-9", false),
+            ("", false),
+        ] {
+            assert_eq!(is_new_enough(agent), reads, "{agent}");
+        }
+    }
+
+    #[test]
+    fn an_unfinished_check_never_reads_as_a_clean_one() {
+        let input = json!({"tool_response": {"stdout": "a", "isImage": false}}).to_string();
+        for host in [Host::Claude, Host::Codex] {
+            for (event, code, said) in [
+                (Event::PreTool, 2, "did not finish: x"),
+                (Event::Prompt, 2, "did not finish: x"),
+                (Event::PostTool, 2, "not finish: x"),
+                (Event::PostToolFailure, 0, "not checked"),
+                (Event::Stop, 0, "did not finish: x"),
+                (Event::SessionStart, 0, "did not finish: x"),
+            ] {
+                let answer = unfinished(host, event, "x", input.as_bytes());
+                assert_eq!(answer.code, code, "{event:?}");
+                assert_eq!(answer.rule, Some("check_failed"), "{event:?}");
+                let all = answer.stdout.clone() + &answer.stderr;
+                assert!(all.contains(said), "{event:?} {all}");
+            }
+        }
+        let answer = unfinished(Host::Claude, Event::PostTool, "x", input.as_bytes());
+        let output: Value = answer.stdout.parse().unwrap();
+        assert_eq!(
+            output["hookSpecificOutput"]["updatedToolOutput"],
+            json!({"stdout": "[REDACTED]", "isImage": false})
+        );
+        // Also when the event itself cannot be read.
+        let answer = unfinished(Host::Claude, Event::PostTool, "x", b"{");
+        assert!(answer.stdout.contains(r#""stdout":"[REDACTED]""#));
+    }
+}
