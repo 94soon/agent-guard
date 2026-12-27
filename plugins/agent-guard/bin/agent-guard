@@ -12230,7 +12230,7 @@ shell_init_command_wrapping() {
 # The child sh has the caller's stdout, also where the caller is a subshell.
 __agentguard_stdout_is_user_file() {
   [ -f /dev/fd/1 ] || return 1
-  command sh -c '
+  (command sh -c '
     if [ -d "/proc/$$/fd" ]; then
       for pid in "$$" "$1"; do
         printf "p%s\n" "$pid"
@@ -12257,7 +12257,7 @@ __agentguard_stdout_is_user_file() {
         esac
       done
       [ -n "$stdout" ] && [ -n "$twice" ]
-    }' sh "$$"
+    }' sh "$$")
 }
 __agentguard_wrap_command() {  # $1 = real command name, remaining args forwarded
   __ag_cmd=$1; shift
@@ -12267,7 +12267,7 @@ __agentguard_wrap_command() {  # $1 = real command name, remaining args forwarde
     case "${AGENT_GUARD_COMMAND_WRAPPING:-on}" in
       0|off|OFF|false|FALSE|no|NO)
         if [ "$(__agentguard_personal_setting COMMAND_WRAPPING)" = off ]; then
-          command "$__ag_cmd" "$@"
+          (command "$__ag_cmd" "$@")
           return
         fi
         ;;
@@ -12276,14 +12276,14 @@ __agentguard_wrap_command() {  # $1 = real command name, remaining args forwarde
     # the output is masked. `exec` runs the command in agent-guard's OWN child
     # process, where these overrides do not exist, so the real binary runs with
     # no re-entry (no inner `command` needed).
-    if __ag_exe=$(__agentguard_exe); then
+    if __ag_exe=$( (__agentguard_exe) ); then
       if __agentguard_check "$__ag_exe"; then
         # A file keeps the bytes of the real program; masking protects only the
         # transcript.
         if __agentguard_stdout_is_user_file; then
-          command "$__ag_cmd" "$@"
+          (command "$__ag_cmd" "$@")
         else
-          command "$__ag_exe" exec -- "$__ag_cmd" "$@"
+          (command "$__ag_exe" exec -- "$__ag_cmd" "$@")
         fi
         return
       fi
@@ -12294,7 +12294,7 @@ __agentguard_wrap_command() {  # $1 = real command name, remaining args forwarde
     __agentguard_infra_closed && return 127
   fi
   # `command` bypasses this override so the real binary runs (no recursion).
-  command "$__ag_cmd" "$@"
+  (command "$__ag_cmd" "$@")
 }
 # A user alias for one of these (e.g. `alias cat='cat -n'`) would otherwise
 # alias-expand the `${name}()` token while this eval is PARSED, so the function
@@ -12553,13 +12553,18 @@ EOF
 __agentguard_infra_closed() {
   [ "${AGENT_GUARD_INFRA_FAILURE_MODE:-open}" = closed ]
 }
+# In a background job, bash 3.2 (macOS) runs `command <program>` of a function
+# without a fork: the program replaces the job, and the rest of the function
+# and of its caller never runs. So the functions below run each program, and
+# the resolver, which does the same, in a subshell.
+#
 # $1 = the CLI. When a failed check will run the command unmasked, the CLI
 # records that.
 __agentguard_check() {
   if __agentguard_infra_closed; then
-    command "$1" check >/dev/null 2>&1
+    (command "$1" check >/dev/null 2>&1)
   else
-    command "$1" check --record-unmasked >/dev/null 2>&1
+    (command "$1" check --record-unmasked >/dev/null 2>&1)
   fi
 }
 __agentguard_warn_infra_once() {
@@ -12571,9 +12576,9 @@ __agentguard_warn_infra_once() {
 # Explicit agx and transparent command wrapping share one infrastructure policy:
 # open by default with one warning per shell, or closed when configured.
 agx() {
-  if __ag_exe=$(__agentguard_exe); then
+  if __ag_exe=$( (__agentguard_exe) ); then
     if __agentguard_check "$__ag_exe"; then
-      command "$__ag_exe" exec -- "$@"
+      (command "$__ag_exe" exec -- "$@")
       return
     fi
     __agentguard_warn_infra_once 'agx masking dependencies are not ready'
@@ -12581,7 +12586,7 @@ agx() {
     __agentguard_warn_infra_once 'agx cannot locate the agent-guard binary'
   fi
   __agentguard_infra_closed && return 127
-  command "$@"
+  (command "$@")
 }
 __agentguard_nudge() {
   [ -n "$1" ] || return 0

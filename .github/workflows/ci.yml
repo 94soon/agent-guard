@@ -189,6 +189,12 @@ jobs:
           chmod +x "${RUNNER_TEMP}/agent-guard-bin/gitleaks"
           echo "${RUNNER_TEMP}/agent-guard-bin" >> "${GITHUB_PATH}"
 
+      - name: Install zsh for the shell integration suites
+        if: matrix.part == '1' && needs.secret-guard.outputs.tests == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zsh
+
       - name: Run tests
         # A documentation-only pull request skips the suites; the job still
         # reports under its name, and main and release PRs run everything.

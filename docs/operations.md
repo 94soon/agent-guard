@@ -122,6 +122,8 @@ error, and standard output is now another regular file. When it cannot see that,
 it masks, even if the output goes to a file: after `exec > file`, in a
 background job that outlives its shell, where `lsof` (macOS) or `/proc` (Linux)
 is not available, and in a Claude Code version that keeps its output elsewhere.
+When the output goes to a file, the standard error you see is the program's own
+text, exactly as the program wrote it.
 
 ### fish
 
