@@ -16467,6 +16467,8 @@ run_expect 0 "setup-shell writes a one-line rc block and its resolver file" \
   sh "$ROOT/tests/setup-shell.sh"
 run_expect 0 "shell startup respects selected current before cached versions" \
   sh "$ROOT/tests/shell-cache-authority.sh"
+run_expect 0 "command wrapping keeps redirected files and masks the transcript" \
+  sh "$ROOT/tests/shell-wrapper-files.sh"
 # #139: fish cannot eval the POSIX snippet shell-init emits, so there is no fish
 # rc to install into — and the agent's `!`/Bash snapshot runs bash OR zsh without
 # telling us which. Fish in either the process environment or the account login
