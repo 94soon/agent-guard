@@ -71,8 +71,8 @@ const CLI_LIB: &[(&str, &[u8])] = &[
         include_bytes!("../../../plugins/agent-guard/bin/lib/prompt.sh"),
     ),
     (
-        "gitleaks.sh",
-        include_bytes!("../../../plugins/agent-guard/bin/lib/gitleaks.sh"),
+        "secrets.sh",
+        include_bytes!("../../../plugins/agent-guard/bin/lib/secrets.sh"),
     ),
     (
         "masking.sh",

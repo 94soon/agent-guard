@@ -72,7 +72,7 @@ trap 'exit 1' USR1
 
 PROGRAM=agent-guard
 VERSION=3.22.7
-AG_LIB_FILES='data-lockfiles.sh data-doctor-settings.sh data-inert-commands.sh data-shell-names.sh bash-paths.sh shell-words.sh git-gate.sh setup.sh prompt.sh gitleaks.sh masking.sh'
+AG_LIB_FILES='data-lockfiles.sh data-doctor-settings.sh data-inert-commands.sh data-shell-names.sh bash-paths.sh shell-words.sh git-gate.sh setup.sh prompt.sh secrets.sh masking.sh'
 # The files of bin/lib that this script sources, in this order, and no other.
 # hooks/launch.sh and plugin_cache_root_usable read the line right after
 # VERSION to tell a complete installation, and tests/lib-files.sh keeps it
@@ -394,11 +394,11 @@ cli_ref_init() {
   esac
 }
 
-# Sets the policy files and the private gitleaks directory from the
-# environment. personal_settings_apply runs it again once it has settled what
+# Sets the policy files from the environment. personal_settings_apply runs it again once it has settled what
 # the environment of an agent-facing command may say.
 policy_settings_init() {
-  GITLEAKS_CONFIG=${AGENT_GUARD_GITLEAKS_CONFIG:-"$ROOT_DIR/config/gitleaks.toml"}
+  # Empty for the built-in rules.
+  GITLEAKS_CONFIG=${AGENT_GUARD_GITLEAKS_CONFIG:-}
   DENY_READ_PATHS_CUSTOM=0
   if [ -n "${AGENT_GUARD_DENY_READ_PATHS:-}" ]; then
     DENY_READ_PATHS=$AGENT_GUARD_DENY_READ_PATHS
@@ -407,9 +407,6 @@ policy_settings_init() {
     DENY_READ_PATHS="$ROOT_DIR/config/deny-read-paths.txt"
   fi
   DENY_BASH_PATTERNS=${AGENT_GUARD_DENY_BASH_PATTERNS:-"$ROOT_DIR/config/deny-bash-patterns.txt"}
-  # Empty without the setting and a home directory: lookups go on to PATH and
-  # setup refuses to install.
-  GITLEAKS_PRIVATE_BIN_DIR=${AGENT_GUARD_GITLEAKS_BIN_DIR:-${HOME:+$HOME/.agent-guard/bin}}
 }
 policy_settings_init
 
@@ -424,10 +421,15 @@ policy_settings_init
 AG_SETTINGS_FILE=${HOME:+$HOME/.config/agent-guard/settings}
 # These name a policy file, an executable, a directory, an endpoint or what a
 # check skips, or keep a record of the user's work, so only the file sets them.
-AG_SETTINGS_FILE_ONLY='DENY_READ_PATHS DENY_BASH_PATTERNS GITLEAKS_CONFIG GITLEAKS_BIN GITLEAKS_BIN_DIR GITLEAKS_HELPER_TRACE RUST_CORE_BIN PII_PROVIDER PII_REDACT_URL PII_SKIP BIN MASK_MEASURE'
+AG_SETTINGS_FILE_ONLY='DENY_READ_PATHS DENY_BASH_PATTERNS GITLEAKS_CONFIG PII_PROVIDER PII_REDACT_URL PII_SKIP BIN MASK_MEASURE'
 # For these an environment value stands when settings_rank finds it at least as
 # strict as the file's value, or as the default without one.
-AG_SETTINGS_RANKED='INFRA_FAILURE_MODE PROMPT_GUARD_MODE OUTPUT_REDACT DENY_READ_MODE KNOWN_VALUE_REDACT TRACKED_FILE_EXCEPTION PII_HOOK_MODE GITLEAKS_HELPER COMMAND_WRAPPING WRITE_SECRET_MODE'
+AG_SETTINGS_RANKED='INFRA_FAILURE_MODE PROMPT_GUARD_MODE OUTPUT_REDACT DENY_READ_MODE KNOWN_VALUE_REDACT TRACKED_FILE_EXCEPTION PII_HOOK_MODE COMMAND_WRAPPING WRITE_SECRET_MODE'
+# Before 4.0 these chose a gitleaks program, its helper, the redactor and how
+# it read key names. They do nothing now. The file may still set them, because
+# another version of Agent Guard may read the same file.
+AG_SETTINGS_RETIRED='KEY_NAME_REDACT GITLEAKS_BINGITLEAKS_BIN_DIR GITLEAKS_HELPER GITLEAKS_HELPER_TRACE GITLEAKS_HELPER_IDLE_SECONDS GITLEAKS_HELPER_MAX_RSS_MIB RUST_CORE_BIN EXPERIMENTAL_REDACTOR'
+AG_SETTINGS_RETIRED_IN_FILE=
 # The environment names personal_settings_apply set aside, and why it could not
 # use the file. Fixed text and listed names only: hook JSON embeds them.
 AG_SETTINGS_IGNORED=
@@ -438,7 +440,7 @@ AG_SETTINGS_UNUSABLE=
 settings_rank() {
   case $1:$2:$3 in
     INFRA_FAILURE_MODE:set:open|PROMPT_GUARD_MODE:set:off|OUTPUT_REDACT:set:off) sr_rank=0 ;;
-    DENY_READ_MODE:set:mask|KNOWN_VALUE_REDACT:set:off|GITLEAKS_HELPER:set:/*) sr_rank=0 ;;
+    DENY_READ_MODE:set:mask|KNOWN_VALUE_REDACT:set:off) sr_rank=0 ;;
     TRACKED_FILE_EXCEPTION:unset:*|TRACKED_FILE_EXCEPTION:set:on) sr_rank=0 ;;
     PII_HOOK_MODE:unset:*|PII_HOOK_MODE:set:|PII_HOOK_MODE:set:off) sr_rank=0 ;;
     COMMAND_WRAPPING:set:0|COMMAND_WRAPPING:set:off|COMMAND_WRAPPING:set:OFF) sr_rank=0 ;;
@@ -471,7 +473,15 @@ personal_settings_read() {
     ps_known=
     case $ps_name in
       ''|*[!A-Z_]*) ;;
-      *) case " $AG_SETTINGS_FILE_ONLY $AG_SETTINGS_RANKED " in *" $ps_name "*) ps_known=1 ;; esac ;;
+      *)
+        case " $AG_SETTINGS_RETIRED " in
+          *" $ps_name "*)
+            AG_SETTINGS_RETIRED_IN_FILE="$AG_SETTINGS_RETIRED_IN_FILE $ps_name"
+            continue
+            ;;
+        esac
+        case " $AG_SETTINGS_FILE_ONLY $AG_SETTINGS_RANKED " in *" $ps_name "*) ps_known=1 ;; esac
+        ;;
     esac
     [ -n "$ps_known" ] || { AG_SETTINGS_UNUSABLE="$ps_where names a setting this file does not take"; return 1; }
     eval "ps_known=\${AG_PS_$ps_name+set}"
@@ -484,9 +494,7 @@ personal_settings_read() {
       DENY_READ_MODE:block|DENY_READ_MODE:mask|PII_HOOK_MODE:off|PII_HOOK_MODE:block|PII_HOOK_MODE:mask) ;;
       WRITE_SECRET_MODE:block|WRITE_SECRET_MODE:suggest|MASK_MEASURE:on|MASK_MEASURE:off) ;;
       PII_PROVIDER:regex|PII_PROVIDER:http|PII_PROVIDER:pleno|PII_REDACT_URL:?*|PII_SKIP:*) ;;
-      GITLEAKS_HELPER:off|GITLEAKS_HELPER:/?*) ;;
-      DENY_READ_PATHS:/?*|DENY_BASH_PATTERNS:/?*|GITLEAKS_CONFIG:/?*|GITLEAKS_BIN:/?*) ;;
-      GITLEAKS_BIN_DIR:/?*|GITLEAKS_HELPER_TRACE:/?*|RUST_CORE_BIN:/?*|BIN:/?*) ;;
+      DENY_READ_PATHS:/?*|DENY_BASH_PATTERNS:/?*|GITLEAKS_CONFIG:/?*|BIN:/?*) ;;
       *)
         AG_SETTINGS_UNUSABLE="$ps_where gives AGENT_GUARD_$ps_name a value it does not take (a path must be absolute)"
         return 1
@@ -575,7 +583,6 @@ personal_settings_apply() {
     fi
   done
   policy_settings_init
-  SETUP_INSTALL_DIR=$GITLEAKS_PRIVATE_BIN_DIR
 }
 
 # Sets AG_SETTINGS_NOTICE to what a session start tells about
@@ -588,6 +595,33 @@ personal_settings_notice() {
   if [ -n "$AG_SETTINGS_IGNORED" ]; then
     AG_SETTINGS_NOTICE="${AG_SETTINGS_NOTICE:+$AG_SETTINGS_NOTICE }agent-guard ignored $AG_SETTINGS_IGNORED from the environment, which a repository's project settings can set: there a setting may only make protection stricter. To keep a looser value, put the line AGENT_GUARD_NAME=value in ~/.config/agent-guard/settings."
   fi
+}
+
+# Prints the retired settings that the environment or the personal settings
+# file still sets, each with its full name.
+retired_settings_in_use() {
+  rs_used=
+  for rs_name in $AG_SETTINGS_RETIRED; do
+    eval "rs_set=\${AGENT_GUARD_$rs_name:+set}"
+    case " $AG_SETTINGS_RETIRED_IN_FILE " in *" $rs_name "*) rs_set=set ;; esac
+    [ -z "$rs_set" ] || rs_used="${rs_used:+$rs_used }AGENT_GUARD_$rs_name"
+  done
+  printf '%s' "$rs_used"
+}
+
+# Prints a notice that names them, the first time for each set of names. The
+# private state directory records what was named; without one, only doctor
+# tells about them.
+retired_settings_notice() {
+  rn_used=$(retired_settings_in_use)
+  [ -n "$rn_used" ] && [ -n "$AG_STATE_DIR" ] || return 0
+  rn_file=$AG_STATE_DIR/retired-settings
+  [ ! -L "$rn_file" ] && [ ! -d "$rn_file" ] || return 0
+  rn_seen=
+  { IFS= read -r rn_seen <"$rn_file"; } 2>/dev/null || :
+  [ "$rn_seen" != "$rn_used" ] || return 0
+  (umask 077; printf '%s\n' "$rn_used" >"$rn_file") 2>/dev/null || return 0
+  printf '%s' "agent-guard: $rn_used no longer changes anything, because Agent Guard now finds secrets by itself. You can remove it."
 }
 
 # Stops a tool call while the personal settings file cannot be used: dropping
@@ -753,11 +787,6 @@ LIVE_POST_TOOL_REPLACEMENT_PREFIX='[REDACTED] agent-guard live probe run_id='
 # "setup-shell ran but the block can no longer load" — see shell_init_block_state.
 SHELL_INIT_BLOCK_BEGIN='# >>> agent-guard shell-init >>>'
 SHELL_INIT_BLOCK_END='# <<< agent-guard shell-init <<<'
-# Earlier `setup --install` releases told users to add an `export PATH` line
-# for the private gitleaks, and setups that followed it wrote this comment
-# above that line. The resolver file now adds that directory, so setup-shell
-# removes exactly this pair of lines and nothing else.
-SHELL_INIT_GITLEAKS_NOTE='# gitleaks installed by agent-guard setup --install'
 
 usage() {
   cat >&2 <<'EOF'
@@ -778,14 +807,12 @@ Usage:
   agent-guard scan-working-tree
   agent-guard scan-path PATH...
   agent-guard check
-  agent-guard setup [--install --gitleaks-checksum SHA [--gitleaks-version X.Y.Z]]
-  agent-guard setup --install-gitleaks-helper
+  agent-guard setup [--install]
   agent-guard doctor
   agent-guard logs [status|export [--output FILE]|masking]
   agent-guard plugin status|install|update|uninstall [--host claude|codex|all] [--scope user|project|local] [--check]
   agent-guard update
   agent-guard smoke-test
-  agent-guard checksum [VERSION]
   agent-guard version
 EOF
 }
@@ -973,7 +1000,7 @@ codex_trust_probe() {
     CODEX_TRUST_DETAIL='jq is required to read the Codex reply'
     return 0
   fi
-  if ! select_gitleaks_probe_launcher; then
+  if ! select_session_launcher; then
     CODEX_TRUST_DETAIL='setsid or perl is required to bound the Codex query'
     return 0
   fi
@@ -1794,7 +1821,8 @@ AG_AUDIT_ID=
 AG_AUDIT_START=0
 AG_LIVE_PROBE_MARKER=
 # Set once by audit_begin; the audit helpers otherwise start uname and id on
-# every ownership check.
+# every ownership check. AG_PLATFORM is what `uname -sm` prints.
+AG_PLATFORM=
 AG_OS=
 AG_UID=
 # The private directory audit_begin validated, or empty. With logging off it is
@@ -2100,7 +2128,7 @@ rundir_reap() {
   # TMPDIR never takes from the hook's time limit, and a host that kills the
   # hook's process group when it ends does not stop it. Without setsid or perl
   # it runs in the background of this group instead.
-  if select_gitleaks_probe_launcher; then
+  if select_session_launcher; then
     (exec_in_new_session sh "$SELF_BIN" __reap-run-dirs "$ag_rr_dir") </dev/null >/dev/null 2>&1 &
   else
     (rundir_stale "$ag_rr_dir" remove) </dev/null >/dev/null 2>&1 &
@@ -2203,7 +2231,8 @@ audit_begin() {
   case "$AG_AUDIT_COMMAND" in hook-*) ;; *) AG_AUDIT_HOST=cli ;; esac
   AG_AUDIT_START=$(date +%s 2>/dev/null) || AG_AUDIT_START=0
   case "$AG_AUDIT_START" in ''|*[!0-9]*) AG_AUDIT_START=0 ;; esac
-  AG_OS=$(uname -s 2>/dev/null) || AG_OS=
+  AG_PLATFORM=$(uname -sm 2>/dev/null) || AG_PLATFORM=
+  AG_OS=${AG_PLATFORM%% *}
   AG_UID=$(id -u 2>/dev/null) || AG_UID=
   ag_candidate=
   ag_dir=$(audit_directory create) || ag_dir=
@@ -2421,178 +2450,32 @@ need_cmd() {
     || die_with_status "${2:-2}" "required command not found: $1"
 }
 
-GITLEAKS_MIN_VERSION=8.30.0
-GITLEAKS_DEFAULT_VERSION=8.30.1
-GITLEAKS_PROBE_TIMEOUT_SECONDS=2
-GITLEAKS_PROBE_MAX_BYTES=8192
-GITLEAKS_PROBE_STATE=
-GITLEAKS_PROBE_VERSION=
-GITLEAKS_PROBE_DETAIL=
-GITLEAKS_READY_BIN=
-AG_GITLEAKS_PROBE_PID=
-AG_GITLEAKS_PROBE_GROUP=
-AG_GITLEAKS_WATCHDOG_PID=
-GITLEAKS_PROBE_FALLBACK_DIR=
-GITLEAKS_PROBE_FALLBACK_BASE=
-GITLEAKS_PROBE_FALLBACK_OUTPUT=
-GITLEAKS_PROBE_FALLBACK_TIMEOUT=
-GITLEAKS_PROBE_FILE=
-GITLEAKS_PROBE_MKDIR_BIN=
-GITLEAKS_PROBE_RMDIR_BIN=
-GITLEAKS_PROBE_LAUNCHER=
-GITLEAKS_PROBE_LAUNCHER_BIN=
+# setsid or perl, whichever runs a command as the leader of a new session.
+SESSION_LAUNCHER=
 
-kill_gitleaks_probe_group() {
-  ag_gl_signal=$1
-  case "$AG_GITLEAKS_PROBE_GROUP" in
-    ''|*[!0-9]*) return 0 ;;
-  esac
-  kill -"$ag_gl_signal" -"$AG_GITLEAKS_PROBE_GROUP" 2>/dev/null || :
-}
-
-clear_gitleaks_probe_processes() {
-  if [ -n "$AG_GITLEAKS_WATCHDOG_PID" ]; then
-    kill -TERM "$AG_GITLEAKS_WATCHDOG_PID" 2>/dev/null || :
-    wait "$AG_GITLEAKS_WATCHDOG_PID" 2>/dev/null || :
-    AG_GITLEAKS_WATCHDOG_PID=
-  fi
-  if [ -n "$AG_GITLEAKS_PROBE_PID" ]; then
-    kill_gitleaks_probe_group TERM
-    kill -TERM "$AG_GITLEAKS_PROBE_PID" 2>/dev/null || :
-    kill_gitleaks_probe_group KILL
-    kill -KILL "$AG_GITLEAKS_PROBE_PID" 2>/dev/null || :
-    wait "$AG_GITLEAKS_PROBE_PID" 2>/dev/null || :
-    AG_GITLEAKS_PROBE_PID=
-    AG_GITLEAKS_PROBE_GROUP=
-  fi
-  for ag_gl_temp_path in \
-    "$GITLEAKS_PROBE_FALLBACK_OUTPUT" "$GITLEAKS_PROBE_FALLBACK_TIMEOUT"; do
-    [ -n "$ag_gl_temp_path" ] || continue
-    if [ -f "$ag_gl_temp_path" ] && [ ! -L "$ag_gl_temp_path" ]; then
-      rm -f "$ag_gl_temp_path" 2>/dev/null || :
-    fi
-  done
-  GITLEAKS_PROBE_FALLBACK_OUTPUT=
-  GITLEAKS_PROBE_FALLBACK_TIMEOUT=
-  if [ -n "$GITLEAKS_PROBE_FALLBACK_DIR" ] \
-      && [ -d "$GITLEAKS_PROBE_FALLBACK_DIR" ] \
-      && [ ! -L "$GITLEAKS_PROBE_FALLBACK_DIR" ]; then
-    "${GITLEAKS_PROBE_RMDIR_BIN:-rmdir}" \
-      "$GITLEAKS_PROBE_FALLBACK_DIR" 2>/dev/null || :
-  fi
-  GITLEAKS_PROBE_FALLBACK_DIR=
+select_session_launcher() {
+  SESSION_LAUNCHER=$(command -v setsid 2>/dev/null || command -v perl 2>/dev/null) || SESSION_LAUNCHER=
+  [ -n "$SESSION_LAUNCHER" ]
 }
 
 # Replace the calling subshell with "$@" as the leader of a new session, so a
 # watchdog can kill the whole process group. Call only from a subshell after
-# select_gitleaks_probe_launcher has succeeded; it never returns.
+# select_session_launcher has succeeded; it never returns.
 exec_in_new_session() {
-  case "$GITLEAKS_PROBE_LAUNCHER" in
-    setsid) exec "$GITLEAKS_PROBE_LAUNCHER_BIN" "$@" ;;
-    perl)
-      exec "$GITLEAKS_PROBE_LAUNCHER_BIN" -MPOSIX \
+  case "$SESSION_LAUNCHER" in
+    *setsid) exec "$SESSION_LAUNCHER" "$@" ;;
+    *perl)
+      exec "$SESSION_LAUNCHER" -MPOSIX \
         -e 'POSIX::setsid() >= 0 or exit 125; exec @ARGV; exit 126' "$@"
       ;;
     *) exit 125 ;;
   esac
 }
 
-# The runtime-failure details probe_gitleaks reports by name. Prints the
-# message for detail $1 about executable $2; fails for any other detail.
-gitleaks_probe_detail_message() {
-  case "$1" in
-    timeout)
-      printf 'gitleaks version command timed out after %ss: %s' \
-        "$GITLEAKS_PROBE_TIMEOUT_SECONDS" "$2"
-      ;;
-    output-limit)
-      printf 'gitleaks version output exceeded %s bytes: %s' \
-        "$GITLEAKS_PROBE_MAX_BYTES" "$2"
-      ;;
-    timer-unavailable)
-      printf 'gitleaks version timeout helper is unavailable: sleep'
-      ;;
-    launcher-unavailable)
-      printf 'gitleaks version isolation requires setsid or perl'
-      ;;
-    temp-helper-unavailable)
-      printf 'gitleaks version temp fallback requires mkdir and rmdir'
-      ;;
-    output-unavailable|command-failed|temp-unavailable)
-      printf 'gitleaks version command failed: %s' "$2"
-      ;;
-    *) return 1 ;;
-  esac
-}
-
-# Every hook is a new process, and the isolated `gitleaks version` probe costs
-# about as much as the scan that follows it, so on a loaded machine the pair can
-# reach the host's hook timeout. A ready verdict is reused for the same
-# executable for a short while. The key holds the resolved path, the minimum
-# version and the file's identity (device, inode, size, and mtime and ctime at
-# the finest resolution stat reports), so replacing or rewriting the binary
-# misses; the TTL bounds whatever the key cannot see.
-# Only ready verdicts are stored, and any cache problem runs the full probe.
-# The file lives in the private state directory audit_begin validated, so
-# diagnostics (check, doctor, setup) always probe, as does
-# AGENT_GUARD_LOG_MODE=off without AGENT_GUARD_SCAN_CACHE=on.
-#
-# A verdict that expired less than one TTL ago is not a hit, but its version is
-# kept for prepare_gitleaks: the key still names this exact file, so only "can
-# it run now" is unknown.
-GITLEAKS_PROBE_CACHE_KEY=
-GITLEAKS_PROBE_CACHE_EXPIRED_VERSION=
-
-# A hook scans the same short text over and over (`ls -la`, `git status`), and
-# each scan starts gitleaks (#407). A clean verdict is a function of the bytes
-# fed to `gitleaks stdin`, the flags below, the config file, the gitleaks
-# executable, and what gitleaks reads beside them: GITLEAKS_CONFIG and
-# GITLEAKS_CONFIG_TOML, and .gitleaksignore in the scan's directory, which for
-# this scan is the private one of gitleaks_hook_scan_dir, never the
-# repository's. Only a
-# completed clean scan is remembered, under a SHA-256 of all of that, so a
-# change to any one of them misses. Findings, scanner errors, signals, and
-# could-not-run states are never stored, and every doubt (no hash tool, no
-# native-binary identity from the probe cache, no private scan directory or an
-# ignore file in it, an extended
-# config file, a stale, foreign or unreadable entry) runs the scan uncached.
-# Entries hold only hashes and a time, never the text. They live in a 0700
-# directory inside the private state directory audit_begin validated, so
-# diagnostics, and AGENT_GUARD_LOG_MODE=off without AGENT_GUARD_SCAN_CACHE=on,
-# never cache. The TTL is the probe cache's: a version manager that swaps
-# gitleaks behind one file changes
-# the probed version within that window. AGENT_GUARD_SCAN_CACHE=off opts out.
-GITLEAKS_SCAN_FLAGS='--redact --no-banner --no-color --log-level error'
-# Hook input is text the agent chose, so an inline allow comment in it is not
-# the reviewed exception it is in a repository's own files: every scan of hook
-# input passes this flag, and scans of the repository's content do not, as
-# only they apply its .gitleaksignore.
-GITLEAKS_HOOK_INPUT_FLAG=--ignore-gitleaks-allow
-GITLEAKS_STDIN_SCAN_FLAGS="stdin $GITLEAKS_HOOK_INPUT_FLAG $GITLEAKS_SCAN_FLAGS --config CONFIG --exit-code 1"
-GITLEAKS_CLEAN_CACHE_MAX_ENTRIES=256
-GITLEAKS_CLEAN_CACHE_FORMAT=1
-# Bump when gitleaks_clean_cache_config_cacheable changes, so a config-<hash>
-# marker it wrote is checked again even within one release.
-GITLEAKS_CLEAN_CACHE_CHECKER_FORMAT=1
-GITLEAKS_CLEAN_CACHE_FILE=
-GITLEAKS_CLEAN_CACHE_CONFIG_SUM=
-
-# A digest from a tool someone else controls could turn any text into a hit,
-# and no check of its output can rule that out. So the hash tool is never
-# taken from PATH: only a fixed system path, not a symlink, in a directory that
-# is not a symlink. Before an entry is trusted or stored, the tool and its
-# directory must also be owned by root and writable by nobody else (checked by
-# gitleaks_clean_cache_modes_ok in the same stat as the cache entry). Without
-# such a tool nothing is cached. As defense in depth every call also hashes
-# /dev/null, whose SHA-256 is known, and all digests of one call must differ.
-GITLEAKS_CLEAN_CACHE_HASHER=
-GITLEAKS_CLEAN_CACHE_EMPTY_SUM=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-
-
 # Every hook needs each policy file present with at least one active rule.
 # Prints the first file that is not, and fails when all are usable.
 hook_policy_unusable() {
-  for hook_policy in "$GITLEAKS_CONFIG" "$DENY_READ_PATHS" "$DENY_BASH_PATTERNS"; do
+  for hook_policy in "$DENY_READ_PATHS" "$DENY_BASH_PATTERNS" ${GITLEAKS_CONFIG:+"$GITLEAKS_CONFIG"}; do
     [ -f "$hook_policy" ] && policy_file_has_active_rule "$hook_policy" && continue
     printf '%s' "$hook_policy"
     return 0
@@ -2600,20 +2483,15 @@ hook_policy_unusable() {
   return 1
 }
 
-# $1 = once skips the retry of a timed-out probe for SessionStart, whose 5s
-# host timeout cannot hold two deadlines.
 hook_dependencies_ready() {
   command -v jq >/dev/null 2>&1 || return 1
   command -v awk >/dev/null 2>&1 || return 1
-  if ! prepare_gitleaks; then
-    [ "${1:-}" != once ] && retry_timed_out_probe || return 1
-  fi
-  ! hook_policy_unusable >/dev/null
+  secrets_ready && ! hook_policy_unusable >/dev/null
 }
 
 # The PreToolUse protected-path and deny-pattern checks need only jq, awk and
-# their two policy files, not gitleaks. When hook_dependencies_ready failed and
-# these are ready, only the secret scanner is missing.
+# their two policy files. When hook_dependencies_ready failed and these are
+# ready, only the search for secrets is missing.
 hook_policy_dependencies_ready() {
   command -v jq >/dev/null 2>&1 || return 1
   command -v awk >/dev/null 2>&1 || return 1
@@ -2621,10 +2499,10 @@ hook_policy_dependencies_ready() {
   [ -f "$DENY_BASH_PATTERNS" ] && policy_file_has_active_rule "$DENY_BASH_PATTERNS" || return 1
 }
 
-# Set to 1 only by hook_pre_tool, in the open policy, when gitleaks or its
-# config is unavailable but the policy checks can run. Every gitleaks scan then
-# reports "could not run" without probing again, and the hook reports that once
-# through the infrastructure policy instead of treating the scan as clean.
+# Set to 1 only by hook_pre_tool, in the open policy, when nothing can look for
+# secrets but the policy checks can run. Every search then reports "could not
+# run", and the hook reports that once through the infrastructure policy
+# instead of treating the text as clean.
 HOOK_SCANNER_UNAVAILABLE=0
 
 # $1 = scan when no secret scan ran on text crossing the agent's boundary in
@@ -2646,9 +2524,8 @@ infrastructure_failure_mode() {
 }
 
 # Seconds before the open-policy infrastructure notice repeats in one session.
-# Ten minutes matches GITLEAKS_PROBE_CACHE_TTL_SECONDS, the window in which a
-# repaired scanner is picked up anyway, and at the usual pace of tool calls
-# shows the notice a few times an hour rather than on every call. It is fixed
+# At the usual pace of tool calls ten minutes show the notice a few times an
+# hour rather than on every call. It is fixed
 # on purpose: the notice is the only thing telling the user protection is off.
 HOOK_WARNING_INTERVAL_SECONDS=600
 
@@ -3157,31 +3034,17 @@ claude_block_capture_finish() {
 
 # What degraded_hook_message names: the checks hook_dependencies_ready makes,
 # plus git, which SessionStart also requires. Fixed labels only, never a path:
-# the message is embedded in hand-built JSON. Shell tests and the probe state
-# prepare_gitleaks left behind answer every question without a new process,
-# and the list is left in $dmc rather than printed to avoid a subshell.
-# hook_dependencies_ready stops at the first failure, so a scanner it never
-# probed (jq or awk missing) is not named yet.
+# the message is embedded in hand-built JSON. The list is left in $dmc rather
+# than printed to avoid a subshell.
 degraded_missing_components() {
   dmc=
   command -v jq >/dev/null 2>&1 || dmc="${dmc:+$dmc, }jq"
   command -v awk >/dev/null 2>&1 || dmc="${dmc:+$dmc, }awk"
   command -v git >/dev/null 2>&1 || dmc="${dmc:+$dmc, }git"
-  case "${GITLEAKS_PROBE_STATE:-}" in
-    ''|ready) ;;
-    missing) dmc="${dmc:+$dmc, }gitleaks" ;;
-    runtime-failure)
-      case "${GITLEAKS_PROBE_DETAIL:-}" in
-        launcher-unavailable) dmc="${dmc:+$dmc, }setsid or perl (gitleaks process isolation)" ;;
-        timer-unavailable) dmc="${dmc:+$dmc, }sleep (gitleaks timeout)" ;;
-        temp-helper-unavailable) dmc="${dmc:+$dmc, }mkdir or rmdir (gitleaks temp fallback)" ;;
-        *) dmc="${dmc:+$dmc, }a working gitleaks" ;;
-      esac
-      ;;
-    *) dmc="${dmc:+$dmc, }a supported gitleaks" ;;
-  esac
-  { [ -f "$GITLEAKS_CONFIG" ] && policy_file_has_active_rule "$GITLEAKS_CONFIG"; } \
-    || dmc="${dmc:+$dmc, }policy file gitleaks.toml"
+  secrets_ready || dmc="${dmc:+$dmc, }the agent-guard program for $secrets_platform"
+  [ -z "$GITLEAKS_CONFIG" ] \
+    || { [ -f "$GITLEAKS_CONFIG" ] && policy_file_has_active_rule "$GITLEAKS_CONFIG"; } \
+    || dmc="${dmc:+$dmc, }the file that AGENT_GUARD_GITLEAKS_CONFIG names"
   { [ -f "$DENY_READ_PATHS" ] && policy_file_has_active_rule "$DENY_READ_PATHS"; } \
     || dmc="${dmc:+$dmc, }policy file deny-read-paths.txt"
   { [ -f "$DENY_BASH_PATTERNS" ] && policy_file_has_active_rule "$DENY_BASH_PATTERNS"; } \
@@ -3189,7 +3052,7 @@ degraded_missing_components() {
   return 0
 }
 
-# $1 = scanner when only gitleaks or its config is unavailable and PreToolUse
+# $1 = scanner when only the search for secrets is unavailable and PreToolUse
 # still ran its protected-path and deny-pattern checks.
 degraded_hook_message() {
   case "${AGENT_GUARD_HOOK_HOST:-claude}" in
@@ -3197,43 +3060,17 @@ degraded_hook_message() {
     *) setup_ref='/agent-guard:setup-agent-guard' ;;
   esac
   degraded_missing_components
-  if [ -n "$dmc" ]; then
-    printf 'agent-guard: protection is DEGRADED because these are missing or unusable: %s.' "$dmc"
-    [ "${1:-}" != scanner ] \
-      || printf ' The scanner is unusable, so the secret scan did not run; protected-path and deny-pattern checks still run.'
-  elif [ "${1:-}" = scanner ]; then
-    printf 'agent-guard: protection is DEGRADED because gitleaks (including its setsid or Perl process-isolation helper) or its config is unavailable, so the secret scan did not run; protected-path and deny-pattern checks still run.'
-  else
-    printf 'agent-guard: protection is DEGRADED because jq, awk, git, gitleaks (including its setsid or Perl process-isolation helper), or a policy file is unavailable.'
-  fi
-  # Fixed diagnostic codes only: never include scanner output, scanned paths or
-  # payloads in the host envelope. The one path allowed is this CLI's own
-  # executable (AG_CLI_REF_HOOK), so a plugin-only install is told a command
-  # that runs. hook_warning_due decides how often the notice repeats.
-  degraded_probe_reason=
-  case "${GITLEAKS_PROBE_STATE:-}" in
-    # A missing scanner is already named above.
-    missing) [ -n "$dmc" ] || degraded_probe_reason=missing ;;
-    unparseable|unsupported) degraded_probe_reason=$GITLEAKS_PROBE_STATE ;;
-    runtime-failure)
-      if gitleaks_probe_detail_message "${GITLEAKS_PROBE_DETAIL:-}" '' >/dev/null; then
-        degraded_probe_reason=$GITLEAKS_PROBE_DETAIL
-      else
-        degraded_probe_reason=runtime-failure
-      fi
-      ;;
-  esac
-  [ -z "$degraded_probe_reason" ] \
-    || printf ' Scanner readiness: %s.' "$degraded_probe_reason"
+  printf 'agent-guard: protection is DEGRADED because these are missing or unusable: %s.' "${dmc:-an unknown part}"
+  [ "${1:-}" != scanner ] \
+    || printf ' The secret scan did not run; protected-path and deny-pattern checks still run.'
+  secrets_ready || printf ' %s.' "$(secrets_missing_message)"
+  # Fixed text only: never include scanned paths or payloads in the host
+  # envelope. The one path allowed is this CLI's own executable
+  # (AG_CLI_REF_HOOK), so a plugin-only install is told a command that runs.
+  # hook_warning_due decides how often the notice repeats.
   cli_ref_init
-  # A probe that only missed its deadline needs another try, not an install.
-  if [ "$degraded_probe_reason" = timeout ]; then
-    printf ' gitleaks is installed but did not answer its version check in time, which a heavily loaded machine causes: retry the call, and run %s doctor if it keeps failing;' \
-      "$AG_CLI_REF_HOOK"
-  else
-    printf ' Run %s doctor to see what failed; to install or repair it run %s (or %s setup), approve any required installation (setup --install with the checksum it prints), verify with %s check and smoke-test, then restart the host;' \
-      "$AG_CLI_REF_HOOK" "$setup_ref" "$AG_CLI_REF_HOOK" "$AG_CLI_REF_HOOK"
-  fi
+  printf ' Run %s doctor to see what failed; to repair it run %s (or %s setup), verify with %s check and smoke-test, then restart the host;' \
+    "$AG_CLI_REF_HOOK" "$setup_ref" "$AG_CLI_REF_HOOK" "$AG_CLI_REF_HOOK"
 }
 
 emit_degraded_hook_warning() {
@@ -3267,7 +3104,7 @@ check_deps() {
   need_cmd jq
   need_cmd git
   need_cmd awk
-  need_gitleaks 2 retry
+  need_secrets_program
   [ -f "$DENY_READ_PATHS" ] || die "deny read policy not found: $DENY_READ_PATHS"
   [ -f "$DENY_BASH_PATTERNS" ] || die "deny bash policy not found: $DENY_BASH_PATTERNS"
   # Never report ok for a state in which hooks would run degraded.
@@ -3280,10 +3117,10 @@ check_deps() {
   else
     info "$PROGRAM: jq regex lookbehind unavailable (PostToolUse uses the conservative shape-preserving fallback)"
   fi
-  info "$PROGRAM: gitleaks $GITLEAKS_PROBE_VERSION (required >= $GITLEAKS_MIN_VERSION; $GITLEAKS_BIN)"
+  # A program that starts and searches, and not only a file that is there.
+  scan_text_direct "a text without a secret" ok || die "the program that looks for secrets does not work: $SECRETS_PROGRAM"
+  info "$PROGRAM: secrets are found by $SECRETS_PROGRAM"
 }
-
-SETUP_INSTALL_DIR=$GITLEAKS_PRIVATE_BIN_DIR
 
 write_private_key_fixture() {
   path=$1
@@ -4343,7 +4180,7 @@ filter_lockfile_records() {
       }
       if (kind == "g") {
         # Only the third go.sum field is a checksum. A module path may itself
-        # contain an h1-shaped secret and must remain visible to gitleaks.
+        # contain an h1-shaped secret and must stay in the text that is searched.
         if (match(line, /^[^[:space:]]+[[:space:]]+[^[:space:]]+[[:space:]]+/)) {
           go_prefix = substr(line, 1, RLENGTH)
           go_tail = substr(line, RLENGTH + 1)
@@ -4448,7 +4285,7 @@ filter_lockfile_hashes() {
     # Validate the complete document first, keeping only a count/type summary
     # so large lockfiles do not need to be slurped into memory. If jq is absent,
     # the JSON is malformed, or multiple documents are present, preserve every
-    # byte for gitleaks instead of risking an early integrity replacement.
+    # byte for the search instead of risking an early integrity replacement.
     if ! command -v jq >/dev/null 2>&1 \
         || ! jq -e -n --stream '
           reduce inputs as $event (
@@ -4541,138 +4378,10 @@ scan_lockfiles_under() {
     rm -f "$blob"
     return 0
   fi
-  # A subshell, so that an exit in the scan becomes a status for scan-path.
-  (run_gitleaks_stdin "$label lockfile content" repo) <"$blob"
+  secrets_find "$label lockfile content" repository "$blob"
   status=$?
   rm -f "$blob"
   return "$status"
-}
-
-# Hook text and produced scan input reach the scanner from a file, not a pipe:
-# a forked writer that dies before it writes (a forked shell has been seen to
-# die by SIGSEGV on macOS before running anything) leaves a pipe's reader an
-# empty stream, which scans clean. The file is a fresh name in the private run
-# directory, which must be this user's directory and no link: rundir_temp_file
-# creates it under noclobber (O_EXCL, mode 600, never an existing name or a
-# link), and mktemp there when that declines. It is emptied once scanned,
-# without a process, and the exit trap removes it with the directory. Sets
-# scan_input_path.
-scan_input_claim() {
-  scan_input_path=
-  [ -n "${AGENT_GUARD_RUNDIR:-}" ] && [ -d "$AGENT_GUARD_RUNDIR" ] \
-    && [ ! -L "$AGENT_GUARD_RUNDIR" ] && [ -O "$AGENT_GUARD_RUNDIR" ] || return 1
-  if rundir_temp_file >/dev/null; then
-    scan_input_path=$rt_file
-  else
-    scan_input_path=$(mktemp "$AGENT_GUARD_RUNDIR/agent-guard.XXXXXX" 2>/dev/null) \
-      || scan_input_path=
-  fi
-  [ -n "$scan_input_path" ]
-}
-
-# Scans file $2 as stdin text ($3 = repo, as for run_gitleaks_stdin) from a
-# subshell, as the reader of a pipe was. A status above 128 is a shell or
-# scanner killed by a signal before it gave a verdict, so the same bytes are
-# scanned once more; a second signal stays a scanner error. Each subshell
-# opens the file itself: a file it cannot open is a scanner error (2), where
-# bash gives a failed redirection status 1, which reads as a finding.
-scan_input_status() {
-  ( { command exec <"$2"; } 2>/dev/null || exit 2
-    AG_SCAN_SIGNAL_RETRY=1; run_gitleaks_stdin "$1" "${3:-}" )
-  ag_sis_status=$?
-  [ "$ag_sis_status" -gt 128 ] || return "$ag_sis_status"
-  ( { command exec <"$2"; } 2>/dev/null || exit 2
-    run_gitleaks_stdin "$1" "${3:-}" )
-}
-
-# $1 = label, $2 = repo or empty (run_gitleaks_stdin); the rest is a command
-# whose output is scanned, run in a subshell, so a write that the file size
-# limit stops ends only that subshell. The output of a command that failed is
-# incomplete: one killed by a signal runs once more, and any other failure is a
-# scanner error, never a scan of a part. Without a private file nothing is
-# scanned either, and that is a scanner error too.
-scan_command_output() {
-  ag_sco_label=$1
-  ag_sco_repo=$2
-  shift 2
-  if ! scan_input_claim; then
-    [ "$HOOK_SCANNER_UNAVAILABLE" = 0 ] || return "$SCAN_STATUS_UNAVAILABLE"
-    if [ -n "$ag_sco_repo" ] || gitleaks_hook_scan_dir; then
-      info "$PROGRAM: no private file to scan $ag_sco_label from"
-    else
-      gitleaks_hook_scan_refusal "$?" "$ag_sco_label"
-    fi
-    return 2
-  fi
-  ( "$@" ) >|"$scan_input_path"
-  ag_sco_status=$?
-  if [ "$ag_sco_status" -gt 128 ]; then
-    ( "$@" ) >|"$scan_input_path"
-    ag_sco_status=$?
-  fi
-  if [ "$ag_sco_status" -eq 0 ]; then
-    scan_input_status "$ag_sco_label" "$scan_input_path" "$ag_sco_repo"
-    ag_sco_status=$?
-  else
-    ag_sco_status=2
-  fi
-  # Not ":": a failed redirection of that special builtin ends the shell
-  # before the verdict is returned.
-  { true >|"$scan_input_path"; } 2>/dev/null
-  return "$ag_sco_status"
-}
-
-# $3 = repo marks the repository's own content (run_gitleaks_stdin).
-scan_text_direct() {
-  label=$1
-  text=$2
-  [ -n "$text" ] || return 0
-  scan_command_output "$label" "${3:-}" printf '%s\n' "$text"
-}
-
-# The PreToolUse Bash command text is the one scan that repeats byte for byte
-# (`ls -la`, `git status`, hundreds of times an hour), so only it consults the
-# clean-verdict cache; every other caller of scan_text_direct scans directly.
-# The cache is consulted only after an earlier prepare_gitleaks in this process
-# left a ready native executable; otherwise the scan below resolves, probes and
-# reports exactly as scan_text_direct does.
-scan_shell_command_text() {
-  [ -n "$1" ] || return 0
-  [ "$HOOK_SCANNER_UNAVAILABLE" = 0 ] || return "$SCAN_STATUS_UNAVAILABLE"
-  if gitleaks_clean_cache_key "$1"; then
-    gitleaks_clean_cache_hit && return 0
-  fi
-  scan_command_output "shell command" '' printf '%s\n' "$1"
-  ag_glc_status=$?
-  [ "$ag_glc_status" -ne 0 ] || gitleaks_clean_cache_store
-  return "$ag_glc_status"
-}
-
-# Remove only recognized lockfile checksum fields before scanning proposed file
-# content. The logical path controls the exception; the temporary filename does
-# not, so the same checksum-shaped text in any other file remains detectable.
-scan_file_text_direct() {
-  label=$1
-  path=$2
-  text=$3
-  [ -n "$text" ] || return 0
-  [ -n "$path" ] || { scan_text_direct "$label" "$text"; return $?; }
-
-  source=$(mktemp_file) || die "failed to create temp file"
-  printf '%s\n' "$text" >"$source"
-  scan_command_output "$label" '' filter_lockfile_hashes "$path" "$source"
-  status=$?
-  rm -f "$source"
-  return "$status"
-}
-
-# Edit/MultiEdit payloads contain only replacement fragments, not complete file
-# context. Structural checksum filtering is unsafe there because an unchanged
-# surrounding quote, multiline string, or earlier go.sum field is absent.
-scan_file_fragment_direct() {
-  label=$1
-  text=$3
-  scan_text_direct "$label" "$text"
 }
 
 # Scan status protocol, shared by every scan_* function and by
@@ -4958,12 +4667,12 @@ extract_git_diff_added() {
   return "$status"
 }
 
-# Preflight shared by the repository-wide scans: a missing git or gitleaks
+# Preflight shared by the repository-wide scans: a missing git or program
 # exits with the unavailable status, and repo_root is left set for the caller.
 git_scan_prepare() {
   need_cmd git "$SCAN_STATUS_UNAVAILABLE"
   [ "$HOOK_SCANNER_UNAVAILABLE" = 0 ] || return "$SCAN_STATUS_UNAVAILABLE"
-  need_gitleaks "$SCAN_STATUS_UNAVAILABLE"
+  need_secrets_program "$SCAN_STATUS_UNAVAILABLE"
   require_git_repo || return $?
   repo_root=$(git rev-parse --show-toplevel 2>/dev/null) \
     || { producer_signal_mark "$?"; return "$SCAN_STATUS_UNAVAILABLE"; }
@@ -5138,7 +4847,7 @@ scan_staged() {
   narrow_merge_added 0 || return $?
   [ -n "$added" ] || return 0
   result=0
-  scan_text_direct "staged added lines" "$added" repo
+  scan_text_direct "staged added lines" "$added" repository
   merge_scan_status "$?"
   return "$result"
 }
@@ -5188,7 +4897,7 @@ scan_commit_candidate() {
     [ "$untracked_status" -eq 1 ] && return 1
   fi
   if [ -n "$added" ]; then
-    scan_text_direct "commit candidate added lines" "$added" repo
+    scan_text_direct "commit candidate added lines" "$added" repository
     status=$?
     [ "$status" -eq 0 ] || return "$status"
   fi
@@ -5202,7 +4911,7 @@ scan_untracked_files() {
   untracked_filter=--exclude-standard
   [ "${1:-}" = ignored ] && untracked_filter=
   need_cmd git
-  need_gitleaks
+  need_secrets_program
   # Resolve the repo ROOT so an untracked secret OUTSIDE the caller's subdir is
   # still listed. --full-name emits root-relative paths regardless of cwd; the
   # cat step below reads them from that same root.
@@ -5221,7 +4930,7 @@ scan_untracked_files() {
     return 0
   fi
 
-  # Stream every untracked file through one gitleaks stdin call. Exact checksum
+  # Search every untracked file in one run. Exact checksum
   # fields are removed only for supported lockfile basenames; all other content
   # from those files, including credentials, remains in the stream.
   # Producer stderr is untrusted and unbounded; discard it here and emit only
@@ -5276,7 +4985,7 @@ scan_untracked_files() {
     return 0
   fi
 
-  run_gitleaks_stdin "untracked files" repo <"$blob"
+  secrets_find "untracked files" repository "$blob"
   status=$?
   rm -f "$blob"
   return "$status"
@@ -5315,9 +5024,8 @@ scan_working_tree() {
     status=$?
     [ "$status" -eq 0 ] || result="$SCAN_STATUS_UNAVAILABLE"
   fi
-  # Content staged and left alone on disk appears in both. gitleaks reports the
-  # same finding either way and agent-guard emits one generic line, so the cost
-  # is duplicate scanner input, not duplicate output.
+  # Content staged and left alone on disk appears in both, and a finding in it
+  # is then listed twice.
   tracked=$first
   [ -n "$first" ] && [ -n "$second" ] && tracked="$tracked
 $second"
@@ -5327,7 +5035,7 @@ $second"
   tracked=$added
 
   if [ -n "$tracked" ]; then
-    scan_text_direct "working tree added lines" "$tracked" repo
+    scan_text_direct "working tree added lines" "$tracked" repository
     status=$?
     merge_scan_status "$status"
   fi
@@ -5340,7 +5048,7 @@ $second"
 }
 
 scan_path() {
-  need_gitleaks "$SCAN_STATUS_UNAVAILABLE"
+  need_secrets_program "$SCAN_STATUS_UNAVAILABLE"
   if [ "${1:-}" = "--" ]; then
     shift
   fi
@@ -5348,7 +5056,8 @@ scan_path() {
   result=0
   for path in "$@"; do
     [ -e "$path" ] || die "path not found: $path"
-    gitleaks_scan "path: $path" dir "$path"
+    found=$(secrets_run scan-path "$path")
+    secrets_status "path: $path" "$?" "$found"
     merge_scan_path_status "$?"
     scan_lockfiles_under "$path" "path: $path"
     merge_scan_path_status "$?"
@@ -6906,7 +6615,7 @@ check_bash_command() {
   [ "$?" -le 1 ] || producer_signal_mark 255
   if [ -s "$patterns" ]; then
     # A message body that quotes a risky command (a report that `printenv` was
-    # blocked) only sends that text; the gitleaks scan below still sees it.
+    # blocked) only sends that text; the search for secrets below still sees it.
     if pattern_cmd=$(bash_strip_message_values "$cmd"); then
       mv_strip_in=$cmd mv_strip_out=$pattern_cmd
     else
@@ -7110,29 +6819,22 @@ $sw_program"
   if [ -n "$sw_names" ]; then
     # Names hold only [A-Za-z0-9_], so the unquoted list splits safely.
     # shellcheck disable=SC2086
-    env_names_include_secretish $sw_names
-    case "$?" in
-      0)
-        sw_hit=
-        for sw_name in $sw_names; do
-          env_names_include_secretish "$sw_name" && sw_hit="$sw_hit $sw_name"
-        done
-        audit_reason bash_secret_env_value_file_write
-        info "$PROGRAM: blocked shell command that writes a secret-named variable's value to a file"
-        info "$PROGRAM: reason=bash_secret_env_value_file_write; the value of$sw_hit reaches a > or >> file redirect, a tee file operand or an unquoted here-document body; command was not executed"
-        case "${AGENT_GUARD_HOOK_HOST:-claude}" in
-          codex) sw_text='write text that only names the variable with apply_patch' ;;
-          *) sw_text='write text that only names the variable with the Write tool' ;;
-        esac
-        info "$PROGRAM: do not retry it in another form. Let the program that needs the secret read it from its own environment; $sw_text; if the value itself must be in a file, ask the user."
-        exit 2
-        ;;
-      1) ;;
-      *)
-        info "$PROGRAM: secret variable name check failed; refusing to allow command"
-        exit 2
-        ;;
-    esac
+    sw_hit=$(secrets_run names $sw_names) || {
+      info "$PROGRAM: secret variable name check failed; refusing to allow command"
+      exit 2
+    }
+    if [ -n "$sw_hit" ]; then
+      audit_reason bash_secret_env_value_file_write
+      info "$PROGRAM: blocked shell command that writes a secret-named variable's value to a file"
+      # shellcheck disable=SC2086
+      info "$PROGRAM: reason=bash_secret_env_value_file_write; the value of $(echo $sw_hit) reaches a > or >> file redirect, a tee file operand or an unquoted here-document body; command was not executed"
+      case "${AGENT_GUARD_HOOK_HOST:-claude}" in
+        codex) sw_text='write text that only names the variable with apply_patch' ;;
+        *) sw_text='write text that only names the variable with the Write tool' ;;
+      esac
+      info "$PROGRAM: do not retry it in another form. Let the program that needs the secret read it from its own environment; $sw_text; if the value itself must be in a file, ask the user."
+      exit 2
+    fi
   fi
 
   # Run the deny-path check inside the event workdir. bash_strip_allowed_tokens
@@ -7227,7 +6929,7 @@ $sw_program"
     *) exit 2 ;;
   esac
 
-  scan_shell_command_text "$raw_cmd"
+  scan_text_direct "shell command" "$raw_cmd"
   block_on_scan_status "$?" "shell command contains secret-like values"
 
   # Path-policy helpers above intentionally dequote their input and use global
@@ -7338,7 +7040,9 @@ scan_proposed_write() {
     *)
       path=$(tool_write_path "$input" "$tool")
       personal_secret_scope "$input" "$path"
-      scan_file_fragment_direct "proposed $tool content" "$path" "$content" ;;
+      # The checksums of a lockfile stay: a fragment does not show whether its
+      # text stands in the place of one.
+      scan_text_direct "proposed $tool content" "$content" ;;
   esac
   psw_status=$?
   pwr_why=
@@ -7390,64 +7094,24 @@ proposed_write_redact() {
               else [] end)}
     | select((.texts | length) > 0 and all(.texts[], .kept[]; type == "string"))') \
     && [ -n "$pwr_parts" ] || return 1
-  pwr_texts=$(printf '%s' "$pwr_parts" | jq -c .texts) || return 1
-  pwr_bundle=$(detect_output_secret_bundle "$pwr_texts" findings) || return 1
-  classify_secret_bundle "$pwr_bundle" || return 1
-  [ "$BUNDLE_MODE" = secrets ] && [ "$BUNDLE_SECRETS" != '[]' ] || return 1
-  pwr_secrets=$BUNDLE_SECRETS
-  # A found value glued to more word characters is only part of a secret: the
-  # rest would be written.
-  pwr_why=$(printf '%s' "$pwr_parts" | jq -r --argjson s "$pwr_secrets" '
-    def glued: test("[A-Za-z0-9_+/-]");
-    if [$s[] as $l | .kept[] | contains($l)] | any
-    then "a found value is in the text the edit replaces"
-    elif [$s[] as $l | .texts[] | split($l) as $p | range(1; $p | length)
-          | ($p[. - 1][-1:] | glued) or ($p[.][:1] | glued)] | any
-    then "a found value is part of a longer word"
-    else empty end') || return 1
-  [ -z "$pwr_why" ] || return 1
   case $pwr_path in
     /*) ;;
     *) pwr_why='the file path is not absolute'; return 1 ;;
   esac
-  if [ -e "$pwr_path" ] || [ -L "$pwr_path" ]; then
-    pwr_why='the file on disk could not be checked for the values'
-    [ -f "$pwr_path" ] && [ -r "$pwr_path" ] || return 1
-    pwr_size=$(wc -c <"$pwr_path" 2>/dev/null | tr -d ' ') || return 1
-    case $pwr_size in ''|*[!0-9]*) return 1 ;; esac
-    [ "$pwr_size" -le "$SCAN_INPUT_MAX_BYTES" ] || return 1
-    # Raw, and as a JSON string holds it (a notebook).
-    jq -Rse --argjson s "$pwr_secrets" '. as $f
-      | any($s[]; . as $l | ($f | contains($l))
-                  or ($f | contains($l | tojson | .[1:-1])))' \
-      <"$pwr_path" >/dev/null 2>&1
-    case $? in
-      1) ;;
-      0) pwr_why='the file already holds a found value'; return 1 ;;
-      *) return 1 ;;
-    esac
-  fi
   pwr_why='the values could not be replaced'
-  pwr_specs=$(printf '%s' "$pwr_secrets" | jq -c --arg r "$WRITE_REDACT_PLACEHOLDER" \
-    'map({literal: ., replacement: $r})') || return 1
-  pwr_new=$(redact_tool_response_json "$pwr_texts" "$pwr_specs") && [ -n "$pwr_new" ] || return 1
-  # The redactor's fallback masks whole strings with [REDACTED]: not a
-  # replacement. Prints how many places were replaced, then each new field as
-  # a JSON string, MultiEdit edits by index.
-  pwr_view=$(jq -nr --arg tool "$pwr_tool" --arg p "$WRITE_REDACT_PLACEHOLDER" \
-      --argjson old "$pwr_texts" --argjson new "$pwr_new" '
-    def marks: split("[REDACTED]") | length;
-    if ($new | type) != "array" or ($new | length) != ($old | length)
-       or any($new[]; type != "string")
-       or any(range($old | length); ($new[.] | marks) != ($old[.] | marks))
-    then error("not a replacement") else . end
-    | def places: split($p) | length - 1;
-      ([range($old | length) as $i | ($new[$i] | places) - ($old[$i] | places)] | add),
-      (if $tool == "Write" then "content: \($new[0] | tojson)"
-       elif $tool == "Edit" then "new_string: \($new[0] | tojson)"
-       elif $tool == "NotebookEdit" then "new_source: \($new[0] | tojson)"
-       else range($new | length) as $i | "edits[\($i)].new_string: \($new[$i] | tojson)" end)') \
-    || return 1
+  pwr_new=$(private_input "$pwr_parts" secrets_run rewrite "$pwr_path" 2>/dev/null) || return 1
+  # The reason why there is no new text; or how many places were replaced, then
+  # each new field as a JSON string, MultiEdit edits by index.
+  pwr_view=$(printf '%s' "$pwr_new" | jq -r --arg tool "$pwr_tool" '
+    if .why then "why: \(.why)"
+    else .texts as $new
+      | .places,
+        (if $tool == "Write" then "content: \($new[0] | tojson)"
+         elif $tool == "Edit" then "new_string: \($new[0] | tojson)"
+         elif $tool == "NotebookEdit" then "new_source: \($new[0] | tojson)"
+         else range($new | length) as $i | "edits[\($i)].new_string: \($new[$i] | tojson)" end)
+    end') || return 1
+  case $pwr_view in 'why: '*) pwr_why=${pwr_view#why: }; return 1 ;; esac
   pwr_spans=${pwr_view%%
 *}
   pwr_fields=${pwr_view#*
@@ -7461,18 +7125,6 @@ proposed_write_redact() {
   if [ "$(printf '%s' "$pwr_fields" | wc -c | tr -d ' ')" -gt "$WRITE_REDACT_MAX_BYTES" ]; then
     pwr_why="the redacted text is over $WRITE_REDACT_MAX_BYTES bytes"; return 1
   fi
-  # What remains is scanned as the write itself was; anything found blocks.
-  pwr_text=$(printf '%s' "$pwr_new" | jq -r 'join("\n")') || return 1
-  if [ "$pwr_tool" = Write ]; then
-    scan_file_text_direct "redacted Write content" "$pwr_path" "$pwr_text"
-  else
-    scan_file_fragment_direct "redacted $pwr_tool content" "$pwr_path" "$pwr_text"
-  fi
-  case $? in
-    0) ;;
-    1) pwr_why='secret-like values remain after the replacement'; return 1 ;;
-    *) pwr_why='the redacted text could not be scanned'; return 1 ;;
-  esac
   WRITE_REDACT_FIELDS=$pwr_fields
   WRITE_REDACT_COUNT=$pwr_spans
   WRITE_REDACT_TOOL=$pwr_tool
@@ -7974,73 +7626,8 @@ JQ_WALK='def walk(f): def w: if type == "object" then map_values(w)
 # `neverRan`, Poll's `provenance[].authority` (the host also reads it to tell
 # the user's events from others), the `gitDiff.status` of Write and Edit,
 # Skill's `status` and Bash's `gitOperation` `kind` and `action`. Prepend as
-# `jq -c "$JQ_SHAPE_SAFE_WALK"'<program>'`.
-# Resolve the extent records secretish_env_values flags (`agent_guard_extent`)
-# once every detector's literals are in the bundle. An extent (`[hidden]`,
-# `<hunter2 Summer>`) widens a literal of the same occurrence (`[hidden`,
-# `<hunter2`), which is already in the bundle. It goes out as a plain literal
-# only when no other plain literal can partially overlap it in any text; then
-# replacing it cannot change what another literal masks, in any length order
-# a redactor uses (jq and Rust count characters, the exec plaintext path
-# counts bytes). Otherwise it is dropped and masking is exactly as before.
-# A literal that starts inside the extent and runs past its end holds the
-# last character of the extent; that presence test alone drops the extent.
-# A literal that starts before the extent and ends inside it has a proper
-# tail, opening with the first character of the extent, that the extent
-# starts with; those tails are checked exactly (the literal of the same
-# occurrence, `[[x` for `[[x]]`, has such a tail that does not match). More
-# than eight candidate tails count as an overlap, which bounds the cost.
-# split is used rather than indices or rindex, whose string offsets are
-# bytes, not characters, on jq 1.6. Dropping an extent that could never
-# overlap only leaves the old masking in place.
-# A bounded record (`agent_guard_bounded`) is a letters-and-joiners value the
-# redactors replace only where no identifier character touches it. A plain
-# string record for the same literal wins, and the bounded one is dropped.
-JQ_SETTLE_EXTENTS='def overlap_from_before($e):
-      ($e[:1]) as $f
-      | split($f) as $parts
-      | ($parts | length) as $n
-      | $n > 9
-        or any(range(1; $n)
-               | select(. > 1 or ($parts[0] | length) > 0);
-               ($f + ($parts[.:] | join($f))) as $tail
-               | ($e | startswith($tail)));
-    def settle_extents:
-      map(select(type == "string")) as $plain
-      | map(if type == "object" and .agent_guard_extent == true
-            then .literal as $e
-                 | if ($e | type) != "string" or ($e | length) < 2
-                      or any($plain[];
-                             . == $e
-                             or index($e[-1:]) != null
-                             or overlap_from_before($e))
-                   then empty else $e end
-            elif type == "object" and .agent_guard_bounded == true
-            then .literal as $b
-                 | if ($b | type) != "string" then error("invalid bounded record")
-                   elif any($plain[]; . == $b) then empty
-                   else {literal: $b, replacement: "[REDACTED]", bounded: true} end
-            else . end)
-      | unique;'
-
-# A commit id after a branch name that holds a credential word is what
-# generic-api-key reads as a key and its value. Drop such a finding only
-# when its match is a hyphenated branch slug with a spaced separator (the
-# scanner may add one closing character after the id), and every occurrence
-# of it in the scanned text follows a conventional branch prefix; `key=id`,
-# `key:id`, a URL path or any other occurrence keeps the finding.
-JQ_REF_NAMED_COMMIT='def git_ref_tail:
-      test("(^|[^A-Za-z0-9_./-])((refs/(heads|tags|remotes/[A-Za-z0-9_.-]+)/)|((origin|upstream)/))?(feat|feature|fix|bugfix|hotfix|chore|release|docs|refactor|test|tests|ci|perf|build|style|revert)/([A-Za-z0-9_.-]+/)*$");
-    def ref_named_commit($s):
-      .RuleID == "generic-api-key"
-      and ((.Secret // "") | test("^([0-9a-f]{40}|[0-9a-f]{64})$"))
-      and ((.Match // "") as $m
-           | ($m | test("^[A-Za-z0-9.]+(-[A-Za-z0-9.]+)+(: |, | -> | => )[0-9a-f]+[ \u0027\";.,)]?$"))
-             and (($s | split($m)) as $p
-                  | ($p | length) > 1
-                    and all(range(0; ($p | length) - 1);
-                            (($p[.] | split("\n") | last) // "") | git_ref_tail)));'
-
+# `jq -c "$JQ_SHAPE_SAFE_WALK"'<program>'`. The program masks by the same words
+# (is_type_word and is_schema_word in native/hook-core/src/secrets/mask.rs).
 JQ_SHAPE_SAFE_WALK='def protocol_discriminator($key): . as $v
     | ($key == "type" or $key == "media_type" or $key == "mimeType"
        or $key == "mediaType" or $key == "encoding" or $key == "mode"
@@ -8126,7 +7713,7 @@ def restore_binary_payloads($orig):
 '
 
 # Treat malformed byte counts as over-cap so callers fail closed. Keeping the
-# limit in one helper aligns PostToolUse, gitleaks, and exec preflights.
+# limit in one helper keeps PostToolUse, prompts and exec alike.
 OUTPUT_SCAN_MAX_BYTES=327680
 output_scan_input_exceeds_cap() {
   output_byte_count "$1" || return 0
@@ -8829,25 +8416,11 @@ emit_secret_free_post_tool_replacement() {
 }
 
 # Why the output was masked whole instead of value by value, for the notices:
-# size, large, raw, records, replace, printenv, pack, pack-error, late, failed,
-# unsaved, unread or error. Empty when only the values found were masked. A whole mask reads as "a
-# secret was found" unless its notice says otherwise.
+# size, pack, pack-error, late, failed, unsaved, unread or error. Empty when only
+# the values found were masked. A whole mask reads as "a secret was found" unless
+# its notice says otherwise.
 WHOLE_MASK_REASON=
 WHOLE_MASK_BYTES=
-
-# Names why a detector bundle that failed to parse or came back whole_leaf for
-# the scanned text $1 masks the whole output: that text over the scan cap, too
-# many records, or a failure.
-whole_mask_bundle_reason() {
-  [ -z "$WHOLE_MASK_REASON" ] || return 0
-  if [ "$BUNDLE_MODE" != whole_leaf ]; then
-    WHOLE_MASK_REASON=error
-  elif output_scan_input_exceeds_cap "$1"; then
-    WHOLE_MASK_REASON=size WHOLE_MASK_BYTES=$output_bytes
-  else
-    WHOLE_MASK_REASON=records
-  fi
-}
 
 # Sets wm_cause to the clause that follows "masked the whole ... output".
 whole_mask_cause() {
@@ -8858,11 +8431,6 @@ whole_mask_cause() {
   esac
   case $WHOLE_MASK_REASON in
     size) wm_cause="without scanning it: $wm_size the $OUTPUT_SCAN_MAX_BYTES-byte scan limit, so no secret was necessarily found. $wm_narrow" ;;
-    large) wm_cause="instead of value by value: $wm_size the ${OUTPUT_LARGE_PROBE_BYTES:-262144}-byte limit for masking value by value, and it holds a secret-like assignment. $wm_narrow" ;;
-    raw) wm_cause="instead of value by value: it has bytes that are not UTF-8, is over 65536 bytes, and holds a secret-like assignment. $wm_narrow" ;;
-    records) wm_cause="instead of value by value: it holds more secret-like values than are masked one by one (over 256 values or 64 KiB of them). $wm_narrow" ;;
-    replace) wm_cause='because secret-like values were found in it that masking one value at a time left in place' ;;
-    printenv) wm_cause='because the command prints an environment variable with a secret-like name' ;;
     pack) wm_cause='because policy pack mask rules matched more than 256 spans or 64 KiB of it' ;;
     pack-error) wm_cause='because policy pack mask rules could not run on it, so no rule necessarily matched' ;;
     late) wm_cause="because its check did not finish within the hook time limit, so no secret was necessarily found. $wm_narrow" ;;
@@ -9847,12 +9415,7 @@ state_log_append() {
 unmasked_record() {
   [ "${AGENT_GUARD_LOG_MODE:-on}" = on ] || return 0
   ur_dir=$(audit_directory create) || return 0
-  case "$GITLEAKS_PROBE_STATE:$GITLEAKS_PROBE_DETAIL" in
-    runtime-failure:timeout) ur_reason='gitleaks-timeout' ;;
-    missing:*) ur_reason='gitleaks-missing' ;;
-    runtime-failure:*|unparseable:*|unsupported:*) ur_reason='gitleaks-failed' ;;
-    *) ur_reason='check-failed' ;;
-  esac
+  if secrets_ready; then ur_reason=check-failed; else ur_reason=program-missing; fi
   state_log_append "$ur_dir/unmasked.jsonl" \
     "{\"schema\":1,\"time\":$(date +%s),\"reason\":\"$ur_reason\"}" || :
 }
@@ -10225,50 +9788,6 @@ personal_secret_scope() {
 }
 AG_SECRET_EXCEPTIONS=
 
-# Prints the SHA-256 of the Secret of each finding in gitleaks report $1, in
-# order, as a JSON array; "" for one that is no plain text.
-personal_report_sums() {
-  gitleaks_clean_cache_hasher || return 1
-  jq -r '.[] | .Secret
-      | if type == "string" and (test("[[:cntrl:]]") | not) then . else "" end' "$1" \
-    | while IFS= read -r prs_secret; do
-        prs_sum=
-        [ -z "$prs_secret" ] || prs_sum=$(printf '%s' "$prs_secret" | gitleaks_clean_cache_hash -) || prs_sum=
-        printf '%s\n' "${prs_sum%% *}"
-      done | jq -Rsc 'split("\n") | .[:-1]'
-}
-
-# Status 0 when every finding in gitleaks report $1 is a heuristic one that an
-# exception in AG_SECRET_EXCEPTIONS lets through by rule and exact value, and
-# their use was audited.
-personal_secret_covered() {
-  psc_sums='[]'
-  case $AG_SECRET_EXCEPTIONS in
-    *'"value_sha256"'*) psc_sums=$(personal_report_sums "$1") || return 1 ;;
-  esac
-  psc_verdict=$(printf '%s' "$AG_SECRET_EXCEPTIONS" | jq -r --slurpfile report "$1" --argjson sums "$psc_sums" '
-    . as $ex | $report[0]
-    | if type != "array" or length == 0 then "N []"
-      else
-        [to_entries[] | .key as $i | .value as $f
-         | [$ex[] | select(($f.RuleID | type) == "string" and ($f.Secret | type) == "string"
-             and .scope.finding.rule == $f.RuleID
-             and (.scope.finding.value == $f.Secret
-                  or (.scope.finding.value_sha256 != null and .scope.finding.value_sha256 == $sums[$i])))]] as $m
-        | if all($m[]; any(.[]; (.expired or .forbidden) | not)) then
-            "Y " + ([$m[][] | select((.expired or .forbidden) | not)] | unique_by([.pack, .rule]) | tojson)
-          else
-            "N " + ([$m[][] | select(.expired or .forbidden)] | unique_by([.pack, .rule]) | tojson)
-          end
-      end') || return 1
-  case $psc_verdict in
-    'Y '*) personal_exception_audit secret "${psc_verdict#Y }" allow ;;
-    'N []') return 1 ;;
-    'N '*) personal_exception_unusable secret "${psc_verdict#N }"; return 1 ;;
-    *) return 1 ;;
-  esac
-}
-
 # Sets AG_OUTPUT_EXCEPTIONS to the exceptions of check output that name tool
 # $tool and take the work tree of the event's own cwd, or to nothing. Only
 # PostToolUse and PostToolUseFailure call it, where hook_input_run still has
@@ -10281,51 +9800,6 @@ personal_output_scope() {
   ! personal_exception_scope output "$pos_cwd" || AG_OUTPUT_EXCEPTIONS=$pe_scoped
 }
 AG_OUTPUT_EXCEPTIONS=
-
-# A finding is taken by an exception when its rule is the exception's, its
-# Secret is the exception's value, has its SHA-256 ($sums, by finding) or has
-# the named shape, and, with a key, the name before the first = or : of its
-# Match (spaces and quotes stripped) is that key. With $plan 1 it prints the
-# exceptions that take a finding and can be used, then those that only an
-# expired or forbidden exception takes; otherwise the Secret of each finding
-# that no exception in $ex takes.
-PERSONAL_OUTPUT_JQ='
-def name: (.Match | strings | capture("\\A(?<n>[^=:]*)[=:]") | .n
-  | gsub("\\A[\\s\"\u0027\u0060]+|[\\s\"\u0027\u0060]+\\z"; "")) // null;
-def takes($f; $sum):
-  .scope.finding as $s
-  | $s.rule == $f.RuleID and ($f.Secret | type) == "string"
-    and (if $s.value != null then $s.value == $f.Secret
-         elif $s.value_sha256 != null then $s.value_sha256 == $sum
-         else $f.Secret | test("\\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\z") end)
-    and ($s.key == null or $s.key == ($f | name));
-if length == 0 or any(.[]; type != "array") then error("invalid scanner report") else .[] end
-| [to_entries[] | .key as $i | .value as $f | {f: $f, m: [$ex[] | select(takes($f; $sums[$i]))]}] as $rows
-| if $plan == "1" then
-    ([$rows[].m[] | select((.expired or .forbidden) | not)] | unique_by([.pack, .rule])),
-    ([$rows[] | select(any(.m[]; (.expired or .forbidden) | not) | not) | .m[]] | unique_by([.pack, .rule]))
-  else $rows[] | select(.m == []) | .f.Secret // empty | select(type == "string" and length > 0) end'
-
-# Prints the Secret of each finding in gitleaks report $1 as a JSON string,
-# except those of findings that an exception in AG_OUTPUT_EXCEPTIONS takes.
-# Their use is audited first; one that cannot be recorded takes nothing. An
-# exception that is expired or forbidden takes nothing and says so.
-personal_output_records() {
-  por_sums='[]'
-  case $AG_OUTPUT_EXCEPTIONS in
-    *'"value_sha256"'*) por_sums=$(personal_report_sums "$1") || return 1 ;;
-  esac
-  por_plan=$(jq -sc --argjson ex "$AG_OUTPUT_EXCEPTIONS" --argjson sums "$por_sums" --arg plan 1 \
-    "$PERSONAL_OUTPUT_JQ" "$1" 2>/dev/null) || return 1
-  por_used=${por_plan%%
-*}
-  por_unusable=${por_plan#*
-}
-  [ "$por_unusable" = '[]' ] || personal_exception_unusable output "$por_unusable"
-  [ "$por_used" = '[]' ] || personal_exception_audit output "$por_used" allow || por_used='[]'
-  jq -sc --argjson ex "$por_used" --argjson sums "$por_sums" --arg plan 0 \
-    "$PERSONAL_OUTPUT_JQ" "$1" 2>/dev/null
-}
 
 # The pack engine, one jq program. Input: the pack files; $evs the hook input;
 # $files [layer, path] in reading order. Output lines, each a tag and a space:
@@ -11408,12 +10882,12 @@ hook_post_tool_failure() {
     post_tool_failure_unverified "$input" "$(degraded_hook_message)"
     return 0
   fi
-  # The output detectors take the value as a JSON string. An event without an
-  # error field is not one this hook knows, so it passes through.
+  # An event without an error field is not one this hook knows, so it passes
+  # through.
   # The input file is written after the scanner check, which writes files of
   # its own, and let go once the error and the tool name are read.
   hook_input_file_write
-  if ! failure_output=$(hook_input_run jq -c '
+  if ! failure_output=$(hook_input_run jq -r '
       .error | if . == null then empty
                elif type == "string" then .
                else tojson end' 2>/dev/null); then
@@ -11422,9 +10896,7 @@ hook_post_tool_failure() {
       "$PROGRAM: the failed tool output could not be parsed;"
     return 0
   fi
-  case "$failure_output" in ''|'""') hook_input_file_release; return 0 ;; esac
-  # The detector treats an over-cap value as one whole-leaf secret. That is
-  # right for a rewrite, but here it would report an exposure nobody saw.
+  [ -n "$failure_output" ] || { hook_input_file_release; return 0; }
   if output_scan_input_exceeds_cap "$failure_output"; then
     hook_input_file_release
     post_tool_failure_unverified "$input" \
@@ -11436,19 +10908,17 @@ hook_post_tool_failure() {
   personal_exceptions_load "$input" PostToolUseFailure
   personal_output_scope
   hook_input_file_release
-  if is_figma_mcp_tool "$failure_tool"; then
-    failure_output=$(figma_file_key_scan_view "$failure_output")
-  fi
-  failure_bundle=
-  if ! failure_bundle=$(detect_output_secret_bundle "$failure_output" probe) \
-    || ! classify_secret_bundle "$failure_bundle"; then
-    post_tool_failure_unverified "$input" \
-      "$PROGRAM: the failed tool output could not be scanned;"
-    return 0
-  fi
-  if [ "$BUNDLE_MODE" != whole_leaf ] && [ "$BUNDLE_SECRETS" = '[]' ]; then
-    return 0
-  fi
+  AG_SECRET_EXCEPTIONS=$AG_OUTPUT_EXCEPTIONS
+  scan_text_direct "the failed tool output" "$failure_output" output 2>/dev/null
+  case $? in
+    0) return 0 ;;
+    1) ;;
+    *)
+      post_tool_failure_unverified "$input" \
+        "$PROGRAM: the failed tool output could not be scanned;"
+      return 0
+      ;;
+  esac
   audit_note warned
   info "$PROGRAM: a failed tool's output contains secret-like values; they reached the model unmasked because Claude Code cannot replace a failed tool result"
   post_tool_failure_context "$PROGRAM: the output of this failed tool call contains a secret-like value (category: secret-like value, found by the detectors that mask successful tool output). It was NOT masked: Claude Code does not let a PostToolUseFailure hook replace a failed tool's output (host limit, anthropics/claude-code#97278). Do not repeat, quote, transform, or use that value in any reply or later tool call. Tell the user that a credential may have been exposed in a failed tool result and may need rotating."
@@ -11631,51 +11101,9 @@ shell_init_block_state() {
   esac
 }
 
-# One line, once per install, for a user who could use the warm helper but
-# has none: this platform has a helper release, the selected gitleaks is the
-# official build the helper answers (gitleaks_helper_blocker), its socket path
-# fits, and neither the helper nor the state directory is turned off. The
-# private state directory records that it was shown, so the line never comes
-# back, and also that the gitleaks file was another build, under the probe
-# cache's identity of that file, so the same file is not hashed again at each
-# session start. A line it cannot record is not shown, and without the state
-# directory (AGENT_GUARD_LOG_MODE=off) there is none. It reads files, starts no
-# gitleaks and changes no decision. Sets GITLEAKS_HELPER_HINT.
-session_start_helper_hint() {
-  GITLEAKS_HELPER_HINT=
-  [ -z "${AGENT_GUARD_GITLEAKS_HELPER:-}" ] && [ -z "${AGENT_GUARD_GITLEAKS_BIN:-}" ] \
-    && [ "${AGENT_GUARD_LOG_MODE:-on}" != off ] && [ -n "$AG_STATE_DIR" ] || return 1
-  ag_hh_file=$AG_STATE_DIR/gitleaks-helper-hint
-  [ ! -e "$GITLEAKS_PRIVATE_BIN_DIR/gitleaks-helper" ] && [ ! -L "$GITLEAKS_PRIVATE_BIN_DIR/gitleaks-helper" ] \
-    && [ ! -L "$ag_hh_file" ] && [ ! -d "$ag_hh_file" ] || return 1
-  ag_hh_seen=
-  if [ -e "$ag_hh_file" ]; then
-    IFS= read -r ag_hh_seen <"$ag_hh_file" 2>/dev/null || :
-    [ "$ag_hh_seen" != shown ] || return 1
-  fi
-  [ "$GITLEAKS_PROBE_STATE" = ready ] && [ -n "$GITLEAKS_READY_BIN" ] || return 1
-  [ -z "$GITLEAKS_PROBE_CACHE_KEY" ] || [ "$ag_hh_seen" != "other $GITLEAKS_PROBE_CACHE_KEY" ] || return 1
-  gitleaks_helper_state_usable && gitleaks_helper_blocker "$GITLEAKS_READY_BIN" || return 1
-  if [ -n "$helper_blocker" ]; then
-    [ -z "$GITLEAKS_PROBE_CACHE_KEY" ] || session_start_helper_hint_record "other $GITLEAKS_PROBE_CACHE_KEY"
-    return 1
-  fi
-  session_start_helper_hint_record shown || return 1
-  cli_ref_init
-  GITLEAKS_HELPER_HINT="agent-guard: the optional warm gitleaks helper makes hooks faster; install it with: $AG_CLI_REF_HOOK setup --install-gitleaks-helper"
-}
-
-session_start_helper_hint_record() {
-  ag_hh_tmp=$(umask 077; mktemp "$ag_hh_file.XXXXXX" 2>/dev/null) || return 1
-  if ! { printf '%s\n' "$1" >"$ag_hh_tmp" && mv -f "$ag_hh_tmp" "$ag_hh_file"; } 2>/dev/null; then
-    rm -f "$ag_hh_tmp" 2>/dev/null || :
-    return 1
-  fi
-}
-
 hook_session_start() {
   message=
-  if ! hook_dependencies_ready once || ! command -v git >/dev/null 2>&1; then
+  if ! hook_dependencies_ready || ! command -v git >/dev/null 2>&1; then
     message=$(degraded_hook_message)
   fi
 
@@ -11742,9 +11170,8 @@ hook_session_start() {
   if [ "${AGENT_GUARD_INFRA_FAILURE_MODE:-}" = open ]; then
     user_message="${user_message:+$user_message }agent-guard: the next stable release removes AGENT_GUARD_INFRA_FAILURE_MODE=open, so delete that line from ~/.config/agent-guard/settings or change it to closed."
   fi
-  if session_start_helper_hint; then
-    if [ -n "$user_message" ]; then user_message="$user_message $GITLEAKS_HELPER_HINT"; else user_message=$GITLEAKS_HELPER_HINT; fi
-  fi
+  retired_notice=$(retired_settings_notice)
+  [ -z "$retired_notice" ] || user_message="${user_message:+$user_message }$retired_notice"
   [ -n "$user_message" ] || return 0
   case "${AGENT_GUARD_HOOK_HOST:-claude}" in
     codex)
@@ -11769,213 +11196,6 @@ hook_session_start() {
 # enabled), prints the REDACTED text, and propagates the command's exit code.
 # Capture is BUFFERED, so this is for NON-INTERACTIVE info
 # commands (env / secret / config dumps), not TUIs or streaming programs.
-
-# Apply collision-safe framed secret records from $2 to plaintext $1,
-# de-duplicating context-aware mappings and sorting within each mapping class.
-redact_plaintext_framed() {
-  text=$1
-  secret_file=$2
-  printf '%s' "$text" | LC_ALL=C awk -v secret_file="$secret_file" '
-    function add_mapping(literal, replacement, contextual, bounded, key) {
-      key = contextual ":" bounded ":" length(literal) ":" literal \
-        ":" length(replacement) ":" replacement
-      if (length(literal) > 0 && !seen[key]) {
-        seen[key] = 1
-        lit[++count] = literal
-        rep[count] = replacement
-        ctx[count] = contextual
-        bnd[count] = bounded
-      }
-    }
-    function consume_record(value, tag, payload) {
-      tag = substr(value, 1, 1)
-      payload = substr(value, 2)
-      if (tag == "S") {
-        plain_lit[payload] = 1
-        add_mapping(payload, "[REDACTED]", 0, 0)
-      } else if (tag == "B") add_mapping(payload, "[REDACTED]", 0, 1)
-      else if (tag == "L") pending_literal = payload
-      else if (tag == "R") {
-        add_mapping(pending_literal, payload, 1, 0)
-        pending_literal = ""
-      }
-    }
-    # The bounded rule of redact_tool_response_json, on bytes: before is up to
-    # three bytes ahead of an occurrence, after up to two bytes behind it.
-    function glue_before(before,   n, c, p) {
-      n = length(before)
-      if (n == 0) return 0
-      c = substr(before, n, 1)
-      p = (n >= 2) ? substr(before, n - 1, 1) : ""
-      if (p c == ":-") return 0
-      if (before ~ /(^|[ \t\n])-[A-Za-z]$/) return 0
-      if (c ~ /[A-Za-z0-9_-]/) {
-        if (c ~ /[A-Za-z]/ && p == "\\") return 0
-        if (n == 3 && before ~ /^%[0-9A-Fa-f][0-9A-Fa-f]$/) return 0
-        return 1
-      }
-      return c == "." && p ~ /^[A-Za-z0-9_]$/
-    }
-    function glue_after(after,   c) {
-      c = substr(after, 1, 1)
-      if (c ~ /^[A-Za-z0-9_-]$/) return 1
-      return c == "." && substr(after, 2, 1) ~ /^[A-Za-z0-9_]$/
-    }
-    function glued(text_before, text_after, head,   n) {
-      # The hyphen of `${NAME-` ends a name, as the `:-` form does.
-      if (head ~ /[$][{][A-Za-z_][A-Za-z0-9_]*-$/) return glue_after(text_after)
-      n = length(text_before)
-      if (n > 3) text_before = substr(text_before, n - 2)
-      return glue_before(text_before) || glue_after(text_after)
-    }
-    function feed_framed(line, i, ch, n, pieces) {
-      record_ended_at_boundary = 0
-      # Without escape bytes every RS is structural. Consume whole spans
-      # instead of repeatedly copying a long literal one byte at a time.
-      # Escaped records retain the byte-wise state machine below.
-      if (!escaped && index(line, escape) == 0) {
-        n = split(line, pieces, boundary)
-        for (i = 1; i < n; i++) {
-          consume_record(record pieces[i])
-          record = ""
-        }
-        record = record pieces[n]
-        record_ended_at_boundary = (n > 1 && pieces[n] == "")
-        if (!record_ended_at_boundary) record = record "\n"
-        return
-      }
-      for (i = 1; i <= length(line); i++) {
-        ch = substr(line, i, 1)
-        if (escaped) {
-          record = record ch
-          escaped = 0
-          record_ended_at_boundary = 0
-        } else if (ch == escape) {
-          escaped = 1
-          record_ended_at_boundary = 0
-        } else if (ch == boundary) {
-          consume_record(record)
-          record = ""
-          record_ended_at_boundary = 1
-        } else {
-          record = record ch
-          record_ended_at_boundary = 0
-        }
-      }
-      if (!record_ended_at_boundary) record = record "\n"
-    }
-    BEGIN {
-      boundary = sprintf("%c", 30)
-      escape = sprintf("%c", 31)
-      while ((status = getline line < secret_file) > 0) feed_framed(line)
-      close(secret_file)
-      if (status < 0) read_error = 1
-      for (i = 2; i <= count; i++) {
-        value = lit[i]
-        replacement = rep[i]
-        contextual = ctx[i]
-        bounded = bnd[i]
-        j = i - 1
-        while (j >= 1 &&
-               (ctx[j] < contextual ||
-                (ctx[j] == contextual &&
-                 length(lit[j]) < length(value)))) {
-          lit[j + 1] = lit[j]
-          rep[j + 1] = rep[j]
-          ctx[j + 1] = ctx[j]
-          bnd[j + 1] = bnd[j]
-          j--
-        }
-        lit[j + 1] = value
-        rep[j + 1] = replacement
-        ctx[j + 1] = contextual
-        bnd[j + 1] = bounded
-      }
-    }
-    { buf = (NR == 1 ? $0 : buf ORS $0) }
-    END {
-      if (read_error) exit 2
-      if (count > 256 || count * (length(buf) + 1) > 8000000) exit 3
-      for (i = 1; i <= count; i++) {
-        value = lit[i]
-        replacement = rep[i]
-        contextual = ctx[i]
-        # A plain record of the same literal wins over a bounded one.
-        bounded = bnd[i] && !(value in plain_lit)
-        out = ""
-        previous = ""
-        expansion = ""
-        at = index(buf, value)
-        while (at > 0) {
-          after = substr(buf, at + length(value), 1)
-          if (bounded) {
-            head = expansion substr(buf, 1, at - 1)
-            out = out substr(buf, 1, at - 1) \
-              (glued(previous substr(buf, 1, at - 1),
-                     substr(buf, at + length(value), 2), head) ? value : replacement)
-            previous = value
-            # A still open `${NAME` may hold this occurrence; carry it past.
-            head = head value
-            expansion = match(head, /[$][{][A-Za-z0-9_]*$/) ? substr(head, RSTART) : ""
-          } else if (!contextual || after == "" || after == ORS ||
-              after ~ /[ \t,;]/)
-            out = out substr(buf, 1, at - 1) replacement
-          else
-            out = out substr(buf, 1, at - 1) value
-          buf = substr(buf, at + length(value))
-          at = index(buf, value)
-        }
-        buf = out buf
-      }
-      printf "%s", buf
-    }
-  '
-}
-
-# Literal (non-regex) replacement of every detected secret in $1 with [REDACTED],
-# processing longest-first so a shorter secret that is a prefix of a longer one
-# cannot strand the tail (mirrors the rationale in redact_tool_response_json).
-# The secret list is a de-duplicated JSON string array. jq orders and frames it;
-# byte-oriented awk applies literal index()/substr() replacement so unrelated
-# non-UTF-8 output is preserved. Prints the redacted text with no added trailing
-# newline (the caller re-adds one).
-redact_plaintext_literal() {
-  text=$1
-  secrets=$2
-  secret_file=$(mktemp_file) || return 1
-  if ! printf '%s' "$secrets" \
-    | jq -c '
-        map(if type == "string"
-            then ["S" + .]
-            elif type == "object" and .bounded == true
-                 and (.literal | type) == "string"
-            then ["B" + .literal]
-            elif (type == "object"
-                  and (.literal | type) == "string"
-                  and (.replacement | type) == "string")
-            then ["L" + .literal, "R" + .replacement]
-            else []
-            end)
-        | (add // [])
-      ' 2>/dev/null \
-    | frame_json_string_leaves >"$secret_file" 2>/dev/null; then
-    rm -f "$secret_file"
-    return 1
-  fi
-
-  redact_plaintext_framed "$text" "$secret_file"
-  status=$?
-  rm -f "$secret_file"
-  return "$status"
-}
-
-# Fail closed for exec: the whole output becomes [REDACTED]. Same shell, so
-# both names reach do_exec. $1 is the WHOLE_MASK_REASON; the first one stands.
-exec_mask_all() {
-  masked='[REDACTED]'
-  output_fully_masked=1
-  [ -n "$WHOLE_MASK_REASON" ] || WHOLE_MASK_REASON=$1
-}
 
 exec_usage() {
   cat >&2 <<EOF
@@ -12002,7 +11222,7 @@ do_exec() {
   pii_skip_set
   if output_redact_enabled; then
     need_cmd jq
-    need_gitleaks
+    need_secrets_program
   fi
   if [ "$PII_HOOK_MODE" = mask ]; then
     need_cmd awk
@@ -12016,106 +11236,16 @@ do_exec() {
   ag_known_value_base=
 
   # Secret-literal redaction (AGENT_GUARD_OUTPUT_REDACT, default mask). Fails
-  # closed: on any detector error the whole output is replaced with [REDACTED].
-  if output_redact_enabled; then
-    invalid_output=0
-    output_fully_masked=0
-    response=''
-    # Avoid materializing oversized plaintext as JSON or invoking any detector;
-    # match PostToolUse by conservatively masking it before bounded scan work.
-    if output_scan_input_exceeds_cap "$masked"; then
-      WHOLE_MASK_BYTES=$output_bytes
-      exec_mask_all size
-    else
-      # Keep detection input tied to the original capture. The raw assignment
-      # pass below may insert [REDACTED], which must not become a new candidate.
-      response=$(printf '%s' "$masked" | jq -Rs . 2>/dev/null) || response=''
-
-      # Scan assignment-shaped plaintext before jq-decoded records only when jq
-      # cannot round-trip the captured bytes. jq replaces invalid UTF-8 with
-      # U+FFFD, which would otherwise make that secret literal impossible to
-      # match. Valid text stays on the established single replacement path.
-      decoded=$(printf '%s' "$response" | jq -rj . 2>/dev/null) || decoded=''
-      if [ "$decoded" != "$masked" ]; then
-        invalid_output=1
-        if printenv_requests_secretish_name "$@"; then
-          exec_mask_all printenv
-        else
-          raw_bytes=$(printf '%s' "$masked" | LC_ALL=C wc -c | tr -d ' ')
-          case "$raw_bytes" in
-            ''|*[!0-9]*)
-              exec_mask_all error
-              ;;
-            *)
-              if [ "$raw_bytes" -gt 65536 ]; then
-                # Preserve detector failure before interpreting its marker; grep
-                # would turn an empty failed probe into an ordinary no-match.
-                raw_probe_status=0
-                raw_probe_result=$(printf '%s' "$masked" \
-                  | secretish_env_values probe_raw 2>/dev/null) || raw_probe_status=$?
-                if [ "$raw_probe_status" -ne 0 ]; then
-                  exec_mask_all error
-                elif [ -n "$raw_probe_result" ]; then
-                  exec_mask_all raw
-                fi
-              else
-                raw_secret_file=$(mktemp_file) || raw_secret_file=''
-                if [ -z "$raw_secret_file" ]; then
-                  exec_mask_all error
-                else
-                  # Check the producer before invoking the detector: POSIX
-                  # pipelines otherwise hide an empty or partial framing error.
-                  # Successful framing ends in RS, preserving trailing LFs.
-                  if ! raw_framed=$(printf '%s' "$masked" \
-                    | frame_plaintext_leaf 2>/dev/null) \
-                    || ! printf '%s' "$raw_framed" \
-                      | secretish_env_values framed >"$raw_secret_file" 2>/dev/null; then
-                    exec_mask_all error
-                  elif [ -s "$raw_secret_file" ]; then
-                    if r=$(redact_plaintext_framed \
-                      "$masked" "$raw_secret_file" 2>/dev/null) \
-                      && [ -n "$r" ]; then
-                      masked=$r
-                    else
-                      exec_mask_all replace
-                    fi
-                  fi
-                  rm -f "$raw_secret_file"
-                fi
-              fi
-              ;;
-          esac
-        fi
-      fi
+  # closed: when the search does not finish, the whole output is replaced with
+  # [REDACTED].
+  if output_redact_enabled && [ -n "$out" ]; then
+    if output_scan_input_exceeds_cap "$out"; then
+      WHOLE_MASK_REASON=size WHOLE_MASK_BYTES=$output_bytes
+    elif ! masked=$(printf '%s' "$out" | secrets_mask mask text "$@") || [ -z "$masked" ]; then
+      WHOLE_MASK_REASON=error
     fi
-
-    secret_bundle=''
-    if [ "$output_fully_masked" -eq 0 ]; then
-      # The raw pass already handled invalid-byte assignments exactly. The
-      # bundle helper skips only that JSON env heuristic while keeping every
-      # detector and bundler stage atomic.
-      if ! secret_bundle=$(detect_exec_secret_bundle \
-        "$response" "$invalid_output" "$@"); then
-        exec_mask_all error
-        secret_bundle=''
-      fi
-    fi
-    if [ -n "$secret_bundle" ]; then
-      if ! classify_secret_bundle "$secret_bundle" \
-          || [ "$BUNDLE_MODE" = whole_leaf ]; then
-        whole_mask_bundle_reason "$response"
-        exec_mask_all
-      elif [ "$BUNDLE_SECRETS" != '[]' ]; then
-        secrets=$BUNDLE_SECRETS
-        if r=$(redact_plaintext_literal "$masked" "$secrets" 2>/dev/null) \
-          && [ -n "$r" ]; then
-          masked=$r
-        else
-          exec_mask_all replace
-        fi
-      fi
-    fi
-    if [ "$output_fully_masked" -eq 1 ]; then
+    if [ -n "$WHOLE_MASK_REASON" ]; then
+      masked='[REDACTED]'
       whole_mask_cause
       info "$PROGRAM: masked the whole command output $wm_cause"
     fi
@@ -12199,8 +11329,8 @@ EOF
 #     (`/bin/cat`), `source`/`.`, `python -c 'open(...)'`, redirection (`< file`).
 #   * gated on $CLAUDECODE so it is INERT in your normal terminal — cat/head/tail
 #     behave exactly as before there; masking only kicks in inside Claude Code.
-#   * `exec` buffers combined output (no streaming/paging) and adds a gitleaks
-#     scan per call, so wrap only cheap, interactive dump commands.
+#   * `exec` buffers combined output (no streaming/paging) and searches it
+#     on every call, so wrap only cheap, interactive dump commands.
 #   * output redirected to a file runs the real command directly when the
 #     wrapper is certain of it (__agentguard_stdout_is_user_file); pipes and
 #     anything uncertain still go through `exec`.
@@ -12665,7 +11795,7 @@ EOF
 # shell_init_resolver or the bootstrap body do_setup_shell assembles changes;
 # tests/setup-shell.sh pins a hash of the body for the current number and fails
 # when the body changes without a bump.
-SHELL_INIT_BOOTSTRAP_FORMAT=4
+SHELL_INIT_BOOTSTRAP_FORMAT=5
 SHELL_INIT_BOOTSTRAP_STAMP_PREFIX='# agent-guard shell-init bootstrap v'
 SHELL_INIT_BOOTSTRAP_STAMP="$SHELL_INIT_BOOTSTRAP_STAMP_PREFIX$SHELL_INIT_BOOTSTRAP_FORMAT (managed by agent-guard setup-shell; rerun it to regenerate)"
 
@@ -12713,27 +11843,6 @@ shell_init_rc_has_block() {
   ' "$1" 2>/dev/null
 }
 
-# The `export PATH` line earlier `setup --install` releases printed for the
-# private gitleaks directory, or nothing without one.
-shell_init_gitleaks_path_line() {
-  case "$GITLEAKS_PRIVATE_BIN_DIR" in
-    /*) printf '%s\n' "export PATH=\"$GITLEAKS_PRIVATE_BIN_DIR:\$PATH\"" ;;
-  esac
-}
-
-# 0 when rc file $1 has SHELL_INIT_GITLEAKS_NOTE directly followed by that
-# exact line.
-shell_init_rc_gitleaks_lines() {
-  [ -f "$1" ] && [ -r "$1" ] || return 1
-  sgl_line=$(shell_init_gitleaks_path_line)
-  [ -n "$sgl_line" ] || return 1
-  AGENT_GUARD_RC_NOTE=$SHELL_INIT_GITLEAKS_NOTE AGENT_GUARD_RC_PATH=$sgl_line awk '
-    held && $0 == ENVIRON["AGENT_GUARD_RC_PATH"] { found = 1; exit }
-    { held = ($0 == ENVIRON["AGENT_GUARD_RC_NOTE"]) }
-    END { exit !found }
-  ' "$1" 2>/dev/null
-}
-
 # 0 when bootstrap file $1 starts with this CLI's format stamp or a newer one
 # (rerunning an older setup-shell would only downgrade it); 1 when the stamp is
 # missing or older.
@@ -12762,10 +11871,6 @@ doctor_shell_integration_report() {
     if dsi_flag=$(shell_init_rc_inline_block "$dsi_rc"); then
       info "$PROGRAM: shell integration: $dsi_rc still has the pre-v3.9 inline agent-guard block; rerun $AG_CLI_REF setup-shell --$dsi_sh$dsi_flag (or /agent-guard:setup-shell) to replace it with one line"
     fi
-    shell_init_rc_gitleaks_lines "$dsi_rc" || continue
-    dsi_flag=
-    [ "$(setup_shell_recorded_wrapping "$dsi_rc")" = on ] || dsi_flag=' --no-command-wrapping'
-    info "$PROGRAM: shell integration: $dsi_rc still has the two gitleaks PATH lines an earlier setup --install advised; rerun $AG_CLI_REF setup-shell --$dsi_sh$dsi_flag (or /agent-guard:setup-shell) to remove them: its block puts that directory on PATH"
   done
   for dsi_name in shell-init.sh shell-init-no-wrapping.sh; do
     dsi_init=$HOME/.agent-guard/$dsi_name
@@ -12819,9 +11924,7 @@ doctor_settings_report() {
           [ "$ds_words" -eq 0 ] || case ${AGENT_GUARD_PII_PROVIDER:-regex} in http|pleno) ds_ok=0 ;; esac
           ;;
         number)
-          # The runtime parsers drop leading zeros; the helper's Go Atoi also
-          # reads a leading plus sign.
-          case $ds_name:$ds_value in GITLEAKS_HELPER_*:+*) ds_value=${ds_value#+} ;; esac
+          # The runtime parsers drop leading zeros.
           ds_value=${ds_value#"${ds_value%%[!0]*}"}
           case $ds_value in
             '') ds_value=0 ;;
@@ -12842,7 +11945,6 @@ doctor_settings_report() {
       esac
       case $ds_kind in
         path) ds_shown=set ;;
-        helper) case $ds_value in /*) ds_shown=set ;; *) ds_shown="off (not an absolute path)" ;; esac ;;
         *)
           if [ "$ds_ok" -eq 0 ]; then
             ds_shown="unrecognized value; docs/configuration.md says how this setting treats one"
@@ -12861,6 +11963,9 @@ doctor_settings_report() {
     esac
     info "$PROGRAM: setting  AGENT_GUARD_$ds_name  $ds_shown"
   done; }
+  for ds_name in $(personal_settings_apply; retired_settings_in_use); do
+    info "$PROGRAM: setting  $ds_name  no longer changes anything; you can remove it"
+  done
   return 0
 }
 
@@ -12985,9 +12090,9 @@ do_doctor() {
   # Only the first argument matters: do_setup stops at --help and at any
   # argument it does not know. The message never repeats a value.
   case ${1:-} in
-    --install|--install-gitleaks-helper|--gitleaks-version|--gitleaks-version=*|--gitleaks-checksum|--gitleaks-checksum=*)
+    --install)
       cli_ref_init
-      die "doctor: install arguments are not accepted; to install, run $AG_CLI_REF setup with --install or --install-gitleaks-helper"
+      die "doctor: --install is not accepted, because doctor changes nothing; run $AG_CLI_REF setup --install"
       ;;
   esac
   do_setup "$@"
@@ -13063,10 +12168,10 @@ do_update() {
   # when this is unset. The installer starts without test settings.
   env -u AG_PLUGIN_TEST_MODE -u AGENT_GUARD_REPO \
     AGENT_GUARD_HOME="$ROOT_DIR" AGENT_GUARD_BIN_DIR="$update_bin_dir" \
-    AGENT_GUARD_GITLEAKS_BIN_DIR="$GITLEAKS_PRIVATE_BIN_DIR" sh "$update_script"
+    AGENT_GUARD_GITLEAKS_BIN_DIR="${AGENT_GUARD_GITLEAKS_BIN_DIR:-${HOME:+$HOME/.agent-guard/bin}}" sh "$update_script"
 }
 
-# Per-invocation temp workspace. Every scan temp file (gitleaks stdin captures,
+# Per-invocation temp workspace. Every scan temp file (the text that is searched,
 # read-loop payloads) may hold plaintext secrets, so route them all under one
 # directory (see mktemp_file) and remove it with a single trap on exit —
 # including the catchable signals a host sends to the hook's process group:
@@ -13075,8 +12180,8 @@ do_update() {
 # signal without a trap of its own, so each of the three has one. mktemp -d
 # makes the name unguessable; the PID in it only tells rundir_reap the owner.
 # Non-fatal: if the dir cannot be created, mktemp_file falls back to per-file
-# temps so no command breaks; only a scan of hook input, which runs from this
-# directory (gitleaks_hook_scan_dir), then reports that it could not run. A
+# temps so no command breaks; only a scan of a command's output, which goes
+# through a file there (scan_input_claim), then reports that it could not run. A
 # KILL (Codex kills a timed-out hook's group with it) runs no trap;
 # rundir_reap removes such leftovers later.
 # This is the process's only EXIT trap: a command running in this shell that
@@ -13105,7 +12210,7 @@ case "${1:-}:${2:-}" in check:--record-unmasked) AG_RECORD_UNMASKED=1 ;; *) AG_R
 # The second rm is for one that hooks/launch.sh killed at the time limit.
 # Logging is independent of stdout and never changes the guard's exit status.
 # SIGKILL cannot be trapped; a started-only record remains useful evidence.
-trap 'ag_final_status=$?; trap "" USR1; clear_gitleaks_probe_processes; clear_codex_trust_probe_processes; claude_block_capture_finish "$ag_final_status"; audit_finish "$ag_final_status"; [ -z "$AG_RECORD_UNMASKED" ] || [ "$ag_final_status" -eq 0 ] || unmasked_record;[ -z "$AGENT_GUARD_RUNDIR" ] || rm -rf "$AGENT_GUARD_RUNDIR" || rm -rf "$AGENT_GUARD_RUNDIR" 2>/dev/null; [ -z "$AG_EXIT_TMP_DIR" ] || rm -rf "$AG_EXIT_TMP_DIR"; exit "$ag_final_status"' 0
+trap 'ag_final_status=$?; trap "" USR1; clear_codex_trust_probe_processes; claude_block_capture_finish "$ag_final_status"; audit_finish "$ag_final_status"; [ -z "$AG_RECORD_UNMASKED" ] || [ "$ag_final_status" -eq 0 ] || unmasked_record;[ -z "$AGENT_GUARD_RUNDIR" ] || rm -rf "$AGENT_GUARD_RUNDIR" || rm -rf "$AGENT_GUARD_RUNDIR" 2>/dev/null; [ -z "$AG_EXIT_TMP_DIR" ] || rm -rf "$AG_EXIT_TMP_DIR"; exit "$ag_final_status"' 0
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -13219,13 +12324,8 @@ case "$cmd" in
   setup) shift; do_setup "$@" ;;
   setup-shell) shift; do_setup_shell "$@" ;;
   smoke-test) smoke_test ;;
-  checksum)
-    shift
-    cli_ref_init
-    AGENT_GUARD_CLI_REF=$AG_CLI_REF
-    export AGENT_GUARD_CLI_REF
-    exec sh "$ROOT_DIR/scripts/gitleaks-checksum.sh" "$@"
-    ;;
+  # The workflows of older versions may still ask for a gitleaks checksum.
+  checksum) info "$PROGRAM: checksum: there is no gitleaks to download anymore; remove this step" ;;
   version|--version) printf '%s %s\n' "$PROGRAM" "$VERSION" ;;
   ''|-h|--help|help) usage; exit 0 ;;
   *) usage; exit 2 ;;

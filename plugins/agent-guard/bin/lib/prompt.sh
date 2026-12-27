@@ -19,25 +19,6 @@ prompt_guard_mode() {
   esac
 }
 
-# Detection = gitleaks (rule-based) OR the streaming secret-ish KEY=value
-# assignment probe. The probe is what catches a pasted .env whose custom value
-# formats gitleaks has no rule for — the single most common prompt-leak shape.
-prompt_has_secretish_assignment() {
-  # Check each stage before consuming its output: a POSIX pipeline otherwise
-  # turns producer/detector failure into grep's ordinary no-match status.
-  # Framing ends with RS, so command substitution preserves its trailing LFs.
-  # A stage that fails is tried once more. On a stalled machine an awk can
-  # fail to start in the same call in which the scanner does not answer, and
-  # then this check is all that keeps a pasted value from the open policy.
-  for prompt_assignment_try in 1 2; do
-    prompt_assignment_framed=$(private_input "$1" frame_plaintext_leaf 2>/dev/null) || continue
-    prompt_assignment_result=$(private_input "$prompt_assignment_framed" secretish_env_values probe) || continue
-    [ -n "$prompt_assignment_result" ]
-    return
-  done
-  return 2
-}
-
 # Claude Code also runs UserPromptSubmit on messages nobody typed: a background
 # task's notification, a subagent's hand-back, another session's message. A
 # block drops them before the model sees them, and the block reason reaches
@@ -138,7 +119,7 @@ block_injected_prompt() {
   [ -n "$frame" ] || return 0
   # Ids and the path are echoed to the model, so drop them if they themselves
   # look secret-like or the check cannot run.
-  if ! injected_frame_is_clean "$frame"; then
+  if ! scan_text_direct "injected message label" "$frame" prompt >/dev/null 2>&1; then
     frame=$(injected_prompt_frame "$2" anon) || frame=
     [ -n "$frame" ] || return 0
   fi
@@ -151,13 +132,6 @@ block_injected_prompt() {
   fi
   info "$PROGRAM: blocked $label before it reached the model: it contains $3. It is framed as a message the host injected, so nobody will resubmit it; to recover it, $hint."
   exit 2
-}
-
-injected_frame_is_clean() {
-  scan_text_direct "injected message label" "$1" >/dev/null 2>&1 || return 1
-  frame_probe_status=0
-  prompt_has_secretish_assignment "$1" 2>/dev/null || frame_probe_status=$?
-  [ "$frame_probe_status" -eq 1 ]
 }
 
 # Sets INJECTION_NOTICE to the queued notices (the last ten) and clears the
@@ -416,7 +390,6 @@ hook_user_prompt() {
   # emit_prompt_response folds both messages into the single allowed object.
   notice=
   found=0
-  found_reason=
   # begin_infrastructure_failure leaves its reason in bif_detail. A check that
   # did not run says so on stderr in every call. Its notice goes out once per
   # interval, and a second failure in the same call gets none, so the reasons
@@ -429,10 +402,10 @@ hook_user_prompt() {
     [ -n "$notice" ] || prompt_unsaid=$bif_detail
     bif_detail=
   fi
-  scan_text_direct "user prompt" "$prompt"
+  scan_text_direct "user prompt" "$prompt" prompt
   case $? in
     0) ;;
-    1) found=1; found_by='a value matching a gitleaks rule'; found_reason=secret-rule ;;
+    1) found=1 ;;
     "$SCAN_STATUS_UNAVAILABLE")
       if [ "$HOOK_SCANNER_UNAVAILABLE" = 1 ]; then
         begin_infrastructure_failure "$input" "$(degraded_hook_message scanner)" scan
@@ -448,33 +421,6 @@ hook_user_prompt() {
       notice=${notice:-$INFRA_FAILURE_NOTICE}
       ;;
   esac
-  [ -z "$bif_detail" ] || [ -n "$INFRA_FAILURE_NOTICE" ] \
-    || prompt_unsaid="${prompt_unsaid:+$prompt_unsaid }$bif_detail"
-  bif_detail=
-  if [ "$found" -eq 0 ]; then
-    # The assignment probe is super-linear on one large leaf (measured ~0.6s at
-    # 128KB but ~23s at 874KB), which would burn the 10s host timeout and make
-    # the host kill the hook — a silent fail-open. Above the shared scan cap,
-    # skip the probe and route through the infra-failure policy instead:
-    # open warns (at most once per interval) and keeps the gitleaks verdict; closed blocks.
-    if output_scan_input_exceeds_cap "$prompt"; then
-      begin_infrastructure_failure "$input" \
-        "$PROGRAM: the prompt is too large for the assignment check (over $OUTPUT_SCAN_MAX_BYTES bytes; gitleaks rules were still applied), so send it in smaller parts or point to a file instead of pasting it;" scan
-      notice=${notice:-$INFRA_FAILURE_NOTICE}
-    else
-      prompt_probe_status=0
-      prompt_has_secretish_assignment "$prompt" || prompt_probe_status=$?
-      case "$prompt_probe_status" in
-        0) found=1; found_by='a secret-like KEY=value or key: value assignment'; found_reason=secret-assignment ;;
-        1) ;;
-        *)
-          begin_infrastructure_failure "$input" \
-            "$PROGRAM: the prompt assignment probe failed;" scan
-          notice=${notice:-$INFRA_FAILURE_NOTICE}
-          ;;
-      esac
-    fi
-  fi
   [ -z "$bif_detail" ] || [ -n "$INFRA_FAILURE_NOTICE" ] \
     || prompt_unsaid="${prompt_unsaid:+$prompt_unsaid }$bif_detail"
   infra_notice=$notice
@@ -501,8 +447,8 @@ hook_user_prompt() {
       return 0
       ;;
   esac
-  audit_reason "$found_reason"
-  block_injected_prompt "$input" "$prompt" "$found_by"
+  audit_reason secret-rule
+  block_injected_prompt "$input" "$prompt" 'a secret-like value'
   case "$prompt_mode" in
     mask)
       info "$PROGRAM: no host supports rewriting a submitted prompt yet, so mask degrades to block; remove the secret-like values and resubmit"
