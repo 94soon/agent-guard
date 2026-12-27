@@ -359,7 +359,7 @@ run_expect 0 "known dotenv values are masked only in deny-read mask mode" sh "$R
 # suite with one set, as an agent worker does, so it cannot depend on it (#619).
 run_expect 0 "CLI guidance names a command that runs for plugin-only installs" \
   env AGENT_GUARD_SHELL_INIT_VERSION=0.0.1 sh "$ROOT/tests/cli-guidance.sh"
-run_expect 0 "doctor refuses setup's install arguments and names setup" \
+run_expect 0 "doctor refuses the install arguments of setup and names it" \
   sh "$ROOT/tests/doctor-install-args.sh"
 run_expect 0 "doctor reports the settings it reads, values only when safe" \
   sh "$ROOT/tests/doctor-settings.sh"
