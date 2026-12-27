@@ -4729,4 +4729,4 @@ redact_tool_output_response() {
   return 0
 }
 
-AG_LIB_VERSION=3.22.7
+AG_LIB_VERSION=3.23.0
