@@ -23,6 +23,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Install zsh, for the tests of the shell integration
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends zsh
       - run: rustup toolchain install 1.85.1 --profile minimal --component clippy,rustfmt
       - run: cargo +1.85.1 fmt --check
       - run: cargo +1.85.1 clippy --locked --all-targets -- -D warnings

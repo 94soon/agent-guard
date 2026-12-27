@@ -49,6 +49,7 @@
 # unlisted: hook-instruction-count tests/fixtures/mock-gitleaks fallback without cc, which the runner has
 # unlisted: native-platforms Cargo\.lock the name of a lockfile that a check reads apart
 # unlisted: native-redaction Cargo\.lock the name of a lockfile that a check reads apart
+# unlisted: native-redaction Cargo\.toml bump-release-version.sh:65 rewrites its version, and rust.yml covers what it builds
 # unlisted: bash-parity Cargo\.lock the name of a lockfile that a check reads apart
 set -eu
 # Match bytes, not characters: git prints a name that is not valid UTF-8 as

@@ -107,6 +107,9 @@ jobs:
       - name: Build the program
         if: needs.release-evidence.outputs.reuse != 'true'
         uses: ./.github/actions/build-program
+        env:
+          # The scan reads every file here, also those that git ignores.
+          CARGO_TARGET_DIR: ${{ runner.temp }}/target
       - name: Scan for secrets
         if: needs.release-evidence.outputs.reuse != 'true'
         run: '"plugins/agent-guard/libexec/$(uname -sm)/agent-guard" scan-path .'
