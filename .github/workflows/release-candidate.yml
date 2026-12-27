@@ -100,7 +100,7 @@ jobs:
             "$RUNNER_TEMP/native-bin/gitleaks" "$RUNNER_TEMP/native-bin/jq" "$RUNNER_TEMP/evidence"
           cp plugins/agent-guard/libexec/agent-guard-hook plugins/agent-guard/libexec/agent-guard-hook.sha256 \
             "$RUNNER_TEMP/evidence/"
-      - name: Tag the candidate beside main and publish the prerelease
+      - name: Tag the candidate beside its branch and publish the prerelease
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -130,7 +130,9 @@ jobs:
             printf -- '- Built from %s; the tag is a commit beside it.\n' "$base"
             printf -- '- The CLI reports %s and the plugin version is %s-rc.%s.\n' "$RELEASE_VERSION" "$RELEASE_VERSION" "$CANDIDATE"
             printf -- '- libexec/agent-guard-hook in the plugin is the attached core; native-hook-differential.json is its comparison with the CLI alone.\n'
-            printf -- '- The program of 4.0 checks the calls that the macOS arm64 core is offered a second time. It decides nothing: its reason codes go to agent-guard-compare/answers.log beside the state folder.\n'
+            printf -- '- The program of 4.0 checks the calls that the macOS arm64 core is offered a second time. It decides nothing.\n'
+            printf -- '- Each such call adds a line to ${XDG_STATE_HOME:-~/.local/state}/agent-guard-compare/answers.log with seven fields: the time, the host, the hook, the tool, the exit status that was given, "pass" or the reason code of the new program, and its milliseconds. Nothing else is kept, and nothing is sent.\n'
+            printf -- '- To delete it: rm -r "${XDG_STATE_HOME:-$HOME/.local/state}/agent-guard-compare"\n'
             printf -- '- setup --install-gitleaks-helper downloads from v%s, which is not published; an installed helper keeps working.\n\n' "$RELEASE_VERSION"
             printf 'Claude Code:\n\n'
             printf '    claude plugin marketplace remove agent-guard\n'

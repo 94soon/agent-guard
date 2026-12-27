@@ -1,8 +1,8 @@
 #!/bin/sh
 # prepare-release-candidate.sh X.Y.Z N: turn this tree into release candidate
-# vX.Y.Z-rc.N. release-candidate.yml runs it on current main, builds the
+# vX.Y.Z-rc.N. release-candidate.yml runs it on the branch it was started for, builds the
 # native hook core into plugins/agent-guard/libexec and tags the result on a
-# commit beside main, so no branch ever holds a candidate.
+# commit beside that branch, so no branch ever holds a candidate.
 #
 # bin/agent-guard and bin/lib name X.Y.Z: their version lines hold digits and
 # dots only, and the core embeds those files. The plugin manifests and the
