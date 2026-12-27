@@ -11322,7 +11322,7 @@ else
   sed 's/^/  /' "$ERR"
 fi
 
-run_expect 0 "checksum URL and installer repository overrides are test seams, deprecated outside tests" \
+run_expect 0 "checksum URL and installer repository overrides are read only in test mode" \
   sh "$ROOT/tests/test-only-sources.sh"
 run_expect 0 "framed leaf fast path preserves detector records and errors" sh "$ROOT/tests/framed-leaves.sh"
 run_expect 0 "redaction plan preserves ordering, context and output budgets" sh "$ROOT/tests/redaction-plan.sh"

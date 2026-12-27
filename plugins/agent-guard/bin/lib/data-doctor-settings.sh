@@ -44,7 +44,5 @@ RUST_CORE_BIN path unset -
 PII_REDACT_URL path unset -
 GITLEAKS_HELPER_TRACE path unset -
 BIN path unset -
-BIN_DIR deprecated - gitleaks-dir
-GITLEAKS_CHECKSUMS_URL deprecated - outside-tests
-REPO deprecated - outside-tests'
+BIN_DIR deprecated - gitleaks-dir'
 AG_LIB_VERSION=3.22.7

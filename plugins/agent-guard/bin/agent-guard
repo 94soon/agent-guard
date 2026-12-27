@@ -12839,12 +12839,7 @@ doctor_settings_report() {
       esac
       case $ds_kind in
         path) ds_shown=set ;;
-        deprecated)
-          case $ds_accepted in
-            gitleaks-dir) ds_shown="set; deprecated as the gitleaks directory, still the installer link directory" ;;
-            *) ds_shown="set; deprecated outside tests" ;;
-          esac
-          ;;
+        deprecated) ds_shown="set; deprecated as the gitleaks directory, still the installer link directory" ;;
         helper) case $ds_value in /*) ds_shown=set ;; *) ds_shown="off (not an absolute path)" ;; esac ;;
         *)
           if [ "$ds_ok" -eq 0 ]; then
