@@ -40,7 +40,8 @@
 # unlisted: native-redaction tests/run\.sh most pull requests change it
 # unlisted: gitleaks-helper tests/run\.sh most pull requests change it
 # unlisted: native-redaction (plugins/agent-guard/\.(claude|codex)-plugin/plugin|(\.claude-plugin|\.agents/plugins)/marketplace|deployment/claude-managed-settings\.example)\.json every release pull request rewrites them
-# unlisted: native-redaction README\.md|\.gitignore names of files in temporary repositories, and bump-release-version.sh:58 rewrites the root README
+# unlisted: native-redaction README\.md|\.gitignore names of files in temporary repositories, and bump-release-version.sh rewrites the root README
+# unlisted: native-redaction (docs/integrations|SECURITY|plugins/agent-guard/SECURITY)\.md bump-release-version.sh rewrites the version they name, which no native code reads
 # unlisted: native-redaction LICENSE a word in a gitleaks.toml regex
 # unlisted: legacy-tools README\.md the name of a temporary file
 # unlisted: legacy-tools LICENSE a word in a gitleaks.toml regex

@@ -1,7 +1,9 @@
 #!/bin/sh
-# bump-release-version.sh X.Y.Z: write the release version into every tracked
-# file that names it. release.yml runs it before opening the release PR, and
-# native-redaction.yml runs it to test the native core against a bumped CLI.
+# bump-release-version.sh X.Y.Z [candidate]: write the release version into every
+# tracked file that names it. release.yml runs it before opening the release PR,
+# native-redaction.yml runs it to test the native core against a bumped CLI, and
+# prepare-release-candidate.sh passes "candidate", which leaves the GitHub Action
+# guidance naming the last release.
 set -eu
 v=${1:?release version X.Y.Z required}
 case $v in
@@ -56,6 +58,13 @@ if [ -f "$managed" ]; then
 fi
 # Replace any pinned semver in README install snippets (no-op if none).
 rewrite README.md sed -E "s|agent-guard@[0-9]+\.[0-9]+\.[0-9]+|agent-guard@${v}|g"
+# The exact version the GitHub Action guidance names. tests/repo-rules.sh holds
+# the same file list and fails when one disagrees with VERSION below.
+if [ "${2-}" != candidate ]; then
+  for f in docs/integrations.md SECURITY.md plugins/agent-guard/SECURITY.md; do
+    rewrite "$f" sed -E "s|@v[0-9]+\.[0-9]+\.[0-9]+|@v${v}|g"
+  done
+fi
 # Bump the VERSION constant the CLI reports via 'agent-guard version'.
 # Without this the binary ships a stale literal even after a tag bump
 # (v1.1.1 shipped with VERSION=1.0.0 because this step was missing).
