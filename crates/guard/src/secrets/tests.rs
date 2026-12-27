@@ -178,6 +178,8 @@ fn an_ignore_file_covers_a_rule_at_a_line_of_a_file() {
 fn the_pieces_of_a_large_text_share_their_ends() {
     for text in [
         vec![b'a'; MAX_INPUT_BYTES * 2],
+        // The only line break is too far away to cut there.
+        [&b"a\n"[..], &vec![b'a'; MAX_INPUT_BYTES * 2]].concat(),
         b"0123456789abcde\n".repeat(MAX_INPUT_BYTES / 8),
     ] {
         let pieces = pieces(&text);

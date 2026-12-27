@@ -158,5 +158,7 @@ mod tests {
         assert!(one.iter().all(|g| g.fits(None) && g.is_outside()));
         let known = guesses(b"test", false).unwrap();
         assert!(!known.iter().any(|g| g.fits(None) || g.fits(Some(b""))));
+        let part = guesses(b"x*", true).unwrap();
+        assert!(!part.iter().any(Guess::is_outside));
     }
 }
