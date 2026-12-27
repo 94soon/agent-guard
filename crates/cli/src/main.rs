@@ -50,6 +50,11 @@ fn main() -> ExitCode {
     let texts = || -> Option<Vec<&str>> { args[1..].iter().map(|arg| arg.to_str()).collect() };
     let done = match words[..] {
         ["hook", host, event] => Some(hook::run(host, event)),
+        // Settings files written for older releases call a hook like this.
+        [event] if event.starts_with("hook-") => {
+            let host = std::env::var("AGENT_GUARD_HOOK_HOST");
+            Some(hook::run(host.as_deref().unwrap_or("claude"), event))
+        }
         // The shell integration of older releases gives the option.
         ["check"] | ["check", "--record-unmasked"] => Some(doctor::check()),
         ["doctor" | "setup"] => Some(doctor::run()),
