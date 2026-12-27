@@ -17,6 +17,14 @@ export HOME="$CASE/home" PATH="$CASE/bin:$PATH" CLAUDECODE=1
 export AGENT_GUARD_LOG_MODE=off AGENT_GUARD_RELEASE_CHECK=off
 unset AI_AGENT AGENT_GUARD_BIN AGENT_GUARD_COMMAND_WRAPPING AGENT_GUARD_GITLEAKS_BIN
 
+# A plugin install, which the resolver checks file by file.
+export CACHE="$CASE/cache"
+version=$(agent-guard version)
+version=${version##* }
+mkdir "$CACHE"
+cp -R "$ROOT/plugins/agent-guard" "$CACHE/$version"
+ln -s "$version" "$CACHE/current"
+
 cd "$CASE/work" || exit 1
 VALUE=wrapper-synthetic-value
 export DEMO_PASSWORD="$VALUE"
@@ -74,9 +82,19 @@ HEREDOC="cat > out <<'EOF'
 **굵은 글**이 있습니다.
 EOF"
 
-[ "$#" -gt 0 ] || set -- bash zsh
+if [ "$#" -eq 0 ]; then
+  set -- bash zsh
+  if CI=true sh "$ROOT/tests/shell-wrapper-files.sh" no-such-shell >/dev/null 2>&1; then
+    not_ok "a shell missing in CI fails this suite"
+  else
+    ok "a shell missing in CI fails this suite"
+  fi
+fi
 for shell; do
-  command -v "$shell" >/dev/null 2>&1 || { ok "$shell is not installed; skipped"; continue; }
+  if ! command -v "$shell" >/dev/null 2>&1; then
+    if [ -n "${CI:-}" ]; then not_ok "$shell is not installed"; else ok "$shell is not installed; skipped"; fi
+    continue
+  fi
   agent-guard setup-shell --rc "$CASE/rc" >/dev/null 2>&1
   "$shell" -c '. "$1"; typeset -f' _ "$CASE/rc" >"$CASE/snapshot.$shell" 2>/dev/null
 
@@ -95,7 +113,18 @@ for shell; do
   same_as_real 'save() { cat "$1"; }; save bytes > out'
   same_as_real '( cat bytes ) > out'
   same_as_real '( cat bytes ) > out 2>&1'
+  # bash 3.2 replaces a background job with the program a function runs through
+  # `command`, so the file stayed empty with status 0 (94S-4048).
+  same_as_real 'cat bytes > out & wait'
+  same_as_real 'head -c 40 bytes > out & wait'
+  same_as_real 'printenv DEMO_PASSWORD > out & wait'
+  same_as_real 'cat secret missing > out & wait $!'
+  same_as_real 'save() { cat bytes; echo "status $?"; }; save > out & wait'
 
+  masked 'cat secret & wait'
+  masked '{ echo first; cat secret; } & wait'
+  masked 'agx cat secret & wait'
+  masked '__agentguard_plugin_base=$CACHE __agentguard_bin=$CACHE/current/bin/agent-guard; cat secret & wait'
   masked 'cat secret'
   masked 'cat secret 2>/dev/null'
   masked 'cat secret 2>&1'
