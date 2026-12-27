@@ -7,7 +7,7 @@ publish = false
 
 [dependencies]
 # Finds the secrets.
-secret-filter = { git = "https://github.com/94soon/secret-filter", rev = "c74fbd4f5cba4e3d213b865d67fe186ade17f5e2" }
+secret-filter = { git = "https://github.com/94soon/secret-filter", rev = "be11ccdf9fcab5f84409693877d4bea309c06f74" }
 # These two are also dependencies of secret-filter. The first finds every place
 # of the found values in one pass, the second reads what a configuration extends.
 aho-corasick = "1.1"

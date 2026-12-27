@@ -65,11 +65,9 @@
 # With AGENT_GUARD_NATIVE_HOOKS=ab every record is format 3, which adds two
 # fields: the arm (n when the core ran, s when the call was picked to skip
 # it, - when no arm was picked) and the core's answer from the first 128 bytes
-# of its trace: the first line that is not helper (the core's word, allow,
-# notice, rewrite, block, withhold, or defer and a reason code, then core- and
-# the short commit it was built from), after "helper " when helper lines
-# came before it (the gitleaks helper ran), keeping only a-z, 0-9, space and
-# -. The reason is -
+# of its trace: the first line (the core's word, allow, notice, rewrite, block,
+# withhold, or defer and a reason code, then core- and the short commit it was
+# built from), keeping only a-z, 0-9, space and -. The reason is -
 # when the core did not run (arm s), wrote nothing, or
 # AGENT_GUARD_NATIVE_TRACE was already set.
 # Nothing else from the payload, and nothing from the command line or the
@@ -321,24 +319,15 @@ timing_tool() {
   [ "${#th}" -gt 64 ] || printf %s "$th"
 }
 # timing_reason: prints the core's answer from the trace file native_run left
-# open on fd 7, as the header describes. The core writes a helper line when the
-# gitleaks helper ran, before its answer.
+# open on fd 7, as the header describes.
 timing_reason() {
   LC_ALL=C
   export LC_ALL
   tq=$(dd bs=128 count=1 <&7 2>/dev/null) || return 0
-  tk=
-  while :; do
-    case "$tq" in
-      helper"
-"*) tq=${tq#helper?}; tk=helper ;;
-      *) break ;;
-    esac
-  done
   tl=${tq%%"
 "*}
   case $cut:$tl in 1:stopped*|:*) ;; *) tl='stopped 143' ;; esac
-  printf %s "$tk${tk:+${tl:+ }}$tl" | tr -cd 'a-z0-9 -'
+  printf %s "$tl" | tr -cd 'a-z0-9 -'
 }
 # timing_ready FILE (inside the state directory, under the lock): creates
 # FILE as a private file and sets tz to its size. It is created with an
@@ -763,10 +752,11 @@ drain_input() {
 # AGENT_GUARD_NATIVE_TRACE, unless that is already set, for the record's
 # reason.
 native_run() {
-  # Only macOS arm64 has a core, but a release tag carries it to every
-  # platform, so elsewhere the binary answers before any input is saved.
+  # The program answers hooks only on macOS arm64. A release carries it for
+  # every platform, so elsewhere the binary answers before any input is saved.
   nr=${x%/bin/agent-guard}
-  nb="$nr/libexec/agent-guard-hook"
+  nn=agent-guard-hook-Darwin-arm64
+  nb="$nr/libexec/$nn"
   [ -f "$nb" ] && [ ! -L "$nb" ] && [ -x "$nb" ] \
     && [ -f "$nb.sha256" ] && [ ! -L "$nb.sha256" ] || return 0
   case $(uname -sm 2>/dev/null) in
@@ -775,7 +765,7 @@ native_run() {
   esac
   ne=
   IFS= read -r ne <"$nb.sha256" || return 0
-  na=$(cd "$nr/libexec" 2>/dev/null && { sha256sum agent-guard-hook || shasum -a 256 agent-guard-hook; } 2>/dev/null) || return 0
+  na=$(cd "$nr/libexec" 2>/dev/null && { sha256sum "$nn" || shasum -a 256 "$nn"; } 2>/dev/null) || return 0
   [ -n "$ne" ] && [ "$na" = "$ne" ] || return 0
   # The binary reads its input without cat; without one, stdin stays unread.
   if [ "$sub" = hook-post-tool ]; then nc=tee; else nc=cat; fi

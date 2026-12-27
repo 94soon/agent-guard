@@ -25,7 +25,7 @@ pub(super) fn scan(
 ) -> Result<Vec<String>, Error> {
     let ignored = IgnoreList::read(&[Path::new("."), root])?;
     let mut files = files_under(scanner, root)?;
-    files.retain(|file| config != Some(file) && !is_archive_name(file));
+    files.retain(|file| config != Some(file) && !is_archive_name(file) && !is_lockfile(file));
 
     // Each thread takes the next file until none is left.
     let next = AtomicUsize::new(0);
@@ -143,6 +143,13 @@ fn clean(folder: &Path) -> PathBuf {
         }
     }
     clean
+}
+
+/// Whether this is a lockfile. Its checksums look like secrets, so the CLI takes
+/// them out and searches the rest itself (`scan_lockfiles_under`).
+fn is_lockfile(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| crate::LOCKFILES.iter().any(|lockfile| name == *lockfile))
 }
 
 /// Whether the file name says that this is an archive or a compressed file.

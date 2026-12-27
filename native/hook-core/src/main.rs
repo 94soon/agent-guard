@@ -25,6 +25,7 @@ mod bash;
 mod golden;
 mod secrets;
 mod verdict;
+use secrets::{IgnoreList, SCANNER};
 use verdict::Verdict;
 
 // The CLI this core was reviewed against, byte for byte, and the bundled deny
@@ -79,7 +80,6 @@ const CLI_LIB: &[(&str, &[u8])] = &[
         include_bytes!("../../../plugins/agent-guard/bin/lib/masking.sh"),
     ),
 ];
-const GITLEAKS_MIN_VERSION: &str = "8.30.0";
 // policy_packs_present's and policy_pack_check's directories (bin/agent-guard,
 // and the launcher's copy of the first).
 const POLICY_ORG_DIRS: [&str; 2] = [
@@ -103,15 +103,6 @@ const LOCKFILES: [&str; 5] = [
     "yarn.lock",
     "Cargo.lock",
     "uv.lock",
-];
-// GITLEAKS_HOOK_INPUT_FLAG: every scan here is of hook input.
-const GITLEAKS_HOOK_INPUT_FLAG: &str = "--ignore-gitleaks-allow";
-const GITLEAKS_SCAN_FLAGS: [&str; 5] = [
-    "--redact",
-    "--no-banner",
-    "--no-color",
-    "--log-level",
-    "error",
 ];
 // The release the embedded CLI names on its first VERSION= line: the release
 // bump rewrites that line, so audit events name the same release as the CLI's.
@@ -157,7 +148,6 @@ const EXIT_DEFER: i32 = 3;
 // and EXIT_DEFER.
 const EXIT_TERMINATED: i32 = 143;
 const EXIT_CPU_LIMIT: i32 = 152;
-const STATE_CACHE_TTL_SECONDS: u64 = 600;
 const RUNDIR_REAP_INTERVAL_SECONDS: u64 = 3600;
 const AUDIT_RETENTION_SECONDS: u64 = 604_800;
 const AUDIT_KEEP: usize = 999;
@@ -167,21 +157,10 @@ const AUDIT_EARLY_SECONDS: u64 = 3600;
 const AUDIT_KEEP_AFTER_PRUNE: usize = 899;
 const AUDIT_LIST_LIMIT: usize = 2000;
 
-#[cfg(target_os = "macos")]
-type ModeT = u16;
-#[cfg(not(target_os = "macos"))]
-type ModeT = u32;
-#[repr(C)]
-struct Rlimit {
-    cur: u64,
-    max: u64,
-}
 extern "C" {
     fn geteuid() -> u32;
     fn access(path: *const c_char, mode: c_int) -> c_int;
     fn kill(pid: c_int, sig: c_int) -> c_int;
-    fn umask(mask: ModeT) -> ModeT;
-    fn setrlimit(resource: c_int, rlim: *const Rlimit) -> c_int;
     fn signal(sig: c_int, handler: usize) -> usize;
     fn clock() -> std::os::raw::c_ulong;
 }
@@ -195,23 +174,17 @@ extern "C" {
 const SIGKILL: c_int = 9;
 const SIGTERM: c_int = 15;
 const SIG_DFL: usize = 0;
-const RLIMIT_FSIZE: c_int = 1;
-// ulimit -f 128 where it allows least: dash, which the CLI hands itself to
-// where installed (macOS too), counts 512-byte blocks; bash counts KiB. A
-// write the core allows is then one every shell allows.
-const REPORT_LIMIT: u64 = 128 * 512;
-// The scan input and output, each unlinked once open, the report gitleaks
-// writes for a tool's output, removed once read, and the awk program of a
-// probe, removed once awk ends: only an interrupted unlink leaves one, and
-// cleanup removes it with the run directory.
-const SCAN_FILES: [&str; 4] = [
-    "native-scan-input",
-    "native-scan-output",
-    "native-scan-report",
-    "native-scan-program",
+// The files a call makes in its run directory: the input and output of a
+// filter, each unlinked once open, and the two that the mask rules (bash/mask)
+// hand to awk by name. Cleanup removes what an interrupted call leaves.
+const RUN_FILES: [&str; 4] = [
+    "native-filter-input",
+    "native-filter-output",
+    "native-mask-rules",
+    "native-mask-view",
 ];
-// OUTPUT_LARGE_PROBE_BYTES: above it the CLI probes a tool's output another
-// way first, and above OUTPUT_SCAN_MAX_BYTES it masks without scanning.
+// Below OUTPUT_SCAN_MAX_BYTES, above which the CLI masks a tool's output
+// without scanning it.
 const OUTPUT_LIMIT: usize = 262_144;
 // The longest number jq prints for a double (%.17g with sign and exponent),
 // which may replace a shorter literal.
@@ -219,20 +192,26 @@ const NUMBER_GROWTH: usize = 24;
 
 type Step<T> = Result<T, &'static str>;
 
-// O_NOFOLLOW | O_NONBLOCK as each kernel numbers them: on aarch64 Linux the
-// x86_64 value of O_NOFOLLOW is O_LARGEFILE, which follows a link. Any other
-// platform does not build rather than guess.
-#[cfg(target_os = "macos")]
+// O_NOFOLLOW | O_NONBLOCK as each kernel numbers them: on ARM Linux the x86
+// value of O_NOFOLLOW is O_LARGEFILE, which follows a link. Any other platform
+// does not build rather than guess.
+#[cfg(any(target_os = "macos", target_os = "freebsd"))]
 const O_NOFOLLOW_NONBLOCK: i32 = 0x0100 | 0x0004;
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "x86")))]
 const O_NOFOLLOW_NONBLOCK: i32 = 0o400000 | 0o4000;
-#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+#[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm")))]
 const O_NOFOLLOW_NONBLOCK: i32 = 0o100000 | 0o4000;
 #[cfg(not(any(
     target_os = "macos",
+    target_os = "freebsd",
     all(
         target_os = "linux",
-        any(target_arch = "x86_64", target_arch = "aarch64")
+        any(
+            target_arch = "x86_64",
+            target_arch = "x86",
+            target_arch = "aarch64",
+            target_arch = "arm"
+        )
     )
 )))]
 compile_error!("no O_NOFOLLOW and O_NONBLOCK values for this platform");
@@ -240,7 +219,7 @@ compile_error!("no O_NOFOLLOW and O_NONBLOCK values for this platform");
 // committed: the audit event is written, so the answer stands.
 static COMMIT: Mutex<bool> = Mutex::new(false);
 static RUNDIR: Mutex<Option<PathBuf>> = Mutex::new(None);
-// The scanner while it runs, so that stop ends it too.
+// The jq or git call that runs, so that stop ends it too.
 static CHILD: Mutex<Option<c_int>> = Mutex::new(None);
 static TERMINATED: AtomicBool = AtomicBool::new(false);
 // RUNDIR and CHILD are the process's: one test at a time sets them, and every
@@ -263,13 +242,12 @@ fn overrun(cpu_seconds: u64) -> Option<i32> {
 
 // Ends the process without an answer, unless one is committed.
 fn stop(status: i32) {
-    // Both held through exit, the scanner's first: no scan starts once this
+    // Both held through exit, the child's first: no child starts once this
     // has looked, and no commit lands between the check and exit.
     let child = CHILD.lock();
     let committed = COMMIT.lock();
     if !matches!(committed.as_deref(), Ok(true)) {
-        // The scan's whole process group: a client that runs gitleaks as
-        // its child instead of exec'ing it leaves no process reading the text.
+        // Its whole process group: git may have started processes of its own.
         if let Ok(Some(pid)) = child.as_deref() {
             unsafe { kill(-*pid, SIGKILL) };
         }
@@ -293,8 +271,8 @@ fn main() {
     if args.get(1).is_some_and(|word| word == "secrets") {
         exit(secrets::run(&args[2..]));
     }
-    // A handler, not a blocked signal or a resource limit: a child, and the
-    // scanner's helper it may leave running, would inherit those.
+    // A handler, not a blocked signal or a resource limit: a child would
+    // inherit those.
     unsafe { signal(SIGTERM, terminated as extern "C" fn(c_int) as usize) };
     watch(CPU_LIMIT_SECONDS);
     let code = match hook_of(&args).and_then(|hook| run(hook, &args[1])) {
@@ -320,7 +298,7 @@ fn main() {
 fn cleanup() {
     if let Ok(mut guard) = RUNDIR.try_lock() {
         if let Some(dir) = guard.take() {
-            for name in SCAN_FILES {
+            for name in RUN_FILES {
                 let _ = fs::remove_file(dir.join(name));
             }
             let _ = fs::remove_dir(dir);
@@ -375,8 +353,6 @@ struct Env {
     path: Vec<u8>,
     state_dir: String,
     tmpdir: String,
-    // GITLEAKS_PRIVATE_BIN_DIR; a personal settings file that sets it defers.
-    gitleaks_dir: String,
 }
 
 // The launcher's host and hook arguments, as the CLI records them.
@@ -407,7 +383,8 @@ fn hook_of(args: &[OsString]) -> Step<Hook> {
 
 fn run(hook: Hook, plugin: &OsStr) -> Step<Verdict> {
     if !cfg!(target_os = "macos") {
-        // The stat formats and probe-cache identity below are the BSD ones.
+        // The CLI answers the hooks elsewhere, and calls this program for the
+        // secrets command alone.
         return Err("platform");
     }
     let start = now()?;
@@ -477,7 +454,7 @@ fn run(hook: Hook, plugin: &OsStr) -> Step<Verdict> {
         return Err("stat-not-bsd");
     }
     let key = make_rundir(&env.tmpdir, uid)?;
-    let check_bash = |scanner| match &call {
+    let check_bash = |has_state| match &call {
         Call::Bash {
             text,
             workdir,
@@ -487,9 +464,7 @@ fn run(hook: Hook, plugin: &OsStr) -> Step<Verdict> {
             root: &root,
             input: &input,
             host: hook.host,
-            scanner,
-            start,
-            uid,
+            has_state,
         }
         .run(text, workdir, *workdir_here),
         _ => Ok(Verdict::Allow),
@@ -501,7 +476,7 @@ fn run(hook: Hook, plugin: &OsStr) -> Step<Verdict> {
         if !bash || state_dir_writable(&env.state_dir, uid) {
             return Err(reason);
         }
-        match check_bash(None) {
+        match check_bash(false) {
             Ok(verdict @ Verdict::Block { .. }) => {
                 cleanup();
                 verdict.emit(hook);
@@ -510,16 +485,11 @@ fn run(hook: Hook, plugin: &OsStr) -> Step<Verdict> {
             _ => Err(reason),
         }
     };
-    let ready = state_dir_ok(&env.state_dir, uid).and_then(|()| {
-        rundir_reap_idle(&env.state_dir, &key, start)?;
-        let gitleaks = resolve_gitleaks(&env)?;
-        let (probe, version) = probe_cache_fresh(&env.state_dir, &gitleaks, start)?;
-        Ok((gitleaks, probe, version))
-    });
-    let (gitleaks, probe, version) = match ready {
-        Ok(ready) => ready,
-        Err(reason) => return without_state(reason),
-    };
+    let ready = state_dir_ok(&env.state_dir, uid)
+        .and_then(|()| rundir_reap_idle(&env.state_dir, &key, start));
+    if let Err(reason) = ready {
+        return without_state(reason);
+    }
     let mut verdict = Verdict::Allow;
     match &call {
         Call::Read(leaves) => {
@@ -527,59 +497,31 @@ fn run(hook: Hook, plugin: &OsStr) -> Step<Verdict> {
                 deny_read_clear(leaf, &env.home, &patterns)?;
             }
         }
-        Call::Scan(Some(text)) => {
-            let here = shell_pwd()?;
-            let from = ScanFrom::Hook(&here);
-            scan_clean(&env, &root, &gitleaks, &version, text, from)?
-        }
-        Call::Scan(None) => {}
+        Call::Scan(text) => clean(SCANNER.find_in_input(text.as_deref().unwrap_or_default()))?,
         Call::Prompt(text) => {
-            // A notice the CLI would print with this prompt, checked before
-            // any scan so a deferred prompt starts no helper.
+            // A notice the CLI would print with this prompt.
             injection_notices_absent(&env.tmpdir, uid)?;
             if hook.host != "codex" {
                 for path in mentioned_files(text, &input, &env.home)? {
                     deny_read_clear(&path, &env.home, &patterns)?;
                 }
             }
-            // scan_text_direct: printf '%s\n'.
-            let mut scanned = text.clone();
-            scanned.push(b'\n');
-            let here = shell_pwd()?;
-            let from = ScanFrom::Hook(&here);
-            scan_clean(&env, &root, &gitleaks, &version, &scanned, from)?;
-            let awk = path_lookup(&env.path, "awk")?;
-            probe_clean(&awk, &rundir()?, "probe", &plaintext_framed(text))?;
+            clean(SCANNER.find_in_prompt(text))?;
         }
         Call::Post(backstop, output) => {
-            // The CLI's own detectors of these words and its assignment probe,
-            // before any scan starts: each finding is an output the CLI
-            // rewrites, and every check must pass in any order.
+            // A finding here is an output the CLI rewrites, and every check must
+            // pass in any order: the one that starts no process comes first.
             if let Some(output) = output {
+                clean(SCANNER.find_in_output(&output.strings, &[]))?;
                 if output.binary {
                     binary_payloads_absent(&jq, &rundir()?, &input)?;
                 }
-                let awk = path_lookup(&env.path, "awk")?;
-                if output.tokens {
-                    let grep = path_lookup(&env.path, "grep")?;
-                    token_records_absent(&grep, &awk, &rundir()?, &output.strings)?;
-                }
-                probe_clean(&awk, &rundir()?, "json", &output.framed)?;
             }
             if let Some(backstop) = backstop {
-                backstop_clean(&env, &root, &gitleaks, &version, backstop)?;
-            }
-            if let Some(output) = output {
-                scan_output_clean(&env, &root, &gitleaks, &version, &output.strings)?;
+                backstop_clean(&env, backstop)?;
             }
         }
-        Call::Bash { .. } => {
-            verdict = check_bash(Some(bash::Scanner {
-                gitleaks: &gitleaks,
-                version: &version,
-                probe: &probe,
-            }))?;
-        }
+        Call::Bash { .. } => verdict = check_bash(true)?,
     }
     let mut kept = None;
     if let Verdict::Rewrite { added, .. } = &verdict {
@@ -645,19 +587,26 @@ fn read_env(host: &str, bash: bool) -> Step<Env> {
             // Every other setting can change what the CLI does or prints.
             let ok = match name {
                 b"HOOK_HOST" => v == host.as_bytes(),
-                // Read by the launcher, the gitleaks helper client, or only by
-                // commands other than this hook. The shell integration exports
-                // SHELL_INIT_VERSION into every hook of a session started from
-                // such a shell, and SessionStart alone reads it.
+                // Read by the launcher, or only by commands other than this
+                // hook. The shell integration exports SHELL_INIT_VERSION into
+                // every hook of a session started from such a shell, and
+                // SessionStart alone reads it.
                 b"NATIVE_HOOKS"
                 | b"SHELL_INIT_VERSION"
                 | b"HOOK_TIMING"
                 | b"NATIVE_TRACE"
                 | b"RELEASE_CHECK" => true,
-                // The CLI takes a client path only from the personal settings
-                // file, and this core leaves one that sets it to the CLI; any
-                // other value is off.
-                b"GITLEAKS_HELPER" => !v.starts_with(b"/"),
+                // AG_SETTINGS_RETIRED: nothing reads them any more, and
+                // SessionStart tells the user.
+                b"KEY_NAME_REDACT"
+                | b"GITLEAKS_BIN"
+                | b"GITLEAKS_BIN_DIR"
+                | b"GITLEAKS_HELPER"
+                | b"GITLEAKS_HELPER_TRACE"
+                | b"GITLEAKS_HELPER_IDLE_SECONDS"
+                | b"GITLEAKS_HELPER_MAX_RSS_MIB"
+                | b"RUST_CORE_BIN"
+                | b"EXPERIMENTAL_REDACTOR" => true,
                 b"SESSION_ROLE"
                 | b"SESSION_ID"
                 | b"WARNING_DIR"
@@ -708,7 +657,6 @@ fn read_env(host: &str, bash: bool) -> Step<Env> {
         }
     }
     let home = String::from_utf8(home).map_err(|_| "env-bytes")?;
-    let gitleaks_dir = format!("{home}/.agent-guard/bin");
     let xdg = xdg
         .map(|v| String::from_utf8(v).unwrap_or_default())
         .unwrap_or_default();
@@ -730,7 +678,6 @@ fn read_env(host: &str, bash: bool) -> Step<Env> {
         path,
         state_dir: format!("{base}/agent-guard"),
         tmpdir,
-        gitleaks_dir,
     })
 }
 
@@ -738,13 +685,13 @@ enum Call {
     // Every string leaf of tool_input. check_sensitive_reads compares only the
     // fields that name a path; a match in any other leaves the call to it.
     Read(Vec<String>),
-    // The bytes scan_proposed_write gives gitleaks, or None when it scans nothing.
+    // The bytes scan_proposed_write scans, or None when it scans nothing.
     Scan(Option<Vec<u8>>),
     // The prompt hook_user_prompt reads, never empty.
     Prompt(Vec<u8>),
-    // hook_post_tool: a mutation tool's changed-file backstop, then what
-    // detect_output_secret_records reads of the tool's output, or None when
-    // redact_tool_output finds no output to check.
+    // hook_post_tool: a mutation tool's changed-file backstop, then the text of
+    // the tool's output, or None when redact_tool_output finds no output to
+    // check.
     Post(Option<Backstop>, Option<Output>),
     Bash {
         text: String,
@@ -763,17 +710,12 @@ struct Backstop {
 
 #[derive(Debug, PartialEq)]
 struct Output {
-    // The string leaves joined with newlines, gitleaks's input.
+    // The string leaves joined with newlines, as `secrets mask json` searches
+    // them.
     strings: Vec<u8>,
-    // frame_json_string_leaves: each leaf, then RS and a newline (a leaf with
-    // a US or RS to escape defers).
-    framed: Vec<u8>,
     // A key or string holds base64 or mimeType: the CLI's binary payload pass
     // runs (binary_payloads_absent).
     binary: bool,
-    // A string holds bearer (any case) or eyJ: the CLI's bearer and JWT greps
-    // can find a record (token_records_absent).
-    tokens: bool,
 }
 
 // jq's A // B // ... over values from anywhere in the event: the first that
@@ -798,12 +740,11 @@ fn logical_dir(dir: &str) -> bool {
 
 // hook_post_tool, which for a tool is_mutation_tool names first runs the
 // changed-file backstops (Backstop), then redact_tool_output, which with the
-// default settings prints nothing when its detectors find nothing. Every value
-// whose output that path could rewrite without a detector finding defers
-// before any scan: a control byte (NUL leaves are masked, US and RS framed),
-// text that names the live probe, and an output too long for the ordinary
-// scan. Text that names a binary payload, bearer or a JWT is marked for the
-// CLI's own checks of it.
+// default settings prints nothing for an output without a secret. Every value
+// that path could rewrite all the same defers before any scan: a control byte
+// (NUL leaves are masked), text that names the live probe, and an output too
+// long for the ordinary scan. Text that names a binary payload is marked for
+// the CLI's own check of it.
 fn parse_output(input: &[u8], live: &[u8]) -> Step<Call> {
     let value: Value = serde_json::from_slice(input).map_err(|_| "json")?;
     let obj = value.as_object().ok_or("json-object")?;
@@ -866,7 +807,6 @@ fn parse_output(input: &[u8], live: &[u8]) -> Step<Call> {
     let mut leaves: Vec<&str> = Vec::new();
     let mut numbers = 0;
     let mut binary = false;
-    let mut tokens = false;
     let mut stack = vec![response];
     // jq's '..': each value, then its members in order (an object's in the
     // order its keys first appear, holding the last value for a repeated key,
@@ -875,8 +815,6 @@ fn parse_output(input: &[u8], live: &[u8]) -> Step<Call> {
         match v {
             Value::String(text) => {
                 binary |= text_clear(text)?;
-                // grep -Eio 'bearer...' and grep -Eo 'eyJ...' read these.
-                tokens |= text.to_ascii_lowercase().contains("bearer") || text.contains("eyJ");
                 leaves.push(text);
             }
             Value::Array(items) => stack.extend(items.iter().rev()),
@@ -897,20 +835,7 @@ fn parse_output(input: &[u8], live: &[u8]) -> Step<Call> {
         return Err("output-size");
     }
     let strings = leaves.join("\n").into_bytes();
-    let mut framed = Vec::with_capacity(strings.len() + 2 * leaves.len());
-    for leaf in &leaves {
-        framed.extend_from_slice(leaf.as_bytes());
-        framed.extend_from_slice(b"\x1e\n");
-    }
-    Ok(Call::Post(
-        backstop,
-        Some(Output {
-            strings,
-            framed,
-            binary,
-            tokens,
-        }),
-    ))
+    Ok(Call::Post(backstop, Some(Output { strings, binary })))
 }
 
 // What hook_post_tool's backstops read of the call: JV_WORKDIR, and for a
@@ -985,8 +910,7 @@ fn live_probe_in<'a>(bin: &'a [u8], name: &[u8]) -> Step<&'a [u8]> {
 // '.prompt // empty' read with jq -r into a command substitution: a string
 // with every trailing newline removed. An empty one (the CLI then checks
 // nothing), another type (printed as JSON text), or a control byte other than
-// tab, newline and carriage return (a NUL the shell drops, a US or RS the
-// assignment framing escapes) defers.
+// tab, newline and carriage return (a NUL the shell drops) defers.
 fn parse_prompt(input: &[u8]) -> Step<Call> {
     let value: Value = serde_json::from_slice(input).map_err(|_| "json")?;
     let obj = value.as_object().ok_or("json-object")?;
@@ -1175,222 +1099,6 @@ fn locale(name: &str) -> OsString {
         .filter_map(std::env::var_os)
         .find(|v| !v.is_empty())
         .unwrap_or_default()
-}
-
-// GITLEAKS_CLEAN_CACHE_EMPTY_SUM, the SHA-256 of /dev/null.
-#[cfg(test)]
-const CLEAN_CACHE_EMPTY_SUM: &[u8] =
-    b"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
-
-// gitleaks_clean_cache_key: where the CLI keeps a clean verdict for the text,
-// named by the same digest over the same key text. A hit reads the entry
-// (clean_cache_entry_hit), the Bash engine's store writes it.
-struct CleanKey {
-    hasher: &'static Path,
-    config_path: String,
-    dir: String,
-    entry: String,
-    config_sum: Vec<u8>,
-    // AG_AUDIT_START: the time an entry must be fresh at, and the one it stores.
-    start: u64,
-    uid: u32,
-}
-
-// gitleaks_clean_cache_hasher: never from PATH.
-fn clean_cache_hasher() -> Option<&'static Path> {
-    ["/usr/bin/sha256sum", "/bin/sha256sum", "/usr/bin/shasum"]
-        .into_iter()
-        .map(Path::new)
-        .find(|p| {
-            fs::symlink_metadata(p).is_ok_and(|m| m.is_file())
-                && executable(p)
-                && p.parent()
-                    .is_some_and(|d| fs::symlink_metadata(d).is_ok_and(|m| m.is_dir()))
-        })
-}
-
-fn clean_cache_key(
-    env: &Env,
-    root: &Path,
-    text: &str,
-    start: u64,
-    uid: u32,
-    probe: &str,
-    version: &str,
-) -> Step<CleanKey> {
-    const R: &str = "bash-scan-cache";
-    let hasher = clean_cache_hasher().ok_or(R)?;
-    // GITLEAKS_CONFIG, the bundled config: hashed by path and named in the key.
-    let config = root.join("config/gitleaks.toml");
-    let config_path = config.to_str().ok_or(R)?;
-    if !fs::metadata(&config).is_ok_and(|m| m.is_file())
-        || !printable_ascii(config_path.as_bytes())
-        || config_path.contains('\\')
-        || std::env::var_os("GITLEAKS_CONFIG_TOML").is_some()
-    {
-        return Err(R);
-    }
-    let flags = format!(
-        "stdin {GITLEAKS_HOOK_INPUT_FLAG} {} --config CONFIG --exit-code 1",
-        GITLEAKS_SCAN_FLAGS.join(" ")
-    );
-    let config_field = format!("set:{config_path}");
-    // ${#field} counts characters, which is bytes only in ASCII.
-    let mut key = b"agent-guard gitleaks clean 1\n".to_vec();
-    let release = format!("{CLI_VERSION}:{}", bash::scan::CHECKER_FORMAT);
-    for field in [&release, &flags, probe, version, &config_field, ":"] {
-        if !field.is_ascii() {
-            return Err(R);
-        }
-        key.extend_from_slice(format!("{}:{field}\n", field.len()).as_bytes());
-    }
-    key.extend_from_slice(text.as_bytes());
-    key.push(b'\n');
-    let entry_sum = cache_digest(&key)?;
-    let config_sum = config_digest(config_path)?;
-    if entry_sum == config_sum {
-        return Err(R);
-    }
-    let dir = format!("{}/gitleaks-clean", env.state_dir);
-    let entry = format!("{dir}/{}", String::from_utf8_lossy(&entry_sum));
-    Ok(CleanKey {
-        hasher,
-        config_path: config_path.to_string(),
-        dir,
-        entry,
-        config_sum,
-        start,
-        uid,
-    })
-}
-
-// The cache still checks the CLI's hash tool and directory before using
-// an entry. CommonCrypto gives the same digest without starting Perl.
-#[cfg(target_os = "macos")]
-fn cache_digest(bytes: &[u8]) -> Step<Vec<u8>> {
-    use std::fmt::Write;
-    extern "C" {
-        fn CC_SHA256(data: *const u8, len: u32, out: *mut u8) -> *mut u8;
-    }
-    let len = u32::try_from(bytes.len()).map_err(|_| "bash-scan-cache")?;
-    let mut digest = [0u8; 32];
-    // Both buffers live through the call, and len fits CC_LONG.
-    unsafe { CC_SHA256(bytes.as_ptr(), len, digest.as_mut_ptr()) };
-    let mut hex = String::with_capacity(64);
-    for byte in digest {
-        write!(hex, "{byte:02x}").unwrap();
-    }
-    Ok(hex.into_bytes())
-}
-
-// Only the cache tests run on Linux.
-#[cfg(not(target_os = "macos"))]
-fn cache_digest(bytes: &[u8]) -> Step<Vec<u8>> {
-    use std::process::{Command, Stdio};
-    const R: &str = "bash-scan-cache";
-    let mut child = Command::new("/usr/bin/sha256sum")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .map_err(|_| R)?;
-    child
-        .stdin
-        .take()
-        .ok_or(R)?
-        .write_all(bytes)
-        .map_err(|_| R)?;
-    let out = child.wait_with_output().map_err(|_| R)?;
-    if !out.status.success() {
-        return Err(R);
-    }
-    Ok(out.stdout.get(..64).ok_or(R)?.to_vec())
-}
-
-fn config_digest(path: &str) -> Step<Vec<u8>> {
-    const R: &str = "bash-scan-cache";
-    let mut config = Vec::new();
-    fs::File::open(path)
-        .and_then(|f| f.take(INPUT_LIMIT as u64 + 1).read_to_end(&mut config))
-        .map_err(|_| R)?;
-    // The CLI requires the config, key and /dev/null sums to be distinct.
-    if config.is_empty() || config.len() > INPUT_LIMIT {
-        return Err(R);
-    }
-    cache_digest(&config)
-}
-
-fn unwritable(meta: &fs::Metadata) -> bool {
-    meta.mode() & 0o022 == 0
-}
-
-// The first three stat lines of gitleaks_clean_cache_modes_ok: the hash tool
-// and its directory root's and writable by nobody else, the cache directory
-// this user's and 0700.
-fn clean_cache_trusted(
-    tool: &fs::Metadata,
-    tool_dir: &fs::Metadata,
-    cache: &fs::Metadata,
-    uid: u32,
-) -> bool {
-    cache.is_dir()
-        && tool.uid() == 0
-        && unwritable(tool)
-        && tool_dir.uid() == 0
-        && unwritable(tool_dir)
-        && cache.uid() == uid
-        && cache.mode() & 0o7777 == 0o700
-        && [tool, tool_dir, cache].iter().all(|m| m.ctime() >= 0)
-}
-
-// gitleaks_clean_cache_hit: a fresh entry of this key, one nobody else could
-// write. Any other state is a miss. The stat is file_stat entry -P of the
-// tool, its directory, the cache directory and the entry (modes_ok, hit).
-fn clean_cache_entry_hit(key: &CleanKey) -> bool {
-    let stat = |p: &Path| fs::symlink_metadata(p).ok();
-    let (Some(tool), Some(tool_dir), Some(cache), Some(file)) = (
-        stat(key.hasher),
-        key.hasher.parent().and_then(stat),
-        stat(Path::new(&key.dir)),
-        stat(Path::new(&key.entry)),
-    ) else {
-        return false;
-    };
-    if !(clean_cache_trusted(&tool, &tool_dir, &cache, key.uid)
-        && file.is_file()
-        && file.uid() == key.uid
-        && file.nlink() == 1
-        && unwritable(&file)
-        && file.ctime() >= 0)
-    {
-        return false;
-    }
-    let mut head = Vec::new();
-    fs::File::open(&key.entry)
-        .and_then(|f| f.take(1024).read_to_end(&mut head))
-        .is_ok()
-        && clean_cache_entry_fresh(&head, &key.config_sum, key.start)
-}
-
-// Three read -r lines of an entry: format 1, the config's sum, and a time
-// state_cache_fresh accepts.
-fn clean_cache_entry_fresh(head: &[u8], config_sum: &[u8], start: u64) -> bool {
-    let mut lines = head.split(|b| *b == b'\n');
-    let (Some(format), Some(config), Some(time)) = (lines.next(), lines.next(), lines.next())
-    else {
-        return false;
-    };
-    if head.iter().filter(|b| **b == b'\n').count() < 3 || format != b"1" || config != config_sum {
-        return false;
-    }
-    if time.is_empty() || time[0] == b'0' || time.len() > 12 || !time.iter().all(u8::is_ascii_digit)
-    {
-        return false;
-    }
-    let time: u64 = match std::str::from_utf8(time).ok().and_then(|t| t.parse().ok()) {
-        Some(t) => t,
-        None => return false,
-    };
-    time <= start && start - time < STATE_CACHE_TTL_SECONDS
 }
 
 // '.tool_input.a // .tool_input.b // empty' read with jq -r: the first value
@@ -2215,102 +1923,29 @@ fn jq_accepts(jq: &Path, input: &[u8]) -> Step<()> {
     }
 }
 
-// The directory a repo-stdin scan runs in, entered as `CDPATH= cd -- DIR`
-// enters it, and the directory the shell was in before.
+// The directory a git call runs in, entered as `CDPATH= cd -- DIR` enters it,
+// and the directory the shell was in before.
 struct RepoDir<'a> {
     dir: &'a Path,
     oldpwd: &'a Path,
 }
 
-// Where gitleaks_scan runs: hook input (stdin) from the run directory, which
-// the shell enters from the directory it is in then (OLDPWD); the
-// repository's own content (repo-stdin) from the directory the shell is in.
-enum ScanFrom<'a> {
-    Hook(&'a Path),
-    Repo(RepoDir<'a>),
-}
-
-// gitleaks_scan, through the helper client when the CLI would select one: for
-// hook input from the run directory this process made and owns, holding no
-// ignore file; for the repository's own content without the hook-input flag.
-// Only exit 0 with no output is clean; a finding, an error or a signal
-// defers, and the CLI scans and reports.
-fn scan_clean(
-    env: &Env,
-    root: &Path,
-    gitleaks: &str,
-    version: &str,
-    text: &[u8],
-    from: ScanFrom,
-) -> Step<()> {
-    let (code, output) = scan_run(env, root, gitleaks, version, text, from)?;
-    match code {
-        Some(0) if output.metadata().map_err(|_| "scan-file")?.len() == 0 => Ok(()),
-        Some(0) => Err("scan-output"),
-        Some(1) => Err("scan-finding"),
-        _ => Err("scan-status"),
+// Whether a search found nothing. A finding and a search that did not finish
+// both defer: the CLI searches again and reports.
+fn clean(found: Result<Vec<secret_filter::Found>, secrets::Error>) -> Step<()> {
+    match found {
+        Ok(found) if found.is_empty() => Ok(()),
+        Ok(_) => Err("scan-finding"),
+        Err(_) => Err("scan-status"),
     }
 }
 
-// The scan of scan_clean: gitleaks's exit code (none for a signal) and the
-// file that holds what it printed to either stream.
-fn scan_run(
-    env: &Env,
-    root: &Path,
-    gitleaks: &str,
-    version: &str,
-    text: &[u8],
-    from: ScanFrom,
-) -> Step<(Option<i32>, fs::File)> {
-    let dir = rundir()?;
-    if matches!(from, ScanFrom::Hook(_)) {
-        match fs::symlink_metadata(dir.join(".gitleaksignore")) {
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
-            _ => return Err("scan-dir"),
-        }
-    }
-    let mut input = private_scan_file(&dir, SCAN_FILES[0])?;
-    input.write_all(text).map_err(|_| "scan-file")?;
-    std::io::Seek::rewind(&mut input).map_err(|_| "scan-file")?;
-    let output = private_scan_file(&dir, SCAN_FILES[1])?;
-    // gitleaks_exec: the client takes gitleaks's place, then its arguments.
-    let helper = helper_client(env, root)?;
-    let mut command = std::process::Command::new(helper.as_deref().unwrap_or(Path::new(gitleaks)));
-    if helper.is_some() {
-        command.args(["--gitleaks", gitleaks, "--gitleaks-version", version]);
-        command.args(["--state-dir", &env.state_dir, "--"]);
-    }
-    command.arg("stdin");
-    match &from {
-        // cd -P sets PWD to the directory entered, which a client may read,
-        // and exports OLDPWD, the shell's directory before it; exec in that
-        // subshell passes no _.
-        ScanFrom::Hook(oldpwd) => command
-            .arg(GITLEAKS_HOOK_INPUT_FLAG)
-            .current_dir(&dir)
-            .env("PWD", fs::canonicalize(&dir).map_err(|_| "scan-dir")?)
-            .env("OLDPWD", oldpwd),
-        ScanFrom::Repo(repo) => command
-            .current_dir(repo.dir)
-            .env("PWD", repo.dir)
-            .env("OLDPWD", repo.oldpwd),
-    };
-    command
-        .args(GITLEAKS_SCAN_FLAGS)
-        .arg("--config")
-        .arg(root.join("config/gitleaks.toml"))
-        .args(["--exit-code", "1"])
-        .env_remove("_")
-        .stdin(input)
-        .stdout(output.try_clone().map_err(|_| "scan-file")?)
-        .stderr(output.try_clone().map_err(|_| "scan-file")?);
-    let status = run_child(&mut command, "scan-start", |_| {
-        // The client ran, and the CLI's scan after a defer runs it again.
-        if helper.is_some() {
-            trace("helper");
-        }
-    })?;
-    Ok((status.code(), output))
+// The repository's own content, whose .gitleaksignore in dir applies.
+fn repo_clean(text: &[u8], dir: &Path) -> Step<()> {
+    clean(
+        IgnoreList::read(&[dir])
+            .and_then(|ignored| SCANNER.find_in_repository(text, None, &ignored)),
+    )
 }
 
 // hook_post_tool's changed-file backstops for a mutation tool:
@@ -2318,13 +1953,7 @@ fn scan_run(
 // answers as the CLI expects, no added line, untracked file or directly
 // scanned target goes through the lockfile filter, and every scan the CLI
 // would make is clean.
-fn backstop_clean(
-    env: &Env,
-    root: &Path,
-    gitleaks: &str,
-    version: &str,
-    backstop: &Backstop,
-) -> Step<()> {
+fn backstop_clean(env: &Env, backstop: &Backstop) -> Step<()> {
     // Each git call below is one the CLI makes, from the same directory with
     // the same arguments, so GIT_DIR and the like move both alike. The diff
     // and untracked-file producers' tools: a missing one is a scan that could
@@ -2344,15 +1973,13 @@ fn backstop_clean(
     };
     let top = repo_top(&git, &from_workdir)?;
     if let Some(top) = &top {
-        working_tree_clean(env, root, gitleaks, version, &git, workdir, &here, top)?;
+        working_tree_clean(&git, workdir, &here, top)?;
     }
     let Some(target) = &backstop.target else {
         return Ok(());
     };
     match target_covered(env, &git, &from_workdir, top.as_deref(), target)? {
-        // post_tool_scan_target scans from a subshell that entered the
-        // working directory.
-        Some(real) => target_clean(env, root, gitleaks, version, workdir, &real),
+        Some(real) => target_clean(env, &real),
         None => Ok(()),
     }
 }
@@ -2388,17 +2015,7 @@ fn repo_top(git: &Path, at: &RepoDir) -> Step<Option<String>> {
 // scan_working_tree from inside the repository at TOP: the lines the two
 // diffs add, scanned from the working directory, then the untracked files,
 // scanned from TOP.
-#[allow(clippy::too_many_arguments)]
-fn working_tree_clean(
-    env: &Env,
-    root: &Path,
-    gitleaks: &str,
-    version: &str,
-    git: &Path,
-    workdir: &Path,
-    here: &Path,
-    top: &str,
-) -> Step<()> {
+fn working_tree_clean(git: &Path, workdir: &Path, here: &Path, top: &str) -> Step<()> {
     let top = Path::new(top);
     let from_workdir = RepoDir {
         dir: workdir,
@@ -2410,16 +2027,11 @@ fn working_tree_clean(
     };
     let tracked = tracked_text(git, &from_workdir, &from_top)?;
     if !tracked.is_empty() {
-        // scan_text_direct: printf '%s\n'.
-        let mut scanned = tracked;
-        scanned.push(b'\n');
-        let from = ScanFrom::Repo(from_workdir);
-        scan_clean(env, root, gitleaks, version, &scanned, from)?;
+        repo_clean(&tracked, workdir)?;
     }
     let blob = untracked_blob(git, &from_top)?;
     if !blob.is_empty() {
-        let from = ScanFrom::Repo(from_top);
-        scan_clean(env, root, gitleaks, version, &blob, from)?;
+        repo_clean(&blob, top)?;
     }
     Ok(())
 }
@@ -2681,18 +2293,10 @@ fn target_covered(
 
 // scan_write_target_path's direct scan of file REAL: within
 // POST_TOOL_PATH_SCAN_MAX_BYTES, with no policy pack whose personal
-// exceptions could take it (they change the scan's flags) and no lockfile
-// for filter_lockfile_hashes to filter, the snapshot's bytes as hook input,
-// from the shell in WORKDIR. A file that cannot be read defers, as wc -c and
-// cat failing do.
-fn target_clean(
-    env: &Env,
-    root: &Path,
-    gitleaks: &str,
-    version: &str,
-    workdir: &Path,
-    real: &Path,
-) -> Step<()> {
+// exceptions could take it and no lockfile for filter_lockfile_hashes to
+// filter, the snapshot's bytes as input. A file that cannot be read defers, as
+// wc -c and cat failing do.
+fn target_clean(env: &Env, real: &Path) -> Step<()> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(O_NOFOLLOW_NONBLOCK)
@@ -2714,8 +2318,7 @@ fn target_clean(
     if LOCKFILES.iter().any(|lock| OsStr::new(lock) == name) {
         return Err("target-lockfile");
     }
-    let from = ScanFrom::Hook(workdir);
-    scan_clean(env, root, gitleaks, version, &snapshot, from)
+    clean(SCANNER.find_in_input(&snapshot))
 }
 
 fn trim_newlines(mut text: &[u8]) -> &[u8] {
@@ -2822,198 +2425,6 @@ fn run_child(
     Ok(status)
 }
 
-// detect_output_secret_records's gitleaks scan of a tool's output: the
-// strings on stdin and a JSON report, under ulimit -f 128 and umask 077, with
-// what the scanner prints discarded. Only exit 0 with a report that is an
-// empty array is clean; the CLI masks on any record the report holds.
-fn scan_output_clean(
-    env: &Env,
-    root: &Path,
-    gitleaks: &str,
-    version: &str,
-    strings: &[u8],
-) -> Step<()> {
-    let dir = rundir()?;
-    match fs::symlink_metadata(dir.join(".gitleaksignore")) {
-        Err(error) if error.kind() == ErrorKind::NotFound => {}
-        _ => return Err("scan-dir"),
-    }
-    let report = dir.join(SCAN_FILES[2]);
-    match fs::symlink_metadata(&report) {
-        Err(error) if error.kind() == ErrorKind::NotFound => {}
-        _ => return Err("scan-report"),
-    }
-    let mut input = private_scan_file(&dir, SCAN_FILES[0])?;
-    input.write_all(strings).map_err(|_| "scan-file")?;
-    std::io::Seek::rewind(&mut input).map_err(|_| "scan-file")?;
-    let helper = helper_client(env, root)?;
-    let mut command = std::process::Command::new(helper.as_deref().unwrap_or(Path::new(gitleaks)));
-    if helper.is_some() {
-        command.args(["--gitleaks", gitleaks, "--gitleaks-version", version]);
-        command.args(["--state-dir", &env.state_dir, "--"]);
-    }
-    command
-        .arg("stdin")
-        .arg(GITLEAKS_HOOK_INPUT_FLAG)
-        .args(["--report-format", "json", "--report-path"])
-        .arg(&report)
-        .arg("--no-banner")
-        .arg("--config")
-        .arg(root.join("config/gitleaks.toml"))
-        .current_dir(&dir)
-        .env("PWD", fs::canonicalize(&dir).map_err(|_| "scan-dir")?)
-        .env("OLDPWD", shell_pwd()?)
-        .env_remove("_")
-        .stdin(input)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    limit_report(&mut command);
-    let status = run_child(&mut command, "scan-start", |_| {
-        if helper.is_some() {
-            trace("helper");
-        }
-    })?;
-    let read = match status.code() {
-        Some(0) => read_report(&report),
-        Some(1) => Err("scan-finding"),
-        _ => Err("scan-status"),
-    };
-    // A report holds what it found unmasked; cleanup tries again on a defer.
-    let removed = match fs::remove_file(&report) {
-        Ok(()) => true,
-        Err(error) => error.kind() == ErrorKind::NotFound,
-    };
-    let read = read?;
-    if !removed {
-        return Err("scan-report");
-    }
-    report_clean(&read)
-}
-
-// ulimit -f 128 and umask 077 in the scanner's process alone.
-fn limit_report(command: &mut std::process::Command) {
-    let limit = Rlimit {
-        cur: REPORT_LIMIT,
-        max: REPORT_LIMIT,
-    };
-    // Async-signal-safe calls only, between fork and exec.
-    unsafe {
-        command.pre_exec(move || {
-            umask(0o077);
-            if setrlimit(RLIMIT_FSIZE, &limit) != 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-}
-
-// The report a finished scan left: a regular file within the size limit.
-fn read_report(report: &Path) -> Step<Vec<u8>> {
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(O_NOFOLLOW_NONBLOCK)
-        .open(report)
-        .map_err(|_| "scan-report")?;
-    if !file.metadata().is_ok_and(|m| m.is_file()) {
-        return Err("scan-report");
-    }
-    let mut bytes = Vec::new();
-    file.take(REPORT_LIMIT + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| "scan-report")?;
-    Ok(bytes)
-}
-
-fn report_clean(report: &[u8]) -> Step<()> {
-    match serde_json::from_slice::<Value>(report) {
-        Ok(Value::Array(records)) if records.is_empty() => Ok(()),
-        Ok(Value::Array(_)) => Err("scan-finding"),
-        _ => Err("scan-report"),
-    }
-}
-
-// frame_plaintext_leaf: parse_prompt left no US or RS to escape.
-fn plaintext_framed(text: &[u8]) -> Vec<u8> {
-    [text, b"\x1e"].concat()
-}
-
-// secretish_env_values's awk program in record_mode MODE over FRAMED, the
-// framed leaves: prompt_has_secretish_assignment's probe of a prompt, or
-// detect_output_secret_records's json pass over a tool's output. The CLI
-// takes any output as a finding, so only exit 0 with nothing on either
-// stream is clean.
-fn probe_clean(awk: &Path, dir: &Path, mode: &str, framed: &[u8]) -> Step<()> {
-    let program = probe_program()?;
-    // sh hands awk the program on descriptor 3; here awk reads it from a file
-    // named in the private directory only while this call runs.
-    let path = dir.join(SCAN_FILES[3]);
-    let result = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&path)
-        .and_then(|mut file| file.write_all(&program))
-        .map_err(|_| "scan-file")
-        .and_then(|()| probe_run(awk, dir, mode, framed, &path));
-    let removed = fs::remove_file(&path).map_err(|_| "scan-file");
-    result.and(removed)
-}
-
-fn probe_run(awk: &Path, dir: &Path, mode: &str, framed: &[u8], program: &Path) -> Step<()> {
-    let mut input = private_scan_file(dir, SCAN_FILES[0])?;
-    input.write_all(framed).map_err(|_| "scan-file")?;
-    std::io::Seek::rewind(&mut input).map_err(|_| "scan-file")?;
-    let output = private_scan_file(dir, SCAN_FILES[1])?;
-    let mut command = std::process::Command::new(awk);
-    command
-        .arg("-v")
-        .arg(format!("record_mode={mode}"))
-        .arg("-f")
-        .arg(program)
-        .env("LC_ALL", "C")
-        .current_dir(dir)
-        .stdin(input)
-        .stdout(output.try_clone().map_err(|_| "scan-file")?)
-        .stderr(output.try_clone().map_err(|_| "scan-file")?);
-    let status = run_child(&mut command, "probe-start", |_| {})?;
-    match status.code() {
-        Some(0) if output.metadata().map_err(|_| "scan-file")?.len() == 0 => Ok(()),
-        Some(0) => Err("probe-finding"),
-        _ => Err("probe-status"),
-    }
-}
-
-// secretish_env_values's awk program as sh passes it: the body of the quoted
-// here-document its awk line opens in the embedded masking.sh, up to the
-// first line that is only the delimiter, which must close the function. A
-// masking.sh without exactly one such line, or with no such end, defers.
-fn probe_program() -> Step<Vec<u8>> {
-    let lib = CLI_LIB
-        .iter()
-        .find(|(name, _)| *name == "masking.sh")
-        .map(|(_, bytes)| *bytes)
-        .ok_or("probe-program")?;
-    awk_program_in(lib)
-}
-
-fn awk_program_in(lib: &[u8]) -> Step<Vec<u8>> {
-    const LINE: &[u8] =
-        b"\n  LC_ALL=C awk -v record_mode=\"$record_mode\" -f /dev/fd/3 3<<'AG_SECRETISH_AWK'\n";
-    const END: &[u8] = b"\nAG_SECRETISH_AWK\n";
-    let start = unique_at(lib, LINE).ok_or("probe-program")? + LINE.len();
-    // From the newline that ends the awk line: the body may be empty.
-    let end = start - 1
-        + lib[start - 1..]
-            .windows(END.len())
-            .position(|window| window == END)
-            .ok_or("probe-program")?;
-    if !lib[end + END.len()..].starts_with(b"}\n") {
-        return Err("probe-program");
-    }
-    Ok(lib[start..end + 1].to_vec())
-}
-
 // Where the only copy of needle in text starts.
 fn unique_at(text: &[u8], needle: &[u8]) -> Option<usize> {
     let mut found = text
@@ -3071,22 +2482,22 @@ fn filter_output(
     cap: usize,
     reason: &'static str,
 ) -> Step<(Option<i32>, Vec<u8>)> {
-    let mut stdin = private_scan_file(dir, SCAN_FILES[0])?;
-    stdin.write_all(input).map_err(|_| "scan-file")?;
-    std::io::Seek::rewind(&mut stdin).map_err(|_| "scan-file")?;
-    let mut stdout = private_scan_file(dir, SCAN_FILES[1])?;
+    let mut stdin = private_file(dir, RUN_FILES[0])?;
+    stdin.write_all(input).map_err(|_| "filter-file")?;
+    std::io::Seek::rewind(&mut stdin).map_err(|_| "filter-file")?;
+    let mut stdout = private_file(dir, RUN_FILES[1])?;
     command
         .current_dir(dir)
         .stdin(stdin)
-        .stdout(stdout.try_clone().map_err(|_| "scan-file")?)
+        .stdout(stdout.try_clone().map_err(|_| "filter-file")?)
         .stderr(std::process::Stdio::null());
     let status = run_child(command, reason, |_| {})?;
-    std::io::Seek::rewind(&mut stdout).map_err(|_| "scan-file")?;
+    std::io::Seek::rewind(&mut stdout).map_err(|_| "filter-file")?;
     let mut out = Vec::new();
     stdout
         .take(cap as u64 + 1)
         .read_to_end(&mut out)
-        .map_err(|_| "scan-file")?;
+        .map_err(|_| "filter-file")?;
     if out.len() > cap {
         return Err("filter-size");
     }
@@ -3115,71 +2526,6 @@ fn binary_payloads_absent(jq: &Path, dir: &Path, input: &[u8]) -> Step<()> {
     }
     if trim_newlines(&out) != resp {
         return Err("binary-payload");
-    }
-    Ok(())
-}
-
-// detect_output_secret_records' bearer and JWT greps (masking.sh), each with
-// its input and output as the embedded CLI writes them: a CLI that no longer
-// holds one of these lines exactly once is left to itself.
-const BEARER_GREP: &str = r#"
-  grep -Eio 'bearer[[:blank:]]+[-A-Za-z0-9._~+/=]+' \
-    <"$detector_strings" >"$detector_work_a" 2>/dev/null
-"#;
-const BEARER_AWK: &str = r#"
-  awk '{ tok = $2; if (length(tok) >= 8) print tok }' \
-    <"$detector_work_a" >"$detector_work_b" 2>/dev/null || detector_fail
-"#;
-const JWT_GREP: &str = r#"
-  grep -Eo 'eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+' \
-    <"$detector_strings" >"$detector_work_a" 2>/dev/null
-"#;
-
-// The two words of a line above: the options or program word, then the
-// single-quoted word after it.
-fn grep_words(line: &'static str) -> Step<(&'static str, &'static str)> {
-    let lib = CLI_LIB
-        .iter()
-        .find(|(name, _)| *name == "masking.sh")
-        .map(|(_, bytes)| *bytes)
-        .ok_or("token-program")?;
-    unique_at(lib, line.as_bytes()).ok_or("token-program")?;
-    let (head, rest) = line.trim_start().split_once(" '").ok_or("token-program")?;
-    let (quoted, _) = rest.split_once("' \\\n").ok_or("token-program")?;
-    Ok((head.strip_prefix("grep ").unwrap_or(head), quoted))
-}
-
-// The bearer records (grep -Eio, then awk keeps a second field of eight or
-// more characters) and the JWT records (grep -Eo) of the strings gitleaks
-// reads, run as the CLI runs them. Any record, or a status the CLI fails on,
-// is left to the CLI.
-fn token_records_absent(grep: &Path, awk: &Path, dir: &Path, strings: &[u8]) -> Step<()> {
-    let cap = 2 * strings.len() + 1;
-    let run = |program: &Path, args: &[&str], input: &[u8], reason| {
-        let mut command = std::process::Command::new(program);
-        command.args(args);
-        filter_output(&mut command, dir, input, cap, reason)
-    };
-    let (options, pattern) = grep_words(BEARER_GREP)?;
-    let (status, matched) = run(grep, &[options, pattern], strings, "grep-start")?;
-    if !matches!(status, Some(0 | 1)) {
-        return Err("bearer-status");
-    }
-    let (_, program) = grep_words(BEARER_AWK)?;
-    let (status, records) = run(awk, &[program], &matched, "awk-start")?;
-    if status != Some(0) {
-        return Err("bearer-status");
-    }
-    if !records.is_empty() {
-        return Err("bearer");
-    }
-    let (options, pattern) = grep_words(JWT_GREP)?;
-    let (status, records) = run(grep, &[options, pattern], strings, "grep-start")?;
-    if !matches!(status, Some(0 | 1)) {
-        return Err("jwt-status");
-    }
-    if !records.is_empty() {
-        return Err("jwt");
     }
     Ok(())
 }
@@ -3222,7 +2568,7 @@ fn shell_pwd() -> Step<PathBuf> {
 
 // A new 0600 file in the run directory, unlinked at once: what it holds
 // leaves with this process.
-fn private_scan_file(dir: &Path, name: &str) -> Step<fs::File> {
+fn private_file(dir: &Path, name: &str) -> Step<fs::File> {
     let path = dir.join(name);
     let file = OpenOptions::new()
         .read(true)
@@ -3230,116 +2576,9 @@ fn private_scan_file(dir: &Path, name: &str) -> Step<fs::File> {
         .create_new(true)
         .mode(0o600)
         .open(&path)
-        .map_err(|_| "scan-file")?;
-    fs::remove_file(&path).map_err(|_| "scan-file")?;
+        .map_err(|_| "filter-file")?;
+    fs::remove_file(&path).map_err(|_| "filter-file")?;
     Ok(file)
-}
-
-// gitleaks_helper_selected, after the settings the environment check already
-// requires (no AGENT_GUARD_GITLEAKS_BIN, log mode on, a probed version, no
-// absolute AGENT_GUARD_GITLEAKS_HELPER): none for a non-empty
-// AGENT_GUARD_GITLEAKS_HELPER, else the installed one. A client that is not an
-// executable file leaves gitleaks to run directly.
-fn helper_client(env: &Env, root: &Path) -> Step<Option<PathBuf>> {
-    if std::env::var_os("AGENT_GUARD_GITLEAKS_HELPER").is_some_and(|v| !v.is_empty()) {
-        return Ok(None);
-    }
-    let Some(client) = helper_installed(env, root)? else {
-        return Ok(None);
-    };
-    // A client named relative to the hook's directory is run as it resolves
-    // from there; this core does not.
-    if !client.is_absolute() {
-        return Err("helper-path");
-    }
-    let file = fs::metadata(&client).is_ok_and(|m| m.is_file());
-    if !(file && executable(&client)) {
-        return Ok(None);
-    }
-    Ok(Some(client))
-}
-
-// gitleaks_helper_installed: the client beside the private gitleaks when the
-// checksums its install recorded are the ones config/gitleaks-helper.sha256
-// pins for this platform (aarch64-apple-darwin, the only one with a core).
-fn helper_installed(env: &Env, root: &Path) -> Step<Option<PathBuf>> {
-    let dir = Path::new(&env.gitleaks_dir).join("gitleaks-helper");
-    let client = dir.join("agent-guard-scan");
-    let pins = root.join("config/gitleaks-helper.sha256");
-    let is_file = |path: &Path| fs::metadata(path).is_ok_and(|m| m.is_file());
-    if !is_file(&client) || !is_file(&dir.join("SHA256SUMS")) || !is_file(&pins) {
-        return Ok(None);
-    }
-    let Ok(sums) = fs::read(dir.join("SHA256SUMS")) else {
-        return Ok(None);
-    };
-    // Two reads, each needing its newline.
-    let mut lines = sums.split(|b| *b == b'\n');
-    let (Some(helper), Some(scan)) = (lines.next(), lines.next()) else {
-        return Ok(None);
-    };
-    if sums.iter().filter(|b| **b == b'\n').count() < 2 {
-        return Ok(None);
-    }
-    // A line ending in two spaces and NAME gives the text before its first
-    // two spaces.
-    let sum = |line: &[u8], name: &[u8]| -> Option<Vec<u8>> {
-        let suffix = [b"  ".as_slice(), name].concat();
-        if !line.ends_with(&suffix) {
-            return None;
-        }
-        let end = line.windows(2).position(|w| w == b"  ")?;
-        Some(line[..end].to_vec())
-    };
-    let (Some(helper), Some(scan)) = (
-        sum(helper, b"agent-guard-gitleaks-helper"),
-        sum(scan, b"agent-guard-scan"),
-    ) else {
-        return Ok(None);
-    };
-    // The shell counts characters in the locale: only ASCII is certain.
-    if !helper.is_ascii() || !scan.is_ascii() {
-        return Err("helper-sums");
-    }
-    if helper.len() != 64 || scan.len() != 64 {
-        return Ok(None);
-    }
-    let Ok(pinned) = fs::read(&pins) else {
-        return Ok(None);
-    };
-    // read in a loop drops a last line with no newline.
-    let complete = match pinned.iter().rposition(|b| *b == b'\n') {
-        Some(end) => &pinned[..end],
-        None => return Ok(None),
-    };
-    let helper_suffix = b"/agent-guard-gitleaks-helper";
-    let lead = [helper.as_slice(), b"  "].concat();
-    let mut target: Vec<u8> = Vec::new();
-    let mut matched: Vec<u8> = Vec::new();
-    for line in complete.split(|b| *b == b'\n') {
-        if line.starts_with(&lead)
-            && line.len() >= lead.len() + helper_suffix.len()
-            && line.ends_with(helper_suffix)
-        {
-            // The text after the first two spaces, less the helper's name.
-            let start = line.windows(2).position(|w| w == b"  ").unwrap_or(0) + 2;
-            let rest = &line[start..];
-            target = rest[..rest.len() - helper_suffix.len()].to_vec();
-        } else if !target.is_empty()
-            && line == [scan.as_slice(), b"  ", &target, b"/agent-guard-scan"].concat()
-        {
-            matched = target.clone();
-        }
-    }
-    if matched.is_empty() {
-        return Ok(None);
-    }
-    // gitleaks_helper_target asks uname -m of the uname on PATH, only once a
-    // pin matched; on this core's one platform the system's answers arm64.
-    if path_lookup(&env.path, "uname")? != Path::new("/usr/bin/uname") {
-        return Err("uname-not-system");
-    }
-    Ok((matched == b"aarch64-apple-darwin").then_some(client))
 }
 
 fn bsd_mode_owner_ok(meta: &fs::Metadata, uid: u32, mode: u32) -> bool {
@@ -3530,140 +2769,6 @@ fn rundir_reap_idle(state_dir: &str, key: &str, start: u64) -> Step<()> {
     }
 }
 
-// resolve_gitleaks: the private directory first, then PATH.
-fn resolve_gitleaks(env: &Env) -> Step<String> {
-    let private = format!("{}/gitleaks", env.gitleaks_dir);
-    let candidate = if fs::symlink_metadata(&private).is_ok() {
-        PathBuf::from(private)
-    } else {
-        path_lookup(&env.path, "gitleaks")?
-    };
-    if !executable(&candidate) {
-        return Err("gitleaks-not-executable");
-    }
-    let dir = candidate.parent().ok_or("gitleaks-path")?;
-    let name = candidate.file_name().ok_or("gitleaks-path")?;
-    let dir = fs::canonicalize(if dir.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        dir
-    })
-    .map_err(|_| "gitleaks-path")?;
-    let bin = dir.join(name);
-    let bin = bin.to_str().ok_or("gitleaks-path")?.to_string();
-    if !printable_ascii(bin.as_bytes()) {
-        return Err("gitleaks-path");
-    }
-    Ok(bin)
-}
-
-// gitleaks_probe_cache_lookup: defers unless the cached probe answers, and
-// gives its key (GITLEAKS_PROBE_CACHE_KEY) and version.
-fn probe_cache_fresh(state_dir: &str, bin: &str, start: u64) -> Step<(String, String)> {
-    let mut real = bin.to_string();
-    let mut hops = 0;
-    while fs::symlink_metadata(&real)
-        .map(|m| m.file_type().is_symlink())
-        .unwrap_or(false)
-    {
-        hops += 1;
-        if hops > 8 {
-            return Err("probe-link");
-        }
-        let link = fs::read_link(&real).map_err(|_| "probe-link")?;
-        let link = link.to_str().ok_or("probe-link")?;
-        real = if link.starts_with('/') {
-            link.to_string()
-        } else {
-            let parent = match real.rfind('/') {
-                Some(i) => &real[..i],
-                None => real.as_str(),
-            };
-            format!("{parent}/{link}")
-        };
-    }
-    if real.rsplit('/').next() != Some("gitleaks") {
-        return Err("probe-shim");
-    }
-    let meta = fs::metadata(&real).map_err(|_| "probe-shim")?;
-    if !meta.is_file() {
-        return Err("probe-shim");
-    }
-    let mut head = [0u8; 2];
-    let n = fs::File::open(&real)
-        .and_then(|mut f| f.read(&mut head))
-        .map_err(|_| "probe-shim")?;
-    if n == 2 && head == *b"#!" {
-        return Err("probe-shim");
-    }
-    let id = fs::metadata(bin).map_err(|_| "probe-id")?;
-    if id.mtime() < 0 || id.ctime() < 0 {
-        return Err("probe-id");
-    }
-    let key = format!(
-        "1 {GITLEAKS_MIN_VERSION} {}:{}:{}:{}.{:09}:{}.{:09} {bin}",
-        id.dev(),
-        id.ino(),
-        id.size(),
-        id.mtime(),
-        id.mtime_nsec(),
-        id.ctime(),
-        id.ctime_nsec()
-    );
-    let cache = format!("{state_dir}/gitleaks-probe");
-    let meta = fs::symlink_metadata(&cache).map_err(|_| "probe-cache")?;
-    if !meta.is_file() {
-        return Err("probe-cache");
-    }
-    let text = fs::read(&cache).map_err(|_| "probe-cache")?;
-    let mut lines = text.split(|b| *b == b'\n');
-    let (Some(k), Some(t), Some(v)) = (lines.next(), lines.next(), lines.next()) else {
-        return Err("probe-cache");
-    };
-    // The third read needs its newline too.
-    if text.iter().filter(|b| **b == b'\n').count() < 3 {
-        return Err("probe-cache");
-    }
-    if k != key.as_bytes() {
-        return Err("probe-key");
-    }
-    if !version_at_least(v, GITLEAKS_MIN_VERSION.as_bytes()) {
-        return Err("probe-version");
-    }
-    if t.is_empty() || t[0] == b'0' || t.len() > 12 || !t.iter().all(u8::is_ascii_digit) {
-        return Err("probe-time");
-    }
-    let t: u64 = std::str::from_utf8(t)
-        .ok()
-        .and_then(|t| t.parse().ok())
-        .ok_or("probe-time")?;
-    if t > start || start - t >= STATE_CACHE_TTL_SECONDS {
-        return Err("probe-stale");
-    }
-    // GITLEAKS_PROBE_VERSION: digits and dots, as version_at_least checked.
-    Ok((key, String::from_utf8_lossy(v).into_owned()))
-}
-
-// semver_at_least on plain dotted numbers; any other shape defers.
-fn version_at_least(a: &[u8], b: &[u8]) -> bool {
-    fn fields(v: &[u8]) -> Option<[u64; 3]> {
-        let mut out = [0u64; 3];
-        for (i, part) in v.split(|c| *c == b'.').enumerate() {
-            if part.is_empty() || part.len() > 9 || !part.iter().all(u8::is_ascii_digit) {
-                return None;
-            }
-            if i < 3 {
-                out[i] = std::str::from_utf8(part).ok()?.parse().ok()?;
-            }
-        }
-        Some(out)
-    }
-    match (fields(a), fields(b)) {
-        (Some(x), Some(y)) => x >= y,
-        _ => false,
-    }
-}
-
 // Shell case matching for '*', '?' and literal bytes.
 fn glob(p: &[u8], s: &[u8]) -> bool {
     let (mut pi, mut si) = (0usize, 0usize);
@@ -3839,6 +2944,39 @@ pub(crate) mod tests {
         dir
     }
 
+    // The CLI beside its own program, which scripts/build-hook-core.sh puts
+    // there: some tests compare this core with it.
+    pub(crate) fn built_cli() -> PathBuf {
+        let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/agent-guard");
+        assert!(
+            fs::read_dir(plugin.join("libexec")).is_ok_and(|mut files| files.next().is_some()),
+            "run scripts/build-hook-core.sh first"
+        );
+        fs::canonicalize(plugin.join("bin/agent-guard")).unwrap()
+    }
+
+    // A made-up secret of a kind that tests/helpers/sample-secret.sh knows. The
+    // seed is printed, so a failed test shows it, and AGENT_GUARD_TEST_SEED
+    // makes the same values again.
+    pub(crate) fn sample_secret(kind: &str) -> String {
+        let seed = std::env::var("AGENT_GUARD_TEST_SEED").unwrap_or_else(|_| {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+            now.subsec_nanos().to_string()
+        });
+        println!("{kind} made with seed {seed}");
+        let output = std::process::Command::new("sh")
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../tests/helpers/sample-secret.sh"
+            ))
+            .args([kind, &seed])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let value = String::from_utf8(output.stdout).unwrap();
+        value.trim_end().to_owned()
+    }
+
     #[test]
     fn glob_matches_shell_case() {
         assert!(glob(b"*.env", b".env"));
@@ -3867,15 +3005,6 @@ pub(crate) mod tests {
             assert!(!line.iter().any(|b| matches!(b, b'[' | b'\\')));
             assert!(printable_ascii(line));
         }
-    }
-
-    #[test]
-    fn version_compare() {
-        assert!(version_at_least(b"8.30.1", b"8.30.0"));
-        assert!(version_at_least(b"8.30.0", b"8.30.0"));
-        assert!(!version_at_least(b"8.29.9", b"8.30.0"));
-        assert!(!version_at_least(b"8..1", b"8.30.0"));
-        assert!(version_at_least(b"9", b"8.30.0"));
     }
 
     #[test]
@@ -4318,7 +3447,6 @@ pub(crate) mod tests {
             path: std::env::var("PATH").unwrap().into_bytes(),
             state_dir: String::new(),
             tmpdir: String::new(),
-            gitleaks_dir: String::new(),
         };
         let shell = |work: &Path| {
             cli_functions(
@@ -4471,7 +3599,6 @@ pub(crate) mod tests {
                 path: std::env::var("PATH").unwrap().into_bytes(),
                 state_dir: String::new(),
                 tmpdir: String::new(),
-                gitleaks_dir: String::new(),
             };
             personal_settings_pass(&env, command)
         };
@@ -4536,7 +3663,6 @@ pub(crate) mod tests {
                 path: path.into(),
                 state_dir: String::new(),
                 tmpdir: String::new(),
-                gitleaks_dir: String::new(),
             };
             mask_allow_source(&env, file, top, None)
         };
@@ -4642,15 +3768,15 @@ pub(crate) mod tests {
     // The test runs itself again as the process that uses up its time, since
     // stop ends the process.
     #[test]
-    fn a_core_out_of_processor_time_ends_its_scanner_and_the_scanners_child() {
+    fn a_core_out_of_processor_time_ends_its_child_and_the_childs_child() {
         const AGAIN: &str = "AGENT_GUARD_TEST_CPU_LIMIT";
         let read = |path: &Path| fs::read_to_string(path).unwrap_or_default();
         if let Some(dir) = std::env::var_os(AGAIN).map(PathBuf::from) {
             let _one = RUNDIR_TEST.lock().unwrap();
             *RUNDIR.lock().unwrap() = Some(dir.join("run"));
             let pids = dir.join("pids");
-            let mut scanner = std::process::Command::new("/bin/sh");
-            scanner
+            let mut child = std::process::Command::new("/bin/sh");
+            child
                 .args(["-c", "sleep 60 & echo $$ $! . >\"$0\"; wait"])
                 .arg(&pids);
             std::thread::spawn(move || {
@@ -4662,16 +3788,16 @@ pub(crate) mod tests {
                     std::hint::spin_loop();
                 }
             });
-            let _ = run_child(&mut scanner, "start", |_| {});
-            panic!("the scanner ended by itself");
+            let _ = run_child(&mut child, "start", |_| {});
+            panic!("the child ended by itself");
         }
         let dir = std::env::temp_dir().join(format!("agent-guard-cpu-{}", std::process::id()));
         fs::create_dir_all(dir.join("run")).unwrap();
-        fs::write(dir.join("run").join(SCAN_FILES[0]), "text").unwrap();
+        fs::write(dir.join("run").join(RUN_FILES[0]), "text").unwrap();
         let again = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "tests::a_core_out_of_processor_time_ends_its_scanner_and_the_scanners_child",
+                "tests::a_core_out_of_processor_time_ends_its_child_and_the_childs_child",
             ])
             .env(AGAIN, &dir)
             .output()
@@ -4959,46 +4085,6 @@ pub(crate) mod tests {
                     "{event}"
                 );
             }
-        }
-    }
-
-    #[test]
-    fn a_clean_cache_entry_is_read_as_the_cli_reads_it() {
-        let sum = |c: char| c.to_string().repeat(64);
-        assert_eq!(cache_digest(b"").unwrap(), CLEAN_CACHE_EMPTY_SUM);
-        let (a, b) = (sum('a'), sum('b'));
-        let start = 2_000_000_000;
-        let entry = |time: &str| format!("1\n{b}\n{time}\n");
-        assert!(clean_cache_entry_fresh(
-            entry("2000000000").as_bytes(),
-            b.as_bytes(),
-            start
-        ));
-        assert!(clean_cache_entry_fresh(
-            entry("1999999401").as_bytes(),
-            b.as_bytes(),
-            start
-        ));
-        assert!(clean_cache_entry_fresh(
-            format!("{}more\n", entry("1999999401")).as_bytes(),
-            b.as_bytes(),
-            start
-        ));
-        for bad in [
-            entry("1999999400"),
-            entry("2000000001"),
-            entry("01999999999"),
-            entry(""),
-            entry("19999999990000"),
-            format!("1\n{b}\n2000000000"),
-            format!("2\n{b}\n2000000000\n"),
-            format!("1\n{a}\n2000000000\n"),
-            format!("1 \n{b}\n2000000000\n"),
-        ] {
-            assert!(
-                !clean_cache_entry_fresh(bad.as_bytes(), b.as_bytes(), start),
-                "{bad:?}"
-            );
         }
     }
 
@@ -5311,10 +4397,6 @@ pub(crate) mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    const MASKING: &str = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../plugins/agent-guard/bin/lib/masking.sh"
-    );
     const CLI: &str = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../plugins/agent-guard/bin/agent-guard"
@@ -5328,23 +4410,28 @@ pub(crate) mod tests {
         }
     }
 
-    // What redact_tool_output gives the detectors for this event: nothing for
-    // no output, else the strings gitleaks reads, then \x01, then the framed
-    // leaves the assignment pass reads.
-    fn shell_output(event: &str) -> Vec<u8> {
-        masking_sh(
-            r#"{ resp=$(jq -c '.tool_response // empty') || exit 1
-  case "$resp" in ''|null) exit 0 ;; esac
-  printf '%s' "$resp" | jq -rj 'if type == "string" then . else [.. | strings] | join("\n") end' || exit 1
-  printf '\001'
-  printf '%s' "$resp" | frame_json_string_leaves; }"#,
-            &std::env::var("PATH").unwrap(),
-            event.as_bytes(),
-        )
+    // The strings of the output that redact_tool_output reads in this event, and
+    // nothing for no output.
+    fn shell_output(event: &str) -> Option<Vec<u8>> {
+        let mut child = std::process::Command::new("jq")
+            .args([
+                "-j",
+                r#".tool_response // empty | "\u0001", ([.. | strings] | join("\n"))"#,
+            ])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(event.as_bytes()).unwrap();
+        drop(stdin);
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        output.stdout.strip_prefix(b"\x01").map(<[u8]>::to_vec)
     }
 
     #[test]
-    fn tool_output_like_jq_and_the_shell() {
+    fn tool_output_like_jq() {
         let event = |response: &str| {
             format!(
                 r#"{{"tool_name":"Read","tool_input":{{"file_path":"/r/a"}},"tool_response":{response}}}"#
@@ -5367,15 +4454,11 @@ pub(crate) mod tests {
             r#"{"filenames":["/r/a.txt","/r/b.txt"],"numFiles":2,"truncated":false}"#,
         ] {
             let input = event(response);
-            let shell = shell_output(&input);
-            let (strings, framed) = shell.split_at(shell.iter().position(|b| *b == 1).unwrap());
             assert_eq!(
                 output_of(&input, b"LIVE"),
                 Ok(Some(Output {
-                    strings: strings.to_vec(),
-                    framed: framed[1..].to_vec(),
+                    strings: shell_output(&input).unwrap(),
                     binary: false,
-                    tokens: false,
                 })),
                 "{response}"
             );
@@ -5386,7 +4469,7 @@ pub(crate) mod tests {
             event("false"),
             r#"{"tool_name":"Read","tool_input":{}}"#.to_string(),
         ] {
-            assert_eq!(shell_output(&input), b"", "{input}");
+            assert_eq!(shell_output(&input), None, "{input}");
             assert_eq!(output_of(&input, b"LIVE"), Ok(None), "{input}");
         }
     }
@@ -5412,26 +4495,16 @@ pub(crate) mod tests {
         ] {
             assert_eq!(response(r), Err(reason), "{r}");
         }
-        // The words the CLI's own checks read: binary payload words in a key
-        // or a value, and bearer or eyJ in a value, which grep reads.
-        let marks = |r: &str| response(r).map(|o| o.map(|o| (o.binary, o.tokens)));
-        for (r, binary, tokens) in [
-            (
-                r#"{"type":"image","source":{"base64":"AAAA"}}"#,
-                true,
-                false,
-            ),
-            (r#"{"mimeType":"image/png"}"#, true, false),
-            (r#""the base64 encoder""#, true, false),
-            (r#"["mimetype base 64"]"#, false, false),
-            (r#""Authorization: Bearer abc""#, false, true),
-            (r#"{"h":"BEARER x"}"#, false, true),
-            (r#""a eyJhbGciOi b""#, false, true),
-            (r#"{"bearer":"x","eyJ":"eyj"}"#, false, false),
-            (r#"{"a":"base64 bearer"}"#, true, true),
-            (r#""plain""#, false, false),
+        // The CLI looks for a binary payload when a key or a value names one.
+        for (r, binary) in [
+            (r#"{"type":"image","source":{"base64":"AAAA"}}"#, true),
+            (r#"{"mimeType":"image/png"}"#, true),
+            (r#""the base64 encoder""#, true),
+            (r#"["mimetype base 64"]"#, false),
+            (r#""plain""#, false),
         ] {
-            assert_eq!(marks(r), Ok(Some((binary, tokens))), "{r}");
+            let marked = response(r).map(|o| o.map(|o| o.binary));
+            assert_eq!(marked, Ok(Some(binary)), "{r}");
         }
         // The compact text up to OUTPUT_LIMIT bytes, a number counted at its
         // longest.
@@ -5925,11 +4998,11 @@ printf '%s' "$?"
                     "scan_file_bytes",
                 ],
                 r#"need_cmd() { :; }
-need_gitleaks() { :; }
+need_secrets_program() { :; }
 die() { exit 9; }
 info() { :; }
 mktemp_file() { mktemp "${TMPDIR:-/tmp}/agent-guard-unit.XXXXXX"; }
-run_gitleaks_stdin() { cat >"$OUT"; }
+secrets_find() { cat "$3" >"$OUT"; }
 lockfile_table_load
 SELF_BIN=/nonexistent OUT=$2
 cd "$1" && scan_untracked_files
@@ -6088,7 +5161,6 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
             path: std::env::var("PATH").unwrap().into_bytes(),
             state_dir: String::new(),
             tmpdir: String::new(),
-            gitleaks_dir: String::new(),
         };
         let top = fs::canonicalize(&repo).unwrap();
         let top = top.to_str().unwrap();
@@ -6161,10 +5233,8 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
             path: Vec::new(),
             state_dir: String::new(),
             tmpdir: String::new(),
-            gitleaks_dir: String::new(),
         };
-        let direct =
-            |path: &Path| target_clean(&env, &work, "/nonexistent/gitleaks", "8.30.1", &work, path);
+        let direct = |path: &Path| target_clean(&env, path);
         let plain = work.join("plain");
         fs::write(&plain, "plain\n").unwrap();
         let fifo = work.join("fifo");
@@ -6244,64 +5314,6 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
         path
     }
 
-    // masking.sh's function run by sh with the text on stdin: its stdout.
-    fn masking_sh(function: &str, path: &str, text: &[u8]) -> Vec<u8> {
-        let mut child = std::process::Command::new("/bin/sh")
-            .args(["-c", &format!(". \"$1\" && {function}"), "sh", MASKING])
-            .env("PATH", path)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
-        child.stdin.take().unwrap().write_all(text).unwrap();
-        let output = child.wait_with_output().unwrap();
-        assert!(output.status.success(), "{function}");
-        output.stdout
-    }
-
-    #[test]
-    fn the_probe_program_is_the_one_sh_passes() {
-        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
-        // An awk that saves the arguments, the program file and LC_ALL sh
-        // gives it.
-        let dir = fresh_dir("probe-program");
-        sh_script(
-            &dir,
-            "awk",
-            "printf '%s' \"$#\" >\"$0.n\"; printf '%s' \"$1\" >\"$0.1\"\nprintf '%s' \"$2\" >\"$0.2\"; printf '%s' \"$3\" >\"$0.3\"\nprintf '%s' \"$4\" >\"$0.4\"; cat \"$4\" >\"$0.program\"\nprintf '%s' \"$LC_ALL\" >\"$0.lc\"\n",
-        );
-        masking_sh(
-            "secretish_env_values probe",
-            &format!("{}:/usr/bin:/bin", dir.display()),
-            b"",
-        );
-        let saved = |ext: &str| fs::read(dir.join(format!("awk.{ext}"))).unwrap();
-        assert_eq!(saved("n"), b"4");
-        assert_eq!(saved("1"), b"-v");
-        assert_eq!(saved("2"), b"record_mode=probe");
-        assert_eq!(saved("3"), b"-f");
-        assert_eq!(saved("4"), b"/dev/fd/3");
-        assert_eq!(saved("lc"), b"C");
-        let program = probe_program().unwrap();
-        assert_eq!(saved("program"), program);
-        // A quoted here-document keeps every quote of the program.
-        assert!(program.contains(&b'\''));
-        // The core passes the same program from its own file.
-        let core = sh_script(
-            &dir,
-            "core-awk",
-            "printf '%s|%s|%s|%s' \"$#\" \"$1\" \"$2\" \"$3\" >\"$0.args\"; cat \"$4\" >\"$0.program\"\n",
-        );
-        assert_eq!(probe_clean(&core, &dir, "probe", b"a\x1e"), Ok(()));
-        assert_eq!(
-            fs::read_to_string(dir.join("core-awk.args")).unwrap(),
-            "4|-v|record_mode=probe|-f"
-        );
-        assert_eq!(fs::read(dir.join("core-awk.program")).unwrap(), program);
-        assert!(!dir.join(SCAN_FILES[3]).exists());
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
     // The CLI's JQ_SHAPE_SAFE_WALK assignment, as sed finds it, in a file
     // in dir that sh can source.
     fn shell_walk(dir: &Path) -> PathBuf {
@@ -6350,29 +5362,6 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
         ] {
             assert_eq!(strip_program_in(bin.as_bytes()), Err("strip-program"));
         }
-    }
-
-    #[test]
-    fn the_token_greps_are_the_lines_the_cli_runs() {
-        assert_eq!(
-            grep_words(BEARER_GREP),
-            Ok(("-Eio", r"bearer[[:blank:]]+[-A-Za-z0-9._~+/=]+"))
-        );
-        assert_eq!(
-            grep_words(BEARER_AWK),
-            Ok(("awk", "{ tok = $2; if (length(tok) >= 8) print tok }"))
-        );
-        assert_eq!(
-            grep_words(JWT_GREP),
-            Ok((
-                "-Eo",
-                r"eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"
-            ))
-        );
-        // A line the CLI does not hold.
-        let other =
-            "\n  grep -Eo 'eyJ' \\\n    <\"$detector_strings\" >\"$detector_work_a\" 2>/dev/null\n";
-        assert_eq!(grep_words(other), Err("token-program"));
     }
 
     #[test]
@@ -6473,97 +5462,6 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
             binary_payloads_absent(&echo, &dir, event.as_bytes()),
             Ok(())
         );
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn token_records_are_found_as_the_cli_finds_them() {
-        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = fresh_dir("tokens");
-        let masking = std::str::from_utf8(
-            CLI_LIB
-                .iter()
-                .find(|(name, _)| *name == "masking.sh")
-                .unwrap()
-                .1,
-        )
-        .unwrap();
-        // detect_output_secret_records' greps, from the first through the jq
-        // that turns their lines into records.
-        let start = masking.find(BEARER_GREP).unwrap();
-        let tail = ">>\"$detector_records\" 2>/dev/null || detector_fail\n";
-        let end = start + masking[start..].find(tail).unwrap() + tail.len();
-        let block = &masking[start..end];
-        assert!(block.contains(BEARER_AWK) && block.contains(JWT_GREP));
-        let script = format!(
-            "detector_strings=$1 detector_work_a=$2 detector_work_b=$3 detector_records=$4\ndetector_fail() {{ exit 9; }}\n: >\"$detector_records\"\n{block}"
-        );
-        let path = std::env::var("PATH").unwrap();
-        let grep = path_lookup(path.as_bytes(), "grep").unwrap();
-        let awk = path_lookup(path.as_bytes(), "awk").unwrap();
-        // Token shapes built here, so no file holds one whole.
-        let word = ["Bear", "er"].concat();
-        let jwt = |parts: &[&str]| parts.join(".");
-        let head = ["ey", "J"].concat();
-        let mut seen = Vec::new();
-        for strings in [
-            format!("the {} of this note", word.to_lowercase()),
-            format!("{word} ab"),
-            format!("{word} {}", "a".repeat(7)),
-            format!("{word} {}", "a".repeat(8)),
-            format!("{} {}", word.to_uppercase(), "b".repeat(10)),
-            format!("{word}\t{}", "a".repeat(7)),
-            format!("{}\t{}", word.to_uppercase(), "b".repeat(10)),
-            format!("{word} \t {}", "d".repeat(9)),
-            format!("{word}\u{a0}{}", "d".repeat(9)),
-            format!("{word}\r{}", "d".repeat(9)),
-            format!("x {}", word.to_lowercase()),
-            format!("{}t{}", word.to_lowercase(), "c".repeat(9)),
-            format!("{}\\{}", word.to_lowercase(), "c".repeat(9)),
-            format!("line one\n{word}  {}\nmore", "z".repeat(12)),
-            format!("{word} {}", "\u{e9}".repeat(8)),
-            format!("{word} a.b~c+d/e=f-g_"),
-            jwt(&[&format!("{head}aaaaa"), &format!("{head}bbbbb"), "ccccc"]),
-            jwt(&[&format!("{head}aaaaa"), &format!("{head}bbbbb")]),
-            format!("a {head}hbGciOi b"),
-            format!(
-                "{word} ab\n{}",
-                jwt(&[&format!("{head}a"), &format!("{head}b"), "c"])
-            ),
-            String::new(),
-        ] {
-            let file = |name: &str| dir.join(name);
-            fs::write(file("strings"), &strings).unwrap();
-            let status = std::process::Command::new(cli_shell())
-                .arg("-c")
-                .arg(&script)
-                .arg("sh")
-                .args([file("strings"), file("a"), file("b"), file("records")])
-                .status()
-                .unwrap();
-            assert!(status.success(), "{strings:?}");
-            let records = fs::read(file("records")).unwrap();
-            let core = token_records_absent(&grep, &awk, &dir, strings.as_bytes());
-            match core {
-                Ok(()) => assert!(records.is_empty(), "{strings:?}"),
-                Err("bearer" | "jwt") => assert!(!records.is_empty(), "{strings:?}"),
-                Err(other) => panic!("{other} for {strings:?}"),
-            }
-            seen.push(core);
-        }
-        for outcome in [Ok(()), Err("bearer"), Err("jwt")] {
-            assert!(seen.contains(&outcome), "{outcome:?}");
-        }
-        // A grep or awk status the CLI fails on is left to it.
-        for (grep, awk) in [
-            (sh_script(&dir, "grep2", "exit 2"), awk.clone()),
-            (grep.clone(), sh_script(&dir, "awk1", "exit 1")),
-        ] {
-            assert_eq!(
-                token_records_absent(&grep, &awk, &dir, b"plain"),
-                Err("bearer-status")
-            );
-        }
         // Output past the cap is never read as the whole output.
         for (cap, out) in [
             (4, Ok((Some(0), b"abc\n".to_vec()))),
@@ -6573,11 +5471,6 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
             echo.arg("abc");
             assert_eq!(filter_output(&mut echo, &dir, b"", cap, "s"), out);
         }
-        let jwt_fails = sh_script(&dir, "grep-jwt", "[ \"$1\" != -Eo ] || exit 2\nexit 1");
-        assert_eq!(
-            token_records_absent(&jwt_fails, &awk, &dir, b"plain"),
-            Err("jwt-status")
-        );
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -6595,139 +5488,6 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
         assert_eq!(word("\n  a\n'\\x\n"), None);
         assert_eq!(word("\n  a\n'\"b\"\n"), None);
         assert_eq!(word("\nno end"), None);
-    }
-
-    #[test]
-    fn the_program_is_the_here_document_sh_reads() {
-        const LINE: &str =
-            "\n  LC_ALL=C awk -v record_mode=\"$record_mode\" -f /dev/fd/3 3<<'AG_SECRETISH_AWK'\n";
-        let lib = |body: &str| awk_program_in(format!("f() {{{LINE}{body}}}\n").as_bytes());
-        // Quotes stay as written; the delimiter line ends the body.
-        assert_eq!(
-            lib("  x = \"'\\''\"\n  a''b\nAG_SECRETISH_AWK\n"),
-            Ok(b"  x = \"'\\''\"\n  a''b\n".to_vec())
-        );
-        assert_eq!(lib("AG_SECRETISH_AWK\n"), Ok(Vec::new()));
-        // The first delimiter line ends it, and the function must end there.
-        assert_eq!(
-            lib("  a\nAG_SECRETISH_AWK\n  b\nAG_SECRETISH_AWK\n"),
-            Err("probe-program")
-        );
-        // A delimiter that is indented, followed by more, or missing.
-        assert_eq!(lib("  a\n  AG_SECRETISH_AWK\n"), Err("probe-program"));
-        assert_eq!(lib("  a\nAG_SECRETISH_AWK x\n"), Err("probe-program"));
-        assert_eq!(lib("  a\n"), Err("probe-program"));
-        // Exactly one such line.
-        let one = format!("{LINE}AG_SECRETISH_AWK\n}}\n");
-        assert_eq!(awk_program_in(one.as_bytes()), Ok(Vec::new()));
-        assert_eq!(
-            awk_program_in(one.repeat(2).as_bytes()),
-            Err("probe-program")
-        );
-        assert_eq!(awk_program_in(b"no line"), Err("probe-program"));
-    }
-
-    #[test]
-    fn the_framing_is_the_text_then_rs() {
-        for text in [
-            "a",
-            "a\nb",
-            "\n\nafter blank lines",
-            "one\r\ntwo\r",
-            "a\tb",
-            "\u{d55c}\u{ad6d}\u{c5b4}",
-        ] {
-            let framed = masking_sh("frame_plaintext_leaf", "/usr/bin:/bin", text.as_bytes());
-            assert_eq!(framed, plaintext_framed(text.as_bytes()), "{text:?}");
-        }
-    }
-
-    #[test]
-    fn the_probe_finds_what_the_shell_probe_finds() {
-        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = fresh_dir("probe");
-        // Words gitleaks has no rule for, split so no file holds an assignment.
-        let value = ["sword", "fish-sword", "fish"].concat();
-        let cases = [
-            ("fix the failing tests".to_string(), false),
-            (
-                "the password policy needs twelve characters".to_string(),
-                false,
-            ),
-            ("set API_KEY=<your api key> in the file".to_string(), false),
-            // Prose that names keys and the mask marker (#847).
-            (
-                format!(
-                    "The worker replaces the values of keys such as `api_key` with \
-                     `[REDACTED]`. Inside a string, `api_k{}=value` masks only the value.",
-                    "ey"
-                ),
-                false,
-            ),
-            (format!("DB_PASS{}={value}", "WORD"), true),
-            (
-                format!("deploy notes\n\nexport API_TOK{}={value}", "EN"),
-                true,
-            ),
-            (format!("progress 100%\rclient_sec{}: {value}", "RET"), true),
-        ];
-        let awk = Path::new("/usr/bin/awk");
-        for (text, found) in &cases {
-            let framed = [text.as_bytes(), b"\x1e"].concat();
-            let shell = masking_sh("secretish_env_values probe", "/usr/bin:/bin", &framed);
-            assert_eq!(!shell.is_empty(), *found, "{text:?}");
-            let expected = if *found { Err("probe-finding") } else { Ok(()) };
-            assert_eq!(
-                probe_clean(awk, &dir, "probe", &framed),
-                expected,
-                "{text:?}"
-            );
-        }
-        // An awk that fails, and one that only writes to stderr.
-        let failing = sh_script(&dir, "failing-awk", "exit 1\n");
-        assert_eq!(
-            probe_clean(&failing, &dir, "probe", b"a\x1e"),
-            Err("probe-status")
-        );
-        let noisy = sh_script(&dir, "noisy-awk", "echo warning >&2\n");
-        assert_eq!(
-            probe_clean(&noisy, &dir, "probe", b"a\x1e"),
-            Err("probe-finding")
-        );
-        assert_eq!(
-            probe_clean(&dir.join("missing-awk"), &dir, "probe", b"a\x1e"),
-            Err("probe-start")
-        );
-        // The awk gets sh's arguments and locale, and reads the framed text
-        // from a file this call made and unlinked. Only the program is named
-        // while awk runs, and it is gone after, whatever awk answered.
-        let reader = sh_script(
-            &dir,
-            "reader-awk",
-            "printf '%s|%s|%s|%s' \"$#\" \"$1\" \"$2\" \"$LC_ALL\" >\"$0.args\"\ncat >\"$0.in\"; ls -A >\"$0.ls\"\n",
-        );
-        assert_eq!(probe_clean(&reader, &dir, "probe", b"a\nb\x1e"), Ok(()));
-        assert_eq!(
-            fs::read_to_string(dir.join("reader-awk.args")).unwrap(),
-            "4|-v|record_mode=probe|C"
-        );
-        assert_eq!(fs::read(dir.join("reader-awk.in")).unwrap(), b"a\nb\x1e");
-        let left = fs::read_to_string(dir.join("reader-awk.ls")).unwrap();
-        let named: Vec<_> = left.lines().filter(|n| n.starts_with("native-")).collect();
-        assert_eq!(named, [SCAN_FILES[3]], "{left}");
-        assert!(!dir.join(SCAN_FILES[3]).exists());
-        assert_eq!(
-            probe_clean(&failing, &dir, "probe", b"a\x1e"),
-            Err("probe-status")
-        );
-        assert!(!dir.join(SCAN_FILES[3]).exists());
-        // A program file left behind defers rather than being reused.
-        fs::write(dir.join(SCAN_FILES[3]), b"").unwrap();
-        assert_eq!(
-            probe_clean(&reader, &dir, "probe", b"a\x1e"),
-            Err("scan-file")
-        );
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -6831,307 +5591,24 @@ if [ -n "$said" ]; then printf '%s' "$said"; elif [ "$status" -eq 0 ]; then prin
     }
 
     #[test]
-    fn only_a_pinned_helper_for_this_platform_is_installed() {
-        let root = fresh_dir("helper-root");
-        let bin = fresh_dir("helper-bin");
-        let dir = bin.join("gitleaks-helper");
-        fs::create_dir_all(root.join("config")).unwrap();
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("agent-guard-scan"), b"").unwrap();
-        let env = Env {
-            home: "/nonexistent".into(),
-            path: b"/usr/bin".to_vec(),
-            state_dir: "/nonexistent/state".into(),
-            tmpdir: "/tmp".into(),
-            gitleaks_dir: bin.display().to_string(),
-        };
-        let (h, c) = ("a".repeat(64), "b".repeat(64));
-        let sums = format!("{h}  agent-guard-gitleaks-helper\n{c}  agent-guard-scan\n");
-        let pins = |target: &str| {
-            format!(
-                "{h}  x86_64-unknown-linux-musl/agent-guard-gitleaks-helper\n{h}  {target}/agent-guard-gitleaks-helper\n{c}  {target}/agent-guard-scan\n"
-            )
-        };
-        let installed = |sums: &str, pins: &str| {
-            fs::write(dir.join("SHA256SUMS"), sums).unwrap();
-            fs::write(root.join("config/gitleaks-helper.sha256"), pins).unwrap();
-            helper_installed(&env, &root)
-        };
-        let client = Some(dir.join("agent-guard-scan"));
-        assert_eq!(
-            installed(&sums, &pins("aarch64-apple-darwin")),
-            Ok(client.clone())
-        );
-        // Another platform's helper, a last line with no newline, or a sum
-        // of another length: not installed.
-        assert_eq!(
-            installed(&sums, &pins("x86_64-unknown-linux-musl")),
-            Ok(None)
-        );
-        let cut = pins("aarch64-apple-darwin");
-        assert_eq!(installed(&sums, cut.trim_end_matches('\n')), Ok(None));
-        assert_eq!(installed(sums.trim_end_matches('\n'), &cut), Ok(None));
-        let short = sums.replacen(&h, &h[1..], 1);
-        assert_eq!(installed(&short, &cut.replace(&h, &h[1..])), Ok(None));
-        // A sum the shell would count in characters defers.
-        let wide = sums.replacen(&h, &format!("{}\u{e9}", &h[2..]), 1);
-        assert_eq!(installed(&wide, &cut), Err("helper-sums"));
-        // The client must be named after the helper line of the same target.
-        let swapped = format!(
-            "{c}  aarch64-apple-darwin/agent-guard-scan\n{h}  aarch64-apple-darwin/agent-guard-gitleaks-helper\n"
-        );
-        assert_eq!(installed(&sums, &swapped), Ok(None));
-        // A matched pin asks uname -m: one on PATH other than the system's
-        // could answer another platform, so that defers.
-        let fake = bin.join("fake-uname");
-        fs::create_dir_all(&fake).unwrap();
-        fs::write(
-            fake.join("uname"),
-            b"#!/bin/sh
-echo x86_64
-",
-        )
-        .unwrap();
-        fs::set_permissions(fake.join("uname"), fs::Permissions::from_mode(0o755)).unwrap();
-        let faked = Env {
-            path: format!("{}:/usr/bin", fake.display()).into_bytes(),
-            home: env.home.clone(),
-            state_dir: env.state_dir.clone(),
-            tmpdir: env.tmpdir.clone(),
-            gitleaks_dir: env.gitleaks_dir.clone(),
-        };
-        fs::write(dir.join("SHA256SUMS"), &sums).unwrap();
-        fs::write(
-            root.join("config/gitleaks-helper.sha256"),
-            pins("aarch64-apple-darwin"),
-        )
-        .unwrap();
-        assert_eq!(helper_installed(&faked, &root), Err("uname-not-system"));
-        fs::write(
-            root.join("config/gitleaks-helper.sha256"),
-            pins("x86_64-unknown-linux-musl"),
-        )
-        .unwrap();
-        // Another platform's pin too: that uname could name its platform,
-        // where the CLI would run that helper.
-        assert_eq!(helper_installed(&faked, &root), Err("uname-not-system"));
-        fs::remove_dir_all(&root).unwrap();
-        fs::remove_dir_all(&bin).unwrap();
-    }
-
-    #[test]
-    fn an_output_scan_is_clean_only_with_an_empty_report() {
+    fn the_shells_directory_is_the_inherited_name_of_this_one() {
         let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
-        let root = fresh_dir("out-root");
-        let bin = fresh_dir("out-bin");
-        let run = fresh_dir("out-run");
-        let env = Env {
-            home: "/nonexistent".into(),
-            path: b"/usr/bin:/bin".to_vec(),
-            state_dir: "/nonexistent/state".into(),
-            tmpdir: "/tmp".into(),
-            gitleaks_dir: bin.display().to_string(),
-        };
-        *RUNDIR.lock().unwrap() = Some(run.clone());
-        let scanner = bin.join("gitleaks");
-        let body_file = bin.join("body");
-        fs::write(&body_file, "exit 0\n").unwrap();
-        script(&scanner, &format!("#!/bin/sh\n. {}\n", body_file.display()));
-        let verdict = |body: &str| {
-            fs::write(&body_file, format!("{body}\n")).unwrap();
-            scan_output_clean(&env, &root, scanner.to_str().unwrap(), "8.30.1", b"a\nb")
-        };
-        let report = run.join(SCAN_FILES[2]);
-        let r = report.display();
-        let saved = |name: &str| fs::read(bin.join(name)).unwrap();
-        // The CLI's arguments and input, from the run directory, and the umask
-        // its subshell sets.
-        let b = bin.display();
-        let check = format!(
-            r#"cat >{b}/in; printf '%s' "$*" >{b}/args; umask >{b}/umask; pwd -P >{b}/pwd; printf '[]\n' >{r}"#
-        );
-        assert_eq!(verdict(&check), Ok(()));
-        assert_eq!(saved("in"), b"a\nb");
-        assert_eq!(
-            String::from_utf8(saved("args")).unwrap(),
-            format!(
-                "stdin --ignore-gitleaks-allow --report-format json --report-path {r} --no-banner --config {}/config/gitleaks.toml",
-                root.display()
-            )
-        );
-        assert_eq!(saved("umask"), b"0077\n");
-        assert_eq!(
-            saved("pwd"),
-            format!("{}\n", fs::canonicalize(&run).unwrap().display()).into_bytes()
-        );
-        assert!(fs::symlink_metadata(&report).is_err());
-        // What the scanner prints is discarded, as the CLI discards it.
-        assert_eq!(
-            verdict(&format!("echo note; echo note >&2; printf '[]' >{r}")),
-            Ok(())
-        );
-        // A record, a finding status, or a report that is missing, not JSON,
-        // not an array, or a link.
-        let finding = verdict(&format!(r#"printf '[{{"Secret":"x"}}]' >{r}"#));
-        assert_eq!(finding, Err("scan-finding"));
-        assert_eq!(
-            verdict(&format!("printf '[]' >{r}; exit 1")),
-            Err("scan-finding")
-        );
-        assert_eq!(verdict("exit 0"), Err("scan-report"));
-        assert_eq!(verdict(&format!("printf 'no' >{r}")), Err("scan-report"));
-        assert_eq!(verdict(&format!("printf '{{}}' >{r}")), Err("scan-report"));
-        let target = bin.join("target");
-        fs::write(&target, b"[]").unwrap();
-        assert_eq!(
-            verdict(&format!("ln -s {} {r}", target.display())),
-            Err("scan-report")
-        );
-        assert_eq!(verdict("exit 2"), Err("scan-status"));
-        assert_eq!(verdict("kill -9 $$"), Err("scan-status"));
-        // A report past the limit is cut short where the CLI's ulimit -f 128
-        // cuts it in the shell that allows least.
-        let written = |out: &[u8]| -> u64 { String::from_utf8_lossy(out).trim().parse().unwrap() };
-        assert_eq!(
-            verdict(&format!(
-                "head -c 300000 /dev/zero >{r}; wc -c <{r} >{b}/size"
-            )),
-            Err("scan-report")
-        );
-        assert_eq!(written(&saved("size")), REPORT_LIMIT);
-        let shells: Vec<u64> = ["/bin/sh", "/bin/dash", "/usr/bin/dash", "/bin/bash"]
-            .iter()
-            .filter(|shell| Path::new(shell).exists())
-            .map(|shell| {
-                let out = std::process::Command::new(shell)
-                    .args([
-                        "-c",
-                        "ulimit -f 128; head -c 300000 /dev/zero >\"$1\" 2>/dev/null; wc -c <\"$1\"",
-                        "sh",
-                    ])
-                    .arg(bin.join("sh-size"))
-                    .output()
-                    .unwrap();
-                written(&out.stdout)
-            })
-            .collect();
-        assert_eq!(shells.iter().min(), Some(&REPORT_LIMIT));
-        // A report already there, or an ignore file: no scan.
-        fs::write(&report, b"[]").unwrap();
-        fs::remove_file(bin.join("in")).unwrap();
-        assert_eq!(verdict(&check), Err("scan-report"));
-        assert!(fs::symlink_metadata(bin.join("in")).is_err());
-        fs::remove_file(&report).unwrap();
-        fs::write(run.join(".gitleaksignore"), b"").unwrap();
-        assert_eq!(verdict(&check), Err("scan-dir"));
-        fs::remove_file(run.join(".gitleaksignore")).unwrap();
-        // Every report is gone, and nothing else is left.
-        assert_eq!(fs::read_dir(&run).unwrap().count(), 0);
-        *RUNDIR.lock().unwrap() = None;
-        for dir in [&root, &bin, &run] {
-            fs::remove_dir_all(dir).unwrap();
-        }
-    }
-
-    #[test]
-    fn only_an_exit_0_with_no_output_is_clean() {
-        let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
-        let root = fresh_dir("scan-root");
-        let bin = fresh_dir("scan-bin");
-        let run = fresh_dir("scan-run");
-        let env = Env {
-            home: "/nonexistent".into(),
-            path: b"/usr/bin:/bin".to_vec(),
-            state_dir: "/nonexistent/state".into(),
-            tmpdir: "/tmp".into(),
-            gitleaks_dir: bin.display().to_string(),
-        };
-        *RUNDIR.lock().unwrap() = Some(run.clone());
-        // The scanner is written once; each case changes the file it sources.
-        let scanner = bin.join("gitleaks");
-        let body_file = bin.join("body");
-        fs::write(&body_file, "exit 0\n").unwrap();
-        script(&scanner, &format!("#!/bin/sh\n. {}\n", body_file.display()));
-        let verdict = |body: &str| {
-            fs::write(&body_file, format!("{body}\n")).unwrap();
-            scan_clean(
-                &env,
-                &root,
-                scanner.to_str().unwrap(),
-                "8.30.1",
-                b"x\n",
-                ScanFrom::Hook(Path::new("/")),
-            )
-        };
-        // The scanner reads its input, from the run directory, with the CLI's
-        // arguments.
-        let expected = format!(
-            "stdin --ignore-gitleaks-allow --redact --no-banner --no-color --log-level error --config {}/config/gitleaks.toml --exit-code 1",
-            root.display()
-        );
-        let check = format!(
-            r#"[ "$(cat)" = x ] && [ "$(pwd -P)" = "$(cd {} && pwd -P)" ] && [ "$*" = "{expected}" ]"#,
-            run.display()
-        );
-        assert_eq!(verdict(&check), Ok(()));
-        assert_eq!(verdict("exit 1"), Err("scan-finding"));
-        assert_eq!(verdict("echo note >&2"), Err("scan-output"));
-        assert_eq!(verdict("exit 2"), Err("scan-status"));
-        assert_eq!(verdict("kill -9 $$"), Err("scan-status"));
-        // PWD names the directory entered, as cd -P sets it, OLDPWD the one
-        // sh started in, and no _ is passed, as exec in a subshell passes
-        // none (awk, not a shell, which would set them itself).
-        let pwd = fs::canonicalize(&run).unwrap();
+        let dir = fresh_dir("pwd");
         let here = fs::canonicalize(std::env::current_dir().unwrap()).unwrap();
-        let link = bin.join("here");
+        let link = dir.join("here");
         std::os::unix::fs::symlink(&here, &link).unwrap();
         let inherited = std::env::var_os("PWD");
         std::env::set_var("PWD", &link);
         assert_eq!(shell_pwd(), Ok(link.clone()));
-        std::env::set_var("PWD", &bin);
+        std::env::set_var("PWD", &dir);
         assert_eq!(shell_pwd(), Ok(here.clone()));
         std::env::set_var("PWD", "relative");
         assert_eq!(shell_pwd(), Ok(here.clone()));
-        std::env::set_var("PWD", &link);
-        std::env::set_var("_", "/usr/bin/env");
-        let awk_scanner = bin.join("gitleaks-awk");
-        script(
-            &awk_scanner,
-            &format!(
-                "#!/usr/bin/awk -f
-BEGIN {{ exit (ENVIRON[\"PWD\"] == \"{}\" && ENVIRON[\"OLDPWD\"] == \"{}\" && !(\"_\" in ENVIRON) ? 0 : 2) }}
-",
-                pwd.display(),
-                link.display()
-            ),
-        );
-        assert_eq!(
-            scan_clean(
-                &env,
-                &root,
-                awk_scanner.to_str().unwrap(),
-                "8.30.1",
-                b"x
-",
-                ScanFrom::Hook(&shell_pwd().unwrap())
-            ),
-            Ok(())
-        );
         match inherited {
             Some(value) => std::env::set_var("PWD", value),
             None => std::env::remove_var("PWD"),
         }
-        // An ignore file in the run directory: no scan.
-        fs::write(run.join(".gitleaksignore"), b"").unwrap();
-        assert_eq!(verdict("exit 0"), Err("scan-dir"));
-        fs::remove_file(run.join(".gitleaksignore")).unwrap();
-        // Nothing is left in the run directory, and no child is recorded.
-        assert_eq!(fs::read_dir(&run).unwrap().count(), 0);
-        assert!(CHILD.lock().unwrap().is_none());
-        *RUNDIR.lock().unwrap() = None;
-        for dir in [&root, &bin, &run] {
-            fs::remove_dir_all(dir).unwrap();
-        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

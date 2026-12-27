@@ -428,7 +428,7 @@ AG_SETTINGS_RANKED='INFRA_FAILURE_MODE PROMPT_GUARD_MODE OUTPUT_REDACT DENY_READ
 # Before 4.0 these chose a gitleaks program, its helper, the redactor and how
 # it read key names. They do nothing now. The file may still set them, because
 # another version of Agent Guard may read the same file.
-AG_SETTINGS_RETIRED='KEY_NAME_REDACT GITLEAKS_BINGITLEAKS_BIN_DIR GITLEAKS_HELPER GITLEAKS_HELPER_TRACE GITLEAKS_HELPER_IDLE_SECONDS GITLEAKS_HELPER_MAX_RSS_MIB RUST_CORE_BIN EXPERIMENTAL_REDACTOR'
+AG_SETTINGS_RETIRED='KEY_NAME_REDACT GITLEAKS_BIN GITLEAKS_BIN_DIR GITLEAKS_HELPER GITLEAKS_HELPER_TRACE GITLEAKS_HELPER_IDLE_SECONDS GITLEAKS_HELPER_MAX_RSS_MIB RUST_CORE_BIN EXPERIMENTAL_REDACTOR'
 AG_SETTINGS_RETIRED_IN_FILE=
 # The environment names personal_settings_apply set aside, and why it could not
 # use the file. Fixed text and listed names only: hook JSON embeds them.
@@ -9922,8 +9922,8 @@ def pk_allow($layer):
       pk_fail("rule \($id): scope.finding.key is required with value_shape")
     elif ($s.finding | has("key")) and ($s.finding.key | type == "string" and test("\\A[A-Za-z0-9_.$-]{1,64}\\z") | not) then
       pk_fail("rule \($id): scope.finding.key must be 1 to 64 characters of letters, digits and _ . $ -")
-    elif ($s.finding.rule | IN("generic-api-key", "agent-guard-reference-id-concatenation") | not) then
-      pk_fail("rule \($id): only generic-api-key and agent-guard-reference-id-concatenation findings can be allowed")
+    elif ($s.finding.rule | type == "string" and (. == "agent-guard-reference-id-concatenation" or test("\\A(generic|assigned)-[a-z-]+\\z")) | not) then
+      pk_fail("rule \($id): only findings of a generic-* or assigned-* rule can be allowed")
     elif ($s.finding | has("value")) and ($s.finding.value | type == "string" and length >= 1 and length <= 1024 | not)
     then pk_fail("rule \($id): scope.finding.value must be text of 1 to 1024 characters")
     elif ($s.finding | has("value_sha256"))
@@ -10361,7 +10361,7 @@ scan_write_target_path() {
   fi
   target_snapshot=$(mktemp_file) || return "$SCAN_STATUS_UNAVAILABLE"
   if cat -- "$target" >"$target_snapshot"; then
-    scan_command_output "file written by the tool: $target" '' \
+    scan_command_output "file written by the tool: $target" input \
       filter_lockfile_hashes "$target" "$target_snapshot"
     target_status=$?
   else

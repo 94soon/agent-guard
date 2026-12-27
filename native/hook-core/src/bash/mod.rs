@@ -8,9 +8,7 @@
 //! |---------------------------------------|-----------------------|
 //! | `check_bash_command`, the live probe  | `Check::run`    |
 //! | `check_bash_command`, up to the variable write check | `patterns::Step3::check` |
-//! | `scan_shell_command_text` (a miss), `gitleaks_scan`'s finding | `scan::miss`, `scan::finding_text` |
-//! | `gitleaks_clean_cache_store`          | `scan::store_clean`   |
-//! | `gitleaks_clean_cache_key`, `_hit`    | `clean_cache_key`, `clean_cache_entry_hit` (main.rs) |
+//! | `scan_shell_command_text`             | `scan::command`       |
 //! | `plain_absolute_path`                 | `scan::plain_absolute_path` |
 //! | `shell_command_words`                 | `words::shell_command_words` |
 //! | `git_command_records`                 | `words::git_command_records` |
@@ -112,18 +110,9 @@ pub(crate) struct Check<'a> {
     pub root: &'a Path,
     pub input: &'a [u8],
     pub host: &'a str,
-    /// None where the state directory cannot be written, and the shell has
-    /// the last word on what the core lets pass.
-    pub scanner: Option<Scanner<'a>>,
-    pub start: u64,
-    pub uid: u32,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct Scanner<'a> {
-    pub gitleaks: &'a str,
-    pub version: &'a str,
-    pub probe: &'a str,
+    /// Whether the state directory can be written. Without it the shell has the
+    /// last word on what the core lets pass, and it searches for secrets.
+    pub has_state: bool,
 }
 
 fn variable(name: &[u8]) -> Vec<u8> {
@@ -206,32 +195,24 @@ impl Check<'_> {
             host,
             std::str::from_utf8(&mode).unwrap_or("invalid"),
             std::str::from_utf8(&infra).unwrap_or_default(),
-            || match self.scanner {
-                Some(s) => mask::block(text, &cwd, env, root, s.gitleaks, s.version),
-                None => Ok(None),
+            || match self.has_state {
+                true => mask::block(text, &cwd, env),
+                false => Ok(None),
             },
         )?;
         if matches!(pending, Verdict::Block { .. }) {
             return Ok(pending);
         }
         let world = tree::judge::World::new(step.shell, &cwd);
-        let Some(Scanner {
-            gitleaks,
-            version,
-            probe,
-        }) = self.scanner
-        else {
+        if !self.has_state {
             return match tree::folders::plan(cmd, &world, paths.tracked) {
                 Answer::Unchanged => Ok(Verdict::Allow),
                 Answer::Blocked(name) => Ok(protected::folder_search(name, host)),
                 Answer::Rewritten(_) => Ok(protected::state_not_written(&env.state_dir)),
             };
-        };
-        let key = crate::clean_cache_key(env, root, text, self.start, self.uid, probe, version)?;
-        if !crate::clean_cache_entry_hit(&key) {
-            if let Some(stderr) = scan::miss(env, root, gitleaks, version, text, &key)? {
-                return Ok(block(stderr));
-            }
+        }
+        if let Some(stderr) = scan::command(text)? {
+            return Ok(block(stderr));
         }
         let git = git_gate::Host {
             cwd: here,
@@ -239,9 +220,7 @@ impl Check<'_> {
             env: variable,
         };
         let mut notice = None;
-        let refusal = git_gate::check(&git, cmd, dir, &mut notice, &mut |label, bytes, from| {
-            scan::repo(env, root, gitleaks, version, label, bytes, from)
-        })?;
+        let refusal = git_gate::check(&git, cmd, dir, &mut notice, &mut scan::repo)?;
         if let Some(detail) = notice {
             if matches!(pending, Verdict::AllowWithNotice { .. }) {
                 return Err("bash-git-unresolved");

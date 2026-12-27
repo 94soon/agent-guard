@@ -9,7 +9,7 @@
 //! |---|---|
 //! | A prompt | all of them |
 //! | Tool output, which is masked | those of [`Class::Key`] and [`Class::Assigned`] |
-//! | A command, an edit and the repository | all but those of [`RULES_THAT_NEVER_BLOCK`] |
+//! | A command, an edit and the repository | those of the rules of gitleaks, of the user, and in [`CRATE_RULES_THAT_BLOCK`] |
 
 mod config;
 mod exceptions;
@@ -22,8 +22,9 @@ use std::io::{ErrorKind, Read, Write};
 use std::ops::Range;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
+use std::sync::LazyLock;
 
-use secret_filter::{Class, Filter, FindOptions, Found, MAX_INPUT_BYTES};
+use secret_filter::{Class, Filter, FindOptions, Found, Origin, MAX_INPUT_BYTES};
 
 use config::Layers;
 use exceptions::Exceptions;
@@ -50,19 +51,16 @@ const OLD_HEURISTIC_RULES: [&str; 3] = [
     "agent-guard-idempotency-key-concatenation",
 ];
 
-/// The rules that gitleaks does not have. They find too many made-up values in
-/// tests and documents to block a command, an edit or a commit.
-const RULES_THAT_NEVER_BLOCK: [&str; 10] = [
-    "assigned-fallback",
-    "assigned-line",
-    "assigned-member",
-    "assigned-value",
-    "bearer-token",
-    "generic-named-value",
-    "generic-nearby-value",
-    "json-web-token",
-    "url-login",
-    "url-login-with-at",
+/// The rules of the crate that block a command, an edit or a commit, as those of
+/// gitleaks and of the user do.
+///
+/// Its other rules find too many made-up values in tests and documents for that.
+/// These three were rules of Agent Guard before the crate had them, and they
+/// blocked from the start.
+const CRATE_RULES_THAT_BLOCK: [&str; 3] = [
+    "generic-joined-idempotency-key",
+    "generic-joined-reference-id",
+    "vendor-token",
 ];
 
 /// How a larger text is cut: the size of a piece, and what two pieces share.
@@ -78,8 +76,12 @@ fn names_rule(named: &str, found: &Found) -> bool {
 }
 
 fn blocks(found: &Found) -> bool {
-    !RULES_THAT_NEVER_BLOCK.contains(&&*found.rule)
+    found.origin != Origin::SecretFilter || CRATE_RULES_THAT_BLOCK.contains(&&*found.rule)
 }
+
+/// The scanner of the hook core. A call with a configuration of the user goes to
+/// the CLI.
+pub(crate) static SCANNER: LazyLock<Scanner> = LazyLock::new(Scanner::builtin);
 
 /// The rules to search with.
 pub(crate) struct Scanner {
@@ -91,7 +93,7 @@ pub(crate) struct Scanner {
 
 impl Scanner {
     /// The rules of the crate alone.
-    pub(crate) fn builtin() -> Scanner {
+    fn builtin() -> Scanner {
         Scanner {
             filter: Filter::builtin(),
             output_filter: None,

@@ -197,16 +197,16 @@ impl Rules<'_> {
             marker: &marker,
             ..MASK
         })?;
-        let _rules = Scratch::create(self.dir, SCAN_FILES[2], list)?;
-        let log = Scratch::create(self.dir, SCAN_FILES[3], b"")?;
+        let _rules = Scratch::create(self.dir, RUN_FILES[2], list)?;
+        let log = Scratch::create(self.dir, RUN_FILES[3], b"")?;
         let (status, out) = self.run(
             "MASK_RULES_AWK_APPLY",
             &[
                 ("format", self.kind),
                 ("marker", &marker),
-                ("progress", SCAN_FILES[3]),
+                ("progress", RUN_FILES[3]),
             ],
-            &[SCAN_FILES[2]],
+            &[RUN_FILES[2]],
             &marked,
         )?;
         match status {
@@ -275,14 +275,14 @@ impl Rules<'_> {
             ..MASK
         })?;
         let want = {
-            let _rules = Scratch::create(self.dir, SCAN_FILES[2], &rules)?;
+            let _rules = Scratch::create(self.dir, RUN_FILES[2], &rules)?;
             let (status, want) = self.run(
                 "MASK_ALLOW_AWK_SELECT",
                 &[
-                    ("rules_file", SCAN_FILES[2]),
+                    ("rules_file", RUN_FILES[2]),
                     ("probe", "AGENT_GUARD_PROBE_KEY_7F3A"),
                 ],
-                &[SCAN_FILES[2]],
+                &[RUN_FILES[2]],
                 &paths,
             )?;
             if status == Some(3) {
@@ -309,19 +309,19 @@ impl Rules<'_> {
             close: &close,
             want: &want,
         })?;
-        let _rules = Scratch::create(self.dir, SCAN_FILES[2], deny)?;
-        let _masked = Scratch::create(self.dir, SCAN_FILES[3], masked)?;
+        let _rules = Scratch::create(self.dir, RUN_FILES[2], deny)?;
+        let _masked = Scratch::create(self.dir, RUN_FILES[3], masked)?;
         let (status, out) = self.run(
             "MASK_ALLOW_AWK_MERGE",
             &[
-                ("rules_file", SCAN_FILES[2]),
-                ("view_file", SCAN_FILES[3]),
+                ("rules_file", RUN_FILES[2]),
+                ("view_file", RUN_FILES[3]),
                 ("marker", &marker),
                 ("show_open", &open),
                 ("show_close", &close),
                 ("json", if self.kind == "json" { "1" } else { "0" }),
             ],
-            &SCAN_FILES[2..],
+            &RUN_FILES[2..],
             &shown,
         )?;
         if status != Some(0) {

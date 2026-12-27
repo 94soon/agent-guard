@@ -15,8 +15,8 @@ const BYPASS: &str = "agent-guard: blocked git command that disables hooks/signi
 const SPLIT_BYPASS: &str = "agent-guard: blocked git command that may disable hooks: an unquoted git -C value is only known at run time and may split into more words, one of them the subcommand commit, which reads -n as --no-verify; quote the value (git -C \"$DIR\") or write the path out\n";
 
 /// Scans a text as the repository's own content, from the directory given:
-/// gitleaks's finding under the label, or none.
-pub(crate) type Scan<'a> = dyn FnMut(&str, &[u8], RepoDir) -> Step<Option<String>> + 'a;
+/// the findings under the label, or none.
+pub(crate) type Scan<'a> = dyn FnMut(&str, &[u8], &Path) -> Step<Option<String>> + 'a;
 
 pub(super) fn is_git_hook_bypass(cmd: &[u8]) -> bool {
     git_command_records(cmd, false)
@@ -170,7 +170,7 @@ fn scan_group(
     if untracked {
         let blob = untracked_blob(git, &here(&top))?;
         if !blob.is_empty() {
-            if let found @ Some(_) = scan("untracked files", &blob, here(&top))? {
+            if let found @ Some(_) = scan("untracked files", &blob, &top)? {
                 return Ok(found);
             }
         }
@@ -178,9 +178,7 @@ fn scan_group(
     if added.is_empty() {
         return Ok(None);
     }
-    // scan_text_direct: printf '%s\n'.
-    added.push(b'\n');
-    scan("commit candidate added lines", &added, here(&at))
+    scan("commit candidate added lines", &added, &at)
 }
 
 // read_merge_parents, for no merge: a merge in progress narrows the added

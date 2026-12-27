@@ -3,6 +3,7 @@
 
 use super::allow::{matches_deny, normalize};
 use super::protected::{masked_block, View};
+use crate::secrets::SCANNER;
 use crate::*;
 use std::process::Command;
 
@@ -122,7 +123,7 @@ fn render(
     let _want = if want.is_empty() || kind == "json" {
         None
     } else {
-        Some(rules::Scratch::create(dir, SCAN_FILES[2], want)?)
+        Some(rules::Scratch::create(dir, RUN_FILES[2], want)?)
     };
     let mut cmd = if kind == "json" {
         let mut jq = Command::new(path_lookup(path, "jq")?);
@@ -164,7 +165,7 @@ fn render(
                 "-v",
                 &format!(
                     "want_file={}",
-                    if want.is_empty() { "" } else { SCAN_FILES[2] }
+                    if want.is_empty() { "" } else { RUN_FILES[2] }
                 ),
                 "-v",
                 &format!("show_open={open}"),
@@ -250,7 +251,7 @@ fn view(
         match scan(&output) {
             Ok(()) => (),
             Err("scan-finding") => return Ok(View::Sensitive),
-            Err("scan-status" | "scan-output") => return Ok(View::Unavailable),
+            Err("scan-status") => return Ok(View::Unavailable),
             Err(e) => return Err(e),
         }
         output.pop();
@@ -260,14 +261,7 @@ fn view(
     ))
 }
 
-pub(super) fn block(
-    command: &str,
-    cwd: &Path,
-    env: &Env,
-    root: &Path,
-    gitleaks: &str,
-    version: &str,
-) -> Step<Option<String>> {
+pub(super) fn block(command: &str, cwd: &Path, env: &Env) -> Step<Option<String>> {
     let Some(file) = target(command, cwd, env.home.as_bytes()) else {
         return Ok(None);
     };
@@ -286,10 +280,7 @@ pub(super) fn block(
         cwd,
         extra.as_deref(),
         &mut warning,
-        |bytes| {
-            let here = shell_pwd()?;
-            scan_clean(env, root, gitleaks, version, bytes, ScanFrom::Hook(&here))
-        },
+        |bytes| clean(SCANNER.find_in_input(bytes)),
     )?;
     Ok(Some(masked_block(name, result, &warning)))
 }
@@ -322,7 +313,6 @@ mod tests {
             path: b"/usr/bin:/bin".to_vec(),
             state_dir: String::new(),
             tmpdir: String::new(),
-            gitleaks_dir: String::new(),
         }
     }
 
@@ -496,7 +486,7 @@ mod tests {
             });
             assert!(matches!(left, Err("mask-policy")));
         }
-        for name in SCAN_FILES {
+        for name in RUN_FILES {
             assert!(!dir.join(name).exists());
         }
         fs::remove_dir_all(dir).unwrap();

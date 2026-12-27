@@ -175,7 +175,7 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 [[package]]
 name = "secret-filter"
 version = "0.2.0"
-source = "git+https://github.com/94soon/secret-filter?rev=c74fbd4f5cba4e3d213b865d67fe186ade17f5e2#c74fbd4f5cba4e3d213b865d67fe186ade17f5e2"
+source = "git+https://github.com/94soon/secret-filter?rev=be11ccdf9fcab5f84409693877d4bea309c06f74#be11ccdf9fcab5f84409693877d4bea309c06f74"
 dependencies = [
  "aho-corasick",
  "memchr",

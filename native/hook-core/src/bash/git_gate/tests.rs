@@ -571,26 +571,11 @@ fn the_shell_name_lists_are_the_cli_s() {
     }
 }
 
-// The stdin of every scan the stand-in scanner got, sorted; and none left.
-fn captured(dir: &Path) -> Vec<String> {
-    let mut inputs: Vec<String> = std::fs::read_dir(dir)
-        .unwrap()
-        .map(|entry| {
-            let path = entry.unwrap().path();
-            let input = std::fs::read(&path).unwrap();
-            std::fs::remove_file(path).unwrap();
-            String::from_utf8_lossy(&input).into_owned()
-        })
-        .collect();
-    inputs.sort();
-    inputs
-}
-
-const NEW_REPO: &str = "set -e; git init -q -b main .; git config user.name t; git config user.email t@example.invalid; echo clean >f; git add f; git commit -qm init; secret() { echo 'PRIVATE KEY' >>\"$1\"; }; ";
+const NEW_REPO: &str = "set -e; git init -q -b main .; git config user.name t; git config user.email t@example.invalid; echo clean >f; git add f; git commit -qm init; secret() { echo \"$SAMPLE\" >>\"$1\"; }; ";
 
 // What the CLI's check_bash_command and `check` make of the same command over
-// the same repository, with one stand-in scanner: the exit status, the block
-// and every text scanned. `Err` marks what the port leaves to the CLI.
+// the same repository: the exit status and the block, which names each text
+// with a finding. `Err` marks what the port leaves to the CLI.
 #[test]
 fn a_commit_or_push_is_scanned_and_blocked_as_the_cli_does_it() {
     let _one = RUNDIR_TEST.lock().unwrap_or_else(|e| e.into_inner());
@@ -603,27 +588,9 @@ fn a_commit_or_push_is_scanned_and_blocked_as_the_cli_does_it() {
             .unwrap();
         path
     };
-    let [home, run, state, tmp, captures, bin] =
-        ["home", "run", "state", "tmp", "captures", "bin"].map(dir);
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let root = manifest
-        .join("../../plugins/agent-guard")
-        .canonicalize()
-        .unwrap();
-    let mock = manifest
-        .join("../../tests/fixtures/mock-gitleaks")
-        .canonicalize()
-        .unwrap();
-    let scanner = bin.join("gitleaks");
-    script(
-        &scanner,
-        &format!(
-            "#!/bin/sh\n[ ! -e '{0}/fail' ] || [ \"$1\" = version ] || exit 2\nAGENT_GUARD_TEST_SCAN_CAPTURE='{1}' exec sh '{2}' \"$@\"\n",
-            base.display(),
-            captures.display(),
-            mock.display()
-        ),
-    );
+    let [home, run, state, tmp, bin] = ["home", "run", "state", "tmp", "bin"].map(dir);
+    let cli = crate::tests::built_cli();
+    let sample = crate::tests::sample_secret("github-token");
     // An external command git finds by name, executable or not to `command -v`.
     std::fs::write(bin.join("git-zzext"), "").unwrap();
     let jq = crate::path_lookup(std::env::var("PATH").unwrap().as_bytes(), "jq").unwrap();
@@ -632,13 +599,6 @@ fn a_commit_or_push_is_scanned_and_blocked_as_the_cli_does_it() {
         bin.display(),
         jq.parent().unwrap().display()
     );
-    let env = crate::Env {
-        home: home.display().to_string(),
-        path: path.clone().into_bytes(),
-        state_dir: state.display().to_string(),
-        tmpdir: tmp.display().to_string(),
-        gitleaks_dir: bin.display().to_string(),
-    };
     *crate::RUNDIR.lock().unwrap() = Some(run);
 
     // setup, command, and the exit status both give; None where the port
@@ -718,7 +678,8 @@ fn a_commit_or_push_is_scanned_and_blocked_as_the_cli_does_it() {
             "git commit -m x",
             DEFERS,
         ),
-        ("secret f; git add f; touch ../fail", "git commit -m x", DEFERS),
+        // An ignore file that cannot be read.
+        ("secret f; git add f; mkdir .gitleaksignore", "git commit -m x", DEFERS),
     ];
     for (number, (setup, command, expected)) in cases.into_iter().enumerate() {
         let repo = dir(&format!("r{number}"));
@@ -726,6 +687,7 @@ fn a_commit_or_push_is_scanned_and_blocked_as_the_cli_does_it() {
             .args(["-c", &format!("{NEW_REPO}{setup}")])
             .current_dir(&repo)
             .env("HOME", &home)
+            .env("SAMPLE", &sample)
             .status()
             .unwrap();
         assert!(made.success(), "{setup}");
@@ -734,7 +696,7 @@ fn a_commit_or_push_is_scanned_and_blocked_as_the_cli_does_it() {
         let event = serde_json::json!({"hook_event_name": "PreToolUse", "tool_name": "Bash",
             "tool_input": {"command": command}, "cwd": repo});
         let mut cli = std::process::Command::new("/bin/sh")
-            .arg(root.join("bin/agent-guard"))
+            .arg(&cli)
             .arg("hook-pre-tool")
             .env_clear()
             .env("HOME", &home)
@@ -742,7 +704,6 @@ fn a_commit_or_push_is_scanned_and_blocked_as_the_cli_does_it() {
             .env("XDG_STATE_HOME", &state)
             .env("TMPDIR", &tmp)
             .env("AGENT_GUARD_HOOK_HOST", "claude")
-            .env("AGENT_GUARD_GITLEAKS_BIN", &scanner)
             .current_dir(&repo)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -753,12 +714,6 @@ fn a_commit_or_push_is_scanned_and_blocked_as_the_cli_does_it() {
         stdin.write_all(event.to_string().as_bytes()).unwrap();
         drop(stdin);
         let cli = cli.wait_with_output().unwrap();
-        let mut scanned = captured(&captures);
-        // Step 6 scans the command text first.
-        let text = format!("{}\n", command.trim_end_matches('\n'));
-        if let Some(at) = scanned.iter().position(|input| *input == text) {
-            scanned.remove(at);
-        }
 
         let host = Host {
             cwd: repo.clone(),
@@ -775,13 +730,8 @@ fn a_commit_or_push_is_scanned_and_blocked_as_the_cli_does_it() {
                 repo.as_os_str().as_bytes()
             },
             &mut None,
-            &mut |label, text, from| {
-                let scanner = scanner.to_str().unwrap();
-                crate::bash::scan::repo(&env, &root, scanner, "8.30.1", label, text, from)
-            },
+            &mut crate::bash::scan::repo,
         );
-        let ported = captured(&captures);
-        let _ = std::fs::remove_file(base.join("fail"));
         match (expected, got) {
             (None, got) => assert!(got.is_err(), "{setup} / {command}: {got:?}"),
             (Some(status), got) => {
@@ -798,7 +748,6 @@ fn a_commit_or_push_is_scanned_and_blocked_as_the_cli_does_it() {
                     ),
                     "{setup} / {command}"
                 );
-                assert_eq!(ported, scanned, "{setup} / {command}");
             }
         }
     }
@@ -807,7 +756,7 @@ fn a_commit_or_push_is_scanned_and_blocked_as_the_cli_does_it() {
 }
 
 // The scan of a command that must not reach it.
-fn no_scan(label: &str, _: &[u8], _: crate::RepoDir) -> crate::Step<Option<String>> {
+fn no_scan(label: &str, _: &[u8], _: &Path) -> crate::Step<Option<String>> {
     panic!("scanned {label}")
 }
 
