@@ -42,12 +42,12 @@ enum Kind {
     Ranked(&'static [&'static str], &'static str),
     /// The path of a file that adds to a check. All that are set count.
     Added,
-    /// A setting that makes no check looser.
-    Free,
+    /// A setting that makes no check looser, with what counts without it.
+    Free(&'static str),
 }
 
 const NAMES: [(&str, Kind); 15] = [
-    (CODEX_TRUST_CHECK, Kind::Free),
+    (CODEX_TRUST_CHECK, Kind::Free("on")),
     (COMMAND_WRAPPING, Kind::Ranked(&["off", "on"], "on")),
     (DENY_ANY_CASE, Kind::Ranked(&["off", "on"], "on")),
     (DENY_BASH_PATTERNS, Kind::File),
@@ -56,16 +56,19 @@ const NAMES: [(&str, Kind); 15] = [
     (DENY_READ_PATHS, Kind::File),
     (GITLEAKS_CONFIG, Kind::File),
     (KNOWN_VALUE_REDACT, Kind::Ranked(&["off", "on"], "on")),
-    (LOG_MODE, Kind::Free),
+    (LOG_MODE, Kind::Free("on")),
     (MASK_DENY_VALUES, Kind::Added),
     (OUTPUT_REDACT, Kind::Ranked(&["off", "on"], "on")),
     (
         PROMPT_GUARD_MODE,
         Kind::Ranked(&["off", "warn", "block"], "block"),
     ),
-    (SCAN_INPUT_MAX_BYTES, Kind::Free),
+    (SCAN_INPUT_MAX_BYTES, Kind::Free(NOT_SET)),
     (TRACKED_FILE_EXCEPTION, Kind::Ranked(&["on", "off"], "on")),
 ];
+
+/// What a user reads for a setting without a value.
+const NOT_SET: &str = "(not set)";
 
 /// It turned a check on that this version does not have.
 const PII_HOOK_MODE: &str = "PII_HOOK_MODE";
@@ -147,7 +150,7 @@ impl Settings {
                     value.extend(of_file.map(|file| format!("\n{file}")));
                     true
                 }
-                Kind::Added | Kind::Free => !value.is_empty(),
+                Kind::Added | Kind::Free(_) => !value.is_empty(),
                 _ if of_file == Some(&value) => true,
                 Kind::File if value.is_empty() => continue,
                 Kind::File => false,
@@ -162,16 +165,19 @@ impl Settings {
                 ignored.push(*name);
             }
         }
-        let is_retired =
-            |name: &&&'static str| in_file.contains_key(**name) || variable(name).is_some();
-        let retired = RETIRED.iter().filter(is_retired).copied().collect();
         let modes = [in_file.get(PII_HOOK_MODE).cloned(), variable(PII_HOOK_MODE)];
         let is_on = |mode: &String| !mode.is_empty() && mode != "off";
+        let checked_personal_data = modes.iter().flatten().any(is_on);
+        let is_retired = |name: &&&'static str| {
+            let is_told_apart = checked_personal_data && **name == PII_HOOK_MODE;
+            !is_told_apart && (in_file.contains_key(**name) || variable(name).is_some())
+        };
+        let retired = RETIRED.iter().filter(is_retired).copied().collect();
         Settings {
             values: in_file,
             ignored,
             retired,
-            checked_personal_data: modes.iter().flatten().any(is_on),
+            checked_personal_data,
         }
     }
 
@@ -213,11 +219,11 @@ impl Settings {
         NAMES.iter().map(|(name, kind)| {
             let value = match kind {
                 Kind::Ranked(..) => self.word(name).to_owned(),
-                _ => self
-                    .values
-                    .get(name)
-                    .map_or("(not set)", String::as_str)
-                    .replace('\n', ", "),
+                Kind::Free(default) => self.values.get(name).map_or(*default, |v| v).to_owned(),
+                _ => {
+                    let value = self.values.get(name).map_or(NOT_SET, String::as_str);
+                    value.replace('\n', ", ")
+                }
             };
             (*name, value)
         })
@@ -278,7 +284,7 @@ fn read_lines(text: &str) -> Result<BTreeMap<&'static str, String>, String> {
                 (*name, words.contains(&value) || is_old_word(name, value))
             }
             Some((name, Kind::File | Kind::Added)) => (*name, value.starts_with('/')),
-            Some((name, Kind::Free)) => (*name, !value.is_empty()),
+            Some((name, Kind::Free(_))) => (*name, !value.is_empty()),
             None => match RETIRED.iter().find(|retired| **retired == name) {
                 Some(retired) => (*retired, true),
                 None => return failed("names a setting that this version does not know"),

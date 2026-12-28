@@ -1,10 +1,16 @@
 name: Mutants
 
-# Changes the code of the rules in one place at a time and lists each change that
-# no test notices. It takes about three hours, so somebody starts it by hand after a
-# larger change of the rules.
+# Changes the code of the rules in one place at a time and runs the tests. A
+# release needs that a test fails for each function that answers with a constant
+# or does nothing. Every other change takes about three hours and is only
+# listed, so somebody asks for it after a larger change of the rules.
 on:
   workflow_dispatch:
+    inputs:
+      every:
+        description: Try every change, and list what no test notices
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -13,7 +19,7 @@ jobs:
   mutants:
     name: Mutants (${{ matrix.shard }}/16)
     runs-on: ubuntu-24.04
-    timeout-minutes: 300
+    timeout-minutes: ${{ inputs.every && 300 || 60 }}
     strategy:
       fail-fast: false
       matrix:
@@ -42,20 +48,28 @@ jobs:
           rm "$archive"
           echo "$RUNNER_TEMP/tool" >> "$GITHUB_PATH"
       - name: Test each change
-        # 2 stands for changes that no test noticed, 3 for tests that took too long.
         run: |
           # A change can make a loop that never ends and takes all the memory.
           ulimit -v 8000000
           # The tool tries only the tests of one package before it changes anything.
           # Another test that always fails would make every change look noticed.
           cargo test --workspace
-          cargo mutants --no-shuffle --package guard --file 'crates/guard/src/**' --shard "$SHARD/16" \
-            --test-workspace=true --output "$RUNNER_TEMP" || case $? in 2 | 3) ;; *) exit 1 ;; esac
-          cat "$RUNNER_TEMP/mutants.out/missed.txt" "$RUNNER_TEMP/mutants.out/timeout.txt"
+          set -- --no-shuffle --package guard --file 'crates/guard/src/**' --shard "$SHARD/16" \
+            --test-workspace=true --output "$RUNNER_TEMP"
+          if [ "$EVERY" = true ]; then
+            # 2 stands for changes that no test noticed, 3 for tests that took too long.
+            cargo mutants "$@" || case $? in 2 | 3) ;; *) exit 1 ;; esac
+          else
+            cargo mutants "$@" --re ' -> | with \(\)$'
+          fi
         env:
+          EVERY: ${{ inputs.every }}
           SHARD: ${{ matrix.shard }}
           # The same secret values for each change.
           FAKE_SEED: "1"
+      - name: List what no test noticed
+        if: always()
+        run: cat "$RUNNER_TEMP/mutants.out/missed.txt" "$RUNNER_TEMP/mutants.out/timeout.txt"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

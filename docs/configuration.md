@@ -20,14 +20,14 @@ agent-guard: blocked; reason=protected_file; retry=no
 | `secret_command` | The command prints or sends a secret without naming a file, such as `env` or a read from a password manager | `no` |
 | `secret_value` | The text of the call holds a secret value | `after-fix` |
 | `unreadable` | The command cannot be read far enough to tell what it opens | `other-tool` |
-| `check_failed` | The check did not finish | `no` |
+| `check_failed` | The check did not finish | `no`, or `same-call` when the time ran out |
 | `guard_config` | The call changes the settings or the rules of Agent Guard | `no` |
 | `added_rule` | A rule of your company or your own blocks the call | `no` |
 
 `retry` tells the agent whether to try again: `no`, `after-fix` once the named
-line is changed, or `other-tool` with the tool that the message names. The lines
-after the first one tell what was found and what to do. They never hold a secret
-value.
+line is changed, `other-tool` with the tool that the message names, or `same-call`
+once more without a change. The lines after the first one tell what was found and
+what to do. They never hold a secret value.
 
 A check that did not finish is never treated as clean. What happens then depends
 on the event:

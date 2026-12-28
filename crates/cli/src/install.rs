@@ -67,9 +67,15 @@ impl Install {
     }
 }
 
+// `4.0.0`, or `4.0.0-rc.1` for a candidate.
 fn is_version(name: &str) -> bool {
     let is_number = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
-    name.split('.').count() == 3 && name.split('.').all(is_number)
+    let is_plain = |b: u8| b.is_ascii_alphanumeric() || b == b'.';
+    let (numbers, candidate) = name.split_once('-').unwrap_or((name, "rc"));
+    numbers.split('.').count() == 3
+        && numbers.split('.').all(is_number)
+        && !candidate.is_empty()
+        && candidate.bytes().all(is_plain)
 }
 
 #[cfg(test)]
@@ -84,7 +90,7 @@ mod tests {
             root: folder.path().join(version),
         };
         let command = |version: &str| folder.path().join(version).join("bin/agent-guard");
-        for version in ["4.0.0", "4.10.0", "4.9.0"] {
+        for version in ["4.0.0-rc.1", "4.0.0", "4.10.0", "4.9.0"] {
             fs::create_dir(folder.path().join(version)).unwrap();
             assert!(at(version).command().starts_with(folder.path()));
             at(version).select().unwrap();

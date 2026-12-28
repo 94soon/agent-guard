@@ -42,8 +42,10 @@ script refuses to run on a computer that is no GitHub runner.
 A change that gives another answer to one of them fails a test, which prints the new
 rows. Read each one before you store it.
 
-After a larger change of the rules, start the workflow `Mutants` on GitHub. It changes
-the code in one place at a time and lists the changes that no test notices.
+The workflow `Mutants` changes the code in one place at a time and runs the tests. A
+release needs that a test fails for each function that answers with a constant. After
+a larger change of the rules, start the workflow with `every` to list each change that
+no test notices.
 
 If you found a way around a check, do not write it into an issue or a pull request.
 Report it as [SECURITY.md](SECURITY.md) says.
@@ -64,6 +66,7 @@ maintainer adds one.
 | Plugin Layout, HOL Plugin Scanner | The files that a host reads, and the release archive |
 | Native platform artifacts | The program of every platform |
 | PR ticket | The ticket in the text of the pull request |
+| Mutants | Only for a release: that the tests notice a change of the rules |
 
 `.github/release-checks.tsv` lists the checks that a release needs. macOS runners
 are few, so a macOS job can wait long before it starts.
