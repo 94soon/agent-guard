@@ -156,6 +156,8 @@ hook itself cannot run.
   repository, is checked only when an edit tool names it.
 - The check before a commit sees the files as they are when the command starts. If
   the same command writes a file and commits it, only the Git hook sees the result.
+- When another program, a script or an alias may run the commit or the push, the
+  same check runs. It then looks at every file that the commit could take in.
 - The check before a push covers the commits that the remote does not have yet.
 - Several hooks can change one call in Claude Code, and the last answer wins. If
   another hook drops the names that a search has to leave out, the result of the

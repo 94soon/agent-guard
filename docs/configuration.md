@@ -3,8 +3,8 @@
 Agent Guard works without any configuration. This guide tells what it blocks and
 masks, which settings change that, and how a company or a user adds rules.
 
-Run `agent-guard doctor` to see the settings in use, and
-`agent-guard rules check` to see the added rules.
+Run `agent-guard doctor` to see the settings in use, without the names of files.
+Run `agent-guard rules check` to see the added rules.
 
 ## What a hook blocks
 
@@ -212,7 +212,8 @@ files next to your settings change what it shows. Both hold one regular
 expression a line:
 
 - `mask-allow-keys.txt`: the values with these paths are shown. An expression has
-  to match the whole path, such as `server\.port`.
+  to match the whole path, such as `server\.port`. The file does not count when it
+  lies in the working folder or in a repository.
 - `mask-deny-values.txt`: text that no view shows, also if the path is allowed.
   `AGENT_GUARD_MASK_DENY_VALUES` names a further file of this kind.
 
@@ -387,4 +388,5 @@ agent-guard logs export --output agent-guard-log.jsonl
 ```
 
 The first command counts the blocked calls by reason. The second writes a new file
-that only you can read, and never replaces one. Nothing is sent anywhere.
+that only you can read, and never replaces one. Both fail when the log cannot be
+read. Nothing is sent anywhere.
