@@ -326,6 +326,39 @@ fn a_program_that_starts_another_lists_the_environment() {
 }
 
 #[test]
+fn code_that_starts_env_lists_the_environment() {
+    all(
+        &[
+            "python3 -c 'import os; os.system(\"env\")'",
+            "python3 -c 'import subprocess as s; s.run([\"env\"])'",
+            "python3.12 -c \"import os; print(os.popen('printenv').read())\"",
+            "python3 - <<E\nimport os\nos.system('env')\nE",
+            "ruby -e 'system(\"env\")'",
+            "ruby -e 'puts %x(env)'",
+            "ruby -e 'exec \"/usr/bin/env\"'",
+            "perl -e 'system(\"env\")'",
+            "perl -e 'print qx{env}'",
+            "node -e 'require(\"child_process\").execSync(\"env\")'",
+            "node -e 'cp.spawnSync(\"env\", [], o)'",
+            "php -r 'system(\"env | sort\");'",
+        ],
+        Some(Leak::Environment),
+    );
+    all(
+        &[
+            "python3 -c 'import os; os.system(\"env A=1 make\")'",
+            "python3 -c 'print(config[\"env\"])'",
+            "python3 -c 'print(\"set env\".split())'",
+            "python3 -c 'd.get(\"env\"); s.add(\"set\")'",
+            "ruby -e 'puts \"the env is set\"'",
+            "node -e 'console.log({env: \"set\"})'",
+            "grep 'os.system(\"env\")' a.py",
+        ],
+        None,
+    );
+}
+
+#[test]
 fn a_redirection_from_the_environment_of_a_process_blocks() {
     all(
         &[
@@ -592,6 +625,7 @@ fn the_value_of_a_secret_variable_may_not_go_to_a_file() {
             "bash -c 'echo \"$EXAMPLE_TOKEN\" > notes.md'",
             "x=$EXAMPLE_TOKEN; echo \"$x\" > notes.md",
             "C=tee; echo \"$EXAMPLE_TOKEN\" | \"$C\" notes.md",
+            "echo \"$EXAMPLE_TOKEN\" | \"$TEE\" notes.md",
             "{ cat <<EOF\n$EXAMPLE_TOKEN\nEOF\n} > notes.md",
             "bash <<'EOF'\necho \"$EXAMPLE_TOKEN\" > notes.md\nEOF",
             "for t in \"$EXAMPLE_TOKEN\"; do echo \"$t\" > notes.md; done",

@@ -9,13 +9,15 @@ mod spread;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::LazyLock;
 
 use cmdfacts::{Command, Fact, Item, Kind, Node, Part, Role, Word, assigns, output, visit};
 use cmdfacts::{literal, quote, text};
+use regex::bytes::Regex;
 
 use crate::names::{Names, Seen};
 use crate::reading::Reading;
-use crate::rules::protected_file::judge;
+use crate::rules::protected_file::{judge, names_interpreter};
 
 pub use spread::names_secret;
 
@@ -53,6 +55,14 @@ const STORES: [(&str, &[&str]); 18] = [
 
 /// The variable a lookup may print: Claude Code tells it to its hooks.
 const PLAIN_VARIABLE: &[u8] = b"CLAUDE_JOB_DIR";
+
+/// `os.system("env")`, `execSync('printenv')`, `run(["env"])`, `%x(env)`: code
+/// that starts the program and gives it nothing to run.
+static CALLS_ENV: LazyLock<Regex> = LazyLock::new(|| {
+    let call = r#"(?:\b(?:system|exec(?:File)?(?:Sync)?|exec[lv]p?e?|[pP]open[23e]*|spawn(?:Sync|[lv]p?e?)?|run|call|check_call|check_output|getoutput|getstatusoutput|shell_exec|passthru|capture2e?|capture3)[ \t]*\(?[ \t]*\[?[ \t]*["'`]|(?:\bqx|%x)[({\[/])"#;
+    let env = r#"[ \t]*(?:/usr/bin/)?(?:env|printenv|export -p|set)[ \t]*["'`)}\]/|;>&]"#;
+    Regex::new(&format!("{call}{env}")).expect("the pattern can be read")
+});
 
 /// Why a command blocks, for the message.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -284,6 +294,16 @@ fn of_command(command: &Command, sort: Sort, after: &[Node], text: &[u8]) -> Opt
     }
     if jq::prints_environment(name, &args, text) {
         return Some(Leak::Environment);
+    }
+    if names_interpreter(name) {
+        let bodies = after.iter().filter_map(|node| match &node.kind {
+            Kind::Body(body) => Some(&body.text),
+            _ => None,
+        });
+        let mut code = args.iter().copied().chain(bodies);
+        if code.any(|code| CALLS_ENV.is_match(&outline(code, text))) {
+            return Some(Leak::Environment);
+        }
     }
     // The words that are no text, and the program that a program which is not in
     // the table may run: `docker exec x vault read y`.

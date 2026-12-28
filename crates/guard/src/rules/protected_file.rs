@@ -108,7 +108,7 @@ const TEMPORARY: [&[u8]; 4] = [
 ];
 
 // Whether a text names a program that could run a file for its name.
-fn names_interpreter(text: &[u8]) -> bool {
+pub(super) fn names_interpreter(text: &[u8]) -> bool {
     let mut words = text.split(|b| !(is_name_byte(*b) || b".-".contains(b)));
     words.any(|word| {
         let name = word.split(|b| *b == b'.').next().unwrap_or(word);

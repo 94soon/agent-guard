@@ -563,7 +563,8 @@ fn is_client(word: &Word) -> bool {
 fn may_be_tee(word: &Word, text: &[u8]) -> bool {
     match &word.value {
         Fact::Known(values) => values.iter().any(|v| meets(basename(&v.bytes), b"tee")),
-        _ => holds(&text[word.span.clone()], b"tee"),
+        // The name of the variable tells it: `"$TEE"`.
+        _ => holds(&text[word.span.clone()].to_ascii_lowercase(), b"tee"),
     }
 }
 
