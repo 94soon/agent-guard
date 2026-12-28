@@ -4,6 +4,10 @@
 #[path = "../../src/tests.rs"]
 mod common;
 
+mod exec;
+mod files;
+mod log;
+mod mentions;
 mod rules;
 mod settings;
 mod unfinished;
