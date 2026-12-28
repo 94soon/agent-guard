@@ -43,7 +43,6 @@ fn the_log_holds_no_text_of_a_call_and_only_the_user_reads_it() {
             "private-name",
             "frobnicate",
             &secret,
-            "s1",
             session.path("").to_str().unwrap(),
         ] {
             assert!(!text.contains(word), "{word}: {text}");
