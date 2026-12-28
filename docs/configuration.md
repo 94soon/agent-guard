@@ -120,7 +120,7 @@ Templates such as `.env.example`, and code such as `env.ts`, are not protected.
 
 To use another list, write one name a line into a file and set
 `AGENT_GUARD_DENY_READ_PATHS`. The file replaces the list, so copy the names that
-you want to keep. To protect more files without repeating the list, add a
+you want to keep. A file without a name blocks every call. To protect more files without repeating the list, add a
 [rule with `file`](#rules-for-calls).
 
 ### Protected names in shell commands

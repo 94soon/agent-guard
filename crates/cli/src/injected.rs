@@ -82,7 +82,7 @@ impl Injected {
     /// For the user, below the reason of the block.
     pub fn told_to_user(&self) -> String {
         format!(
-            "\nagent-guard: this was {}, which nobody will send again. The next prompt tells the \
+            "\nThis was {}, which nobody will send again. The next prompt tells the \
              agent to {}.",
             self.what, self.recovery
         )

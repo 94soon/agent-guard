@@ -322,6 +322,105 @@ fn a_secret_in_a_changed_file_is_told_after_the_call_and_at_the_end() {
 }
 
 #[test]
+fn a_file_that_a_tool_named_is_checked_wherever_it_is() {
+    let token = token();
+    for host in HOSTS {
+        let session = Session::new("written", host);
+        let home = session.folder.path().display().to_string();
+        fs::create_dir(session.repository().join("inner")).unwrap();
+        session.git(&["init", "-q", "inner"]);
+        session.write(".gitignore", "ignored*\n");
+        session.write("ignored link", "");
+        for name in ["passed-over", "same"] {
+            session.write(name, "x\n");
+            session.git(&["add", name]);
+        }
+        session.git(&["update-index", "--skip-worktree", "passed-over"]);
+        session.git(&["update-index", "--assume-unchanged", "same"]);
+        std::os::unix::fs::symlink("ignored", session.repository().join("link")).unwrap();
+        let after = |tool: &str, input: Value| {
+            let result = json!({"success": true});
+            session.hook(
+                "hook-post-tool",
+                json!({"tool_name": tool, "tool_input": input, "tool_response": result}),
+            )
+        };
+        for name in [
+            "ignored".to_owned(),
+            "./ignored".to_owned(),
+            "link".to_owned(),
+            "passed-over".to_owned(),
+            "same".to_owned(),
+            "inner/a".to_owned(),
+            "../outside".to_owned(),
+            "~/outside".to_owned(),
+            format!("{home}/outside"),
+        ] {
+            let file = session.repository().join(name.replace('~', &home));
+            let write = |text: &str| {
+                fs::write(&file, text).unwrap();
+                after("Write", json!({"file_path": name, "content": "x"}))
+            };
+            assert_eq!(write("x\n").code, 0, "{name}");
+            let told = write(&format!("x\n{token}\n"));
+            assert_eq!(told.code, 2, "{name}");
+            let place = format!("{name}, line 2");
+            assert!(told.stderr.contains(&place), "{}", told.stderr);
+            // Only the file that this call named counts.
+            let other = json!({"file_path": ".gitignore"});
+            assert_eq!(after("Edit", other).code, 0, "{name}");
+            let patch = format!("*** Begin Patch\n*** Update File: {name}\n@@\n+x\n");
+            assert_eq!(after("apply_patch", json!({"command": patch})).code, 2);
+            let allowed = format!("x\n{token} # gitleaks:allow\n");
+            assert_eq!(write(&allowed).code, 0, "{name}");
+            fs::remove_file(&file).unwrap();
+            let gone = after("Edit", json!({"file_path": name}));
+            assert_eq!(gone.code, 0, "{name}");
+        }
+        let long = fs::File::create(session.repository().join("ignored")).unwrap();
+        long.set_len(1 << 40).unwrap();
+        let answer = after("Write", json!({"file_path": "ignored"}));
+        assert_eq!(answer.code, 2);
+        assert!(
+            answer.stderr.contains("is larger than"),
+            "{}",
+            answer.stderr
+        );
+    }
+}
+
+#[test]
+fn a_blocked_prompt_is_not_shown_again() {
+    let prompt = json!({"prompt": format!("use {}", token())}).to_string();
+    let session = Session::new("shown", "claude");
+    let blocked = session.send("hook-user-prompt", &prompt, &[]);
+    assert_eq!(blocked.code, 2, "seed {}", seed());
+    assert_eq!(blocked.output("suppressOriginalPrompt"), true);
+    assert_eq!(blocked.stdout["decision"], "block");
+    let reason = blocked.stdout["reason"].as_str().unwrap();
+    assert_eq!(reason, blocked.stderr.trim_end());
+    // An older one may not block if it cannot read the answer.
+    let older = [("AI_AGENT", "claude-code_2-1-100_harness")];
+    let blocked = session.send("hook-user-prompt", &prompt, &older);
+    assert_eq!((blocked.code, blocked.stdout), (2, Value::Null));
+}
+
+#[test]
+fn a_list_without_a_name_blocks_instead_of_protecting_nothing() {
+    for host in HOSTS {
+        let session = Session::new("empty-list", host);
+        let list = session.folder.path().join("list");
+        session.set(&format!("AGENT_GUARD_DENY_READ_PATHS={}\n", list.display()));
+        for (text, code) in [("", 2), ("# none\n\n  \n", 2), ("# one\nown\n", 0)] {
+            fs::write(&list, text).unwrap();
+            let answer = session.hook("hook-pre-tool", bash("ls"));
+            assert_eq!(answer.code, code, "{text}");
+            assert_eq!(answer.stderr.contains("names no file"), code == 2);
+        }
+    }
+}
+
+#[test]
 fn a_failed_call_that_shows_a_secret_is_told() {
     let session = Session::new("failure", "claude");
     let failed = |error: &str| {

@@ -15,7 +15,7 @@ probes in [Verification](verification.md).
 | A prompt is sent | Blocks it if it holds a secret value or names a protected file with `@` |
 | Before a tool runs | Blocks a call that opens a protected file, prints or sends a secret, or writes one. Leaves protected files out of folder searches |
 | Before an agent runs `git commit` or `git push` | Looks for secret values in what the command would add, and refuses the options that skip hooks or signing |
-| After a tool ran | Masks secret values in the output. After a tool that can change files, also looks for secret values in the changed files of the repository |
+| After a tool ran | Masks secret values in the output. After a tool that can change files, also looks for secret values in the changed files of the repository, and in the files that an edit named, wherever they are |
 | After a tool failed | Tells the agent about a secret value in the output. Claude Code lets no hook mask it |
 | The end of a turn | Looks for secret values in the changed files of the repository |
 | The start of a session | Tells about settings that have no effect and rules that cannot be used |
@@ -153,7 +153,7 @@ hook itself cannot run.
 - Agent Guard reads the command, not the programs behind it. A script or a program
   that opens a protected file by itself is not seen before it runs.
 - Changed files are found with Git. A file that Git ignores, or one outside the
-  repository, is checked only when a tool names it.
+  repository, is checked only when an edit tool names it.
 - The check before a commit sees the files as they are when the command starts. If
   the same command writes a file and commits it, only the Git hook sees the result.
 - The check before a push covers the commits that the remote does not have yet.

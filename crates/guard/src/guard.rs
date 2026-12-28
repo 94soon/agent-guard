@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
+use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
@@ -17,6 +18,7 @@ use crate::folders::tool::{self, LeftOut};
 use crate::folders::{self, Plan};
 use crate::gate::{self, Stop};
 use crate::lists::{Lists, Patterns, normalize};
+use crate::lockfile::Kind;
 use crate::mask::{Known, Outcome};
 use crate::names::Names;
 use crate::prompt;
@@ -24,7 +26,7 @@ use crate::reading::Reading;
 use crate::rules::protected_file::{Advice, Hit};
 use crate::rules::secret_command::Leak;
 use crate::rules::{guard_config, protected_file, secret_command};
-use crate::secrets::{self, Scanner, Secret};
+use crate::secrets::{self, IgnoreList, Scanner, Secret};
 use crate::tools::{self, Read};
 use crate::view::{self, View, ViewRules};
 use crate::world::World;
@@ -109,16 +111,60 @@ impl Guard {
     pub fn check_changes(&self, folder: &Path, programs: &[u8]) -> Result<(), Block> {
         let found = gate::in_changes(folder, programs, &self.scanner);
         let found = found.map_err(Block::check_failed)?.unwrap_or_default();
-        let Some(Secret { path, line, rule }) = found.into_iter().next() else {
-            return Ok(());
-        };
-        Err(Block::new(
-            Reason::SecretValue,
-            format!(
-                "a changed file holds a secret value: {path}, line {line}, rule {rule}.\n\
-                 Take the value out before anything records or sends it."
-            ),
-        ))
+        match &found[..] {
+            [] => Ok(()),
+            [first, ..] => Err(changed_file_block(first)),
+        }
+    }
+
+    /// Judges the files that an edit named, as they are after it, where
+    /// `check_changes` does not look at them.
+    pub fn check_written(&self, tool: &str, input: &Value, world: &World<'_>) -> Result<(), Block> {
+        let edits = tools::edits(tool, input).unwrap_or_default();
+        let names: BTreeSet<&str> = edits.iter().filter_map(|e| e.path.as_deref()).collect();
+        let files = names.into_iter().filter_map(|name| {
+            let path = normalize(name.as_bytes(), world.home);
+            let file = world.folder().join(OsStr::from_bytes(&path));
+            // An edit may also have removed it.
+            let file = file.canonicalize().ok().filter(|file| file.is_file())?;
+            Some((name, file))
+        });
+        let (names, files): (Vec<_>, Vec<_>) = files.unzip();
+        let unseen = gate::unseen(&files, world.folder(), world.path);
+        for file in unseen.map_err(Block::check_failed)? {
+            let at = files.iter().position(|other| other == file);
+            let name = names[at.expect("it is one of them")];
+            self.check_file(name, file, world)?;
+        }
+        Ok(())
+    }
+
+    fn check_file(&self, name: &str, file: &Path, world: &World<'_>) -> Result<(), Block> {
+        let failed = |why: String| Block::check_failed(format!("{name} {why}"));
+        let most = self.scanner.most_new_bytes;
+        let size = file.metadata().map(|data| data.len());
+        if size.is_ok_and(|size| size > most as u64) {
+            return Err(failed(format!(
+                "is larger than {most} bytes. AGENT_GUARD_SCAN_INPUT_MAX_BYTES can allow more"
+            )));
+        }
+        let text = fs::read(file).map_err(|e| failed(format!("cannot be read: {e}")))?;
+        // Only the path of a lockfile counts: no rule may leave out a file that git
+        // passes over.
+        let path = Some(name).filter(|name| Kind::of(name).is_some());
+        let found = self.scanner.find_in_repository(
+            &text,
+            path,
+            &[],
+            &IgnoreList::default(),
+            &mut gate::TIME_FOR_ADDED.clone(),
+        );
+        let (mut found, added) = found.map_err(Block::check_failed)?;
+        self.drop_allowed(&mut found, name, &text, world);
+        match &found[..] {
+            [] => added.map_err(Block::check_failed),
+            [first, ..] => Err(changed_file_block(&Secret::new(name, first))),
+        }
     }
 
     /// Whether a call may have changed a file.
@@ -476,6 +522,16 @@ fn protected_block(what: &str) -> Block {
              another.\n\
              What shows no content passes, such as `ls` or `test -f`. If you need the content, ask \
              the user."
+        ),
+    )
+}
+
+fn changed_file_block(Secret { path, line, rule }: &Secret) -> Block {
+    Block::new(
+        Reason::SecretValue,
+        format!(
+            "a changed file holds a secret value: {path}, line {line}, rule {rule}.\n\
+             Take the value out before anything records or sends it."
         ),
     )
 }

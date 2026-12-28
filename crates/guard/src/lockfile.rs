@@ -4,19 +4,23 @@ use std::sync::LazyLock;
 
 use regex::bytes::Regex;
 
-/// The lockfiles, and what a checksum is in each.
+/// The lockfiles, and where the checksum stands in a line of each: the first
+/// group of the pattern.
 const CHECKSUMS: [(&str, &str); 5] = [
-    ("go.sum", r"(?m)^\S+\s+\S+\s+h1:[A-Za-z0-9+/]{43}=\s*$"),
-    ("package-lock.json", r#""integrity"\s*:\s*"SRI""#),
+    ("go.sum", r"^\S+\s+\S+\s+(h1:[A-Za-z0-9+/]{43}=)\s*$"),
+    (
+        "package-lock.json",
+        r#"(?:^|[{,])\s*"integrity"\s*:\s*"(SRI)""#,
+    ),
     (
         "yarn.lock",
-        r"(?m)^\s+(integrity\s+SRI|checksum:\s*([0-9a-z]+/)?([0-9a-f]{64}|[0-9a-f]{128}))\s*$",
+        r"^\s+(?:integrity|checksum:)\s*(SRI|(?:[0-9a-z]+/)?(?:[0-9a-f]{64}|[0-9a-f]{128}))\s*$",
     ),
-    ("Cargo.lock", r#"(?m)^checksum\s*=\s*"[0-9a-f]{64}"\s*$"#),
-    ("uv.lock", r#"\bhash\s*=\s*"sha256:[0-9a-f]{64}""#),
+    ("Cargo.lock", r#"^checksum\s*=\s*"([0-9a-f]{64})"\s*$"#),
+    ("uv.lock", r#"[{,]\s*hash\s*=\s*"(sha256:[0-9a-f]{64})""#),
 ];
 
-const SRI: &str = "(sha1-[A-Za-z0-9+/]{27}=|sha256-[A-Za-z0-9+/]{43}=|sha384-[A-Za-z0-9+/]{64}\
+const SRI: &str = "(?:sha1-[A-Za-z0-9+/]{27}=|sha256-[A-Za-z0-9+/]{43}=|sha384-[A-Za-z0-9+/]{64}\
                    |sha512-[A-Za-z0-9+/]{86}==)";
 
 static PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
@@ -39,11 +43,13 @@ impl Kind {
     /// Whether all of `start..end` belongs to checksums.
     pub fn is_checksum(self, text: &[u8], start: usize, end: usize) -> bool {
         // A lockfile can be long, and a checksum is on one line.
-        let from = text[..start].iter().rposition(|b| *b == b'\n').unwrap_or(0);
+        let from = text[..start].iter().rposition(|b| *b == b'\n');
+        let from = from.map_or(0, |at| at + 1);
         let to = text[end..].iter().position(|b| *b == b'\n');
         let to = to.map_or(text.len(), |at| end + at);
-        let mut found = PATTERNS[self.0].find_iter(&text[from..to]);
-        found.any(|field| from + field.start() <= start && end <= from + field.end())
+        let found = PATTERNS[self.0].captures_iter(&text[from..to]);
+        let mut checksums = found.filter_map(|line| line.get(1));
+        checksums.any(|sum| from + sum.start() <= start && end <= from + sum.end())
     }
 }
 
@@ -84,8 +90,13 @@ mod tests {
                     .is_checksum(text.as_bytes(), start, end)
             };
             assert!(is_checksum(&text, start, start + value.len()), "{text}");
-            // More than the field, and a field of another name.
+            // More than the checksum, and what stands before it in the line.
             assert!(!is_checksum(&text, 0, start + value.len()), "{text}");
+            let line = "first line\n".len();
+            assert!(!is_checksum(&text, line, start), "{text}");
+            let long = text.replace(&value, &format!("{value}x"));
+            assert!(!is_checksum(&long, start, start + value.len()), "{long}");
+            // A field of another name.
             let other = format!("token_VALUE = {value}x");
             let start = other.find(&value).unwrap();
             assert!(!is_checksum(&other, start, start + value.len()), "{other}");

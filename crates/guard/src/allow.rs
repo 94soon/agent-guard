@@ -6,6 +6,7 @@
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
+use secret_filter::Found;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -78,15 +79,34 @@ impl Guard {
             }
             let place = Place::of(path?, world)?;
             for item in found {
-                if !is_guess(&item) {
-                    return None;
-                }
-                let hash = sha256::hex(&text[item.start..item.end]);
-                let allow = self.allows.iter().find(|a| a.covers(&place, &hash))?;
-                used.insert(&*allow.id);
+                used.insert(&*self.allow_for(&place, text, &item)?.id);
             }
         }
         Some(used.into_iter().collect())
+    }
+
+    /// Drops what an exception lets stand in the file `path`.
+    pub(crate) fn drop_allowed(
+        &self,
+        found: &mut Vec<Found>,
+        path: &str,
+        text: &[u8],
+        world: &World<'_>,
+    ) {
+        if self.allows.is_empty() || found.is_empty() {
+            return;
+        }
+        if let Some(place) = Place::of(path, world) {
+            found.retain(|item| self.allow_for(&place, text, item).is_none());
+        }
+    }
+
+    fn allow_for(&self, place: &Place, text: &[u8], item: &Found) -> Option<&Allow> {
+        if !is_guess(item) {
+            return None;
+        }
+        let hash = sha256::hex(&text[item.start..item.end]);
+        self.allows.iter().find(|allow| allow.covers(place, &hash))
     }
 }
 

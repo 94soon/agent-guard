@@ -35,12 +35,24 @@ impl Answer {
             rule: Some(block.reason.code()),
             ..Answer::default()
         };
-        if event == Event::PreTool && host == Host::Claude && reads_reason() {
-            answer.say(json!({"hookSpecificOutput": {
-                "hookEventName": event.name(),
-                "permissionDecision": "deny",
-                "permissionDecisionReason": reason,
-            }}));
+        if host == Host::Claude && reads_reason() {
+            answer.say(match event {
+                Event::PreTool => json!({"hookSpecificOutput": {
+                    "hookEventName": event.name(),
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": reason,
+                }}),
+                // Claude Code would show the prompt again, with what is secret in it.
+                Event::Prompt => json!({
+                    "decision": "block",
+                    "reason": reason,
+                    "hookSpecificOutput": {
+                        "hookEventName": event.name(),
+                        "suppressOriginalPrompt": true,
+                    },
+                }),
+                _ => json!({"decision": "block", "reason": reason}),
+            });
         }
         answer.stderr = reason + "\n";
         answer

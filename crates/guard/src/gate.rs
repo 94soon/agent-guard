@@ -29,7 +29,7 @@ use crate::world::World;
 
 /// How long the rules of the rule files may take for all that is new. A hook that
 /// runs out of time could not tell what the built-in rules found.
-const TIME_FOR_ADDED: Duration = Duration::from_secs(10);
+pub(crate) const TIME_FOR_ADDED: Duration = Duration::from_secs(10);
 
 /// How many aliases one command may stand behind.
 const MOST_ALIASES: usize = 8;
@@ -118,6 +118,25 @@ pub fn in_changes(
     let repository = Repository::open(git)?;
     let found = repository.map(|repository| scan(&repository, asked, folder, scanner));
     found.transpose()
+}
+
+/// Those of `files`, given without links, that `in_changes` does not look at:
+/// outside the repository around `folder`, in another one, or passed over by git.
+pub(crate) fn unseen<'a>(
+    files: &'a [PathBuf],
+    folder: &Path,
+    programs: &[u8],
+) -> Result<Vec<&'a PathBuf>, Error> {
+    let folder = folder.canonicalize().map_err(|e| e.to_string())?;
+    let top = folder.ancestors().find(|top| top.join(".git").exists());
+    let name_of = |file: &'a PathBuf| file.strip_prefix(top?).ok().map(Path::as_os_str);
+    let names: Vec<&OsStr> = files.iter().filter_map(name_of).collect();
+    let seen = match top {
+        Some(top) if !names.is_empty() => Git::new(programs, top, &[])?.seen(&names)?,
+        _ => HashSet::new(),
+    };
+    let is_unseen = |file: &&'a PathBuf| name_of(file).is_none_or(|name| !seen.contains(name));
+    Ok(files.iter().filter(is_unseen).collect())
 }
 
 /// Finds the secrets in what is staged in the repository around `folder`, or

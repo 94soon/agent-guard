@@ -173,6 +173,25 @@ fn a_commit_is_judged_by_what_the_command_stages() {
 }
 
 #[test]
+fn a_check_does_not_write_the_index_of_the_user() {
+    let repo = Repo::new();
+    let top = repo.folder.path().join("r");
+    // A file of another time and the same content.
+    let old = std::time::SystemTime::now() - Duration::from_secs(1000);
+    let file = fs::File::options().append(true).open(top.join("clean"));
+    file.unwrap().set_modified(old).unwrap();
+    let index = || fs::read(top.join(".git/index")).unwrap();
+    let before = index();
+    repo.passes("git add -A && git commit -m x");
+    repo.passes("git commit -am x");
+    assert_eq!(
+        in_changes(&top, PATH, &Scanner::default()),
+        Ok(Some(vec![]))
+    );
+    assert!(index() == before);
+}
+
+#[test]
 fn a_push_is_judged_by_every_commit_the_remote_does_not_have() {
     let repo = Repo::new();
     repo.passes("git push");

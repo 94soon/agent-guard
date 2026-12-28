@@ -1,5 +1,6 @@
 //! What a commit or a push would record: the lines it adds, file by file.
 
+use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, BufRead, BufReader};
@@ -102,6 +103,8 @@ impl Git {
             .env("GIT_NO_LAZY_FETCH", "1")
             .env_remove("GIT_LITERAL_PATHSPECS")
             .args(["-c", "core.fsmonitor=false", "-c", "core.quotePath=false"])
+            // A diff would write the index of the user again.
+            .args(["-c", "diff.autoRefreshIndex=false"])
             .args(&self.options)
             .stdin(Stdio::null())
             .stderr(Stdio::null());
@@ -140,6 +143,22 @@ impl Git {
         }
         git.arg("--").args(specs);
         Asked::start(git)
+    }
+
+    /// Those of the files `names`, from the top of the repository, whose changes
+    /// git tells.
+    pub fn seen(&self, names: &[&OsStr]) -> Result<HashSet<OsString>, Error> {
+        let mut git = self.command();
+        git.args(["--literal-pathspecs", "ls-files", "-z", "-v", "--cached"]);
+        git.args(["--others", "--exclude-standard", "--"])
+            .args(names);
+        let answer = Asked::start(git)?.answer()?.unwrap_or_default();
+        let lines = answer.split(|b| *b == 0);
+        // Other letters stand for a file that the user told git to pass over.
+        let names = lines.filter_map(|line| line.strip_prefix(b"H ").or(line.strip_prefix(b"? ")));
+        Ok(names
+            .map(|name| OsStr::from_bytes(name).to_owned())
+            .collect())
     }
 
     fn diff(&self, args: &[OsString]) -> Result<Asked, Error> {
