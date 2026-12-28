@@ -1,0 +1,169 @@
+//! Cuts text that the reader of commands could not follow into what may be its
+//! commands. Too many parts only cost time, and a part that is missing is a
+//! command that nobody looked at.
+
+use std::collections::HashSet;
+
+use cmdfacts::quote::join_lines;
+use cmdfacts::text::is_one_of;
+
+/// Every part of `raw` that a shell may run as a command, each one once.
+pub fn of(raw: &[u8]) -> HashSet<Vec<u8>> {
+    let text = join_lines(raw);
+    let mut cutter = Cutter::new(true);
+    if !cutter.cut(&text) {
+        // It is not sure what the quotes hold, so they hold nothing back.
+        let mut plain = Cutter::new(false);
+        plain.cut(&text);
+        cutter.parts.extend(plain.parts);
+    }
+    cutter.parts
+}
+
+/// One command, or what stands inside a substitution.
+#[derive(Default)]
+struct Frame {
+    said: Vec<u8>,
+    close: u8,
+    // Whether the text around goes on with the value of this one.
+    is_value: bool,
+    quote: u8,
+    braces: usize,
+}
+
+struct Cutter {
+    reads_quotes: bool,
+    parts: HashSet<Vec<u8>>,
+    // What stands around the frame that is read now.
+    around: Vec<Frame>,
+    now: Frame,
+}
+
+impl Cutter {
+    fn new(reads_quotes: bool) -> Self {
+        Cutter {
+            reads_quotes,
+            parts: HashSet::new(),
+            around: Vec::new(),
+            now: Frame::default(),
+        }
+    }
+
+    // Whether all shells agree on what the quotes hold.
+    fn cut(&mut self, text: &[u8]) -> bool {
+        let mut agree = true;
+        let mut at = 0;
+        while at < text.len() {
+            let (c, next) = (text[at], text.get(at + 1).copied().unwrap_or(0));
+            let before = self.now.said.last().copied().unwrap_or(b' ');
+            at += 1;
+            if c == b'\\' && self.now.quote != b'\'' {
+                self.now.said.push(c);
+                self.now.said.extend(text.get(at));
+                at += 1;
+                continue;
+            }
+            if self.reads_quotes && matches!(c, b'\'' | b'"') {
+                agree &= !(c == b'\'' && (before == b'$' || self.now.braces > 0));
+                if self.now.quote == 0 {
+                    self.now.quote = c;
+                } else if self.now.quote == c {
+                    self.now.quote = 0;
+                }
+                self.now.said.push(c);
+                continue;
+            }
+            match (self.now.quote, c) {
+                (b'\'', _) => self.now.said.push(c),
+                (_, b'`') if self.now.close == b'`' => self.leave(),
+                (_, b'`') => self.enter(c, true),
+                (_, b'$') if next == b'{' => {
+                    self.now.braces += 1;
+                    self.now.said.extend(b"${");
+                    at += 1;
+                }
+                (_, b'}') if self.now.braces > 0 => {
+                    self.now.braces -= 1;
+                    self.now.said.push(c);
+                }
+                (_, b'(') if before == b'$' => self.enter(b')', true),
+                (b'"', _) => self.now.said.push(c),
+                (_, b'(') => self.enter(b')', b"<>=".contains(&before)),
+                (_, b')') if self.now.close == b')' => self.leave(),
+                (_, b'{') if next == b'}' => {
+                    self.now.said.extend(b"{}");
+                    at += 1;
+                }
+                (_, b'#') if self.reads_quotes && before.is_ascii_whitespace() => {
+                    let end = text[at..].iter().position(|b| *b == b'\n');
+                    at = end.map_or(text.len(), |end| at + end);
+                }
+                // What reads the output of a command can run it.
+                (_, b'|') if self.reads_quotes && next != b'|' && before != b'|' => {
+                    self.now.said.push(c);
+                }
+                (_, b'\n' | b';' | b'&' | b'|' | b'{' | b'}' | b')') => self.end(),
+                _ => {
+                    agree &= !(c == b'<' && next == b'<');
+                    self.now.said.push(c);
+                }
+            }
+        }
+        agree &= self.around.is_empty() && self.now.quote == 0;
+        while !self.around.is_empty() {
+            self.leave();
+        }
+        self.end();
+        agree
+    }
+
+    fn enter(&mut self, close: u8, is_value: bool) {
+        if !is_value {
+            self.end();
+        }
+        let inner = Frame {
+            close,
+            is_value,
+            ..Frame::default()
+        };
+        self.around.push(std::mem::replace(&mut self.now, inner));
+    }
+
+    fn leave(&mut self) {
+        self.end();
+        if let Some(outer) = self.around.pop() {
+            let inner = std::mem::replace(&mut self.now, outer);
+            if inner.is_value {
+                let value: &[u8] = if inner.close == b'`' { b"$_" } else { b"_" };
+                self.now.said.extend(value);
+            }
+        }
+    }
+
+    // The end of a command.
+    fn end(&mut self) {
+        self.now.braces = 0;
+        let said = std::mem::take(&mut self.now.said);
+        let said = without_keywords(&said);
+        if !said.is_empty() {
+            self.parts.insert(said.to_vec());
+        }
+    }
+}
+
+fn without_keywords(mut said: &[u8]) -> &[u8] {
+    const KEYWORDS: &str = "if then elif else while until do time coproc noglob nocorrect repeat !";
+    loop {
+        said = said.trim_ascii();
+        let blank = |b: &u8| b.is_ascii_whitespace();
+        let (word, rest) = said.split_at(said.iter().position(blank).unwrap_or(said.len()));
+        if !is_one_of(word, KEYWORDS) {
+            return said;
+        }
+        said = rest;
+        if word == b"repeat" {
+            let rest = rest.trim_ascii();
+            said = &rest[rest.iter().position(blank).unwrap_or(rest.len())..];
+        }
+    }
+}

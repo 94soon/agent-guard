@@ -4,10 +4,14 @@
 //! names one counts where a shell may run the text.
 
 mod jq;
+mod parts;
 mod spread;
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use cmdfacts::{Command, Fact, Item, Kind, Node, Part, Role, Word, assigns, output, visit};
-use cmdfacts::{literal, text};
+use cmdfacts::{literal, quote, text};
 
 use crate::names::Names;
 use crate::reading::Reading;
@@ -68,16 +72,24 @@ pub enum Leak {
 
 /// The first leak of a command.
 pub fn check(reading: &Reading<'_>) -> Option<Leak> {
-    if let Some(leak) = runs(reading) {
+    first(reading, &Unread::default())
+}
+
+/// The answers for the texts that the reader could not follow. Text in text
+/// holds the same ones again and again.
+type Unread = RefCell<HashMap<Vec<u8>, Option<Leak>>>;
+
+fn first(reading: &Reading<'_>, unread: &Unread) -> Option<Leak> {
+    if let Some(leak) = runs(reading, unread) {
         return Some(leak);
     }
     // Text that a shell may run. Most commands hold none that names a leak.
-    if !may_hold_a_leak(reading) {
+    if !may_hold_a_leak(reading, unread) {
         return None;
     }
     let mut leak = None;
     let look = |text: &[u8]| {
-        let found = in_text(text, reading);
+        let found = in_text(text, reading, unread);
         leak = leak.or(found);
         found.is_some()
     };
@@ -85,16 +97,16 @@ pub fn check(reading: &Reading<'_>) -> Option<Leak> {
 }
 
 // One word alone names no leak: `set` and `env` are words of any text.
-fn in_text(text: &[u8], reading: &Reading<'_>) -> Option<Leak> {
+fn in_text(text: &[u8], reading: &Reading<'_>, unread: &Unread) -> Option<Leak> {
     if !text.iter().any(u8::is_ascii_whitespace) {
         return None;
     }
-    runs(&Reading::new(text, reading.world, reading.lists))
+    runs(&Reading::new(text, reading.world, reading.lists), unread)
 }
 
-fn may_hold_a_leak(reading: &Reading<'_>) -> bool {
+fn may_hold_a_leak(reading: &Reading<'_>, unread: &Unread) -> bool {
     let mut held = false;
-    let mut look = |text: &[u8]| held = held || in_text(text, reading).is_some();
+    let mut look = |text: &[u8]| held = held || in_text(text, reading, unread).is_some();
     visit(&reading.script, reading.text, &mut |item, text| {
         let Item::Nodes(nodes) = item else { return };
         for node in nodes {
@@ -105,7 +117,6 @@ fn may_hold_a_leak(reading: &Reading<'_>) -> bool {
                 Kind::Redirect(redirect) => line(outline(&redirect.target, text)),
                 Kind::Word(word) if word.script.is_none() => look(&outline(word, text)),
                 Kind::Body(body) if body.script.is_none() => look(&outline(&body.text, text)),
-                Kind::Unread(_) => look(&text[node.span.clone()]),
                 _ => {}
             }
         }
@@ -114,22 +125,33 @@ fn may_hold_a_leak(reading: &Reading<'_>) -> bool {
 }
 
 // The first leak among the commands of a text that a shell reads.
-fn runs(reading: &Reading<'_>) -> Option<Leak> {
+fn runs(reading: &Reading<'_>, unread: &Unread) -> Option<Leak> {
     let mut leak = None;
     visit(&reading.script, reading.text, &mut |item, text| {
         leak = leak.or_else(|| match item {
-            Item::Nodes(nodes) => nodes.iter().enumerate().find_map(|(at, node)| {
-                let Kind::Command(command) = &node.kind else {
-                    return None;
-                };
-                of_command(command, &nodes[at + 1..], text).or_else(|| {
-                    // The shell runs the first word of `trap 'env' EXIT` later.
-                    let is_trap = command.name == Fact::Known(b"trap".to_vec());
-                    let action = output::after_name(command).next().filter(|_| is_trap)?;
-                    let action = outline(action, text);
-                    runs(&Reading::new(&action, reading.world, reading.lists))
-                })
-            }),
+            Item::Nodes(nodes) => {
+                nodes
+                    .iter()
+                    .enumerate()
+                    .find_map(|(at, node)| match &node.kind {
+                        Kind::Command(command) => of_command(command, &nodes[at + 1..], text)
+                            .or_else(|| {
+                                // The shell runs the first word of `trap 'env' EXIT` later.
+                                let is_trap = command.name == Fact::Known(b"trap".to_vec());
+                                let mut args = output::after_name(command);
+                                let action = outline(args.next().filter(|_| is_trap)?, text);
+                                runs(&Reading::new(&action, reading.world, reading.lists), unread)
+                            }),
+                        Kind::Redirect(redirect)
+                            if !text[redirect.op.clone()].starts_with(b"<<")
+                                && reads_process_environment(&outline(&redirect.target, text)) =>
+                        {
+                            Some(Leak::Environment)
+                        }
+                        Kind::Unread(_) => in_unread(&text[node.span.clone()], reading, unread),
+                        _ => None,
+                    })
+            }
             Item::Piece(piece) => match piece.part {
                 Part::Param(None, _) if reads_any_variable(&text[piece.span.clone()]) => {
                     Some(Leak::Environment)
@@ -138,7 +160,42 @@ fn runs(reading: &Reading<'_>) -> Option<Leak> {
             },
         });
     });
-    leak.or_else(|| spread::check(&reading.script, reading.text))
+    leak.or_else(|| spread::check(reading))
+}
+
+// The first leak in text that the reader could not follow. What it can read of
+// it are the commands it may hold, one by one.
+fn in_unread(raw: &[u8], reading: &Reading<'_>, unread: &Unread) -> Option<Leak> {
+    if reads_process_environment(raw) {
+        return Some(Leak::Environment);
+    }
+    if let Some(known) = unread.borrow().get(raw) {
+        return *known;
+    }
+    unread.borrow_mut().insert(raw.to_vec(), None);
+    let read = |part: &[u8]| {
+        let part = Reading::new(part, reading.world, reading.lists);
+        let is_read = !matches!(
+            part.script.nodes.last(),
+            Some(Node {
+                kind: Kind::Unread(_),
+                ..
+            })
+        );
+        is_read.then(|| first(&part, unread))
+    };
+    let leak = parts::of(raw).iter().find_map(|part| {
+        read(part).unwrap_or_else(|| {
+            // Its words, without what broke it off.
+            let part = quote::dequote(part);
+            part.split(|b| *b == b'|').find_map(|part| {
+                let end = part.iter().position(|b| b"<>".contains(b));
+                read(&part[..end.unwrap_or(part.len())]).flatten()
+            })
+        })
+    });
+    unread.borrow_mut().insert(raw.to_vec(), leak);
+    leak
 }
 
 // `${!x...}` prints the variable whose name is in x. `${!x*}`, `${!x@}` and
@@ -179,16 +236,22 @@ fn of_command(command: &Command, after: &[Node], text: &[u8]) -> Option<Leak> {
         if reads_process_environment(&outline) {
             return Some(Leak::Environment);
         }
-        if word.role == Role::Unknown {
+        let (option, value) = match outline.strip_prefix(b"--command=") {
+            Some(value) => (Some(b"--command".to_vec()), value.to_vec()),
+            None => (None, outline),
+        };
+        let is_command = option.is_some() || word.role == Role::Unknown;
+        words.extend(option);
+        if is_command {
             starts.push(words.len());
         }
-        words.push(outline);
+        words.push(value);
     }
     starts.into_iter().find_map(|at| {
         let name = text::basename(&words[at]).to_vec();
         let args: Vec<&[u8]> = words[at + 1..].iter().map(Vec::as_slice).collect();
         // `env` is the name of a folder too: `docker exec x env`, `rm -r env`.
-        let is_env = || name == b"env" && args.is_empty() && runs_its_words(&words);
+        let is_env = || name == b"env" && args.is_empty() && runs_its_words(&words[..at]);
         if at > 0 && (name == b"printenv" || is_env()) {
             return Some(Leak::Environment);
         }
@@ -199,12 +262,27 @@ fn of_command(command: &Command, after: &[Node], text: &[u8]) -> Option<Leak> {
     })
 }
 
-// Whether a program that is not in the table runs what its last words say.
+// Whether a program that is not in the table runs the word behind these. The
+// name behind `make`, `npm run` and `just` is one that the project gave.
 fn runs_its_words(words: &[Vec<u8>]) -> bool {
-    const RUN: &str = "watch entr parallel caffeinate unbuffer chroot flock script su tmux screen";
-    let is_exec = |word: &Vec<u8>| word == b"exec" || word == b"run";
-    text::is_one_of(&words[0], RUN)
-        || text::is_one_of(&words[0], "docker podman nerdctl kubectl") && words.iter().any(is_exec)
+    const ALWAYS: &str = "watch entr parallel caffeinate unbuffer chroot flock script su tmux \
+        screen ssh npx bunx pnpx dotenv dotenvx systemd-run unshare orb";
+    const ANY_PROGRAM: &str = "exec dlx foreach ssh shell develop --command --run --preview";
+    const BEHIND_RUN: &str = "docker podman nerdctl kubectl oc docker-compose podman-compose uv \
+        poetry pipenv pdm rye hatch op infisical doppler conda mamba micromamba heroku railway \
+        devbox orbctl yarn";
+    let Some((program, words)) = words.split_first() else {
+        return false;
+    };
+    let program = text::basename(program);
+    let has = |word: &[u8]| words.iter().any(|w| w == word);
+    text::is_one_of(program, ALWAYS)
+        || words.iter().any(|word| text::is_one_of(word, ANY_PROGRAM))
+        || has(b"run") && text::is_one_of(program, BEHIND_RUN)
+        || has(b"x") && text::is_one_of(program, "npm bun mise")
+        || has(b"bisect") && program == b"git"
+        || words.is_empty() && program == b"yarn"
+        || words.len() == 1 && program == b"repeat"
 }
 
 fn is_text(role: Role) -> bool {
@@ -254,9 +332,18 @@ fn lists_environment(name: &[u8], args: &[&Word], text: &[u8]) -> bool {
         b"printenv" => !asks_help(),
         // It is behind no other program here, so it prints.
         b"env" => {
-            let is_open =
-                |w: &&Word| w.script.is_none() && literal(w).is_none() && !assigns(w, text);
-            !asks_help() && !args.iter().any(|w| w.script.is_some()) && !args.iter().any(is_open)
+            let is_value = |at: usize| {
+                let before = at.checked_sub(1).and_then(|at| literal(args[at]));
+                before.is_some_and(|w| text::is_one_of(w, "-u --unset -C --chdir -P"))
+            };
+            // The roles are open behind an alias or text that was not read.
+            let is_program = |(at, w): (usize, &&Word)| match literal(w) {
+                _ if w.script.is_some() => true,
+                _ if assigns(w, text) => false,
+                Some(said) => w.role == Role::Unknown && !said.starts_with(b"-") && !is_value(at),
+                None => true,
+            };
+            !asks_help() && !args.iter().enumerate().any(is_program)
         }
         b"set" => args.is_empty(),
         b"export" => only_options() || has(b'p'),

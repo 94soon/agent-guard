@@ -837,12 +837,16 @@ impl<'a> Reader<'a> {
                     }
                 }
                 b'\'' if quotes => {
-                    // Inside "${x:-...}" some shells keep the quote as text.
-                    if until == Until::BraceInDouble {
+                    let rest = &self.rest()[1..];
+                    let len = rest.iter().position(|b| *b == b'\'');
+                    // Inside "${x:-...}" some shells keep the quotes as text.
+                    // Then it matters what stands between them.
+                    if until == Until::BraceInDouble
+                        && len.is_none_or(|len| rest[..len].iter().any(|b| b"}\"$`\\".contains(b)))
+                    {
                         return Err(Why::Shells);
                     }
                     self.piece(out, 1, Quote::Single, Part::Mark)?;
-                    let len = self.rest().iter().position(|b| *b == b'\'');
                     self.quoted(out, len.ok_or(Why::Open)?, Quote::Single)?;
                 }
                 b'"' if quotes => {
@@ -1047,12 +1051,13 @@ impl<'a> Reader<'a> {
         loop {
             match self.peek(0).ok_or(Why::Open)? {
                 b'`' => break,
-                b'\\' if self.peek(1).is_some_and(|b| b"$`\\".contains(&b)) => {
+                b'\\'
+                    if self.peek(1).is_some_and(|b| {
+                        b"$`\\".contains(&b) || b == b'"' && quote == Quote::Double
+                    }) =>
+                {
                     text.extend(self.peek(1));
                     self.at += 2;
-                }
-                b'\\' if quote == Quote::Double && self.peek(1) == Some(b'"') => {
-                    return Err(Why::Shells);
                 }
                 b => {
                     text.push(b);
