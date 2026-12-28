@@ -811,7 +811,7 @@ impl State<'_> {
         // eval has none of its own.
         let first = match name {
             Fact::Known(name) if name == b"eval" && words[0].role == Role::Name => 1,
-            _ => words.iter().position(|w| is_run(w)).unwrap_or(words.len()),
+            _ => words.iter().position(&is_run).unwrap_or(words.len()),
         };
         let mut run: Vec<&mut &mut Word> = words[first..]
             .iter_mut()
