@@ -89,12 +89,19 @@ fn a_secret_is_found_wherever_a_call_holds_it() {
 #[test]
 fn a_key_of_a_figma_file_is_told_by_its_length() {
     let session = Session::new("figma");
-    let key = |length| fake("generic-api-key", seed()).value().repeat(2)[..length].to_owned();
-    for (length, passes) in [(21, false), (22, true), (23, false)] {
-        let input = json!({"fileKey": key(length), "api_key": "a"});
-        let call = json!({"tool_name": "mcp__figma__get_file", "tool_input": input});
-        let answer = session.hook(PRE, call);
-        assert_eq!(answer.reason() == "", passes, "{length}: seed {}", seed());
+    let passes = |server: &str, key: &str| {
+        let tool = format!("mcp__{server}__get_file");
+        let call = json!({"tool_name": tool, "tool_input": {"fileKey": key}});
+        session.hook(PRE, call).reason().is_empty()
+    };
+    for (length, is_key) in [(21, false), (22, true), (23, false)] {
+        // Not every part of a value is random enough to be found.
+        let key = (seed()..)
+            .map(|seed| fake("generic-api-key", seed).value().repeat(2)[..length].to_owned())
+            .take(20)
+            .find(|key| !passes("other", key))
+            .expect("a part that is found");
+        assert_eq!(passes("figma", &key), is_key, "{length}: seed {}", seed());
     }
 }
 
