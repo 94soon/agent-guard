@@ -1,8 +1,12 @@
 //! Finds the commands that code of another language starts:
 //! `os.system("cd x; make")`, `spawn("make", ["x"])`, `%x(make)`.
 
+#[path = "values.rs"]
+mod values;
+
 use std::cell::OnceCell;
 use std::collections::HashSet;
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use cmdfacts::text::{holds, is_name_byte, is_one_of};
@@ -10,9 +14,12 @@ use regex::bytes::Regex;
 
 use super::spread::names_secret;
 use crate::rules::code_text::Language;
+use values::{Arg, Call, Code, To, Value, holes};
+
+pub use values::UNKNOWN;
 
 /// How far the arguments of all calls are followed, for each byte of the code.
-const FURTHEST: usize = 16;
+const FURTHEST: usize = 64;
 
 static STARTS: LazyLock<Regex> = LazyLock::new(|| {
     let names = "system|exec(?:File)?(?:Sync)?|exec[lv]p?e?|[pP]open[23e]*|spawn(?:Sync|[lv]p?e?)?\
@@ -20,7 +27,7 @@ static STARTS: LazyLock<Regex> = LazyLock::new(|| {
         |capture2e?|capture3|pipeline(?:_[rw]+)?|proc_open|create_subprocess_(?:shell|exec)|Command";
     let call = format!(r#"\b(?:(?P<name>{names})|os\.execute|do shell script)[ \t]*[("'`\[]"#);
     // Perl starts what stands beside a `|` in the arguments of `open`.
-    let others = r#"\bopen(?P<pipe>[ \t(])|(?:\bqx[ \t]*|%x)(?P<quoted>[({\[</|!])"#;
+    let others = r#"\bopen(?P<pipe>[ \t(])|(?:\bqx[ \t]*|%x)(?P<quoted>[({\[</|!])|(?P<tick>`)"#;
     // awk: `"make" | getline x` and `print x | "make"`.
     let awk = r#""(?P<from>(?:[^"\\]|\\.)*)"[ \t]*\|&?[ \t]*getline\b|\bprintf?\b[^\n;{}|]*\|[ \t]*"(?P<to>(?:[^"\\]|\\.)*)"|\b(?P<variable>\w+)[ \t]*\|&?[ \t]*getline\b"#;
     Regex::new(&format!("{call}|{others}|{awk}")).expect("the pattern can be read")
@@ -50,18 +57,26 @@ impl Modules {
     fn of(code: &[u8], language: Language) -> Self {
         static NAMED: LazyLock<Regex> = LazyLock::new(|| {
             const MODULE: &str = "subprocess|(?:node:)?child_process";
+            // `cp.`, and `require("child_process").`
+            const OWNER: &str =
+                r"(?:(?:\w+|(?:require|__import__|import_module)\s*\([^)\n]*\))\s*\.\s*)";
+            const END: &str = r"(?:[;,)\n]|$)";
             const CALL: &str =
                 r"(?:exec\w*|spawn\w*|run|call|check_\w+|get\w*output|[pP]open|system)";
             let patterns = [
                 r"\bsubprocess\s+as\s+(?P<a>\w+)".to_string(),
                 format!(
-                    r#"\b(?P<b>\w+)\s*=[^\n;=]*(?:import\w*|require)\s*\(\s*["'](?:{MODULE})["']\s*\)\s*(?:[;,\n]|$)"#
+                    r#"\b(?P<b>\w+)\s*=[^\n;=]*(?:import\w*|require)\s*\(\s*["'](?:{MODULE})["']\s*\)\s*(?:[;,)\n]|$)"#
                 ),
                 format!(r#"\bimport\s+(?:\*\s+as\s+)?(?P<c>\w+)\s+from\s+["'](?:{MODULE})["']"#),
                 r"\bfrom\s+subprocess\s+import\s+(?P<list>\([^)]*\)|[^\n;]*)".to_string(),
                 r"\b(?:exec|spawn)(?:File)?(?:Sync)?\s*(?::|\bas\b)\s*(?P<d>\w+)".to_string(),
-                r"\b(?P<e>\w+)\s*=\s*(?:\w+\.)*promisify\s*\(".to_string(),
-                format!(r"\b(?P<f>\w+)\s*=\s*(?:\w+\.)+{CALL}\s*(?:[;\n]|$)"),
+                format!(
+                    r"\b(?P<e>\w+)\s*=\s*{OWNER}*(?:promisify\s*\(|partial\s*\(\s*subprocess\b)"
+                ),
+                format!(r"\b(?P<f>\w+)\s*=\s*{OWNER}+{CALL}\s*(?:\.bind\([^)\n]*\)\s*)?{END}"),
+                // `x = execSync`, and `x = run` behind an import of `run`
+                format!(r"\b(?P<g>\w+)\s*=\s*(?P<old>[A-Za-z_]\w*)\s*{END}"),
             ];
             Regex::new(&patterns.join("|")).expect("the pattern can be read")
         });
@@ -78,6 +93,14 @@ impl Modules {
             .extend([b"subprocess".to_vec(), b"child_process".to_vec()]);
         for named in NAMED.captures_iter(code) {
             let get = |name| named.name(name).map(|m| m.as_bytes().to_vec());
+            if let (Some(new), Some(old)) = (get("g"), get("old")) {
+                let is_plain = STARTS.is_match(&[&old[..], b"("].concat())
+                    && !is_one_of(&old, "run call exec Command system popen");
+                if is_plain || modules.functions.contains(&old) {
+                    modules.functions.insert(new);
+                }
+                continue;
+            }
             modules
                 .names
                 .extend(["a", "b", "c"].into_iter().filter_map(get));
@@ -105,7 +128,7 @@ impl Modules {
     // Whether a call of this name, behind this text, starts a program. `run`,
     // `call` and `exec` are names of other things too.
     fn starts(&self, name: &[u8], before: &[u8], language: Language) -> bool {
-        use Language::{Awk, Js, Lua, Make, Other, Perl, Php, Python, Ruby};
+        use Language::{Awk, Js, Lua, Make, Other, Perl, Php, Python, Ruby, Scripts};
         let before = [&b"."[..], b"->", b"::"]
             .iter()
             .find_map(|mark| before.strip_suffix(*mark));
@@ -131,7 +154,7 @@ impl Modules {
             }
             b"exec" => match language {
                 Js | Ruby | Perl | Php | Other => before.is_none() || is_of_module,
-                Python | Lua | Awk | Make => false,
+                Python | Lua | Awk | Make | Scripts => false,
             },
             b"Command" => language == Js && before.is_some_and(|b| b.ends_with(b"Deno")),
             // A name of prompts, among others.
@@ -188,17 +211,29 @@ pub fn of(code: &[u8], language: Language) -> Option<Vec<Started>> {
     if language == Language::Make {
         return Some(vec![recipes(code)]);
     }
+    if language == Language::Scripts {
+        return Some(scripts(code));
+    }
     let mut found = Vec::new();
-    let mut left = code.len().saturating_mul(FURTHEST).max(1 << 16);
+    let left = code.len().saturating_mul(FURTHEST).max(1 << 16);
     let mut names: HashSet<Vec<u8>> = HashSet::new();
     let modules = OnceCell::new();
     let modules = || modules.get_or_init(|| Modules::of(code, language));
-    // The variables that each call starts, with its place.
-    let mut started: Vec<(usize, Vec<Vec<u8>>)> = Vec::new();
+    let values = OnceCell::new();
+    let values = || values.get_or_init(|| Code::new(code, language, left));
+    // The calls that start what a variable or a function gives them.
+    let mut calls: Vec<Call> = Vec::new();
+    let mut behind_tick = 0;
     for call in STARTS.captures_iter(code) {
         let end = call.get(0).map_or(0, |all| all.end());
         if let Some(name) = call.name("name") {
-            if !modules().starts(name.as_bytes(), &code[..name.start()], language) {
+            let (name, before) = (name.as_bytes(), &code[..name.start()]);
+            let is_member = [&b"."[..], b"->", b"::"]
+                .iter()
+                .any(|mark| before.ends_with(mark));
+            // The code can have a function of the same name.
+            let is_own = || !modules().functions.contains(name) && values().defines(name);
+            if !modules().starts(name, before, language) || !is_member && is_own() {
                 continue;
             }
         }
@@ -206,7 +241,14 @@ pub fn of(code: &[u8], language: Language) -> Option<Vec<Started>> {
             found.push((unescaped(command.as_bytes()), true));
         } else if let Some(name) = call.name("variable") {
             names.insert(name.as_bytes().to_vec());
-        } else if let Some(open) = call.name("quoted") {
+            let value = Value::Name(name.as_bytes().to_vec());
+            calls.push(in_shell(end, value));
+        } else if let Some(open) = call.name("quoted").or(call.name("tick")) {
+            let is_tick = open.as_bytes() == b"`";
+            let has_ticks = matches!(language, Language::Ruby | Language::Perl | Language::Php);
+            if is_tick && (!has_ticks || end <= behind_tick) {
+                continue;
+            }
             let close = match open.as_bytes()[0] {
                 b'(' => b')',
                 b'{' => b'}',
@@ -217,27 +259,29 @@ pub fn of(code: &[u8], language: Language) -> Option<Vec<Started>> {
             let rest = &code[end..];
             let len = rest.iter().position(|b| *b == close);
             let len = len.unwrap_or(rest.len());
-            left = left.checked_sub(len)?;
-            found.push((rest[..len].to_vec(), true));
+            values().takes(len)?;
+            if is_tick {
+                behind_tick = end + len + 1;
+            } else {
+                found.push((rest[..len].to_vec(), true));
+            }
+            let mark: &[u8] = if language == Language::Ruby {
+                b"#{"
+            } else {
+                b"$"
+            };
+            let value = holes(&rest[..len], mark, language, 0);
+            if !value.names().is_empty() {
+                calls.push(in_shell(end, value));
+            }
         } else {
             // A quote or a bracket is the first argument itself.
             let is_open = code[..end].ends_with(b"(");
             let is_pipe = call.name("pipe").is_some();
             let from = if is_open || is_pipe { end } else { end - 1 };
             let args = Args::of(&code[from..], is_open);
-            left = left.checked_sub(args.len)?;
+            values().takes(args.len)?;
             let raw = &code[from..from + args.len];
-            if !is_pipe {
-                names.extend(args.names.iter().cloned());
-                let mut known = args.names.clone();
-                if holds(raw, b"\"-c\"") || holds(raw, b"'-c'") {
-                    let words = raw.split(|b| !is_name_byte(*b));
-                    known.extend(words.map(<[u8]>::to_vec));
-                }
-                if !known.is_empty() {
-                    started.push((from, known));
-                }
-            }
             let name = call.name("name").map_or(&b""[..], |name| name.as_bytes());
             let is_direct = !args.list.is_empty()
                 || name.starts_with(b"spawn")
@@ -247,38 +291,63 @@ pub fn of(code: &[u8], language: Language) -> Option<Vec<Started>> {
                     "run execl execle execlp execlpe execv execve execvp execvpe",
                 );
             let has_shell = !is_direct || holds(raw, b"shell");
+            names.extend(args.names.iter().filter(|_| !is_pipe).cloned());
+            let read = values().args(from, is_open);
+            let has_name = |arg: &Arg| !arg.value.names().is_empty();
+            let is_command = read.first().is_some_and(has_name);
+            if !is_pipe && read.iter().any(has_name) {
+                let to = To::Program {
+                    name: name.to_vec(),
+                    has_shell: holds(raw, b"shell"),
+                };
+                calls.push(Call {
+                    at: from,
+                    args: read,
+                    to,
+                });
+                // The texts in it are no command without the names.
+                if is_command {
+                    continue;
+                }
+            }
             let commands = args.commands(is_pipe).into_iter();
             found.extend(commands.map(|text| (text, has_shell)));
         }
     }
-    // `r("make")` behind `from subprocess import run as r`, and `sh("make")`
-    // behind `def sh(c): return subprocess.run(c)`
-    let is_read = |name: &&Vec<u8>| STARTS.is_match(&[name, &b"("[..]].concat());
-    let mut functions = modules().functions.clone();
-    functions.retain(|name| !is_read(&name));
-    functions.extend(own_functions(code, &started));
-    for name in &functions {
-        // To look for a name takes far less time than to read a call.
-        left = left.checked_sub(code.len() / 64)?;
-        for at in memchr::memmem::find_iter(code, name) {
-            let from = at + name.len();
-            let is_part = match &code[..at] {
-                before if before.ends_with(b"self.") || before.ends_with(b"this.") => false,
-                [.., b] => is_name_byte(*b) || *b == b'.',
-                [] => false,
+    // `r("make")` behind `from subprocess import run as r`
+    let is_read = |name: &[u8]| STARTS.is_match(&[name, b"("].concat());
+    let is_new = |name: &[u8]| modules().functions.contains(name) && !is_read(name);
+    if !modules().functions.is_empty() {
+        for (_, at, is_open) in values::calls(code, language, false, is_new) {
+            let texts = Args::of(&code[at..], is_open);
+            values().takes(texts.len)?;
+            names.extend(texts.names);
+            let args = values().args(at, is_open);
+            let to = To::Program {
+                name: Vec::new(),
+                has_shell: true,
             };
-            if is_part || code.get(from) != Some(&b'(') {
-                continue;
-            }
-            let args = Args::of(&code[from + 1..], true);
-            left = left.checked_sub(args.len)?;
-            names.extend(args.names.iter().cloned());
-            if args.list.is_empty() && args.plain.len() > 1 {
-                found.push((line(&args.plain), true));
-            } else {
-                found.extend(args.commands(false).into_iter().map(|text| (text, true)));
-            }
+            calls.push(Call { at, args, to });
         }
+    }
+    if !calls.is_empty() {
+        let places: Vec<usize> = calls.iter().map(|call| call.at).collect();
+        calls.extend(values().own_calls(&places)?);
+        calls.sort_by_key(|call| call.at);
+        let has_name = |arg: &Arg| !arg.value.names().is_empty();
+        let open: Vec<&Call> = calls
+            .iter()
+            .filter(|c| c.args.iter().any(has_name))
+            .collect();
+        for call in &calls {
+            if matches!(call.to, To::Own(_)) {
+                let first = call.args.first().map(|arg| arg.value.names());
+                names.extend(first.unwrap_or_default().into_iter().map(<[u8]>::to_vec));
+            }
+            found.extend(values().commands(call, &open)?);
+        }
+        found.sort_unstable();
+        found.dedup();
     }
     let sure = |(text, has_shell)| Started {
         text,
@@ -288,49 +357,49 @@ pub fn of(code: &[u8], language: Language) -> Option<Vec<Started>> {
     let mut found: Vec<Started> = found.into_iter().map(sure).collect();
     if !names.is_empty() {
         // The command is in a variable, so it may be any text of the code.
-        found.extend(texts(code, &names));
+        found.extend(texts(code));
     }
     Some(found)
 }
 
-// The functions of the code that start what they are given.
-fn own_functions(code: &[u8], started: &[(usize, Vec<Vec<u8>>)]) -> HashSet<Vec<u8>> {
-    static DEFINES: LazyLock<Regex> = LazyLock::new(|| {
-        let named = r"\b(?:def|function|sub)\s+(?P<a>\w+)\s*\((?P<p>[^)]*)\)";
-        let arrow = r"\b(?P<b>\w+)\s*=\s*(?:async\s*)?\(?(?P<q>[^()=;\n]*)\)?\s*=>";
-        Regex::new(&format!("{named}|{arrow}")).expect("the pattern can be read")
-    });
-    let mut found = HashSet::new();
-    if started.is_empty() {
+fn in_shell(at: usize, value: Value) -> Call {
+    let args = vec![Arg { key: None, value }];
+    let to = To::Program {
+        name: Vec::new(),
+        has_shell: true,
+    };
+    Call { at, args, to }
+}
+
+// The scripts of package.json, which a shell gets.
+fn scripts(code: &[u8]) -> Vec<Started> {
+    let mut found = Vec::new();
+    let name = b"\"scripts\"";
+    let Some(at) = memchr::memmem::find(code, name) else {
         return found;
-    }
-    let mut calls = started.iter().peekable();
-    let mut defines = DEFINES.captures_iter(code).peekable();
-    while let Some(define) = defines.next() {
-        let start = define.get(0).map_or(0, |all| all.start());
-        let next = defines.peek().and_then(|next| next.get(0));
-        let end = next.map_or(code.len(), |all| all.start());
-        let get = |a, b| {
-            define
-                .name(a)
-                .or(define.name(b))
-                .map_or(&b""[..], |m| m.as_bytes())
-        };
-        let given: Vec<&[u8]> = get("p", "q")
-            .split(|b| *b == b',')
-            .filter_map(|one| {
-                let from = one.iter().position(|b| is_name_byte(*b))?;
-                let len = one[from..].iter().take_while(|b| is_name_byte(**b)).count();
-                Some(&one[from..from + len])
-            })
-            .filter(|name| !is_one_of(name, "self this cls"))
-            .collect();
-        while calls.next_if(|(at, _)| *at < start).is_some() {}
-        while let Some((_, names)) = calls.next_if(|(at, _)| *at < end) {
-            if names.iter().any(|name| given.contains(&&name[..])) {
-                found.insert(get("a", "b").to_vec());
+    };
+    let mut at = at + name.len();
+    let mut is_value = false;
+    while let Some(byte) = code.get(at) {
+        match byte {
+            b'}' => break,
+            b':' => is_value = true,
+            b',' => is_value = false,
+            b'"' => {
+                let (text, len) = quoted(&code[at..]);
+                at += len;
+                if is_value {
+                    found.push(Started {
+                        text,
+                        is_sure: true,
+                        has_shell: true,
+                    });
+                }
+                continue;
             }
+            _ => {}
         }
+        at += 1;
     }
     found
 }
@@ -480,6 +549,12 @@ fn line(words: &[Vec<u8>]) -> Vec<u8> {
 
 // The text that starts here with its quote, and how long it is there.
 fn quoted(code: &[u8]) -> (Vec<u8>, usize) {
+    let (inner, len) = quoted_len(code);
+    (unescaped(&code[inner]), len)
+}
+
+// Where the text between the quotes is, and how long it is with them.
+fn quoted_len(code: &[u8]) -> (Range<usize>, usize) {
     let quote = code[0];
     let three = [quote; 3];
     let mark = if code.starts_with(&three) {
@@ -493,7 +568,7 @@ fn quoted(code: &[u8]) -> (Vec<u8>, usize) {
     }
     let end = at.min(code.len());
     let len = (end + mark.len()).min(code.len());
-    (unescaped(&code[mark.len().min(end)..end]), len)
+    (mark.len().min(end)..end, len)
 }
 
 fn unescaped(text: &[u8]) -> Vec<u8> {
@@ -512,21 +587,11 @@ fn unescaped(text: &[u8]) -> Vec<u8> {
     out
 }
 
-// Every text of the code that may be a command: what one of these variables
-// gets for sure, and any other of more than one word or list of texts.
-fn texts(code: &[u8], names: &HashSet<Vec<u8>>) -> Vec<Started> {
-    let gets = |before: &[u8]| {
-        let name = before.trim_ascii_end().strip_suffix(b"=")?.trim_ascii_end();
-        let is_name = |b: &u8| b.is_ascii_alphanumeric() || *b == b'_';
-        let start = name
-            .iter()
-            .rposition(|b| !is_name(b))
-            .map_or(0, |at| at + 1);
-        names.contains(&name[start..]).then_some(())
-    };
+// Every text of the code that may be a command: each of more than one word, and
+// each list of texts.
+fn texts(code: &[u8]) -> Vec<Started> {
     let mut found = Vec::new();
-    // The texts of a list, and whether one of the variables gets it.
-    let mut list: Option<(Vec<Vec<u8>>, bool)> = None;
+    let mut list: Option<Vec<Vec<u8>>> = None;
     let mut at = 0;
     while let Some(&c) = code.get(at) {
         // The one in `it's` starts no text, but the one in `f'...'` does.
@@ -544,28 +609,25 @@ fn texts(code: &[u8], names: &HashSet<Vec<u8>>) -> Vec<Started> {
                     at += 1;
                     continue;
                 }
-                if let Some((list, _)) = &mut list {
+                if let Some(list) = &mut list {
                     list.push(text.clone());
                 }
-                let is_sure = gets(&code[..at]).is_some();
-                if is_sure || text.iter().any(u8::is_ascii_whitespace) {
+                if text.iter().any(u8::is_ascii_whitespace) {
                     found.push(Started {
                         text,
-                        is_sure,
+                        is_sure: false,
                         has_shell: true,
                     });
                 }
                 at += len;
                 continue;
             }
-            b'[' => list = Some((Vec::new(), gets(&code[..at]).is_some())),
+            b'[' => list = Some(Vec::new()),
             b']' => {
-                let list = list
-                    .take()
-                    .filter(|(list, is_sure)| *is_sure || list.len() > 1);
-                found.extend(list.map(|(list, is_sure)| Started {
+                let list = list.take().filter(|list| list.len() > 1);
+                found.extend(list.map(|list| Started {
                     text: line(&list),
-                    is_sure,
+                    is_sure: false,
                     has_shell: false,
                 }));
             }
@@ -585,7 +647,7 @@ mod tests {
         let cases: [(&str, &[&str]); 24] = [
             (r#"os.system("a; b")"#, &["a; b"]),
             (r#"os.system('a "b"')"#, &["a \"b\""]),
-            (r#"x = getoutput(f"a {b}")"#, &["a {b}"]),
+            (r#"x = getoutput(f"a {b}")"#, &["a _"]),
             (r#"subprocess.run("""a "b" c""")"#, &["a \"b\" c"]),
             (r#"subprocess.run(["a", "b c"], text=True)"#, &["a 'b c'"]),
             (r#"subprocess.run(args=["a", "b"])"#, &["a b"]),
@@ -609,32 +671,63 @@ mod tests {
             (r#"system("a"#, &["a"]),
         ];
         for (code, expected) in cases {
-            let found = of(code.as_bytes(), Language::Python).unwrap();
+            let language = match code {
+                _ if code.contains("%w") => Language::Ruby,
+                _ if code.contains("qw") => Language::Perl,
+                _ => Language::Python,
+            };
+            let found = of(code.as_bytes(), language).unwrap();
             assert!(found.iter().all(|one| one.is_sure), "{code}: {found:?}");
             assert_eq!(said(&found), expected, "{code}");
         }
     }
 
     #[test]
-    fn a_command_in_a_variable_may_be_any_text() {
-        let cases: [(&str, &[&str], bool); 7] = [
-            ("c = 'a'; run(c)", &["a"], true),
-            ("s.c = 'a'; run(split(s.c))", &["a"], true),
-            ("c = ['a', 'b']\nrun(c, x=1)", &["a b"], true),
-            ("for c in ['a b', 'c']: run(c)", &["a b", "'a b' c"], false),
-            ("if c == 'a': run(c) # it's\nx('b c')", &["b c"], false),
-            ("d = 'a'; run(c)", &[], false),
-            ("x('b c')", &[], false),
+    fn a_command_in_a_variable_is_what_the_code_gives_it() {
+        let cases: [(&str, &[&str]); 21] = [
+            ("c = 'a'; run(c)", &["a"]),
+            ("c = ['a', 'b']\nrun(c, x=1)", &["a b"]),
+            ("c = 'a'\nc = 'b'\nrun(c)", &["a", "b"]),
+            ("c = ['a']\nc += ['b']\nrun(c)", &["a", "a b"]),
+            ("c = ['a']\nc.append('b')\nrun(c)", &["a", "a b"]),
+            ("c = 'a'\nrun('b ' + c)", &["b a"]),
+            ("c = 'a'\nrun(f'b {c} {d}')", &["b a _"]),
+            ("c = 'a'\nrun('b %s' % c)", &["b a"]),
+            ("c = 'a'\nrun('b {}'.format(c))", &["b a"]),
+            ("c = 'a b'\nrun(['x', *c.split()])", &["x a b"]),
+            ("c = ['a', 'b']\nrun(['x', ' '.join(c)])", &["x 'a b'"]),
+            ("for c in ['a', 'b']: run(c)", &["a", "b"]),
+            ("for n, c in [('x', 'a')]: run(['b', c])", &["b a", "b x"]),
+            ("C = {'x': 'a'}\nrun(['b', C[k]])", &["b _", "b a"]),
+            ("def f(c):\n  run(['b', c])\nf('a')", &["b _", "b a"]),
+            (
+                "def f(*c):\n  run(['b', *c])\nf('a', 'c')",
+                &["b _", "b a c"],
+            ),
+            ("def f(c, d='x'):\n  run([d, c])\nf(c='a')", &["x a"]),
+            (
+                "def f(c):\n  run(c)\ndef g(c):\n  f(c)\ng('a')",
+                &["_", "a"],
+            ),
+            ("def f(c):\n  run(['b', c])\nmap(f, ['a'])", &["b _", "b a"]),
+            ("d = 'a'; run(c)", &["_"]),
+            ("x('b c')", &[]),
         ];
-        for (code, expected, is_sure) in cases {
+        for (code, expected) in cases {
             let code = format!("from subprocess import run\n{code}");
             let found = of(code.as_bytes(), Language::Python).unwrap();
-            assert!(
-                found.iter().all(|one| one.is_sure == is_sure),
-                "{code}: {found:?}"
-            );
-            assert_eq!(said(&found), expected, "{code}");
+            let sure: Vec<_> = found.into_iter().filter(|one| one.is_sure).collect();
+            assert_eq!(said(&sure), expected, "{code}");
         }
+    }
+
+    // As one that the code does not name.
+    #[test]
+    fn a_command_in_a_variable_may_be_any_text() {
+        let code = "from subprocess import run\nrun(c) # it's\nx('b c')";
+        let found = of(code.as_bytes(), Language::Python).unwrap();
+        let guessed: Vec<_> = found.into_iter().filter(|one| !one.is_sure).collect();
+        assert_eq!(said(&guessed), ["b c"]);
     }
 
     #[test]

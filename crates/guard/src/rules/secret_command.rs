@@ -97,6 +97,8 @@ const DEEPEST: usize = 8;
 enum Sort {
     /// A shell reads it.
     Script,
+    /// It is one command that other code starts.
+    Words,
     /// It is a word or a file of a program that may start a shell: a message, a
     /// pattern and code of another language are such text too.
     Guess,
@@ -177,11 +179,37 @@ fn in_code(
             return None;
         }
         let sort = match command.is_sure {
+            true if is_own_program(first, command) => Sort::Words,
             true => Sort::Script,
             false => Sort::Guess,
         };
-        in_text(&[&command.text, &b"\n"[..]].concat(), sort, reading, unread)
+        // `[SHELL, "-lc", x]`
+        let text = match command.text.strip_prefix(calls::UNKNOWN) {
+            Some(rest) if gives_script(rest) => [b"sh", rest].concat(),
+            _ => command.text.clone(),
+        };
+        in_text(&[&text, &b"\n"[..]].concat(), sort, reading, unread)
     })
+}
+
+// Whether a program of the code's own gets the words: `./cli env` is one of its
+// commands. A shell knows more programs that run what stands behind them.
+fn is_own_program(first: &[u8], command: &calls::Started) -> bool {
+    if !command.has_shell {
+        return true;
+    }
+    let is_path = first.contains(&b'/') && !b"/~$".contains(&first[0]);
+    let is_more = |b: &u8| b";|&<>()$`\n".contains(b);
+    (first == calls::UNKNOWN || is_path) && !command.text.iter().any(is_more)
+}
+
+fn gives_script(rest: &[u8]) -> bool {
+    let option = rest
+        .trim_ascii_start()
+        .split(u8::is_ascii_whitespace)
+        .next();
+    let letters = option.and_then(|option| option.strip_prefix(b"-"));
+    letters.is_some_and(|all| all.ends_with(b"c") && all.iter().all(u8::is_ascii_alphabetic))
 }
 
 // The text that words make for a shell. What this shell fills in is no name of
@@ -264,10 +292,10 @@ fn runs(reading: &Reading<'_>, sort: Sort, unread: &Unread) -> Option<Leak> {
                         {
                             Some(Leak::Environment)
                         }
-                        Kind::Redirect(redirect) if sort == Sort::Script => {
+                        Kind::Redirect(redirect) if sort != Sort::Guess => {
                             in_word(&redirect.target, text)
                         }
-                        Kind::Word(word) if sort == Sort::Script => in_word(word, text),
+                        Kind::Word(word) if sort != Sort::Guess => in_word(word, text),
                         Kind::Body(body) => in_word(&body.text, text),
                         Kind::Unread(_) => {
                             in_unread(&text[node.span.clone()], sort, reading, unread)
@@ -382,7 +410,7 @@ fn in_unread(raw: &[u8], sort: Sort, reading: &Reading<'_>, unread: &Unread) -> 
             })
         );
         is_read.then(|| match sort {
-            Sort::Script => first(&part, unread),
+            Sort::Script | Sort::Words => first(&part, unread),
             // A guess in a guess is as far as it goes for text that is read.
             Sort::Guess => runs(&part, sort, unread),
         })
@@ -465,7 +493,8 @@ fn of_command(command: &Command, sort: Sort, after: &[Node], text: &[u8]) -> Opt
         // message can say `now printenv HOME is blocked`.
         let is_run = || match sort {
             Sort::Script => name == b"printenv" || !takes_a_name(&words[..at]),
-            Sort::Guess => {
+            Sort::Words if name == b"printenv" => true,
+            Sort::Words | Sort::Guess => {
                 runs_its_words(&words[..at]) && (name == b"printenv" || !takes_a_name(&words[..at]))
             }
         };
@@ -523,7 +552,8 @@ fn takes_a_name(words: &[Vec<u8>]) -> bool {
 // behind these.
 fn runs_its_words(words: &[Vec<u8>]) -> bool {
     const ALWAYS: &str = "watch entr parallel caffeinate unbuffer chroot flock script su runuser tmux \
-        screen ssh npx bunx pnpx dotenv dotenvx systemd-run unshare orb";
+        screen ssh npx bunx pnpx dotenv dotenvx systemd-run unshare orb busybox toybox strace ltrace \
+        doas nsenter faketime xvfb-run stdbuf arch sandbox-exec wsl";
     const ANY_PROGRAM: &str = "exec dlx foreach ssh rsh shell develop --command --run --preview";
     const BEHIND_RUN: &str = "docker podman nerdctl kubectl oc docker-compose podman-compose uv \
         poetry pipenv pdm rye hatch op infisical doppler conda mamba micromamba heroku railway \

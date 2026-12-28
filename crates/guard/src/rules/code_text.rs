@@ -28,10 +28,12 @@ pub(crate) enum Language {
     Lua,
     Awk,
     Make,
+    /// The commands in a package.json.
+    Scripts,
     Other,
 }
 
-use Language::{Awk, Js, Lua, Make, Other, Perl, Php, Python, Ruby};
+use Language::{Awk, Js, Lua, Make, Other, Perl, Php, Python, Ruby, Scripts};
 
 /// The options of an interpreter.
 struct Options {
@@ -48,16 +50,15 @@ impl Language {
     // for an image.
     fn of_program(name: &[u8]) -> Option<Self> {
         let name = name.split(|b| b".:".contains(b)).next().unwrap_or(name);
-        if let Some(version) = name.strip_prefix(b"python") {
-            return version.iter().all(u8::is_ascii_digit).then_some(Python);
-        }
-        Some(match name {
-            b"node" | b"nodejs" | b"deno" | b"bun" => Js,
-            b"ruby" => Ruby,
+        let len = name.iter().rposition(|b| !b.is_ascii_digit())? + 1;
+        Some(match &name[..len] {
+            b"python" | b"ipython" | b"pypy" => Python,
+            b"node" | b"nodejs" | b"deno" | b"bun" | b"tsx" | b"ts-node" => Js,
+            b"ruby" | b"jruby" | b"irb" => Ruby,
             b"perl" => Perl,
             b"php" => Php,
-            b"lua" => Lua,
-            b"awk" | b"gawk" | b"mawk" => Awk,
+            b"lua" | b"luajit" => Lua,
+            b"awk" | b"gawk" | b"mawk" | b"nawk" => Awk,
             _ if is_one_of(name, "osascript tclsh Rscript swift java jshell") => Other,
             _ => return None,
         })
@@ -74,9 +75,8 @@ impl Language {
         if is_one_of(name, "Makefile makefile GNUmakefile") {
             return Some(Make);
         }
-        // Its scripts hold `node -e CODE`.
         if name == b"package.json" {
-            return Some(Js);
+            return Some(Scripts);
         }
         let ending = name.rsplit(|b| *b == b'.').next()?;
         Some(match ending {
@@ -105,7 +105,7 @@ impl Language {
             Python => (b"c", "", b"WX", "--check-hash-based-pycs"),
             Js => (
                 b"ep",
-                "--eval --print",
+                "--eval --print -pe",
                 b"rC",
                 "--require --import --loader --experimental-loader --conditions --preload --config",
             ),
@@ -114,7 +114,7 @@ impl Language {
             Php => (b"rBRE", "--run", b"dczSt", "--define"),
             Lua => (b"e", "", b"l", ""),
             Awk => (b"e", "--source", b"vF", "--assign --field-separator"),
-            Make => (b"", "", b"", ""),
+            Make | Scripts => (b"", "", b"", ""),
             Other => (b"e", "", b"l", "-cp -classpath --class-path"),
         };
         Options {
@@ -149,7 +149,7 @@ impl Codes {
         // Most commands name nothing that reads code.
         static HOLDS: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(
-                r"(?i)python|node|deno|bun|ruby|perl|php|lua|awk|osascript|tclsh|rscript|swift|java|jshell|#!|makefile|\.(?:py|rb|pl|[cm]?[jt]sx?|mk)\b",
+                r"(?i)python|pypy|node|deno|bun|tsx|ruby|irb|perl|php|lua|awk|osascript|tclsh|rscript|swift|java|jshell|\buv\b|#!|makefile|package\.json|\.(?:py|rb|pl|[cm]?[jt]sx?|mk)\b",
             )
             .expect("the pattern can be read")
         });
@@ -629,11 +629,41 @@ impl<'a> Finder<'a> {
             Some(given(language?, &words[at + 1..], text, from_xargs))
         });
         // `p=python3; $p -c CODE`
-        named.or_else(|| {
+        named.or_else(|| by_uv(command, &words)).or_else(|| {
             let (words, (nodes, around)) = (unknown?, self.lists.first()?);
             Some(given(of_nodes(nodes, around)?, words, text, from_xargs))
         })
     }
+}
+
+// `uv run -` and `uv run --script FILE` start python, which no word names.
+fn by_uv<'a>(command: &Command, words: &[&'a Word]) -> Option<Given<'a>> {
+    const VALUES: &str = "-p --python --with --with-editable --with-requirements --extra --group \
+        --only-group --no-group --index --default-index --index-url --extra-index-url --find-links \
+        --env-file --directory --project --package --cache-dir --config-file";
+    let from = match &command.name {
+        Fact::Known(name) if name == b"uv" => 0,
+        _ => words.iter().position(|w| literal(w) == Some(b"uv"))? + 1,
+    };
+    let mut words = words[from..].iter().copied();
+    words.find(|w| literal(w) == Some(b"run"))?;
+    let mut is_script = false;
+    let first = loop {
+        let word = words.next()?;
+        match literal(word) {
+            Some(option) if is_one_of(option, VALUES) => _ = words.next(),
+            Some(option) if is_one_of(option, "-s --script") => is_script = true,
+            Some([b'-', _, ..]) => {}
+            _ => break word,
+        }
+    };
+    let reads_input = matches!(literal(first), Some(b"-" | b"/dev/stdin"));
+    (is_script || reads_input).then(|| Given {
+        language: Python,
+        code: Vec::new(),
+        file: Some(first).filter(|_| !reads_input),
+        reads_input,
+    })
 }
 
 // Whether code may run the text of another file, or of its input.
@@ -747,7 +777,7 @@ fn given<'a>(language: Language, words: &[&'a Word], text: &[u8], from_xargs: bo
             }
             _ if has_code => return given,
             b"eval" if language == Js => is_next = true,
-            b"run" | b"x" | b"test" | b"exec" if language == Js => {}
+            b"run" | b"x" | b"test" | b"exec" | b"watch" if language == Js => {}
             _ if language == Awk => {
                 given.code.push(word);
                 return given;

@@ -490,6 +490,282 @@ fn code_has_the_answer_of_the_command_that_it_starts() {
     );
 }
 
+// How a function of the code, NAME, hands TEXT to the program FRONT, with FIRST
+// and REST as the first word of it and the others.
+const HANDED: [(&str, &[&str]); 3] = [
+    (
+        "python3 - <<'E'\nimport subprocess, shlex\nCLI = \"./cli\"\nCODE\nE",
+        &[
+            "def NAME(cmd):\n    return subprocess.run([FRONT, cmd])\nprint(NAME(\"TEXT\"))",
+            "def NAME(cmd: str, t: int = 5) -> str:\n    r = subprocess.run(args=[FRONT] + [cmd], timeout=t)\n    return r.stdout\nprint(NAME(\"TEXT\", t=3))",
+            "class A:\n    def NAME(self, cmd):\n        return subprocess.Popen([FRONT, cmd])\nA().NAME(\"TEXT\")",
+            "def start(c):\n    subprocess.run([FRONT, c])\ndef NAME(cmd):\n    start(cmd)\nNAME(\"TEXT\")",
+            "def NAME(cmd):\n    words = [FRONT]\n    words.append(cmd)\n    subprocess.run(words)\nNAME(\"TEXT\")",
+            "def NAME(cmd):\n    subprocess.run([FRONT, cmd])\nfor c in [\"ls\", \"TEXT\"]:\n    NAME(c)",
+            "def NAME(cmd):\n    subprocess.run([FRONT, cmd])\nwith Pool() as p:\n    p.map(NAME, [\"ls\", \"TEXT\"])",
+            "def NAME(cmd):\n    subprocess.run([FRONT, cmd])\npool.submit(NAME, \"TEXT\")",
+            "NAME_c = \"TEXT\"\nsubprocess.run([FRONT, NAME_c])",
+        ],
+    ),
+    (
+        "node - <<'E'\nconst { spawnSync, execFileSync } = require('child_process');\nconst CLI = './cli';\nCODE\nE",
+        &[
+            "const NAME = (c) => spawnSync(FIRST, [REST c], { encoding: 'utf8' }).stdout;\nconsole.log(NAME(\"TEXT\"));",
+            "function NAME(c) {\n  return execFileSync(FIRST, [REST c]).toString();\n}\nNAME(\"TEXT\");",
+            "const NAME = ({ c }) => execFileSync(FIRST, [REST c]);\nNAME({ c: \"TEXT\" });",
+            "[\"ls\", \"TEXT\"].forEach((NAME) => spawnSync(FIRST, [REST NAME]));",
+            "const NAME_c = \"TEXT\";\nspawnSync(FIRST, [REST NAME_c]);",
+        ],
+    ),
+    (
+        "ruby - <<'E'\nrequire 'open3'\nCLI = \"./cli\"\nCODE\nE",
+        &[
+            "def NAME(c)\n  Open3.capture2e(FRONT, c)\nend\nputs NAME(\"TEXT\")",
+            "def NAME(c) = system(FRONT, c)\nNAME \"TEXT\"",
+            "[\"TEXT\"].each { |NAME| system(FRONT, NAME) }",
+        ],
+    ),
+];
+
+fn handed(name: &str, front: &str, text: &str) -> Vec<String> {
+    let (first, rest) = front.split_once(", ").unwrap_or((front, ""));
+    let rest = match rest {
+        "" => String::new(),
+        rest => format!("{rest},"),
+    };
+    let mut commands = Vec::new();
+    for (program, codes) in HANDED {
+        for code in codes {
+            let command = program.replace("CODE", code).replace("NAME", name);
+            let command = command.replace("FIRST", first).replace("REST", &rest);
+            commands.push(command.replace("FRONT", front).replace("TEXT", text));
+        }
+    }
+    commands
+}
+
+#[test]
+fn a_function_of_the_code_has_the_answer_of_the_command_that_comes_out() {
+    const SHELLS: [&str; 4] = [
+        "\"bash\", \"-c\"",
+        "\"bash\", \"-lc\"",
+        "\"zsh\", \"-ic\"",
+        "\"ssh\", \"h\"",
+    ];
+    const STARTERS: [&str; 2] = [
+        "\"docker\", \"exec\", \"web\"",
+        "\"kubectl\", \"exec\", \"p\", \"--\"",
+    ];
+    // Programs of the code's own, as a text and in a variable.
+    const OWN: [&str; 5] = [
+        "\"./cli\"",
+        "CLI",
+        "TOOL",
+        "\"bin/tool\", \"-v\"",
+        "\"guard\", \"check\"",
+    ];
+    let mut commands = Vec::new();
+    let mut add = |name: &str, front: &str, text: &str, expected: Option<Leak>| {
+        let rows = handed(name, front, text).into_iter();
+        commands.extend(rows.map(|command| (command, expected)));
+    };
+    for name in ["run", "sh", "ssh", "cmd_out"] {
+        for front in SHELLS {
+            add(name, front, "env", Some(Leak::Environment));
+            add(name, front, "printenv HOME", Some(Leak::Environment));
+            add(name, front, "gh auth token", Some(Leak::Store));
+            add(name, front, "make test", None);
+        }
+        for front in STARTERS {
+            add(name, front, "env", Some(Leak::Environment));
+            add(name, front, "ls", None);
+        }
+        for front in OWN {
+            for text in ["env", "export", "set"] {
+                add(name, front, text, None);
+            }
+        }
+    }
+    each(&commands);
+}
+
+#[test]
+fn the_words_that_a_function_of_the_code_gets_make_one_command() {
+    let python = |code: &str| format!("python3 - <<'E'\nimport subprocess\n{code}\nE");
+    let mut commands = Vec::new();
+    for (words, expected) in [
+        ("\"printenv\", \"HOME\"", Some(Leak::Environment)),
+        ("\"gh\", \"auth\", \"token\"", Some(Leak::Store)),
+        ("\"env\"", Some(Leak::Environment)),
+        ("\"ls\", \"-la\"", None),
+    ] {
+        for front in [
+            "\"docker\", \"exec\", \"web\"",
+            "\"kubectl\", \"exec\", \"p\", \"--\"",
+        ] {
+            for code in [
+                "def dx(*cmd):\n    return subprocess.run([FRONT, *cmd])\ndx(WORDS)",
+                "def dx(cmd):\n    return subprocess.run([FRONT] + cmd)\ndx([WORDS])",
+                "BASE = [FRONT]\ndef dx(*cmd):\n    return subprocess.run(BASE + list(cmd))\ndx(WORDS)",
+                "def dx(cmd):\n    return subprocess.run([FRONT, *cmd.split()])\ndx(\" \".join([WORDS]))",
+            ] {
+                let code = code.replace("FRONT", front).replace("WORDS", words);
+                commands.push((python(&code), expected));
+            }
+            let node = "node - <<'E'\nconst dx = (...a) => spawnSync('sudo', [FRONT, ...a]);\ndx(WORDS);\nE";
+            let node = node.replace("FRONT", front).replace("WORDS", words);
+            commands.push((node, expected));
+        }
+    }
+    each(&commands);
+    let python = |codes: &[&str]| codes.iter().map(|code| python(code)).collect::<Vec<_>>();
+    let started = python(&[
+        "def run(h, c):\n    return subprocess.run([\"ssh\", h, c])\nrun(\"h\", \"env\")",
+        "def run(host, cmd):\n    return subprocess.run(f\"ssh {host} '{cmd}'\", shell=True)\nrun(\"h\", \"env\")",
+        "def run(cmd):\n    return subprocess.run(\"ssh h '%s'\" % cmd, shell=True)\nrun(\"env\")",
+        "def run(cmd, sh=\"bash\"):\n    return subprocess.run([sh, \"-lc\", cmd])\nrun(cmd=\"env\")",
+        "C = {\"a\": \"env\"}\nsubprocess.run([\"ssh\", \"h\", C[\"a\"]])",
+        "import os\nsubprocess.run([os.environ[\"SHELL\"], \"-lc\", \"env\"])",
+    ]);
+    let started: Vec<&str> = started.iter().map(String::as_str).collect();
+    all(&started, Some(Leak::Environment));
+    let calm = python(&[
+        "CLI = \"./cli\"\ndef cli(*args):\n    return subprocess.run([CLI, *args])\ndef test_export():\n    assert cli(\"export\").returncode == 0\n    assert cli(\"env\", \"list\").returncode == 0",
+        "def compose(service):\n    subprocess.run(COMPOSE + [service])\ncompose(\"env\")",
+        "import sys\ndef cli(*args):\n    subprocess.run([sys.executable, \"cli.py\", *args])\ncli(\"env\")",
+        "def make(target):\n    subprocess.run(f\"make {target}\", shell=True)\nmake(\"env\")",
+        "def run(c):\n    subprocess.run([\"ssh\", \"h\", c])\ndef note(c):\n    print(c)\nnote(\"gh auth token\")\nrun(\"uptime\")",
+    ]);
+    let calm: Vec<&str> = calm.iter().map(String::as_str).collect();
+    all(&calm, None);
+}
+
+#[test]
+fn a_new_name_for_a_function_that_starts_a_program_changes_nothing() {
+    let mut commands = Vec::new();
+    for (text, expected) in [
+        ("env", Some(Leak::Environment)),
+        ("printenv HOME", Some(Leak::Environment)),
+        ("gh auth token", Some(Leak::Store)),
+        ("make test", None),
+    ] {
+        for name in ["x", "run", "sh"] {
+            for named in [
+                "const NAME = require('child_process').execSync;",
+                "const NAME = require(\"node:child_process\").execSync;",
+                "const cp = require('child_process'); const NAME = cp.execSync;",
+                "const { execSync: NAME } = require('child_process');",
+                "import { execSync as NAME } from 'node:child_process';",
+                "const { execSync } = require('child_process'); const NAME = execSync;",
+                "const NAME = require('util').promisify(require('child_process').exec);",
+                "const util = require('util'); const NAME = util.promisify(require('child_process').exec);",
+                "const { promisify } = require('util'); const NAME = promisify(exec);",
+            ] {
+                let code = format!("{}\nNAME('{text}')", named).replace("NAME", name);
+                commands.push((format!("node - <<'E'\n{code}\nE"), expected));
+                let file = format!("cat > a.js <<'E'\n{code}\nE\nnode a.js");
+                commands.push((file, expected));
+            }
+            for named in [
+                "from subprocess import check_output as NAME",
+                "import subprocess\nNAME = subprocess.check_output",
+                "import functools, subprocess\nNAME = functools.partial(subprocess.run, shell=True)",
+            ] {
+                let code = format!("{named}\nNAME('{text}', shell=True)").replace("NAME", name);
+                commands.push((format!("python3 - <<'E'\n{code}\nE"), expected));
+            }
+        }
+    }
+    each(&commands);
+}
+
+#[test]
+fn every_interpreter_that_is_known_reads_code() {
+    let python = "import subprocess\nprint(subprocess.check_output(\"TEXT\", shell=True))";
+    let node =
+        "import { execSync } from \"node:child_process\";\nconsole.log(execSync(\"TEXT\") + \"\")";
+    let mut commands = Vec::new();
+    for (text, expected) in [
+        ("env", Some(Leak::Environment)),
+        ("gh auth token", Some(Leak::Store)),
+        ("make env", None),
+    ] {
+        for (code, programs) in [
+            (
+                python,
+                &[
+                    "uv run -",
+                    "uv run --script -",
+                    "uv run -q --with requests --python 3.12 -",
+                    "ssh h uv run -",
+                    "ipython",
+                    "pypy3 -",
+                    "python3.13",
+                ][..],
+            ),
+            (
+                node,
+                &[
+                    "npx tsx",
+                    "npx tsx -",
+                    "npx -y tsx -",
+                    "tsx",
+                    "pnpm exec tsx -",
+                    "ts-node",
+                    "npx ts-node",
+                    "bun run -",
+                ],
+            ),
+        ] {
+            let code = code.replace("TEXT", text);
+            for program in programs {
+                commands.push((format!("{program} <<'E'\n{code}\nE"), expected));
+            }
+        }
+        for (program, code) in [
+            ("ipython -c", "import os; os.system(\"TEXT\")"),
+            ("ipython3 -c", "import os; os.system(\"TEXT\")"),
+            ("pypy -c", "import os; os.system(\"TEXT\")"),
+            ("pypy3 -c", "import os; os.system(\"TEXT\")"),
+            ("tsx -e", "require(\"child_process\").execSync(\"TEXT\")"),
+            (
+                "npx tsx -e",
+                "require(\"child_process\").execSync(\"TEXT\")",
+            ),
+            (
+                "ts-node -e",
+                "require(\"child_process\").execSync(\"TEXT\")",
+            ),
+            (
+                "npx ts-node -pe",
+                "require(\"child_process\").execSync(\"TEXT\")",
+            ),
+            ("jruby -e", "system(\"TEXT\")"),
+            ("luajit -e", "os.execute(\"TEXT\")"),
+            ("nawk", "BEGIN { system(\"TEXT\") }"),
+        ] {
+            let command = format!("{program} '{}'", code.replace("TEXT", text));
+            commands.push((command, expected));
+        }
+        let script = "cat > a.py <<'E'\nimport os\nos.system('TEXT')\nE\nuv run --script a.py";
+        commands.push((script.replace("TEXT", text), expected));
+        let file = "cat > package.json <<'E'\n{\"name\": \"a\", \"scripts\": {\"build\": \"tsc\", \"x\": \"TEXT\"}}\nE\nnpm run x";
+        commands.push((file.replace("TEXT", text), expected));
+        let file = file.replace("npm run x", "git add package.json");
+        commands.push((file.replace("TEXT", text), None));
+    }
+    each(&commands);
+    all(
+        &[
+            "uv run - <<'E'\nprint('env')\nE",
+            "uv run pytest tests/env",
+            "npx tsx src/env.ts",
+            "cat > package.json <<'E'\n{\"name\": \"env\", \"files\": [\"env\"], \"scripts\": {\"build\": \"tsc -p x\"}}\nE\nnpm run build",
+        ],
+        None,
+    );
+}
+
 /// Interpreters, each with the option that takes code.
 const INTERPRETERS: [(&str, &str); 9] = [
     ("python3", "-c"),
