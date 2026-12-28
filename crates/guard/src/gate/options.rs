@@ -146,14 +146,35 @@ impl Operands {
     }
 }
 
-// Goes through the words of a subcommand. `letters` are the short options with
-// a value, `attached` those that take it only from their own word, and `long`
-// the long ones with one. `option` gets each option, a short one alone.
-fn walk(
-    args: &[Arg],
-    (letters, attached, long): (&[u8], &[u8], &str),
-    mut option: impl FnMut(&[u8], Option<&[u8]>),
-) -> Operands {
+/// The options of a subcommand that count here.
+struct Known {
+    /// The short ones with a value.
+    letters: &'static [u8],
+    /// Those that take it only from their own word.
+    attached: &'static [u8],
+    /// The long ones with a value, and without one. An option that does not
+    /// count is named too if it is the start of one that does.
+    long: &'static str,
+    flags: &'static str,
+}
+
+impl Known {
+    // Git takes the start of a long option for the whole one, if no other option
+    // starts the same way. It fails where one does, so that any will do.
+    fn full<'a>(&self, name: &'a [u8]) -> &'a [u8] {
+        let all = || self.long.split(' ').chain(self.flags.split(' '));
+        if all().any(|option| option.as_bytes() == name) {
+            return name;
+        }
+        let mut meant = all().filter(|option| option.as_bytes().starts_with(name));
+        meant.next().map_or(name, str::as_bytes)
+    }
+}
+
+// Goes through the words of a subcommand. `option` gets each option by its full
+// name, a short one alone.
+fn walk(args: &[Arg], known: &Known, mut option: impl FnMut(&[u8], Option<&[u8]>)) -> Operands {
+    let (letters, attached, long) = (known.letters, known.attached, known.long);
     let mut operands = Operands::default();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -164,7 +185,7 @@ fn walk(
             Some([b'-', b'-', ..]) => {
                 let word = arg.as_deref().unwrap_or_default();
                 let equals = word.iter().position(|b| *b == b'=');
-                let name = &word[..equals.unwrap_or(word.len())];
+                let name = known.full(&word[..equals.unwrap_or(word.len())]);
                 match equals {
                     Some(equals) => option(name, Some(&word[equals + 1..])),
                     None if is_one_of(name, long) => {
@@ -197,7 +218,13 @@ fn walk(
 
 fn add(args: &[Arg], is_filled: bool) -> Act {
     let (mut is_all, mut untracked, mut ignored) = (is_filled, true, false);
-    let operands = walk(args, (b"", b"", "--chmod"), |name, _| match name {
+    let known = Known {
+        letters: b"",
+        attached: b"",
+        long: "--chmod --pathspec-from-file",
+        flags: "--all --no-ignore-removal --update --force",
+    };
+    let operands = walk(args, &known, |name, _| match name {
         b"-A" | b"--all" | b"--no-ignore-removal" | b"--pathspec-from-file" => is_all = true,
         b"-u" | b"--update" => untracked = false,
         b"-f" | b"--force" => ignored = true,
@@ -217,10 +244,15 @@ fn add(args: &[Arg], is_filled: bool) -> Act {
 }
 
 fn commit(args: &[Arg], is_filled: bool) -> (Act, bool) {
-    const LONG: &str = "--message --file --author --date --template --cleanup --reuse-message \
-                        --reedit-message --fixup --squash --trailer --pathspec-from-file";
+    let known = Known {
+        letters: b"mFcCt",
+        attached: b"uS",
+        long: "--message --file --author --date --template --cleanup --reuse-message \
+               --reedit-message --fixup --squash --trailer --pathspec-from-file",
+        flags: "--all --patch --interactive",
+    };
     let (mut is_all, mut turns_off) = (is_filled, false);
-    let operands = walk(args, (b"mFcCt", b"uS", LONG), |name, _| match name {
+    let operands = walk(args, &known, |name, _| match name {
         b"-n" => turns_off = true,
         b"-a" | b"-p" | b"--all" | b"--patch" | b"--interactive" | b"--pathspec-from-file" => {
             is_all = true;
@@ -237,14 +269,19 @@ fn commit(args: &[Arg], is_filled: bool) -> (Act, bool) {
 }
 
 fn push(args: &[Arg], is_filled: bool) -> (Act, bool) {
-    const LONG: &str = "--repo --receive-pack --exec --push-option --recurse-submodules";
+    let known = Known {
+        letters: b"o",
+        attached: b"",
+        long: "--repo --receive-pack --exec --push-option --recurse-submodules",
+        flags: "--all --branches --mirror --tags --follow-tags --delete",
+    };
     let mut push = Push {
         any_branch: is_filled,
         ..Push::default()
     };
     let (mut turns_off, mut deletes) = (false, false);
     let mut remote = None;
-    let operands = walk(args, (b"o", b"", LONG), |name, value| match name {
+    let operands = walk(args, &known, |name, value| match name {
         b"--all" | b"--branches" | b"--mirror" => {
             push.any_branch = true;
             push.tags |= name == b"--mirror";
@@ -296,8 +333,13 @@ pub fn note_moves(name: &[u8], args: &[Arg], moved: &mut Moved) {
     // Files follow.
     let files = args.iter().position(|arg| arg.as_deref() == Some(b"--"));
     let args = &args[..files.unwrap_or(args.len())];
-    let long = "--create --force-create --orphan --strategy --strategy-option --exec";
-    let mut operands = walk(args, (letters, b"", long), |option, value| {
+    let known = Known {
+        letters,
+        attached: b"",
+        long: "--create --force-create --orphan --strategy --strategy-option --exec",
+        flags: "--force",
+    };
+    let mut operands = walk(args, &known, |option, value| {
         let makes = is_one_of(option, "-b -B -c -C --create --force-create");
         if let Some(value) = value.filter(|_| makes) {
             moved.made.push(OsStr::from_bytes(value).to_owned());
@@ -352,7 +394,7 @@ pub fn sets_hooks(args: &[Arg]) -> bool {
     };
     let unsets = |arg: &Arg| {
         arg.as_ref()
-            .is_some_and(|a| is_one_of(a, "--unset --unset-all unset"))
+            .is_some_and(|a| a.starts_with(b"--uns") || a == b"unset")
     };
     at + 1 < args.len() || args.iter().any(unsets)
 }
@@ -392,6 +434,10 @@ mod tests {
             ("commit --message --no-verify", Files::None, false),
             ("commit -uno -Sn --fixup HEAD", Files::None, false),
             ("commit -am x", Files::All, false),
+            ("commit --al -m x", Files::All, false),
+            ("commit --pathspec-from-f=l -m x", Files::All, false),
+            ("commit --pathspec-from-f l", Files::All, false),
+            ("commit --mes --al", Files::None, false),
             ("commit -m x a b", named(&["a", "b"]), false),
             ("commit -m ? -- -n", named(&["-n"]), false),
             ("commit -", named(&["-"]), false),
@@ -435,6 +481,9 @@ mod tests {
             ),
             ("push origin ?", Some("origin"), None, true, false),
             ("push --mirror", None, None, true, true),
+            ("push --mir", None, None, true, true),
+            ("push --ta origin", Some("origin"), None, false, true),
+            ("push --rep up", Some("up"), None, false, false),
             (
                 "push origin refs/heads/*:refs/heads/*",
                 Some("origin"),
@@ -462,6 +511,10 @@ mod tests {
             ("add a", Files::Named(vec!["a".into()]), true, false),
             ("add -A", Files::All, true, false),
             ("add -u", Files::All, false, false),
+            ("add --al", Files::All, true, false),
+            ("add --upd", Files::All, false, false),
+            ("add --for a", Files::Named(vec!["a".into()]), true, true),
+            ("add --pathspec-from-f l", Files::All, true, false),
             ("add -f a", Files::Named(vec!["a".into()]), true, true),
             ("stage ?", Files::All, true, false),
             ("add", Files::None, true, false),
