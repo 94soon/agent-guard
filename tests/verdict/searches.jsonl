@@ -1,0 +1,13 @@
+{"command":"grep -rn VALUE .","runs_as":"grep -rn VALUE . --exclude='.env' --exclude='.env.local' --exclude='state.env' --exclude='tls.key'"}
+{"command":"grep -r VALUE . 2>/dev/null | head -5","runs_as":"grep -r VALUE . --exclude='.env' --exclude='.env.local' --exclude='state.env' --exclude='tls.key' 2>/dev/null | head -5"}
+{"command":"cd g && grep -rE 'VALUE|PORT' .","runs_as":"cd g && grep -rE 'VALUE|PORT' . --exclude='.env'"}
+{"command":"grep -rE 'VALUE|accepted' ../h","runs_as":"grep -rE 'VALUE|accepted' ../h --exclude='tls.key'"}
+{"command":"for d in g src; do grep -rE 'VALUE|PORT' $d; done","runs_as":"for d in g src; do grep -rE 'VALUE|PORT' $d --exclude='.env'; done"}
+{"command":"rg -n --hidden VALUE .","runs_as":"rg -n --hidden VALUE . --iglob='!.env' --iglob='!.env.local' --iglob='!state.env' --iglob='!tls.key'"}
+{"command":"rg -uu VALUE . | cut -c1-80","runs_as":"rg -uu VALUE . --iglob='!.env' --iglob='!.env.local' --iglob='!state.env' --iglob='!tls.key' | cut -c1-80"}
+{"command":"rg --hidden --files-with-matches 'VALUE|PORT' g src","runs_as":"rg --hidden --files-with-matches 'VALUE|PORT' g src --iglob='!.env'"}
+{"command":"ag --hidden VALUE .","runs_as":"ag --hidden VALUE . --ignore='.env' --ignore='.env.local' --ignore='state.env' --ignore='tls.key'"}
+{"command":"git grep --no-index -n VALUE","runs_as":"git grep --no-index -n VALUE ':(exclude,icase,glob)**/.env' ':(exclude,icase,glob)**/.env.local' ':(exclude,icase,glob)**/state.env' ':(exclude,icase,glob)**/tls.key'"}
+{"command":"find . -type f -exec grep -l VALUE {} +","runs_as":"find . ! -iname '.env' ! -iname '.env.local' ! -iname 'state.env' ! -iname 'tls.key' -type f -exec grep -l VALUE {} +"}
+{"command":"find . -type f -print0 | xargs -0 grep -l VALUE","runs_as":"find . ! -iname '.env' ! -iname '.env.local' ! -iname 'state.env' ! -iname 'tls.key' -type f -print0 | xargs -0 grep -l VALUE"}
+{"command":"find g -type f | xargs cat","runs_as":"find g ! -iname '.env' -type f | xargs cat"}

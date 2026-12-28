@@ -7,6 +7,7 @@ mod common;
 mod commits;
 mod names;
 mod reads;
+mod searches;
 mod stores;
 
 use std::os::unix::ffi::OsStrExt;
