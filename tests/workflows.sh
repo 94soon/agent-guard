@@ -49,6 +49,32 @@ for code in 0 1 2; do
 done
 ok 'the action ends with the status of the scan'
 
+# mutants-result.sh, with the files of cargo-mutants.
+result="$case_dir/mutants.out"
+mkdir "$result"
+# mutants CAUGHT MISSED TIMEOUT UNVIABLE: the numbers of a run that tried these.
+mutants() {
+  printf '{"caught": %s, "missed": %s, "timeout": %s, "unviable": %s}' "$@" >"$result/outcomes.json"
+  for list in "missed $2" "timeout $3"; do
+    awk -v n="${list#* }" -v name="${list% *}" 'BEGIN { while (i++ < n) print name " change " i }' >"$result/${list% *}.txt"
+  done
+  sh "$ROOT/.github/scripts/mutants-result.sh" "$result" >"$case_dir/told" 2>&1
+}
+mutants 3 0 0 1 || fail 'a run fails where the tests noticed each change'
+mutants 3 0 2 1 || fail 'a run fails where a test never ended'
+grep -Fxq '::warning title=Ran out of time::timeout change 2' "$case_dir/told" || fail 'a change that ran out of time has no name in the result'
+for tried in '3 1 0 1' '3 1 2 1' '0 0 0 0' '0 0 0 9'; do
+  # shellcheck disable=SC2086 # Four numbers.
+  if mutants $tried; then fail "a run passes with $tried"; fi
+done
+mutants 3 1 0 1 || grep -Fxq '::error title=No test notices::missed change 1' "$case_dir/told" || fail 'a change that no test notices has no name in the result'
+rm "$result/outcomes.json"
+if sh "$ROOT/.github/scripts/mutants-result.sh" "$result" >/dev/null 2>&1; then fail 'a run without a result passes'; fi
+# Both kinds of runs end with it, because a release cannot tell them apart.
+grep -Fxq '          sh .github/scripts/mutants-result.sh "$RUNNER_TEMP/mutants.out"' "$ROOT/.github/workflows/mutants.yml" ||
+  fail 'the result of a run is not judged'
+ok 'a run of Mutants passes only if the tests noticed each change'
+
 # commit-release-programs.sh, with a gh that lists $RUNS.
 repo="$case_dir/repo"
 mkdir -p "$repo/scripts" "$case_dir/bin"

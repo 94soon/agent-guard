@@ -44,8 +44,8 @@ rows. Read each one before you store it.
 
 The workflow `Mutants` changes the code in one place at a time and runs the tests. A
 release needs that a test fails for each function that answers with a constant. After
-a larger change of the rules, start the workflow with `every` to list each change that
-no test notices.
+a larger change of the rules, start the workflow with `every` to try each other change
+too. It fails and names the changes that no test notices.
 
 If you found a way around a check, do not write it into an issue or a pull request.
 Report it as [SECURITY.md](SECURITY.md) says.

@@ -356,8 +356,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_SHA: ${{ steps.source.outputs.source_sha }}
-        # The longest job may take 30 minutes; the rest is for the queue of the
-        # macOS runners.
+        # The longest job, a part of Mutants, takes about 50 minutes and may take
+        # 60; the rest is for the queue of the macOS runners.
         run: sh .github/scripts/release-checks.sh "$SOURCE_SHA" 5400
   publish:
     needs: [plan, prepare, verify]

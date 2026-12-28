@@ -2,13 +2,15 @@ name: Mutants
 
 # Changes the code of the rules in one place at a time and runs the tests. A
 # release needs that a test fails for each function that answers with a constant
-# or does nothing. Every other change takes about three hours and is only
-# listed, so somebody asks for it after a larger change of the rules.
+# or does nothing. Every other change takes about three hours, so somebody asks
+# for it after a larger change of the rules. That run has the same names and
+# fails too if no test notices a change, so that a release never takes it for
+# the passed check.
 on:
   workflow_dispatch:
     inputs:
       every:
-        description: Try every change, and list what no test notices
+        description: Try every change, not only the answers of functions
         type: boolean
         default: false
 
@@ -60,17 +62,12 @@ jobs:
           # 2 stands for changes that no test noticed. 3 stands for tests that never
           # ended, which is a way to notice one, and hides a 2.
           cargo mutants "$@" || case $? in 2 | 3) ;; *) exit 1 ;; esac
-          if [ "$EVERY" != true ] && grep . "$RUNNER_TEMP/mutants.out/missed.txt"; then
-            exit 1
-          fi
+          sh .github/scripts/mutants-result.sh "$RUNNER_TEMP/mutants.out"
         env:
           EVERY: ${{ inputs.every }}
           SHARD: ${{ matrix.shard }}
           # The same secret values for each change.
           FAKE_SEED: "1"
-      - name: List what no test noticed
-        if: always()
-        run: cat "$RUNNER_TEMP/mutants.out/missed.txt" "$RUNNER_TEMP/mutants.out/timeout.txt"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
