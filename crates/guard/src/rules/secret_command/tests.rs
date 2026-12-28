@@ -305,6 +305,7 @@ fn a_program_that_starts_another_lists_the_environment() {
             "f() { $1; }; f env",
             "npx -p jest env",
             "npm run env",
+            "npm run --silent env",
             "kubectl debug -it p --image=busybox -- env",
             "oc debug deploy/x -- env",
             "nox -s x -- env",

@@ -524,7 +524,10 @@ fn runs_its_words(words: &[Vec<u8>]) -> bool {
         })
         || program == b"git" && starts_a_program(words)
         // npm has a script of this name, which lists the environment.
-        || program == b"npm" && matches!(words, [run] if run == b"run" || run == b"run-script")
+        || program == b"npm" && {
+            let mut names = words.iter().rev().filter(|w| !w.starts_with(b"-"));
+            names.next().is_some_and(|w| text::is_one_of(w, "run run-script"))
+        }
         || words.is_empty() && program == b"yarn"
         || words.len() == 1 && program == b"repeat"
 }
