@@ -5,9 +5,9 @@
 //! finds the program and runs what `shell-init` prints.
 
 use std::env;
-use std::fs::{self, DirBuilder};
+use std::fs::{self, DirBuilder, Permissions};
 use std::io::{self, ErrorKind};
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{self, ExitCode};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -24,9 +24,10 @@ const LOADERS: [&str; 2] = [
     ".agent-guard/shell-init-no-wrapping.sh",
 ];
 
-/// The first line of the loader. Its number grows with every change of the
+/// The start of the loader. The number behind it grows with every change of the
 /// text, so that `doctor` can tell an old one.
-const LOADER_HEAD: &str = "# agent-guard shell-init bootstrap v5";
+const LOADER_HEAD: &str = "# agent-guard shell-init bootstrap v";
+const LOADER_NUMBER: u32 = 5;
 
 const UNWRAPPED: &str = "--no-command-wrapping";
 
@@ -140,10 +141,19 @@ pub fn state(home: &Path, rc: &Path) -> State {
         };
     };
     match fs::read_to_string(home.join(loader)) {
-        Ok(text) if text.starts_with(LOADER_HEAD) => State::Wrapped,
+        Ok(text) if is_current(&text) => State::Wrapped,
         Ok(_) => State::Old,
         Err(_) => State::Broken,
     }
+}
+
+// A newer release of agent-guard may have written the loader.
+fn is_current(loader: &str) -> bool {
+    let number = loader.strip_prefix(LOADER_HEAD).and_then(|rest| {
+        let end = rest.find(|c: char| !c.is_ascii_digit());
+        rest[..end.unwrap_or(rest.len())].parse::<u32>().ok()
+    });
+    number.is_some_and(|number| number >= LOADER_NUMBER)
 }
 
 fn write(home: &Path, files: &[PathBuf], wraps: bool) -> Result<(), String> {
@@ -158,7 +168,8 @@ fn write(home: &Path, files: &[PathBuf], wraps: bool) -> Result<(), String> {
         .recursive(true)
         .mode(0o700)
         .create(home.join(".agent-guard"))
-        .and_then(|()| replace(&file, &loader(&install, wraps)))
+        // Every shell of the user runs it, so nobody else may write it.
+        .and_then(|()| replace(&file, &loader(&install, wraps), Some(0o600)))
         .map_err(|e| cannot(&file, e))?;
     // The test keeps the last status at 0 where the file is gone.
     let line = format!("[ ! -r ~/{name} ] || . ~/{name}");
@@ -224,7 +235,7 @@ fn write_block(rc: &Path, line: &str) -> Result<Option<Option<PathBuf>>, String>
     if let Some(backup) = &backup {
         fs::copy(&rc, backup).map_err(cannot)?;
     }
-    replace(&rc, &new).map_err(cannot)?;
+    replace(&rc, &new, None).map_err(cannot)?;
     Ok(Some(backup))
 }
 
@@ -246,16 +257,16 @@ fn split(text: &str) -> Result<Option<(&str, &str, &str)>, ()> {
     Ok(Some((&text[..start], &text[start..end], &text[end..])))
 }
 
-/// Writes a file in one step, so that no shell reads half of it.
-fn replace(file: &Path, text: &str) -> io::Result<()> {
+/// Writes a file in one step, so that no shell reads half of it. Without a mode,
+/// the file keeps the one it has.
+fn replace(file: &Path, text: &str, mode: Option<u32>) -> io::Result<()> {
     let mut new = file.to_owned().into_os_string();
     new.push(format!(".agent-guard-{}", process::id()));
     let new = PathBuf::from(new);
+    let mode = mode.map(Permissions::from_mode);
+    let mode = mode.or_else(|| Some(fs::metadata(file).ok()?.permissions()));
     let written = fs::write(&new, text)
-        .and_then(|()| match fs::metadata(file) {
-            Ok(old) => fs::set_permissions(&new, old.permissions()),
-            Err(_) => Ok(()),
-        })
+        .and_then(|()| mode.map_or(Ok(()), |mode| fs::set_permissions(&new, mode)))
         .and_then(|()| fs::rename(&new, file));
     written.inspect_err(|_| _ = fs::remove_file(&new))
 }
@@ -272,7 +283,7 @@ fn loader(install: &Install, wraps: bool) -> String {
         )
     });
     format!(
-        "{LOADER_HEAD} (managed by agent-guard setup-shell)\n\
+        "{LOADER_HEAD}{LOADER_NUMBER} (managed by agent-guard setup-shell)\n\
          unset AGENT_GUARD_SHELL_INIT_VERSION\n\
          {}{}\
          eval \"$(__ag_exe=$(__agentguard_exe) && \"$__ag_exe\" shell-init{option} 2>/dev/null)\"\n",
@@ -368,7 +379,16 @@ mod tests {
             &LINE.replace("init.sh", "init-no-wrapping.sh"),
             State::Unwrapped,
         );
-        fs::write(home.join(LOADERS[0]), format!("{LOADER_HEAD} (a)\n")).unwrap();
-        is(LINE, State::Wrapped);
+        for (number, wanted) in [
+            ("5", State::Wrapped),
+            ("6", State::Wrapped),
+            ("12", State::Wrapped),
+            ("", State::Old),
+            ("99999999999", State::Old),
+        ] {
+            let text = format!("# agent-guard shell-init bootstrap v{number} (a)\n");
+            fs::write(home.join(LOADERS[0]), text).unwrap();
+            is(LINE, wanted);
+        }
     }
 }

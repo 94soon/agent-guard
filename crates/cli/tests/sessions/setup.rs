@@ -114,6 +114,44 @@ fn a_setup_that_cannot_be_done_changes_no_file() {
 }
 
 #[test]
+fn only_the_user_can_change_what_every_shell_runs() {
+    let session = Session::new("loader-mode");
+    session.install();
+    let mode = |name: &str| {
+        let data = fs::metadata(session.path(name)).unwrap();
+        data.permissions().mode() & 0o777
+    };
+    session.write(".bashrc", "# mine\n");
+    allow(&session.path(".bashrc"), 0o664);
+    let setup = "umask 000; exec app/bin/agent-guard setup-shell --bash";
+    let start = || {
+        let mut sh = session.command("sh");
+        let sh = sh.args(["-c", setup]).current_dir(session.path("."));
+        assert!(sh.status().unwrap().success());
+        assert_eq!((mode(LOADER), mode(".bashrc")), (0o600, 0o664));
+    };
+    start();
+    allow(&session.path(LOADER), 0o666);
+    start();
+}
+
+#[test]
+fn an_rc_file_that_ends_at_an_error_goes_on() {
+    let session = Session::new("loader-errexit");
+    session.install();
+    run(&session, "/bin/fish", "setup-shell");
+    for (shell, rc) in [("bash", ".bashrc"), ("zsh", ".zshrc")] {
+        for alias in ["", "alias cat='cat -u'; "] {
+            let script = format!("set -e; {alias}. ~/{rc}; typeset -f cat head printenv");
+            let done = session.command(shell).args(["-c", &script]).output();
+            let said = said(done.unwrap());
+            let functions = said.matches("__agentguard_wrap ").count();
+            assert_eq!(functions, 3, "{shell} {script}: {said}");
+        }
+    }
+}
+
+#[test]
 fn an_rc_file_starts_the_installed_program_and_no_other() {
     let session = Session::new("loader");
     let app = session.install();

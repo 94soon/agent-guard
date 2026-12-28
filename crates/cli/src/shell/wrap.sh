@@ -13,10 +13,10 @@ __agentguard_wrap() {
   (command "$@")
 }
 # An alias of the same name would change the definition while it is read, so it
-# goes away for that time.
+# goes away for that time. No alias is no error, also under `set -e`.
 for __ag_name in cat head printenv; do
-  __ag_alias=$(alias "$__ag_name" 2>/dev/null)
-  unalias "$__ag_name" 2>/dev/null
+  __ag_alias=$(alias "$__ag_name" 2>/dev/null) || :
+  unalias "$__ag_name" 2>/dev/null || :
   eval "$__ag_name() { __agentguard_wrap $__ag_name \"\$@\"; }"
   [ -z "$__ag_alias" ] || eval "alias ${__ag_alias#alias }"
 done
