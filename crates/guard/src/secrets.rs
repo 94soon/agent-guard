@@ -5,7 +5,7 @@
 //! | Place | Findings |
 //! |---|---|
 //! | A prompt | all of them |
-//! | Tool output, which is masked | those of [`Class::Key`] and [`Class::Assigned`] |
+//! | Tool output, which is masked | those of [`Class::Key`] and [`Class::Assigned`], and all that block an edit |
 //! | A command, an edit and the repository | those of the rules of gitleaks, of the user, and in `OWN_RULES_THAT_BLOCK` |
 //!
 //! Personal data, which only an added rule finds, is masked in output and passes
@@ -259,7 +259,7 @@ impl Scanner {
             found.extend(find(filter, text, &FindOptions::default())?);
         }
         self.find_added(text, &FindOptions::default(), &mut found)?;
-        found.retain(|item| item.class != Class::Guess);
+        found.retain(|item| item.class != Class::Guess || blocks(item));
         Ok(found)
     }
 

@@ -36,10 +36,11 @@ fn each_place_acts_on_its_own_findings() {
         ("bearer-token", true, false),
         ("url-login", true, false),
         ("assigned-value", true, false),
-        ("generic-api-key", false, true),
+        ("generic-api-key", true, true),
+        ("discord-client-secret", true, true),
         ("generic-named-value", false, false),
-        ("generic-joined-reference-id", false, true),
-        ("generic-joined-idempotency-key", false, true),
+        ("generic-joined-reference-id", true, true),
+        ("generic-joined-idempotency-key", true, true),
     ] {
         let made = fake(rule, seed()).text;
         let text = made.as_bytes();
