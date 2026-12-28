@@ -10,6 +10,8 @@ mod log;
 mod mentions;
 mod rules;
 mod settings;
+mod setup;
+mod starts;
 mod unfinished;
 
 use std::ffi::OsStr;
@@ -24,6 +26,7 @@ use secret_filter_fake::{fake, seed};
 use serde_json::{Value, json};
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_agent-guard");
+const PLUGIN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins/agent-guard");
 const PRE: &str = "hook-pre-tool";
 const POST: &str = "hook-post-tool";
 const PROMPT: &str = "hook-user-prompt";
@@ -110,6 +113,27 @@ impl Session {
         ]);
         let output = git.args(args.split(' ')).output().unwrap();
         assert!(output.status.success(), "git {args}: {output:?}");
+    }
+
+    /// Installs the program with what starts it, and gives the folder.
+    fn install(&self) -> PathBuf {
+        let system = Command::new("uname").arg("-sm").output().unwrap().stdout;
+        let system = String::from_utf8(system).unwrap();
+        let program = format!("libexec/{}/agent-guard", system.trim_end());
+        let root = self.path("app");
+        for (from, to) in [
+            (Path::new(PROGRAM), &*program),
+            (&Path::new(PLUGIN).join("hooks/run"), "hooks/run"),
+            (
+                &Path::new(PLUGIN).join("bin/agent-guard"),
+                "bin/agent-guard",
+            ),
+        ] {
+            let to = root.join(to);
+            fs::create_dir_all(to.parent().unwrap()).unwrap();
+            common::copy_program(from, &to);
+        }
+        root
     }
 
     fn start(&self, event: &str) -> Child {
