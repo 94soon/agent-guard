@@ -1,5 +1,6 @@
 //! Takes the secrets out of what a tool printed.
 
+use std::collections::HashSet;
 use std::ops::Range;
 
 use aho_corasick::{AhoCorasick, AhoCorasickKind};
@@ -287,10 +288,35 @@ fn with_copies(text: &[u8], found: &[Found]) -> Result<Vec<Range<usize>>, Error>
     let mut ranges = merge(found.iter().map(|item| item.start..item.end).collect());
     // Two rules can take another part of one value each.
     let values = found.iter().map(|item| &text[item.start..item.end]);
-    let is_word = |value: &[u8]| value.len() >= 8 && value.iter().all(u8::is_ascii_alphabetic);
+    let is_word = |value: &[u8]| value.iter().all(u8::is_ascii_alphabetic);
+    let is_short_mix = |value: &[u8]| {
+        let has = |kind: fn(&u8) -> bool| value.iter().any(kind);
+        value.len() >= 4 && has(u8::is_ascii_alphabetic) && has(u8::is_ascii_digit)
+    };
     let mut values: Vec<&[u8]> = values
-        .filter(|value| is_distinct(value) || is_word(value))
+        .filter(|value| {
+            is_distinct(value) || is_word(value) && value.len() >= 8 || is_short_mix(value)
+        })
         .collect();
+    values.sort_unstable();
+    // A short word is too ordinary to look for, unless the two words behind it
+    // are there again too: then it begins a value of several words. Two words
+    // are not enough, as `token = match self` shows.
+    let own: HashSet<Range<usize>> = found
+        .iter()
+        .filter_map(|item| {
+            let mut end = item.end;
+            for _ in 0..2 {
+                let next = text[end..].strip_prefix(b" ")?;
+                let len = next.iter().take_while(|b| b.is_ascii_alphabetic()).count();
+                end += (len > 0).then_some(1 + len)?;
+            }
+            let phrase = item.start..end;
+            let is_new = values.binary_search(&&text[phrase.clone()]).is_err();
+            (is_new && is_word(&text[item.start..item.end])).then_some(phrase)
+        })
+        .collect();
+    values.extend(own.iter().map(|phrase| &text[phrase.clone()]));
     values.sort_unstable();
     values.dedup();
     if values.is_empty() {
@@ -306,8 +332,11 @@ fn with_copies(text: &[u8], found: &[Found]) -> Result<Vec<Range<usize>>, Error>
         .find_overlapping_iter(text)
         .map(|copy| copy.range())
         .filter(|range| {
-            text[range.clone()].iter().any(u8::is_ascii_digit) || stands_alone(text, range)
-        });
+            let is_rare = range.len() >= 6 && text[range.clone()].iter().any(u8::is_ascii_digit);
+            is_rare || stands_alone(text, range)
+        })
+        // The rules did not take the other words where they found the first.
+        .filter(|range| !own.contains(range));
     ranges.extend(copies);
     Ok(merge(ranges))
 }
@@ -451,11 +480,27 @@ mod tests {
             ("quietharbor", "got quietharbor.", "got [REDACTED]."),
             ("quietharbor", "quietharbors", "quietharbors"),
             ("quiet", "quiet", "quiet"),
+            ("harbor7", "a xharbor7_", "a x[REDACTED]_"),
+            ("oak7", "a oak7.", "a [REDACTED]."),
+            ("oak7", "-poak7", "-p[REDACTED]"),
+            ("oak7", "oak72 xoak7", "oak72 xoak7"),
+            ("ab7", "ab7", "ab7"),
             ("quiet-harbor-7", "x-quiet-harbor-7x", "x-[REDACTED]x"),
         ] {
             let text = format!("zone={value} {copies}");
             let masked = scanner.mask_text(text.as_bytes(), &[]).unwrap().unwrap();
             let expected = format!("zone=[REDACTED] {expected}");
+            assert_eq!(String::from_utf8(masked).unwrap(), expected);
+        }
+        for (copies, expected) in [
+            ("(quiet harbor red)", "([REDACTED])"),
+            ("a quiet harbor reds", "a quiet harbor reds"),
+            ("a quiet harbor", "a quiet harbor"),
+            ("b=\"quiet harbor red sun\"", "b=\"[REDACTED] sun\""),
+        ] {
+            let text = format!("zone=quiet harbor red sun\n{copies}");
+            let masked = scanner.mask_text(text.as_bytes(), &[]).unwrap().unwrap();
+            let expected = format!("zone=[REDACTED] harbor red sun\n{expected}");
             assert_eq!(String::from_utf8(masked).unwrap(), expected);
         }
     }
