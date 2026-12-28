@@ -4,6 +4,7 @@
 #[path = "../../src/tests.rs"]
 mod common;
 
+mod commits;
 mod names;
 mod reads;
 mod stores;
