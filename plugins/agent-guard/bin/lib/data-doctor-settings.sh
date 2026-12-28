@@ -42,4 +42,4 @@ RUST_CORE_BIN path unset -
 PII_REDACT_URL path unset -
 GITLEAKS_HELPER_TRACE path unset -
 BIN path unset -'
-AG_LIB_VERSION=3.23.0
+AG_LIB_VERSION=4.0.0

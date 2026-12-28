@@ -3299,4 +3299,4 @@ GIT_DIR='*|'
   scan_commit_candidate "$group_stage_all" "$group_untracked" "$@"
 )
 
-AG_LIB_VERSION=3.23.0
+AG_LIB_VERSION=4.0.0
