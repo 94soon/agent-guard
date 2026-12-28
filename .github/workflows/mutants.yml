@@ -56,11 +56,12 @@ jobs:
           cargo test --workspace
           set -- --no-shuffle --package guard --file 'crates/guard/src/**' --shard "$SHARD/16" \
             --test-workspace=true --output "$RUNNER_TEMP"
+          # 2 stands for changes that no test noticed, 3 for tests that never ended,
+          # which is a way to notice one.
           if [ "$EVERY" = true ]; then
-            # 2 stands for changes that no test noticed, 3 for tests that took too long.
             cargo mutants "$@" || case $? in 2 | 3) ;; *) exit 1 ;; esac
           else
-            cargo mutants "$@" --re ' -> | with \(\)$'
+            cargo mutants "$@" --re ' -> | with \(\)$' || [ $? = 3 ]
           fi
         env:
           EVERY: ${{ inputs.every }}

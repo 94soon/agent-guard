@@ -71,5 +71,7 @@ mod tests {
         drop(input);
         assert!(cat.wait().unwrap().success());
         assert!(!ids().contains(&id));
+        let failed = Running::start(&mut Command::new("false")).unwrap();
+        assert!(!failed.wait().unwrap().success());
     }
 }

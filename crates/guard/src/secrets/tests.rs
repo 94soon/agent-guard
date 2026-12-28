@@ -1,6 +1,6 @@
 use std::fs;
 
-use secret_filter_fake::{fake, seed};
+use secret_filter_fake::{Fake, fake, seed};
 
 use super::*;
 use crate::tests::Folder;
@@ -72,11 +72,21 @@ fn an_update_of_the_rules_masks_no_fewer_kinds_of_values() {
     assert!(masked.len() >= MASKED, "{} and not {shown:?}", masked.len());
 }
 
+// A random value with a digit, and one of small and capital letters. Some random
+// letters look like words, so that second one is always the same.
+pub(super) fn values() -> (Fake, Fake) {
+    let has_digit = |made: &Fake| made.value().bytes().any(|b| b.is_ascii_digit());
+    let mut made = (seed()..).map(|seed| fake("assigned-value", seed));
+    let mixed = fake("assigned-value", 110);
+    assert!(!has_digit(&mixed), "take another seed");
+    (made.find(has_digit).expect("a value"), mixed)
+}
+
 #[test]
 fn a_value_that_is_not_right_behind_its_name_is_found() {
     let scanner = Scanner::default();
-    let value = fake("assigned-value", seed());
-    let value = value.value();
+    let (value, mixed) = values();
+    let (value, mixed) = (value.value(), mixed.value());
     let (letters, digits) = ("quietharborstone", "20480517311");
     for text in [
         // A line of a log or of a listing in front of the name.
@@ -100,7 +110,7 @@ fn a_value_that_is_not_right_behind_its_name_is_found() {
         "Set `password:` like this:\nVALUE",
         "\"token:\" (from the mail) VALUE",
     ] {
-        for value in [value, letters, digits] {
+        for value in [value, mixed, letters, digits] {
             // Words alone are found only where nothing else can be the value.
             let prose = ["`password:` to", "`password:` like", "from the mail"];
             let is_prose = value == letters && prose.iter().any(|words| text.contains(words));

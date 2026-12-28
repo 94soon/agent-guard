@@ -39,7 +39,9 @@ static NAMES_COMMIT: LazyLock<Regex> = LazyLock::new(|| {
 });
 /// A word that can be a value.
 static VALUE: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(r"[A-Za-z]{16}|[A-Za-z][0-9]|[0-9][A-Za-z]|[0-9]{5}|[A-Za-z0-9][@#$%^&*!+][A-Za-z0-9]")
+    pattern(
+        r"[A-Za-z]{16}|[a-z][A-Z]{2}|[a-z][A-Z][a-z][A-Z]|[A-Za-z][0-9]|[0-9][A-Za-z]|[0-9]{5}|[A-Za-z0-9][@#$%^&*!+][A-Za-z0-9]",
+    )
 });
 
 fn pattern(text: &str) -> Regex {
@@ -74,15 +76,14 @@ pub fn says_no_value(text: &[u8], found: &Found) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use secret_filter_fake::{fake, seed};
-
     use crate::secrets::Scanner;
+    use crate::secrets::tests::values;
 
     #[test]
     fn words_about_a_secret_pass_and_a_value_near_them_does_not() {
         let scanner = Scanner::default();
         let passes = |text: &str| scanner.find_in_prompt(text.as_bytes()).unwrap().is_empty();
-        let value = fake("assigned-value", seed());
+        let (value, mixed) = values();
         for text in [
             "API_TOKEN=~/keys/api_token",
             "API_TOKEN=/run/secrets/api_token",
@@ -98,8 +99,10 @@ mod tests {
         ] {
             assert!(passes(text), "{text}");
             for more in [" VALUE", "\nVALUE", "\n\nVALUE"] {
-                let more = more.replace("VALUE", value.value());
-                assert!(!passes(&format!("{text}{more}")), "{text} with a value");
+                for value in [value.value(), mixed.value()] {
+                    let more = more.replace("VALUE", value);
+                    assert!(!passes(&format!("{text}{more}")), "{text} with a value");
+                }
             }
         }
         for text in [

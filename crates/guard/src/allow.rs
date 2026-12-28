@@ -229,6 +229,14 @@ mod tests {
         assert_eq!(sure.exceptions("Write", &input, &world), None);
 
         fs::create_dir(work.join("tests")).unwrap();
+        // It also counts in a file that git passes over, once that is written.
+        fs::write(work.join(".gitignore"), "*.txt\n").unwrap();
+        for (path, passes) in [("tests/a.txt", true), ("a.txt", false)] {
+            fs::write(work.join(path), &guess.text).unwrap();
+            let input = write(path, &guess.text);
+            let written = ours.check_written("Write", &input, &world);
+            assert_eq!(written.is_ok(), passes, "{path}, seed {}", seed());
+        }
         std::os::unix::fs::symlink("/tmp", work.join("tests/link")).unwrap();
         let input = write("tests/link/a.txt", &guess.text);
         assert_eq!(ours.exceptions("Write", &input, &world), None);

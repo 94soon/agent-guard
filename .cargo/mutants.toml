@@ -1,0 +1,12 @@
+# Changes that no test can notice. Each has another place in the code that gives the
+# same answer. Take a line out when that place goes.
+exclude_re = [
+  # The walk of the search itself finds the same files.
+  "delete field is_flat from struct Walk expression in Searches<'_>::command",
+  # What `printf -v` puts into a variable is followed in protected_file.rs too.
+  "replace is_v -> bool with false",
+  # What follows a copy is followed there as well.
+  "replace Files::after -> Rest",
+  # A shell or an interpreter counts what its standard input holds.
+  "replace Files::runs with \\(\\)",
+]

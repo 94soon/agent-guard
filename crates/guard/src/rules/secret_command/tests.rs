@@ -137,6 +137,7 @@ fn a_leak_beside_unreadable_text_blocks() {
             "ls",
             "env A=1 make",
             "env -u A make",
+            "env$(r)",
             "git commit -m 'read the env; then set it'",
             "gh auth status",
             "set -eu",

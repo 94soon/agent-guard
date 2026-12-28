@@ -230,6 +230,15 @@ fn a_file_given_by_name_is_no_folder() {
 }
 
 #[test]
+fn the_names_that_ls_prints_are_of_one_folder() {
+    let folder = folder_with(&["a.ts", "src/server.key"]);
+    let text = "ls -a | xargs cat";
+    assert_eq!(plan_in(&folder, text), Plan::Unchanged);
+    folder.write("server.key");
+    assert!(matches!(plan_in(&folder, text), Plan::Blocked(_)));
+}
+
+#[test]
 fn a_search_without_a_sure_place_blocks_where_a_protected_file_is() {
     let with = folder_with(&["a.ts", "src/b.ts", "src/server.key"]);
     let without = Folder::new("folders-without");

@@ -479,6 +479,16 @@ fn a_commit_that_another_program_may_run_is_searched_for_secrets() {
 }
 
 #[test]
+fn a_commit_that_another_program_may_run_is_looked_at_in_its_folder() {
+    let repo = Repo::new();
+    repo.git(".", "init -q s");
+    repo.write("s/new", "SECRET\n");
+    repo.git("s", "add .");
+    repo.stops_at("cd ../s && ./odd 'git commit -m x'", "new", 1);
+    repo.passes("./odd 'git commit -m x'");
+}
+
+#[test]
 fn a_new_file_that_a_commit_may_add_is_looked_at() {
     let repo = Repo::new();
     repo.write("r/new", "SECRET\n");
@@ -519,7 +529,12 @@ fn an_alias_from_other_settings_may_stand_for_a_commit() {
     for command in commands {
         repo.stops_at(command, "clean", 1);
     }
-    for command in ["git comit -m x", "HOME=x git status", "HOME=x ls; git st"] {
+    for command in [
+        "git comit -m x",
+        "NOTE=x git comit -m x",
+        "HOME=x git status",
+        "HOME=x ls; git st",
+    ] {
         repo.passes(command);
     }
     repo.git("r", "config help.autocorrect 10");
@@ -539,6 +554,8 @@ fn a_search_that_does_not_finish_is_an_error_unless_it_found_a_secret() {
     let repo = Repo::new();
     let folder = repo.folder.path().join("r");
     let mut scanner = Scanner::default();
+    let error = in_changes(&folder.join("none"), PATH, &scanner).unwrap_err();
+    assert!(error.starts_with("git did not run: "), "{error}");
     let greedy = "version = 1\nrules = [{ id = 'a', regex = 'x' }]";
     scanner.add_rules("greedy".to_owned(), greedy).unwrap();
     let many = "x".repeat(secret_filter::MAX_FINDINGS + 1);
@@ -566,10 +583,26 @@ fn the_hook_of_git_judges_what_is_staged() {
     // The user can let one finding pass, by its place.
     repo.write("r/.gitleaksignore", "clean:jwt:1\n");
     assert_eq!(found(), ["clean:jwt:3"]);
+    // What is staged also counts among all the changes.
+    repo.write("r/clean", "a\n");
+    let changes = in_changes(&sub, PATH, &Scanner::default()).unwrap();
+    assert_eq!(changes.unwrap()[0].to_string(), "clean:jwt:3");
     assert_eq!(
         in_index(Path::new("/"), PATH, &Scanner::default()),
         Ok(None)
     );
+}
+
+#[test]
+fn a_file_that_git_tells_no_changes_of_is_unseen() {
+    let repo = Repo::new();
+    let folder = repo.folder.path().canonicalize().unwrap();
+    repo.write("r/.gitignore", "ignored\n");
+    let names = ["r/clean", "r/new", "r/ignored", "home/x"];
+    names.iter().for_each(|name| repo.write(name, "b\n"));
+    let files = names.map(|name| folder.join(name));
+    let unseen = unseen(&files, &folder.join("r/sub"), PATH).unwrap();
+    assert_eq!(unseen, [&files[2], &files[3]]);
 }
 
 #[test]
