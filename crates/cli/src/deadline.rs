@@ -45,7 +45,13 @@ impl Run {
         // SAFETY: the call takes nothing and cannot fail.
         let caller = || unsafe { libc::getppid() };
         let first = caller();
+        // On macOS launchd is 1, and it waits for no hook. In a container the
+        // host itself can be 1, so there this tells nothing.
+        let is_left = cfg!(target_os = "macos") && first == 1;
         thread::spawn(move || {
+            if is_left {
+                run.give_up("the host stopped it");
+            }
             let start = Instant::now();
             // A host that stops a hook ends the shell that waits for this program,
             // and the shell passes no signal on.

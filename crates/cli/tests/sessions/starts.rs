@@ -171,6 +171,27 @@ fn a_hook_that_the_host_stops_leaves_no_program() {
     }
 }
 
+/// In a container a host that still waits can look the same.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_hook_whose_host_is_gone_when_it_starts_ends() {
+    let session = Session::new("left");
+    let mut shell = session.command("/bin/sh");
+    let left = "{ sleep 1; exec \"$0\" hook claude \"$1\"; } <&0 & exit 0";
+    shell
+        .args(["-c", left, PROGRAM, PRE])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let start = Instant::now();
+    let mut child = shell.spawn().unwrap();
+    let stdin = child.stdin.take().unwrap();
+    // The output is open for as long as the program runs.
+    child.wait_with_output().unwrap();
+    assert!(start.elapsed() < Duration::from_secs(20));
+    drop(stdin);
+}
+
 #[test]
 fn the_user_can_keep_the_doctor_from_starting_codex() {
     let mut session = Session::new("codex-off");
