@@ -63,11 +63,19 @@ mutants() {
 mutants 3 0 0 1 || fail 'a run fails where the tests noticed each change'
 mutants 3 0 2 1 || fail 'a run fails where a test never ended'
 grep -Fxq '::warning title=Ran out of time::timeout change 2' "$case_dir/told" || fail 'a change that ran out of time has no name in the result'
-for tried in '3 1 0 1' '3 1 2 1' '0 0 0 0' '0 0 0 9'; do
+for tried in '3 1 0 1' '3 1 2 1' '0 0 0 0' '0 0 0 9' '0 0 3 0' '0 0 3 1'; do
   # shellcheck disable=SC2086 # Four numbers.
   if mutants $tried; then fail "a run passes with $tried"; fi
 done
 mutants 3 1 0 1 || grep -Fxq '::error title=No test notices::missed change 1' "$case_dir/told" || fail 'a change that no test notices has no name in the result'
+mutants 3 0 0 1
+rm "$result/missed.txt"
+for shell in sh bash dash zsh; do
+  command -v "$shell" >/dev/null || continue
+  if "$shell" "$ROOT/.github/scripts/mutants-result.sh" "$result" >/dev/null 2>&1; then
+    fail "a run without the list of missed changes passes in $shell"
+  fi
+done
 rm "$result/outcomes.json"
 if sh "$ROOT/.github/scripts/mutants-result.sh" "$result" >/dev/null 2>&1; then fail 'a run without a result passes'; fi
 # Both kinds of runs end with it, because a release cannot tell them apart.
