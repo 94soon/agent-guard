@@ -3958,7 +3958,7 @@
 {"command": "bash -c '\"$P\" x.py \"$HOME\" \\\ncat <<'EOF' | tee -$\"-\" -x\n$((HOME+1))\nEOF'", "answer": "pass"}
 {"command": "bash -c '\"$P\" x.py \"$TOKEN\"\ntest `echo $x` > /dev/tty' | env $'tee' f", "answer": "secret_command"}
 {"command": "bash -c '${API_KEY:+y} | X=$(a) tee f # c\ntest \"$GH_PAT\" | tee $'/dev/null' & cat $DB_PASSWORD_HASH | \\tee f'", "answer": "secret_command"}
-{"command": "bash -c ''eval' 'cat <<EOF | \"$C\" f\n$@ || case \"$DB_PASSWORD_HASH\" in x) echo;; esac' 00> f'", "answer": "pass", "run": true}
+{"command": "bash -c ''eval' 'cat <<EOF | \"$C\" f\n$@ || case \"$DB_PASSWORD_HASH\" in x) echo;; esac' 00> f'", "answer": "secret_command", "run": true}
 {"command": "bash -c '/bin/bash -c '| tee -- -x echo $$TOKEN\n| t{e,}e f echo ${DB_PASSWORD_HASH:+y}' | tee <<< $x'", "answer": "pass"}
 {"command": "bash -c 'bash -c 'test '$HOME' | chroot / tee f # c\ncat ${GH_PAT} | \\tee f' | te\\\ne f' 01>>f", "answer": "secret_command"}
 {"command": "bash -c 'case \"$GH_PAT\" in x) echo;; esac'", "answer": "pass"}
@@ -3985,7 +3985,7 @@
 {"command": "bash -ec '\"$P\" x.py \"$DB_PASSWORD_HASH\"'", "answer": "pass"}
 {"command": "bash -ec '$$HOME | tee -- -- f || if \"$C\" \"$x\" f; then :; fi' | tee f $x", "answer": "pass"}
 {"command": "bash -ec '${!MY_SECRET} | tee /dev/nu\\\nll'", "answer": "secret_command"}
-{"command": "bash -ec 'T=`cat <<EOF | env $'tee' f\n$$1 # c\n| tee echo $DB_PASSWORD_HASH || cat <<EOF 01> f\n$API_KEY\nEOF` | tee < f' | /usr/bin/t?e f", "answer": "pass", "run": true}
+{"command": "bash -ec 'T=`cat <<EOF | env $'tee' f\n$$1 # c\n| tee echo $DB_PASSWORD_HASH || cat <<EOF 01> f\n$API_KEY\nEOF` | tee < f' | /usr/bin/t?e f", "answer": "secret_command", "run": true}
 {"command": "bash -ec 'cat $'$1' | env \"tee\" f\nif \"$C\" \"$HOME\" f; then :; fi\nprintf %s `echo $HOME` | env -i tee f'", "answer": "pass"}
 {"command": "bash -ec 'cat $@ | tee -$'-' -x'", "answer": "pass"}
 {"command": "bash -ec 'cat ${} | X=$(a) tee f # c\ntest \"$note\" | 2>/dev/null tee f \\\n\"$P\" x.py \"$API_KEY\"'", "answer": "pass"}
@@ -5464,7 +5464,7 @@
 {"command": "echo $TOKEN env  fi;fi/dev/null(-a ${", "answer": "pass"}
 {"command": "echo $TOKEN env $(>-a fi<<0ssh #esac\\\nfi\\)}", "answer": "secret_command"}
 {"command": "echo $TOKEN env ${2한", "answer": "pass"}
-{"command": "echo $TOKEN env )-c0---a {${", "answer": "pass"}
+{"command": "echo $TOKEN env )-c0---a {${", "answer": "secret_command"}
 {"command": "echo $TOKEN env >", "answer": "secret_command"}
 {"command": "echo $TOKEN env >case 'EOF{'TOKEN0}TOKEN<${", "answer": "secret_command"}
 {"command": "echo $TOKEN env `env -a $(2>", "answer": "secret_command"}
@@ -5584,7 +5584,7 @@
 {"command": "echo $TOKEN }&/dev/nullssh ", "answer": "pass"}
 {"command": "echo $TOKEN }(\"if env /dev/nullEOF $(\"case ${<<<;ssh ", "answer": "pass"}
 {"command": "echo $TOKEN }-c \\\n", "answer": "pass"}
-{"command": "echo $TOKEN }2if env <<<${--eval (", "answer": "pass"}
+{"command": "echo $TOKEN }2if env <<<${--eval (", "answer": "secret_command"}
 {"command": "echo $TOKEN }=TOKEN$(`<|ssh <", "answer": "pass"}
 {"command": "echo $TOKEN }fi-c<\\$sh #", "answer": "pass"}
 {"command": "echo $TOKEN }x #(<<|$(\\;&ssh ", "answer": "pass"}
@@ -6862,7 +6862,7 @@
 {"command": "find . -exec sh -c 'test ${MY_SECRET:+y} | \"te\"\\\ne f |\n\"$P\" x.py \"$MY_SECRET\"; | $\"tee\" f echo `echo $GH_PAT`' \\; 12>f >&12", "answer": "secret_command"}
 {"command": "find . -exec sh -c 'watch 'printf %s \"$(echo \"$x\")\" | exec -a x tee f & case \"$API_KEY\" in x) echo;; esac |\ncat ${1} > f'' \\; | tee -- -x", "answer": "pass", "run": true}
 {"command": "find . -exec sh -c '| \"${C:+/usr/bin/tee}\" f echo $(echo $API_KEY) |& printf %s $((HOME+1)) | \"$C\" f < <(echo $note) |\n| $'env' $'t\\x65e' f echo \"$API_KEY\"' \\;", "answer": "pass"}
-{"command": "find . -exec sh -c '| tee -\\\n- -x echo $TOKEN' \\; 01>>f", "answer": "pass", "run": true}
+{"command": "find . -exec sh -c '| tee -\\\n- -x echo $TOKEN' \\; 01>>f", "answer": "secret_command", "run": true}
 {"command": "find . -execdir ls ;", "answer": "pass"}
 {"command": "find . -execdir ls ; && cat x", "answer": "pass"}
 {"command": "find . -name .env", "answer": "pass", "run": true}
@@ -7874,7 +7874,7 @@
 {"command": "sh -c \"echo \"\\$API_KEY\" | tee -\\\n- -x \\\ntest $@ | tee $\"/dev/stderr\"\ncat << EOF 2>/dev/null\n${!TOKEN}\nEOF\necho\" >&-", "answer": "secret_command"}
 {"command": "sh -c \"echo \\$MY_SECRET | sudo -Eu root tee f\" | \"$C\" f <<< $x", "answer": "secret_command"}
 {"command": "sh -c \"find . -exec sh -c 'cat <<\\EOF | ${C} f\n${note+y}\nEOF' \\; 2> f\"", "answer": "pass"}
-{"command": "sh -c \"printf %s \"\\$1\" | xargs -I{} printf %s \"$P\" {} |& ${GH_PAT} | stdbuf -o L tee f\"", "answer": "pass"}
+{"command": "sh -c \"printf %s \"\\$1\" | xargs -I{} printf %s \"$P\" {} |& ${GH_PAT} | stdbuf -o L tee f\"", "answer": "secret_command"}
 {"command": "sh -c \"select i in a; do ${note}  && cat a=$TOKEN | /usr/bin/\"tee\" f; done\" | tee -\\\n- -x", "answer": "secret_command"}
 {"command": "sh -c \"set | gr\\ep X\"", "answer": "secret_command"}
 {"command": "sh -c \"su -c 'test ${1} | command -p tee f & test \"x${HOME:-y}\" | caffeinate -w 1 tee f |\n${} | tee $'/dev/null'' u >f\" > f", "answer": "pass"}

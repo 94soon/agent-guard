@@ -15,7 +15,7 @@ use toml::{Spanned, Table};
 use crate::allow::Allow;
 use crate::folders::{self, Plan};
 use crate::lists::Lists;
-use crate::names::Names;
+use crate::names::{Names, Seen};
 use crate::reading::Reading;
 use crate::rules::protected_file::{self, judge};
 
@@ -256,7 +256,8 @@ impl Rule {
             On::Command { words, args } => {
                 let is_run = |calls: &[Call]| calls.iter().any(|call| call.fits(words, args));
                 // Text that a shell may run, as in `python3 -c`.
-                let in_text = |text: &[u8], _: bool| {
+                let in_text = |seen: Seen<'_>, _: bool| {
+                    let Seen::Text(text) = seen else { return false };
                     text.iter().any(u8::is_ascii_whitespace)
                         && names(&words[0], text)
                         && is_run(&Call::all(&Reading::new(

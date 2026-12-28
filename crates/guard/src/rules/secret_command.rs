@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use cmdfacts::{Command, Fact, Item, Kind, Node, Part, Role, Word, assigns, output, visit};
 use cmdfacts::{literal, quote, text};
 
-use crate::names::Names;
+use crate::names::{Names, Seen};
 use crate::reading::Reading;
 use crate::rules::protected_file::judge;
 
@@ -94,13 +94,22 @@ fn first(reading: &Reading<'_>, unread: &Unread) -> Option<Leak> {
         return Some(leak);
     }
     // Text that a shell may run. Most commands hold none that names a leak.
-    if !may_hold_a_leak(reading, unread) {
+    let holds_a_leak = may_hold_a_leak(reading, unread);
+    let mut spreads = spread::of(reading);
+    if !holds_a_leak && spreads.is_empty() {
         return None;
     }
     let mut leak = None;
-    let look = |text: &[u8], is_script: bool| {
+    let look = |seen: Seen<'_>, is_script: bool| {
         let sort = if is_script { Sort::Script } else { Sort::Guess };
-        let found = in_text(text, sort, reading, unread);
+        let found = match seen {
+            Seen::Text(_) if !holds_a_leak => None,
+            Seen::Text(text) => in_text(text, sort, reading, unread),
+            Seen::Words(words, text) => {
+                let mut spreads = spreads.iter_mut();
+                spreads.find_map(|s| s.is_in(words, text, sort).then_some(s.sink))
+            }
+        };
         leak = leak.or(found);
         found.is_some()
     };
@@ -112,8 +121,21 @@ fn in_text(text: &[u8], sort: Sort, reading: &Reading<'_>, unread: &Unread) -> O
     if !text.iter().any(u8::is_ascii_whitespace) {
         return None;
     }
-    let reading = Reading::new(text, reading.world, reading.lists);
-    runs(&reading, sort, unread)
+    let in_part = |text: &[u8]| {
+        let reading = Reading::new(text, reading.world, reading.lists);
+        runs(&reading, sort, unread)
+    };
+    // A variable can hold a command: `x='gh auth token'`.
+    let value = &text[start_of_value(text)..];
+    in_part(text).or_else(|| (value.len() < text.len()).then(|| in_part(value))?)
+}
+
+fn start_of_value(text: &[u8]) -> usize {
+    let name = text::name_len(text);
+    match text.get(name) {
+        Some(b'=') if name > 0 => name + 1,
+        _ => 0,
+    }
 }
 
 fn may_hold_a_leak(reading: &Reading<'_>, unread: &Unread) -> bool {
@@ -247,8 +269,11 @@ fn reads_any_variable(raw: &[u8]) -> bool {
 }
 
 fn of_command(command: &Command, sort: Sort, after: &[Node], text: &[u8]) -> Option<Leak> {
-    let Fact::Known(name) = &command.name else {
-        return None;
+    // `"$RUNNER" exec x env`
+    let unknown = b"$".to_vec();
+    let name = match &command.name {
+        Fact::Known(name) => name,
+        _ => &unknown,
     };
     let args: Vec<&Word> = output::after_name(command).collect();
     if lists_environment(name, &args, text) && !is_plain_lookup(name, &args, after, text) {
@@ -291,12 +316,17 @@ fn of_command(command: &Command, sort: Sort, after: &[Node], text: &[u8]) -> Opt
         let args: Vec<&[u8]> = words[at + 1..].iter().map(Vec::as_slice).collect();
         // `env` is the name of a folder too: `docker exec x env`, `rm -r env`. A
         // message can say `now printenv HOME is blocked`.
+        let is_run = || match sort {
+            Sort::Script => name == b"printenv" || !takes_a_name(&words[..at]),
+            Sort::Guess => runs_its_words(&words[..at]),
+        };
         let is_named = match &name[..] {
-            b"printenv" => sort == Sort::Script || runs_its_words(&words[..at]),
-            b"env" => args.is_empty() && runs_its_words(&words[..at]),
+            _ if at == 0 => false,
+            b"printenv" => is_run(),
+            b"env" => args.is_empty() && is_run(),
             _ => false,
         };
-        if at > 0 && is_named {
+        if is_named {
             return Some(Leak::Environment);
         }
         if name == b"curl" && gives_password(&args) {
@@ -306,12 +336,44 @@ fn of_command(command: &Command, sort: Sort, after: &[Node], text: &[u8]) -> Opt
     })
 }
 
-// Whether a program that is not in the table runs the word behind these. The
-// name behind `make`, `npm run` and `just` is one that the project gave.
+// Whether the word behind these is a name for sure, and no program that one of
+// them starts. A program that is missing here blocks a word `env` too often, and
+// lets none pass.
+fn takes_a_name(words: &[Vec<u8>]) -> bool {
+    // The name behind `make`, `npm run` and `just` is one that the project gave.
+    const TOOLS: &str = "sh bash dash zsh ksh ruby perl php make gmake just task rake cargo go node python python3 pytest jest \
+        vitest mocha rspec tsc eslint prettier ruff tox nox npm pnpm yarn bun mise git gh docker \
+        podman nerdctl kubectl oc docker-compose podman-compose helm terraform conda mamba \
+        micromamba uv poetry pipenv pdm rye hatch bundle virtualenv brew apt apt-get systemctl \
+        rustup pre-commit which type command man open code vi vim nvim emacs fd fdfind heroku aws \
+        ssh-add";
+    // These start programs of the project, or those of a package.
+    const STARTERS: &str = "npx bunx pnpx npm pnpm yarn bun uv poetry pipenv pdm rye hatch bundle";
+    let is_tool = |word: &[u8]| text::is_one_of(text::basename(word), TOOLS);
+    let program = &words[0];
+    if !runs_its_words(words) {
+        // In a text that was cut at a quote a message can stand here.
+        let is_message = text::basename(program).iter().any(u8::is_ascii_whitespace);
+        return is_tool(program) || is_message;
+    }
+    // `npx jest env`, but not `npx -p jest env`.
+    match words {
+        [first, .., before, last] => {
+            text::is_one_of(text::basename(first), STARTERS)
+                && is_tool(last)
+                && (!before.starts_with(b"-") || before == b"--")
+        }
+        [first, last] => text::is_one_of(text::basename(first), STARTERS) && is_tool(last),
+        _ => false,
+    }
+}
+
+// Whether it is sure that a program which is not in the table runs the word
+// behind these.
 fn runs_its_words(words: &[Vec<u8>]) -> bool {
     const ALWAYS: &str = "watch entr parallel caffeinate unbuffer chroot flock script su tmux \
         screen ssh npx bunx pnpx dotenv dotenvx systemd-run unshare orb";
-    const ANY_PROGRAM: &str = "exec dlx foreach ssh shell develop --command --run --preview";
+    const ANY_PROGRAM: &str = "exec dlx foreach ssh rsh shell develop --command --run --preview";
     const BEHIND_RUN: &str = "docker podman nerdctl kubectl oc docker-compose podman-compose uv \
         poetry pipenv pdm rye hatch op infisical doppler conda mamba micromamba heroku railway \
         devbox orbctl yarn";

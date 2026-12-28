@@ -10,34 +10,50 @@ use cmdfacts::{
     output, words_of,
 };
 
-use super::Leak;
+use super::{Leak, Sort};
 use crate::lists::Lists;
 use crate::reading::Reading;
+use crate::rules::protected_file::is_shell;
 use crate::world::World;
 
 /// Stands for the value in a text that another shell gets.
 const VALUE: u8 = 1;
 
+/// The most that is kept of what a variable stands for.
+const MOST: usize = 1 << 20;
+
+/// How often a text that the shell puts together may hold another one.
+const DEEPEST: usize = 8;
+
 pub fn check(reading: &Reading<'_>) -> Option<Leak> {
-    if !reading.text.contains(&b'$') {
-        return None;
+    let found = of(reading).into_iter().find(|spread| spread.found);
+    found.map(|spread| spread.sink)
+}
+
+/// What a command does with the values of its secret variables, once for each
+/// place they may not go to. Nothing if it uses no such variable.
+pub fn of<'a>(reading: &Reading<'a>) -> Vec<Spread<'a>> {
+    let mut names = variables(reading.text).map(|(name, _)| name);
+    if !reading.text.contains(&VALUE) && !names.any(|name| is_secret(name, Leak::ToServer)) {
+        return Vec::new();
     }
-    [Leak::ToFile, Leak::ToServer].into_iter().find(|sink| {
-        let mut spread = Spread {
-            world: reading.world,
-            lists: reading.lists,
-            sink: *sink,
-            names: HashSet::new(),
-            bodies: HashMap::new(),
-            from_functions: false,
-            has_client: false,
-            found: false,
-        };
+    let spreads = [Leak::ToFile, Leak::ToServer].into_iter().map(|sink| {
+        let mut spread = Spread::new(reading, sink);
         // A loop or a function can use a variable before the command that sets it.
         for _ in 0..2 {
             spread.script(&reading.script, reading.text, false);
         }
-        spread.found
+        spread
+    });
+    spreads.collect()
+}
+
+// The variables that a text names, each with the place behind its name.
+fn variables(text: &[u8]) -> impl Iterator<Item = (&[u8], usize)> {
+    memchr::memchr_iter(b'$', text).filter_map(|at| {
+        let from = at + 1 + usize::from(text.get(at + 1) == Some(&b'{'));
+        let len = name_len(text.get(from..)?);
+        (len > 0).then(|| (&text[from..from + len], from + len))
     })
 }
 
@@ -63,12 +79,19 @@ enum Goes {
     Nowhere,
 }
 
-struct Spread<'a> {
+pub struct Spread<'a> {
     world: &'a World<'a>,
     lists: &'a Lists,
-    sink: Leak,
+    pub sink: Leak,
+    // Whether it is only a guess that a shell reads the text.
+    is_guess: bool,
     // The variables that got the value.
     names: HashSet<Vec<u8>>,
+    // What the variables that the command sets stand for.
+    texts: HashMap<Vec<u8>, Vec<Vec<u8>>>,
+    // Whether `$1` and the like carry the value.
+    in_arguments: bool,
+    depth: usize,
     // Whether the here-documents of the script that is read now carry it.
     bodies: HashMap<usize, bool>,
     // Whether a function of the text prints it, and whether the text runs curl
@@ -78,7 +101,42 @@ struct Spread<'a> {
     found: bool,
 }
 
-impl Spread<'_> {
+impl<'a> Spread<'a> {
+    fn new(reading: &Reading<'a>, sink: Leak) -> Self {
+        Spread {
+            world: reading.world,
+            lists: reading.lists,
+            sink,
+            is_guess: false,
+            names: HashSet::new(),
+            texts: HashMap::new(),
+            in_arguments: false,
+            depth: 0,
+            bodies: HashMap::new(),
+            from_functions: false,
+            has_client: false,
+            found: false,
+        }
+    }
+
+    /// Whether these words let the value go once another shell reads them. The
+    /// shell of the command has put the value into them.
+    pub fn is_in(&mut self, words: &[&Word], text: &[u8], sort: Sort) -> bool {
+        let said: Vec<_> = words.iter().map(|word| self.said(word, text)).collect();
+        let said = said.join(&b' ');
+        let said = &said[super::start_of_value(&said)..];
+        if !said.contains(&VALUE) || !said.iter().any(u8::is_ascii_whitespace) {
+            return false;
+        }
+        let reading = Reading::new(said, self.world, self.lists);
+        let mut inner = Spread::new(&reading, self.sink);
+        inner.is_guess = sort == Sort::Guess;
+        for _ in 0..2 {
+            inner.script(&reading.script, said, false);
+        }
+        inner.found
+    }
+
     fn script(&mut self, script: &Script, around: &[u8], input: bool) -> Printed {
         let text = script.text.as_deref().unwrap_or(around);
         let outer = std::mem::take(&mut self.bodies);
@@ -143,11 +201,11 @@ impl Spread<'_> {
     }
 
     fn unread(&self, raw: &[u8]) -> bool {
-        let mut names = raw.split(|b| *b == b'$').skip(1).map(|rest| {
-            let rest = rest.strip_prefix(b"{").unwrap_or(rest);
-            &rest[..name_len(rest)]
-        });
-        (raw.contains(&VALUE) || names.any(|name| self.is_secret(name)))
+        // `a > b` is code of another language too.
+        if self.is_guess && self.sink == Leak::ToFile {
+            return false;
+        }
+        (raw.contains(&VALUE) || variables(raw).any(|(name, _)| self.is_secret(name)))
             && match self.sink {
                 Leak::ToFile => raw.contains(&b'>') || holds(raw, b"tee"),
                 _ => holds(raw, b"curl") || holds(raw, b"wget"),
@@ -192,6 +250,9 @@ impl Spread<'_> {
         // The words behind a curl that another program starts.
         let mut client = None;
         let mut said = Vec::new();
+        // Whether the next word is the script of `docker exec x sh -c '...'`.
+        let mut shell = false;
+        let mut is_next = false;
         for word in &args {
             if let Some(script) = &word.script {
                 has_script = true;
@@ -200,6 +261,21 @@ impl Spread<'_> {
             }
             let carries = self.word(word, text);
             given |= carries;
+            if matches!(word.role, Role::Unknown | Role::Option) {
+                // `docker exec -e T=$T x`
+                self.assign(word, text);
+                let known = literal(word).unwrap_or_default();
+                if is_next {
+                    has_script = true;
+                    let script = self.said(word, text);
+                    printed.add(self.text(&script, stdin));
+                }
+                shell |= is_shell(basename(known));
+                is_next = shell && known.starts_with(b"-") && known.ends_with(b"c");
+                if has_script {
+                    continue;
+                }
+            }
             client = client.map(|given| given || carries);
             if word.role == Role::Unknown && is_client(word) {
                 client.get_or_insert(false);
@@ -214,12 +290,21 @@ impl Spread<'_> {
         if !has_script && (name == b"eval" || name == b"ssh") {
             said = vec![said.join(&b' ')];
         }
+        // `c="curl -d $T x"; $c`
+        let first = words_of(command).find(|w| !assigns(w, text));
+        let first = first.filter(|_| name == b"$");
+        if first.is_some_and(|word| self.names_a_text(word, text)) {
+            let words = words_of(command).filter(|w| !assigns(w, text));
+            let words: Vec<_> = words.map(|w| self.said(w, text)).collect();
+            said.push(words.join(&b' '));
+        }
         for said in said {
             if said.contains(&VALUE) && said.contains(&b' ') {
-                let inner = Reading::new(&said, self.world, self.lists);
-                printed.add(self.script(&inner.script, &said, stdin));
+                printed.add(self.text(&said, stdin));
             }
         }
+        // A shell and `set` make `$1` of their words.
+        self.in_arguments |= given && (has_script || is_shell(name) || name == b"set");
         // What it reads becomes words of the command.
         given |= stdin && command.has_wrapper("xargs");
         let is_device = |w: &Word| literal(w).is_some_and(|w| w.starts_with(b"/dev/"));
@@ -279,12 +364,54 @@ impl Spread<'_> {
         self.sent(printed, &command.nodes, text)
     }
 
+    // What the commands of a text that this one puts together print.
+    fn text(&mut self, said: &[u8], input: bool) -> Printed {
+        if self.depth == DEEPEST {
+            return Printed::default();
+        }
+        self.depth += 1;
+        let inner = Reading::new(said, self.world, self.lists);
+        let printed = self.script(&inner.script, said, input);
+        self.depth -= 1;
+        printed
+    }
+
+    // Whether the shell puts the text of a variable here that the command set.
+    fn names_a_text(&self, word: &Word, text: &[u8]) -> bool {
+        let mut names = variables(&text[word.span.clone()]);
+        names.any(|(name, _)| self.texts.contains_key(name))
+    }
+
     // The text another shell gets for a word that this one fills in.
     fn said(&mut self, word: &Word, text: &[u8]) -> Vec<u8> {
         let mut said = Vec::new();
         for piece in &word.pieces {
+            let raw = &text[piece.span.clone()];
+            let known = match &piece.part {
+                Part::Param(..) => variables(raw)
+                    .next()
+                    .and_then(|(name, _)| self.texts.get(name)),
+                _ => None,
+            };
+            if let Some(known) = known {
+                // Each value may be a command, or belong to the one before it.
+                let gap: &[u8] = if said.is_empty() { b"\n" } else { b" " };
+                said.extend(known.join(gap));
+                continue;
+            }
             match &piece.part {
                 Part::Mark => {}
+                Part::Array(nodes) => {
+                    for node in nodes {
+                        let Kind::Word(word) = &node.kind else {
+                            continue;
+                        };
+                        let item = self.said(word, text);
+                        let is_one = !item.iter().any(u8::is_ascii_whitespace);
+                        let quote: &[u8] = if is_one { b"" } else { b"\"" };
+                        said.extend([quote, &item, quote, b" "].concat());
+                    }
+                }
                 Part::Param(..) | Part::Code(_) | Part::Arithmetic(_) | Part::Unsure => {
                     if self.pieces(std::slice::from_ref(piece), text) {
                         said.push(VALUE);
@@ -299,9 +426,27 @@ impl Spread<'_> {
     }
 
     fn assign(&mut self, word: &Word, text: &[u8]) {
-        if assigns(word, text) && self.word(word, text) {
-            let raw = &text[word.span.clone()];
-            self.names.insert(raw[..name_len(raw)].to_vec());
+        if !assigns(word, text) {
+            return;
+        }
+        let raw = &text[word.span.clone()];
+        let name = raw[..name_len(raw)].to_vec();
+        let carries = self.word(word, text);
+        if carries {
+            self.names.insert(name.clone());
+        }
+        let said = self.said(word, text);
+        let end = said.iter().position(|b| *b == b'=').map_or(0, |at| at + 1);
+        let (said, adds) = (&said[end..], said[..end].ends_with(b"+="));
+        let known = self.texts.entry(name).or_default();
+        let len: usize = known.iter().map(Vec::len).sum();
+        let is_known = known.iter().any(|known| known == said);
+        match known.last_mut() {
+            // Nobody writes so long a command by hand.
+            _ if len + said.len() > MOST => self.found |= carries,
+            Some(last) if adds => last.extend([b" ", said].concat()),
+            _ if is_known => {}
+            _ => known.push(said.to_vec()),
         }
     }
 
@@ -376,7 +521,15 @@ impl Spread<'_> {
                     let raw = raw.unwrap_or_default();
                     let (name, rest) = raw.split_at(name_len(raw));
                     let rest = rest.strip_prefix(b":").unwrap_or(rest);
-                    self.pieces(inner, text) || !rest.starts_with(b"+") && self.is_secret(name)
+                    let is_argument = || {
+                        let raw = &text[piece.span.clone()];
+                        let raw = raw.strip_prefix(b"${").unwrap_or(&raw[1..]);
+                        raw.first()
+                            .is_some_and(|b| b.is_ascii_digit() || b"@*".contains(b))
+                    };
+                    self.pieces(inner, text)
+                        || !rest.starts_with(b"+") && self.is_secret(name)
+                        || self.in_arguments && is_argument()
                 }
                 Part::Code(script) => self.script(script, text, false).out,
                 Part::Array(nodes) => {
@@ -394,12 +547,12 @@ impl Spread<'_> {
     }
 
     fn is_secret(&self, name: &[u8]) -> bool {
-        self.names.contains(name)
-            || match self.sink {
-                Leak::ToFile => names_secret(name),
-                _ => names_secret(name) || has_secret_word(name),
-            }
+        self.names.contains(name) || is_secret(name, self.sink)
     }
+}
+
+fn is_secret(name: &[u8], sink: Leak) -> bool {
+    names_secret(name) || sink != Leak::ToFile && has_secret_word(name)
 }
 
 fn is_client(word: &Word) -> bool {

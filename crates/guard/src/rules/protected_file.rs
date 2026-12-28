@@ -389,7 +389,7 @@ fn runs_files(name: &[u8]) -> bool {
     )
 }
 
-fn is_shell(name: &[u8]) -> bool {
+pub(super) fn is_shell(name: &[u8]) -> bool {
     is_one_of(
         name,
         "sh bash dash zsh ksh ash csh tcsh fish mksh yash rbash ssh",
@@ -891,6 +891,14 @@ impl Judge<'_> {
                     self.found(out, line, None);
                 }
             }
+            if command.name == Fact::Known(b"echo".to_vec()) {
+                let words: Vec<&Word> = output::after_name(command).collect();
+                self.names.is_script = true;
+                if self.names.in_words(&words, text) {
+                    self.found(out, b"echo".to_vec(), None);
+                }
+                self.names.is_script = false;
+            }
         }
         // An operand xargs adds can be `-e`, or a file of the list.
         let xargs = command.has_wrapper("xargs");
@@ -1189,7 +1197,10 @@ impl Judge<'_> {
     fn text(&mut self, word: &Word, text: &[u8], out: &Out) {
         if !matches!(out, Out::Text) {
             self.keep_parts(word, text);
-            if let Some(held) = self.holds_name(word, text) {
+            self.names.is_script = matches!(out, Out::Shell);
+            let held = self.holds_name(word, text);
+            self.names.is_script = false;
+            if let Some(held) = held {
                 self.found(out, held, None);
             }
         }
@@ -1350,6 +1361,9 @@ impl Judge<'_> {
     fn holds_name(&mut self, word: &Word, text: &[u8]) -> Option<Vec<u8>> {
         let Fact::Known(values) = &word.value else {
             let shown = shown(&word.pieces, text);
+            if self.names.in_words(&[word], text) {
+                return Some(shown);
+            }
             // More words than the facts keep, or than anyone counts.
             if word.pieces.iter().any(|p| p.part == Part::Brace) {
                 let all = braces::expand(&text[word.span.clone()]).unwrap_or_default();
