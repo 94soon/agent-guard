@@ -470,7 +470,7 @@ fn takes_a_name(words: &[Vec<u8>]) -> bool {
         podman nerdctl kubectl oc docker-compose podman-compose helm terraform conda mamba \
         micromamba uv poetry pipenv pdm rye hatch bundle virtualenv brew apt apt-get systemctl \
         rustup pre-commit which type command man open code vi vim nvim emacs fd fdfind heroku aws \
-        ssh-add";
+        ssh-add set unset";
     // These start programs of the project, or those of a package.
     const STARTERS: &str = "npx bunx pnpx npm pnpm yarn bun uv poetry pipenv pdm rye hatch bundle";
     let is_tool = |word: &[u8]| text::is_one_of(text::basename(word), TOOLS);

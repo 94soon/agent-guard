@@ -329,6 +329,7 @@ fn a_program_that_starts_another_lists_the_environment() {
             "make env",
             "make -C x env",
             "npm run test env",
+            "node -e \"async function run(x) { return x }; run('set up env')\"",
             "pnpm run env",
             "git checkout -- env",
             "git diff -x env",
