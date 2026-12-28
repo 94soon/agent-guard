@@ -8,6 +8,8 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use cmdfacts::text::is_one_of;
+
 use crate::repository;
 use crate::running::Running;
 
@@ -77,22 +79,31 @@ impl Git {
         })
     }
 
-    /// What the alias `name` stands for.
-    pub fn alias(&self, name: &str) -> Result<Option<String>, Error> {
+    /// What the alias `name` stands for, and whether git takes a wrong name for
+    /// the one that is most like it.
+    pub fn alias(&self, name: &str) -> Result<(Option<String>, bool), Error> {
         let is_plain = |b: u8| b.is_ascii_alphanumeric() || b == b'-';
-        if !name.bytes().all(is_plain) {
-            return Ok(None);
-        }
-        let names = format!(r"^alias\.{}(\.command)?$", name.to_ascii_lowercase());
+        let name = match name.bytes().all(is_plain) {
+            true => name.to_ascii_lowercase(),
+            // No alias has this name.
+            false => "-".to_owned(),
+        };
+        let names = format!(r"^(alias\.{name}(\.command)?|help\.autocorrect)$");
         let answer = self.ask(&["config", "-z", "--get-regexp", &names])?;
-        let answer = answer.unwrap_or_default();
+        let answer = String::from_utf8_lossy(&answer.unwrap_or_default()).into_owned();
         // The last one counts: `alias.NAME<LF>VALUE<NUL>`.
-        let last = answer.split(|b| *b == 0).rfind(|entry| !entry.is_empty());
-        let value = last.and_then(|entry| {
-            let at = entry.iter().position(|b| *b == b'\n')?;
-            Some(String::from_utf8_lossy(&entry[at + 1..]).into_owned())
+        let last = |section: &str| {
+            let mut entries = answer
+                .split('\0')
+                .filter(|entry| entry.starts_with(section));
+            let (_, value) = entries.next_back()?.split_once('\n')?;
+            Some(value.to_owned())
+        };
+        let corrects = last("help.").is_some_and(|value| {
+            let value = value.to_ascii_lowercase();
+            !is_one_of(value.as_bytes(), "0 false no off never show prompt")
         });
-        Ok(value)
+        Ok((last("alias."), corrects))
     }
 
     fn command(&self) -> Command {

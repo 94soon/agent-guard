@@ -21,7 +21,11 @@ pub enum Act {
         ignored: bool,
     },
     /// What is staged, and these files.
-    Commit(Files),
+    Commit {
+        files: Files,
+        /// Those that git does not know yet too.
+        untracked: bool,
+    },
     Push(Push),
     /// The subcommand is not known, so that it may be a commit.
     Any,
@@ -43,6 +47,8 @@ pub struct Globals {
     pub repository: Vec<OsString>,
     /// The aliases that `-c` makes.
     pub aliases: Vec<(String, String)>,
+    /// More aliases can come from somewhere else.
+    pub leads_config: bool,
     pub turns_off: bool,
     /// Which repository it is cannot be told.
     pub is_unsure: bool,
@@ -52,7 +58,12 @@ pub fn args(words: &[&Word]) -> Vec<Arg> {
     let mut args = Vec::new();
     for word in words {
         match &word.value {
-            Fact::Known(values) => args.extend(values.iter().map(|v| Some(v.bytes.clone()))),
+            Fact::Known(values) => args.extend(values.iter().map(|value| {
+                // `-?` can stand for `-a`. In the name of a file, git reads a glob
+                // like the shell.
+                let is_option = value.bytes.starts_with(b"-") && !value.globs.is_empty();
+                (!is_option).then(|| value.bytes.clone())
+            })),
             _ => args.push(None),
         }
     }
@@ -72,7 +83,9 @@ pub fn globals(args: &[Arg]) -> (Globals, Option<(&Arg, &[Arg])>) {
         };
         let equals = option.iter().position(|b| *b == b'=');
         let name = &option[..equals.unwrap_or(option.len())];
-        if !is_one_of(name, "-C -c --config-env --git-dir --work-tree --namespace") {
+        const WITH_VALUE: &str = "-C -c --config-env --git-dir --work-tree --namespace \
+                                  --attr-source --super-prefix";
+        if !is_one_of(name, WITH_VALUE) {
             continue;
         }
         let value = match equals {
@@ -95,9 +108,14 @@ pub fn globals(args: &[Arg]) -> (Globals, Option<(&Arg, &[Arg])>) {
                             .aliases
                             .push((key[6..].to_owned(), value.to_owned()));
                     }
+                    let key = key.to_ascii_lowercase();
+                    globals.leads_config |= is_alias && name != b"-c"
+                        || key.starts_with("include")
+                        || key == "help.autocorrect";
                 }
             }
-            (b"-c" | b"--config-env", None) => {}
+            (b"-c" | b"--config-env", None) => globals.leads_config = true,
+            (b"--attr-source" | b"--super-prefix", _) => {}
             (_, None) => globals.is_unsure = true,
             (b"-C", Some(folder)) => globals.folders.push(OsString::from_vec(folder)),
             (name, Some(value)) => {
@@ -252,20 +270,23 @@ fn commit(args: &[Arg], is_filled: bool) -> (Act, bool) {
         flags: "--all --patch --interactive",
     };
     let (mut is_all, mut turns_off) = (is_filled, false);
+    let mut is_interactive = false;
     let operands = walk(args, &known, |name, _| match name {
         b"-n" => turns_off = true,
-        b"-a" | b"-p" | b"--all" | b"--patch" | b"--interactive" | b"--pathspec-from-file" => {
-            is_all = true;
-        }
+        // Its menu can add a file.
+        b"--interactive" => (is_all, is_interactive) = (true, true),
+        b"-a" | b"-p" | b"--all" | b"--patch" | b"--pathspec-from-file" => is_all = true,
         name => turns_off |= skips_hooks(name),
     });
+    // A word that is not known can be this option.
+    let untracked = is_interactive || operands.is_open;
     let files = match operands {
         _ if is_all => Files::All,
         Operands { is_open: true, .. } => Files::All,
         Operands { named, .. } if !named.is_empty() => Files::Named(named),
         _ => Files::None,
     };
-    (Act::Commit(files), turns_off)
+    (Act::Commit { files, untracked }, turns_off)
 }
 
 fn push(args: &[Arg], is_filled: bool) -> (Act, bool) {
@@ -383,6 +404,12 @@ pub fn assignment_leads_elsewhere(raw: &[u8]) -> bool {
     is_one_of(&raw[..name_len(raw)], names)
 }
 
+/// Whether an assignment gives git other settings.
+pub fn assignment_leads_config(raw: &[u8]) -> bool {
+    let name = &raw[..name_len(raw)];
+    name.starts_with(b"GIT_CONFIG") || is_one_of(name, "HOME XDG_CONFIG_HOME")
+}
+
 /// Whether `git config` with these words changes where the hooks are.
 pub fn sets_hooks(args: &[Arg]) -> bool {
     let is_key = |arg: &Arg| {
@@ -447,7 +474,17 @@ mod tests {
             ("commit --no-gpg-sign", Files::None, true),
             ("commit --no-edit", Files::None, false),
         ] {
-            assert_eq!(act_of(text), (Act::Commit(files), turns_off), "{text}");
+            // Only a word that is not known can add a new file here.
+            let untracked = text == "commit ?";
+            let commit = Act::Commit { files, untracked };
+            assert_eq!(act_of(text), (commit, turns_off), "{text}");
+        }
+        for text in ["commit --interactive", "commit --inter -m x"] {
+            let commit = Act::Commit {
+                files: Files::All,
+                untracked: true,
+            };
+            assert_eq!(act_of(text), (commit, false), "{text}");
         }
     }
 
@@ -542,6 +579,18 @@ mod tests {
         assert_eq!(sub.unwrap().0.as_deref(), Some(&b"ci"[..]));
         let of = |text: &str| super::globals(&self::args(text)).0;
         assert!(of("-C ? commit").is_unsure);
+        let args = self::args("--attr-source HEAD commit");
+        assert_eq!(super::globals(&args).1, Some((&args[2], &args[3..])));
+        for (text, leads) in [
+            ("-c ? ci", true),
+            ("-c include.path=a ci", true),
+            ("-c help.autoCorrect=1 ci", true),
+            ("--config-env=alias.ci=X ci", true),
+            ("-c alias.ci=commit ci", false),
+            ("-c user.name=a ci", false),
+        ] {
+            assert_eq!(of(text).leads_config, leads, "{text}");
+        }
         assert!(of("-c core.hookspath=/dev/null commit").turns_off);
         assert!(of("--config-env=core.hooksPath=X commit").turns_off);
         assert!(of("-c commit.gpgsign=false commit").turns_off);

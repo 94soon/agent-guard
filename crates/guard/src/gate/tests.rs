@@ -411,15 +411,13 @@ fn a_command_that_may_commit_is_told_from_one_that_only_says_so() {
         repo.stops_at(command, "sub/a", 1);
     }
     for command in [
-        "f() { cat; }; ls git commit -m x",
-        "f() { cat; }; f; echo 'git commit -m x'",
         "f() { cat; }; sh -c 'git status'",
         "f() { cat; }; sh -c 'echo commit'",
         "./sh run 'git status'",
         "./sh run 'echo commit'",
-        "sh run 'git commit -m x'",
-        "./odd 'git commit -m x'",
-        "./odd git commit -m x",
+        "./odd git status",
+        "echo git commit -m x | grep 'git commit'",
+        "cat > note <<'E'\ngit commit -m x\nE",
         "ssh host 'git -c alias.ci=commit ci -m x'",
         "cd \"$DIR\"; git $VERB",
     ] {
@@ -427,6 +425,112 @@ fn a_command_that_may_commit_is_told_from_one_that_only_says_so() {
     }
     let command = "git -c core.hooksPath=x -c alias.ci=commit ci -m x";
     assert_eq!(repo.check(command), Err(Stop::ChecksOff));
+}
+
+#[test]
+fn a_commit_that_another_program_may_run_is_searched_for_secrets() {
+    let repo = Repo::new();
+    // Where nothing is secret, it passes, also with what cannot be read of it.
+    let commands = [
+        "eval git commit -m x",
+        "eval \"git commit -m x\"",
+        "stdbuf -oL git commit -m x",
+        "caffeinate git commit -m x",
+        "flock lock git commit -m x",
+        "busybox env git commit -m x",
+        "nice -5 git commit -m x",
+        "sudo --user x git commit -m x",
+        "timeout $T git commit -m x",
+        "watch git commit -m x",
+        "watch 'git commit -m x'",
+        "./odd git commit -m x",
+        "./odd 'git commit -m x'",
+        "sh run 'git commit -m x'",
+        "su -c 'cd sub && git commit -m x'",
+        "f() { \"$@\"; }; f git commit -m x",
+        "find . -name x -exec git commit -m x \\;",
+        "=git commit -m x",
+        "/usr/lib/git-core/git-commit -m x",
+        "git --attr-source HEAD commit -m x",
+        "echo commit | xargs git",
+        "cat <<'E' | bash\ngit commit -m x\nE",
+        "printf 'git commit -m x' | sh",
+        "cat > run.sh <<'E'\nset -e\ngit commit -m x\nE\nsh run.sh",
+        "cat > run.sh <<E\ngit commit -m \"$x\"\nE\nchmod +x run.sh; ./run.sh",
+        "python3 - <<'E'\nrun(['git', 'commit', '-m', 'x'])\nE",
+        "cd \"$DIR\"; ./odd git commit -m x",
+        "./odd 'git commit -m x ../../outside'",
+    ];
+    commands.iter().for_each(|command| repo.passes(command));
+    repo.write("r/sub/a", "SECRET\n");
+    repo.git("r", "add .");
+    for command in commands {
+        repo.stops_at(command, "sub/a", 1);
+    }
+    repo.git("r", "commit -qm two");
+    for command in [
+        "./odd git push",
+        "git-push origin main",
+        "find . -maxdepth 0 -exec git push \\;",
+        "printf 'git push' > run.sh; sh run.sh",
+    ] {
+        repo.stops_at(command, "sub/a", 1);
+    }
+}
+
+#[test]
+fn a_new_file_that_a_commit_may_add_is_looked_at() {
+    let repo = Repo::new();
+    repo.write("r/new", "SECRET\n");
+    for command in [
+        "git commit --interactive",
+        "git commit $FLAGS -m x",
+        "git commit -m x \"$FILE\"",
+    ] {
+        repo.stops_at(command, "new", 1);
+    }
+    for command in [
+        "git commit -am x",
+        "git commit -m \"$NOTE\"",
+        "git commit -p",
+    ] {
+        repo.passes(command);
+    }
+    repo.write("r/clean", "SECRET\n");
+    // The glob can stand for an option.
+    repo.stops_at("git commit -? -m x", "clean", 1);
+}
+
+#[test]
+fn an_alias_from_other_settings_may_stand_for_a_commit() {
+    let repo = Repo::new();
+    let commands = [
+        "XDG_CONFIG_HOME=x git ci -m x",
+        "GIT_CONFIG_GLOBAL=x git ci -m x",
+        "export HOME=x; git ci -m x",
+        "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.ci GIT_CONFIG_VALUE_0=commit git ci -m x",
+        "git -c include.path=x ci -m x",
+        "git -c help.autocorrect=1 comit -m x",
+    ];
+    commands.iter().for_each(|command| repo.passes(command));
+    repo.write("r/clean", "SECRET\n");
+    repo.git("r", "add .");
+    for command in commands {
+        repo.stops_at(command, "clean", 1);
+    }
+    for command in ["git comit -m x", "HOME=x git status", "HOME=x ls; git st"] {
+        repo.passes(command);
+    }
+    repo.git("r", "config help.autocorrect 10");
+    repo.stops_at("git comit -m x", "clean", 1);
+    repo.git("r", "config help.autocorrect never");
+    repo.passes("git comit -m x");
+    // The alias of the repository that the command names.
+    repo.git("r", "config alias.ci commit");
+    let top = repo.folder.path().join("r");
+    let top = top.display();
+    let named = format!("cd ../home; git --git-dir {top}/.git --work-tree {top} ci -m x");
+    repo.stops_at(&named, "clean", 1);
 }
 
 #[test]
