@@ -242,34 +242,63 @@ fn a_withheld_output_has_the_form_of_its_tool() {
 }
 
 #[test]
-fn only_a_withheld_output_waits_for_the_input() {
-    let plugin = plugin("open-input", None);
-    for host in ["claude", "codex"] {
-        for event in EVENTS {
-            if (host, event) == ("claude", "hook-post-tool") {
-                continue;
-            }
-            let mut child = Command::new("sh")
-                .arg(plugin.path().join("hooks/run"))
-                .args([host, event])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .unwrap();
-            // The input stays open here.
-            let input = child.stdin.take();
-            let start = Instant::now();
-            let ends = loop {
-                let ended = child.try_wait().unwrap();
-                if ended.is_some() || start.elapsed() > Duration::from_secs(20) {
-                    break ended;
+fn the_answer_of_a_dead_program_does_not_depend_on_the_input() {
+    // A shell may add the number of the process that died.
+    let said = |output: &Output| {
+        let errors = String::from_utf8_lossy(&output.stderr);
+        let why = errors.lines().last().unwrap_or_default().to_string();
+        (output.status.code(), output.stdout.clone(), why)
+    };
+    let large = "x".repeat(300_000);
+    for (name, program) in [("large-none", None), ("large-dead", Some("kill -9 $$"))] {
+        let plugin = plugin(name, program);
+        let shells = ["/bin/sh", "/bin/dash", "/bin/bash", "/bin/zsh"];
+        for shell in shells.iter().filter(|shell| Path::new(shell).exists()) {
+            for (host, event) in ["claude", "codex"]
+                .iter()
+                .flat_map(|host| EVENTS.map(|event| (*host, event)))
+            {
+                let row = format!("{name} {shell} {host} {event}");
+                let start = || {
+                    let mut command = Command::new(shell);
+                    command
+                        .arg(plugin.path().join("hooks/run"))
+                        .args([host, event])
+                        .stdin(Stdio::piped())
+                        .stdout(Stdio::piped())
+                        .stderr(Stdio::piped());
+                    command
+                };
+                let expected = said(&answer(&mut start()));
+                assert!(expected.2.contains("the check did not finish"), "{row}");
+
+                // The host can write all of it.
+                let mut child = start().spawn().unwrap();
+                let written = child.stdin.take().unwrap().write_all(large.as_bytes());
+                let output = child.wait_with_output().unwrap();
+                assert!(written.is_ok(), "{row}: {written:?}");
+                assert_eq!(said(&output), expected, "{row}");
+
+                // Only the form of a withheld output needs the whole input.
+                if (host, event) == ("claude", "hook-post-tool") {
+                    continue;
                 }
-                sleep(Duration::from_millis(5));
-            };
-            drop(input);
-            child.wait().unwrap();
-            assert!(ends.is_some(), "{host} {event}");
+                let mut child = start().spawn().unwrap();
+                let input = child.stdin.take();
+                let begin = Instant::now();
+                let ended = loop {
+                    let ended = child.try_wait().unwrap();
+                    if ended.is_some() || begin.elapsed() > Duration::from_secs(20) {
+                        break ended;
+                    }
+                    sleep(Duration::from_millis(5));
+                };
+                assert!(ended.is_some(), "{row}: waits for the end of the input");
+                // Nothing that is left keeps the output open.
+                let output = child.wait_with_output().unwrap();
+                assert_eq!(said(&output), expected, "{row}");
+                drop(input);
+            }
         }
     }
 }
