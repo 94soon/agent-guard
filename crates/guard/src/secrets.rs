@@ -74,7 +74,11 @@ fn beside_names() -> Filter {
     // The words of the names, with what may stand before and behind them.
     const NAME: &str = r"[\w.-]*(?:passw(?:or)?d|passphrase|db[_-]?pass|secret|token|(?:secret|session|api|access|private|signing|encryption)[_-]?key|credential|bearer|webhook|[_-](?:pat|pwd))(?:[_-][a-z0-9]+)*";
     const KEYWORDS: &str = r#"["passw", "passphrase", "dbpass", "db_pass", "db-pass", "secret", "token", "sessionkey", "session_key", "session-key", "apikey", "api_key", "api-key", "accesskey", "access_key", "access-key", "privatekey", "private_key", "private-key", "signingkey", "signing_key", "signing-key", "encryptionkey", "encryption_key", "encryption-key", "credential", "bearer", "webhook", "_pat", "-pat", "_pwd", "-pwd"]"#;
+    // A word that looks like a value, in the same line or the two below it.
+    const NEARBY: &str = r"[^\n]{0,160}?(?:\n[^\n]{0,80}?){0,2}(?:^|[^\w@#$%^&*!+/.=-])((?:[\w@#$%^&*!+./=-]*(?:[a-z][\w@#$%^&*!+.=-]*[0-9]|[0-9][\w@#$%^&*!+.=-]*[a-z]|[a-z0-9][@#$%^&*!][a-z0-9])[\w@#$%^&*!+/=-]*)|[a-z]{3,}[@#$%^*]+|[@#$%^*]+[a-z]{3,}|(?-i:[A-Za-z]*(?:[a-z][A-Z]{2}|[a-z][A-Z][a-z][A-Z])[A-Za-z]*)|#[0-9]{7,}|[0-9](?:\.?[0-9]){3,})(?:[^\w@#$%^&*+/-]|$)";
     let rules = include_str!("secrets/beside-names.toml")
+        .replace("ALLOWED", include_str!("secrets/no-values.toml"))
+        .replace("NEARBY", NEARBY)
         .replace("KEYWORDS", KEYWORDS)
         .replace("NAME", NAME);
     Filter::with_configs(&[&rules]).expect("the rules of this crate can be read")

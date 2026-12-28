@@ -83,6 +83,59 @@ pub(super) fn values() -> (Fake, Fake) {
 }
 
 #[test]
+fn a_value_behind_words_a_ticket_or_a_path_is_found() {
+    let scanner = Scanner::default();
+    let (value, mixed) = values();
+    let finds = |text: &str| {
+        let output = scanner.find_in_output(text.as_bytes(), &[]).unwrap();
+        let prompt = scanner.find_in_prompt(text.as_bytes()).unwrap();
+        (output, !prompt.is_empty())
+    };
+    for text in [
+        "db password: must be VALUE today",
+        "db password: should be VALUE from now",
+        "API token: will be VALUE soon",
+        "API_TOKEN: AB-123 is VALUE now",
+        "API_TOKEN: #123 VALUE",
+        "API_TOKEN: xxxxxxxx VALUE",
+        "API_TOKEN=/etc/app/VALUE",
+        "API_TOKEN=/etc/app/token # VALUE",
+        "API_TOKEN=/etc/app/token\nVALUE",
+        "secret: `PUT /v1/secret` with VALUE",
+    ] {
+        for value in [value.value(), mixed.value()] {
+            let text = text.replace("VALUE", value);
+            let at = text.find(value).unwrap();
+            let (found, stops) = finds(&text);
+            let is_found = |item: &Found| item.start <= at && item.end >= at + value.len();
+            let shape = text.replace(value, "#");
+            assert!(found.iter().any(is_found), "{shape}: {found:?} for {at}");
+            assert!(stops, "{shape}");
+        }
+    }
+    for text in [
+        "API_TOKEN: AB-123 is done since 2026-01-02 and v1.2.3",
+        "client secret: must be a 12-character text for sha256",
+        "API_TOKEN=/etc/ssl/id_ed25519",
+        "API_TOKEN=/etc/app/server1.pem",
+    ] {
+        let (found, _) = finds(text);
+        let is_own = |item: &Found| item.rule.starts_with("value-");
+        assert!(!found.iter().any(is_own), "{text}: {found:?}");
+    }
+    // Words between slashes are a file only below a folder of the system.
+    for (text, stops) in [
+        ("DB_PASSWORD=/quiet/harbor", true),
+        ("API_TOKEN=/quiet/harbor.txt", true),
+        ("DB_PASSWORD=/etc/quiet/harbor", false),
+        ("DB_PASSWORD=~/quiet/harbor", false),
+        ("client secret: /quiet/harbor", false),
+    ] {
+        assert_eq!(finds(text).1, stops, "{text}");
+    }
+}
+
+#[test]
 fn a_value_that_is_not_right_behind_its_name_is_found() {
     let scanner = Scanner::default();
     let (value, mixed) = values();

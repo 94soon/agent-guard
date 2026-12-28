@@ -33,6 +33,30 @@ static FIRST: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 static MORE_WORDS: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[ \t]+\p{L}+[ \t]+\p{L}+"));
+/// The start of a file. Behind `=`, other words between slashes can be a value.
+static ROOT: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(r"^(?:[^/]|/(?:run|etc|var|home|Users|opt|srv|tmp|mnt|secrets|usr)/)")
+});
+static ASSIGNS: LazyLock<Regex> = LazyLock::new(|| pattern(r#"=[ \t]*\\?["'`]?$"#));
+/// `error: token: `, where a program says what is wrong with the token.
+static STATUS: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r#"(?i)(?:^|[ \t\r])(?:error|warning|info|note|debug|fatal|hint)[ \t]*:[ \t]*[\w.-]+[ \t]*:[ \t]*["'`]?$"#,
+    )
+});
+/// What it says then: a word, a time, or a sentence.
+static SAYS: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r"(?x)^(?:
+            [A-Za-z]?[a-z]{1,15}(?:-[a-z]{1,15})?
+            | (?:[0-9]{4}-[0-9]{2}-[0-9]{2}T?)?(?:[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,9})?)?(?:Z|[+-][0-9]{2}:?[0-9]{2})?)?
+            | [A-Za-z]{2,15}(?:\x20(?:[A-Za-z]{1,15}|[0-9]{1,4})){2,}
+        )$",
+    )
+});
+static TIME: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.,][0-9]+)?Z?")
+});
 static COMMIT: LazyLock<Regex> = LazyLock::new(|| pattern(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})\.$"));
 static NAMES_COMMIT: LazyLock<Regex> = LazyLock::new(|| {
     pattern(r"(?i)[ \t](?:commit|sha|rev|revision|merge|head|tree)[ \t]*:[ \t]{1,3}$")
@@ -70,14 +94,49 @@ pub fn says_no_value(text: &[u8], found: &Found) -> bool {
     };
     let mut near = after.split(|b| *b == b'\n').take(1 + LINES_BELOW);
     // Words behind an open path can be a password with blanks.
-    let is_alone = || WORDS.is_match(value) && ENDS.is_match(after);
-    (is_alone() || is_sentence()) && !near.any(|line| VALUE.is_match(line))
+    let is_alone = || {
+        let is_file = ROOT.is_match(value) || !ASSIGNS.is_match(before);
+        (WORDS.is_match(value) && is_file || SAYS.is_match(value) && STATUS.is_match(before))
+            && ENDS.is_match(after)
+    };
+    let looks_secret = |line: &[u8]| VALUE.is_match(&TIME.replace_all(line, &b""[..]));
+    (is_alone() || is_sentence()) && !near.any(looks_secret)
 }
 
 #[cfg(test)]
 mod tests {
     use crate::secrets::Scanner;
     use crate::secrets::tests::values;
+
+    #[test]
+    fn what_a_status_line_says_of_a_secret_is_no_value() {
+        let scanner = Scanner::default();
+        let passes = |text: &str| scanner.find_in_prompt(text.as_bytes()).unwrap().is_empty();
+        let (value, mixed) = values();
+        let ends = [
+            "not-found",
+            "Missing",
+            "2026-01-02",
+            "2026-01-02T03:04:05",
+            "2026-01-02T03:04:05Z",
+            "2026-01-02T03:04:05.678+00:00",
+            "03:04:05",
+            "\"must be at least 12 characters\"",
+            "\"expired in 2026 already\"",
+        ];
+        for level in ["error", "WARNING", "2026-01-02T03:04:05Z fatal"] {
+            for end in ends {
+                let text = format!("{level}: api_key: {end}");
+                assert!(passes(&text), "{text}");
+                assert!(passes(&format!("{text}\n{text}")), "{text}");
+                assert!(!passes(&format!("{text} {}", value.value())), "{text}");
+                assert!(!passes(&format!("{text}\n{}", mixed.value())), "{text}");
+            }
+            for value in [value.value(), mixed.value()] {
+                assert!(!passes(&format!("{level}: api_key: {value}")));
+            }
+        }
+    }
 
     #[test]
     fn words_about_a_secret_pass_and_a_value_near_them_does_not() {
