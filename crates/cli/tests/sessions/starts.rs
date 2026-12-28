@@ -4,10 +4,9 @@ use std::time::{Duration, Instant};
 
 use super::*;
 
-/// What `doctor` says of a Codex that is this shell script, and what it sent to
-/// it.
-fn ask_codex(name: &str, script: &str) -> (Session, String, String) {
-    let mut session = Session::new(name);
+/// What `doctor` says of a Codex that is this shell script, which can keep what
+/// it hears.
+fn ask_codex(session: &mut Session, script: &str) -> String {
     let bin = session.path("bin");
     fs::create_dir(&bin).unwrap();
     let head = "#!/bin/sh\nhear() { read -r line; echo \"$line\" >>\"$HOME/heard\"; }\n";
@@ -16,10 +15,7 @@ fn ask_codex(name: &str, script: &str) -> (Session, String, String) {
     session.variables.push(("PATH", path));
     let output = session.command(PROGRAM).arg("doctor").output().unwrap();
     let said = String::from_utf8(output.stdout).unwrap();
-    let said = said.lines().filter(|line| line.contains("Codex"));
-    let said = said.collect();
-    let heard = fs::read_to_string(session.path("heard")).unwrap_or_default();
-    (session, said, heard)
+    said.lines().filter(|line| line.contains("Codex")).collect()
 }
 
 /// A Codex that lists the hooks of the plugin, `change` with each.
@@ -45,8 +41,10 @@ fn listing(errors: Value, change: impl Fn(&mut Value)) -> String {
 
 #[test]
 fn codex_is_asked_about_the_hooks_that_the_plugin_has() {
-    let (session, said, heard) = ask_codex("codex-trusts", &listing(json!([]), |_| ()));
+    let mut session = Session::new("codex-trusts");
+    let said = ask_codex(&mut session, &listing(json!([]), |_| ()));
     assert!(said.contains("Codex trusts the hooks"), "{said}");
+    let heard = fs::read_to_string(session.path("heard")).unwrap();
     let heard: Vec<Value> = heard.lines().map(|line| line.parse().unwrap()).collect();
     let methods: Vec<_> = heard.iter().map(|call| &call["method"]).collect();
     assert_eq!(methods, ["initialize", "initialized", "hooks/list"]);
@@ -59,7 +57,7 @@ fn codex_is_asked_about_the_hooks_that_the_plugin_has() {
             hook["trustStatus"] = "modified".into();
         }
     });
-    let (_, said, _) = ask_codex("codex-modified", &modified);
+    let said = ask_codex(&mut Session::new("codex-modified"), &modified);
     assert!(said.contains("Codex skips these hooks"), "{said}");
     assert!(said.contains(": stop."), "{said}");
 }
@@ -67,30 +65,22 @@ fn codex_is_asked_about_the_hooks_that_the_plugin_has() {
 #[test]
 fn a_codex_that_does_not_answer_is_never_said_to_trust_the_hooks() {
     let hello = "hear; echo '{\"id\":1,\"result\":{}}'; hear; hear";
-    for (name, script, why) in [
-        ("ends", "exit 1", "it did not answer initialize"),
+    let silent = "it did not answer initialize";
+    for (script, why) in [
+        ("exit 1", silent),
+        ("hear; echo '{\"id\":1'", silent),
+        ("hear; echo '{\"id\":7,\"result\":{}}'", silent),
         (
-            "broken",
-            "hear; echo '{\"id\":1'",
-            "it did not answer initialize",
-        ),
-        (
-            "other",
-            "hear; echo '{\"id\":7,\"result\":{}}'",
-            "it did not answer initialize",
-        ),
-        (
-            "refuses",
             "hear; echo '{\"id\":1,\"error\":{}}'",
             "it refused initialize",
         ),
-        ("no-list", hello, "it did not answer hooks/list"),
+        (hello, "it did not answer hooks/list"),
     ] {
-        let (_, said, _) = ask_codex(&format!("codex-{name}"), script);
-        assert!(said.contains("is not known: "), "{name}: {said}");
+        let said = ask_codex(&mut Session::new("codex-silent"), script);
+        assert!(said.contains("is not known: "), "{script}: {said}");
         // The pipe can close before or after the question is written.
         let is_closed = said.contains("Broken pipe");
-        assert!(said.contains(why) || is_closed, "{name}: {said}");
+        assert!(said.contains(why) || is_closed, "{script}: {said}");
     }
 }
 
@@ -98,7 +88,8 @@ fn a_codex_that_does_not_answer_is_never_said_to_trust_the_hooks() {
 fn a_codex_that_hangs_is_ended_with_the_programs_it_started() {
     let start = Instant::now();
     let hangs = "sleep 60 & echo $! >\"$HOME/pid\"; wait";
-    let (session, said, _) = ask_codex("codex-hangs", hangs);
+    let mut session = Session::new("codex-hangs");
+    let said = ask_codex(&mut session, hangs);
     assert!(start.elapsed() < Duration::from_secs(20));
     assert!(said.contains("it did not answer initialize"), "{said}");
     let pid = fs::read_to_string(session.path("pid")).unwrap();
@@ -117,16 +108,10 @@ fn a_codex_that_hangs_is_ended_with_the_programs_it_started() {
 
 #[test]
 fn the_user_can_keep_the_doctor_from_starting_codex() {
-    let session = Session::new("codex-off");
+    let mut session = Session::new("codex-off");
     session.set("settings", "AGENT_GUARD_CODEX_TRUST_CHECK=off\n");
-    fs::create_dir(session.path("bin")).unwrap();
-    let codex = "#!/bin/sh\n: >\"$HOME/started\"\n";
-    common::write_program(&session.path("bin/codex"), codex);
-    let path = format!("{}:/usr/bin:/bin", session.path("bin").display());
-    let mut doctor = session.command(PROGRAM);
-    let doctor = doctor.arg("doctor").env("PATH", path).output().unwrap();
-    assert!(doctor.status.success(), "{doctor:?}");
-    assert!(!session.path("started").exists());
+    assert_eq!(ask_codex(&mut session, "echo >\"$HOME/heard\""), "");
+    assert!(!session.path("heard").exists());
 }
 
 /// Blocks a signal the way a host with threads of its own can leave it.

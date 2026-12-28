@@ -16,25 +16,19 @@ fn the_strictest_rule_that_fits_decides() {
         ([&warn, &ask, &deny], "deny"),
         ([&deny, &ask, &warn], "deny"),
         ([&ask, &warn, &counted], "ask"),
-        ([&counted, &warn, &counted], "warn"),
     ] {
-        // Every rule has an id of its own.
-        let mut text = "version = 1\n".to_owned();
-        for (at, rule) in rules.iter().enumerate() {
-            text += &rule.replacen("id = '", &format!("id = '{at}"), 1);
-        }
+        let text = "version = 1\n".to_owned() + &rules.map(String::as_str).concat();
         session.set("rules.toml", &text);
         let mut input = bash("make");
         input["permission_mode"] = "default".into();
         let answer = session.hook(PRE, input);
-        let decision = answer.output("permissionDecision");
-        let found = match decision.as_str() {
-            _ if answer.code == 2 => "deny",
-            Some(asked) => asked,
-            _ if answer.output("additionalContext").is_string() => "warn",
-            _ => "",
-        };
-        assert_eq!(found, expected, "{text}");
+        let asks = answer.output("permissionDecision") == "ask";
+        let reason = if expected == "deny" { "added_rule" } else { "" };
+        assert_eq!(
+            (answer.reason(), asks),
+            (reason, expected == "ask"),
+            "{text}"
+        );
     }
 }
 

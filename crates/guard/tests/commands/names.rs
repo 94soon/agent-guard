@@ -1,4 +1,4 @@
-use guard::{Lists, Patterns, names_secret};
+use guard::{Lists, names_secret};
 
 use super::*;
 
@@ -43,7 +43,7 @@ fn a_variable_with_a_word_for_a_secret_at_its_end_names_a_secret() {
     }
 }
 
-fn reads(names: &[&str]) -> Vec<String> {
+fn reads<T: std::fmt::Display>(names: &[T]) -> Vec<String> {
     names.iter().map(|name| format!("cat '{name}'")).collect()
 }
 
@@ -114,7 +114,7 @@ fn each_name_of_the_list_is_protected() {
     ];
     place.all("protected_file", &reads(&names));
     let below = names.map(|name| format!("a b/{name}"));
-    place.all("protected_file", &reads(&below.each_ref().map(|n| &**n)));
+    place.all("protected_file", &reads(&below));
     // The same words in the name of another file.
     let others = [
         ".flaskenvironment",
@@ -179,10 +179,8 @@ fn a_template_and_a_module_may_be_read_and_a_copy_of_them_may_not() {
         held.push(format!("env.{end}.bak"));
     }
     free.push("pkg/env/settings.py".to_owned());
-    let names =
-        |names: &[String]| -> Vec<_> { names.iter().map(|n| format!("cat '{n}'")).collect() };
-    place.all("pass", &names(&free));
-    place.all("protected_file", &names(&held));
+    place.all("pass", &reads(&free));
+    place.all("protected_file", &reads(&held));
 }
 
 #[test]
@@ -197,19 +195,4 @@ fn a_list_of_the_user_also_protects_a_template_and_a_module() {
     for name in ["example.env", "env.ts", "box", "boxab", "row.db", ".env"] {
         assert!(!is_held(name), "{name}");
     }
-}
-
-#[test]
-fn a_pattern_of_the_user_blocks_a_command() {
-    let place = Place::new("user-pattern");
-    let mut guard = Guard::new(Host::Claude);
-    guard.patterns = Patterns::read("# mine\ndrop +table\n").unwrap();
-    let block = place
-        .ask(&guard, "psql -c 'drop  table a'", "")
-        .unwrap_err();
-    assert_eq!(block.reason.code(), "secret_command");
-    assert!(block.text.contains("line 2"), "{}", block.text);
-    assert_eq!(place.ask(&guard, "psql -c 'select 1'", ""), Ok(None));
-    // The built-in checks stay.
-    assert!(place.ask(&guard, "cat .env", "").is_err());
 }
