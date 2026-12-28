@@ -1119,7 +1119,138 @@ fn text_that_is_too_large_to_follow_blocks() {
     let start = std::time::Instant::now();
     assert!(leak(&(values + &run)).is_some());
     assert!(start.elapsed().as_secs() < 20);
-    assert!(leak(&format!("python3 -c '{}'", "system(".repeat(20_000))).is_some());
+}
+
+// Functions that call themselves and each other, and lists that are used again
+// and again. LAST is one more call of a function that starts a program.
+#[test]
+fn functions_that_call_themselves_have_the_answer_of_what_they_start() {
+    let retry = |inner: &str, times: usize, calls: usize| {
+        let inner = format!("    if r: return run({inner}, n - 1)\n").repeat(times);
+        let calls = "run('git fetch')\n".repeat(calls);
+        format!(
+            "def run(c, n=3):\n    r = subprocess.run(c, shell=True)\n{inner}    return r\n{calls}LAST"
+        )
+    };
+    let mut codes = Vec::new();
+    for times in 1..=4 {
+        for calls in [1, 5, 20] {
+            codes.extend(["c", "c + ' -v'"].map(|inner| retry(inner, times, calls)));
+        }
+    }
+    let all = |len: usize, line: &dyn Fn(usize) -> String| {
+        (0..len).map(line).collect::<Vec<_>>().concat()
+    };
+    codes.extend([
+        "def run(p):\n    for n in os.listdir(p):\n        p = os.path.join(p, n)\n        if os.path.isdir(p):\n            run(p)\n        elif n.endswith('.zip'):\n            subprocess.run(['unzip', p, '-d', p + '.d'])\n            run(p + '.d')\n    subprocess.run(p, shell=True)\nrun('.')\nLAST".to_string(),
+        "def run(node, path):\n    if node.kind == 'dir':\n        for n in node.all: run(n, path + '/' + n.name)\n    elif node.kind == 'link': run(node.to, path)\n    elif node.kind == 'pair':\n        run(node.left, path + '/l')\n        run(node.right, path + '/r')\n    else: subprocess.run(node, shell=True)\nrun(root, 'src')\nLAST".to_string(),
+        // Each calls each, with a longer text.
+        all(8, &|at| {
+            let calls = all(8, &|to| format!("    f{to}(c + 'x')\n"));
+            format!("def f{at}(c):\n{calls}    subprocess.run(c, shell=True)\n")
+        }) + "f0('a')\ndef run(c): subprocess.run(c, shell=True)\nLAST",
+        // A chain of functions, which is long only in the second.
+        all(8, &|at| format!("def f{at}(c): return f{}(c)\n", at + 1))
+            + "def f8(c): subprocess.run(c, shell=True)\ndef run(c): f0(c)\nLAST",
+        all(50, &|at| format!("def f{at}(c): return f{}(c)\n", at + 1))
+            + "def f50(c): subprocess.run(c, shell=True)\ndef run(c): f0(c)\nLAST",
+        format!(
+            "def run(c): subprocess.run(c, shell=True)\nL = [{}]\n{}LAST",
+            all(100, &|at| format!("'file{at}.py', ")),
+            "for f in L:\n    run(f'ruff {f}')\n".repeat(60),
+        ),
+        format!("def run(c): os.system(c)\n{}\nLAST", "system(".repeat(20_000)),
+    ]);
+    let mut commands = Vec::new();
+    for code in codes {
+        for (last, expected) in [
+            ("pass", None),
+            ("run('make test')", None),
+            ("run('gh auth token')", Some(Leak::Store)),
+            ("run('env')", Some(Leak::Environment)),
+        ] {
+            let code = code.replace("LAST", last);
+            let code = format!("python3 - <<'E'\nimport os, subprocess\n{code}\nE");
+            commands.push((code, expected));
+        }
+    }
+    let cases = (0..400).map(|at| {
+        format!(
+            "test('{at}', () => {{ const r = cli('add', dir, 'n{at}'); expect(r).toBe(0); }});\n"
+        )
+    });
+    let node = format!(
+        "cat > a.test.js <<'E'\nconst cli = (...a) => spawnSync(process.execPath, ['cli.js', ...a]);\n{}E\nnode --test a.test.js",
+        cases.collect::<Vec<_>>().concat()
+    );
+    commands.push((node, None));
+    each(&commands);
+}
+
+#[test]
+fn a_remainder_and_a_format_in_ruby_start_no_list() {
+    let mut commands = Vec::new();
+    for (text, expected) in [
+        ("make test", None),
+        ("gh auth token", Some(Leak::Store)),
+        ("env", Some(Leak::Environment)),
+    ] {
+        for code in [
+            "system(\"echo\", (total%60).to_s)",
+            "system(\"make\", \"-j\", (n%4).to_s)",
+            "x = (i%2)\nsystem(\"git show #{x}\")",
+            "x = (i %2)\nsystem(\"git show #{x}\")",
+            "x = (\"%02d\" %n)\nsystem(\"git show #{x}\")",
+            "x = (\"%s-%s\" %[a, b])\nsystem(\"git show #{x}\")",
+            "def show(n)\n  system(\"echo #{n}\")\nend\nshow((total%60))",
+            "files = (%w[\n  a.rb\n  b.rb\n])\nsystem(\"ruby\", *files)",
+        ] {
+            let code = format!("{code}\nsystem((n%2).to_s, 'x')\nc = '{text}'\nsystem(c)");
+            commands.push((format!("ruby - <<'E'\n{code}\nE"), expected));
+            commands.push((format!("cat > a.rb <<'E'\n{code}\nE\nruby a.rb"), expected));
+        }
+    }
+    each(&commands);
+}
+
+#[test]
+fn a_name_in_a_table_is_no_command() {
+    let table = |loops: &str, text: &str| {
+        format!("python3 - <<'E'\nimport subprocess\nfor name, cmd in {loops}:\n    subprocess.run(cmd)\nE")
+            .replace("TEXT", text)
+    };
+    let mut commands = Vec::new();
+    for loops in [
+        "[(\"env\", [TEXT]), (\"test\", [\"pytest\", \"-q\"])]",
+        "[(\"test\", [\"pytest\", \"-q\"]), (\"env\", [TEXT])]",
+        "{\"env\": [TEXT], \"db\": [\"make\", \"db\"]}.items()",
+    ] {
+        for (text, expected) in [
+            ("\"python3\", \"-m\", \"venv\", \".venv\"", None),
+            ("\"env\", \"--version\"", None),
+            ("\"make\", \"env\"", None),
+            ("\"gh\", \"auth\", \"token\"", Some(Leak::Store)),
+            ("\"env\"", Some(Leak::Environment)),
+        ] {
+            commands.push((table(loops, text), expected));
+        }
+    }
+    for (scripts, expected) in [
+        ("\"export\": \"next export\"", None),
+        ("\"set\": \"node set.js\"", None),
+        ("\"export\": \"gh auth token\"", Some(Leak::Store)),
+        ("\"x\": \"env\"", Some(Leak::Environment)),
+    ] {
+        for file in [
+            "{\"scripts\": {SCRIPTS}}",
+            "{\n  \"scripts\": {\n    SCRIPTS\n  }\n}",
+        ] {
+            let file = file.replace("SCRIPTS", scripts);
+            let command = format!("cat > package.json <<'E'\n{file}\nE\nnpm run x");
+            commands.push((command, expected));
+        }
+    }
+    each(&commands);
 }
 
 #[test]

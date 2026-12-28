@@ -3,7 +3,7 @@
 //! give.
 
 use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::LazyLock;
 
@@ -24,8 +24,15 @@ pub const UNKNOWN: &[u8] = b"_";
 const MOST_VALUES: usize = 64;
 /// How many texts that are added to a variable are kept together.
 const MOST_SUMS: usize = 16;
-/// How far a function of the code that calls another is followed.
+/// How far a variable that is made of another is followed.
 const DEEPEST: usize = 6;
+/// How far a function of the code that calls another is followed.
+const MOST_FUNCTIONS: usize = 32;
+/// How many expressions in each other are read, as each takes a part of the
+/// stack.
+const MOST_INNER: usize = 60;
+/// How much of a call is read once all that may be read is used up.
+const A_FEW: usize = 256;
 
 /// An expression, as far as it says which text comes out.
 #[derive(Clone, Debug, PartialEq)]
@@ -45,9 +52,19 @@ pub enum Value {
     Split(Box<Value>),
     /// `" ".join(a)`
     Line(Box<Value>),
-    /// What a loop takes out of a list, or out of the lists in it.
-    Each(Box<Value>, bool),
+    /// What a loop takes out of a list.
+    Each(Box<Value>, Place),
     Unknown,
+}
+
+/// Which part of each value a loop gives to a name.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Place {
+    Whole,
+    /// `for a, b in x`: the place of the name, and how many names there are.
+    Of(usize, usize),
+    /// The argument that `starmap` makes of it.
+    Arg(usize),
 }
 
 #[derive(Clone, Debug)]
@@ -57,13 +74,39 @@ pub struct Arg {
 }
 
 /// A value once the names in it are known.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Flat {
     Text(Vec<u8>),
     List(Vec<Vec<u8>>),
 }
 
 impl Flat {
+    // What it takes to copy it.
+    fn len(&self) -> usize {
+        match self {
+            Flat::Text(text) => 1 + text.len() / 16,
+            Flat::List(words) => 1 + words.len(),
+        }
+    }
+
+    // Puts the other behind it.
+    fn add(&mut self, other: &Flat) {
+        if let (Flat::Text(text), Flat::Text(more)) = (&mut *self, other) {
+            text.extend(more);
+            return;
+        }
+        // A text beside a list is one more word.
+        let mut words = match std::mem::replace(self, Flat::List(Vec::new())) {
+            Flat::Text(text) if text.is_empty() => Vec::new(),
+            own => own.words(),
+        };
+        match other {
+            Flat::Text(text) => words.push(text.clone()),
+            Flat::List(more) => words.extend(more.iter().cloned()),
+        }
+        *self = Flat::List(words);
+    }
+
     fn words(self) -> Vec<Vec<u8>> {
         match self {
             Flat::Text(text) => vec![text],
@@ -73,7 +116,7 @@ impl Flat {
 }
 
 /// What the names mean in one call of a function.
-pub type Env = HashMap<Vec<u8>, Vec<Flat>>;
+pub type Env = BTreeMap<Vec<u8>, Vec<Flat>>;
 
 pub struct Function {
     name: Vec<u8>,
@@ -133,8 +176,12 @@ pub struct Code<'a> {
     by_name: HashMap<Vec<u8>, Vec<usize>>,
     assigned: RefCell<HashMap<Vec<u8>, Rc<Vec<Value>>>>,
     loops: OnceCell<Vec<(Vec<u8>, Value)>>,
+    /// The functions that were followed, each with what it got.
+    seen: RefCell<HashSet<(usize, Env)>>,
     /// How many bytes may still be read or made.
     left: Cell<usize>,
+    /// Whether something was not followed to its end.
+    is_cut: Cell<bool>,
 }
 
 impl<'a> Code<'a> {
@@ -151,14 +198,33 @@ impl<'a> Code<'a> {
             by_name,
             assigned: RefCell::default(),
             loops: OnceCell::new(),
+            seen: RefCell::default(),
             left: Cell::new(left),
+            is_cut: Cell::new(false),
         }
     }
 
-    /// Takes these bytes from what may still be read.
-    pub fn takes(&self, len: usize) -> Option<()> {
-        self.left.set(self.left.get().checked_sub(len)?);
-        Some(())
+    /// Takes these bytes from what may still be read, and says whether there is
+    /// more.
+    pub fn takes(&self, len: usize) -> bool {
+        self.left.set(self.left.get().saturating_sub(len));
+        if self.left.get() == 0 {
+            self.is_cut.set(true);
+        }
+        self.left.get() > 0
+    }
+
+    pub fn is_cut(&self) -> bool {
+        self.is_cut.get()
+    }
+
+    /// The code from here on, or a little of it if too much was read before.
+    pub fn from(&self, at: usize) -> &'a [u8] {
+        let rest = &self.text[at..];
+        match self.left.get() {
+            0 => &rest[..rest.len().min(A_FEW)],
+            _ => rest,
+        }
     }
 
     pub fn defines(&self, name: &[u8]) -> bool {
@@ -166,24 +232,28 @@ impl<'a> Code<'a> {
     }
 
     pub fn args(&self, at: usize, is_open: bool) -> Vec<Arg> {
-        let mut reader = Reader::new(&self.text[at..], self.language);
-        reader.args(is_open)
+        let mut reader = Reader::new(self.from(at), self.language);
+        let args = reader.args(is_open);
+        self.takes(reader.at);
+        args
     }
 
     /// The calls of the functions that may start something, where a program is
     /// started at these places.
-    pub fn own_calls(&self, started: &[usize]) -> Option<Vec<Call>> {
+    pub fn own_calls(&self, started: &[usize]) -> Vec<Call> {
         if self.functions.is_empty() || started.is_empty() {
-            return Some(Vec::new());
+            return Vec::new();
         }
         let calls = calls(self.text, self.language, true, |name| self.defines(name));
         let mut found = self.handed_on();
         // The functions that start something, also by another one.
         let mut places = started.to_vec();
         let mut may_start = vec![false; self.functions.len()];
-        for _ in 0..DEEPEST {
+        let mut grew = true;
+        for _ in 0..MOST_FUNCTIONS {
             places.sort_unstable();
-            let mut grew = false;
+            places.dedup();
+            grew = false;
             for (at, function) in self.functions.iter().enumerate() {
                 let from = places.partition_point(|place| *place < function.start);
                 if !may_start[at] && places.get(from).is_some_and(|at| *at < function.end) {
@@ -199,20 +269,20 @@ impl<'a> Code<'a> {
             places.extend(own.map(|(_, at, _)| *at));
             places.extend(found.iter().map(|call| call.at));
         }
-        for (name, at, is_open) in calls {
-            if !self.by_name[name].iter().any(|at| may_start[*at]) {
-                continue;
-            }
-            let mut reader = Reader::new(&self.text[at..], self.language);
-            let args = reader.args(is_open);
-            self.takes(reader.at)?;
-            found.push(Call {
-                at,
-                args,
-                to: To::Own(name.to_vec()),
-            });
+        if grew {
+            self.is_cut.set(true);
         }
-        Some(found)
+        for (name, at, is_open) in calls {
+            // With more functions than these, any may start something.
+            if grew || self.by_name[name].iter().any(|at| may_start[*at]) {
+                found.push(Call {
+                    at,
+                    args: self.args(at, is_open),
+                    to: To::Own(name.to_vec()),
+                });
+            }
+        }
+        found
     }
 
     // The functions that are handed on, with what they get there: `map(run, x)`,
@@ -230,7 +300,7 @@ impl<'a> Code<'a> {
                 continue;
             }
             let (from, at) = hand.get(0).map_or((0, 0), |all| (all.start(), all.end()));
-            let each = |value: Value| Value::Each(Box::new(value), how.starts_with(b"starmap"));
+            let each = |value: Value| Value::Each(Box::new(value), Place::Whole);
             let values: Vec<Value> = if get("end") == b")" {
                 let list = self.value_before(from);
                 list.into_iter().map(each).collect()
@@ -241,13 +311,17 @@ impl<'a> Code<'a> {
                     (_, value) => vec![value],
                 });
                 match how {
+                    // Each list in the list of `starmap` holds all arguments.
+                    _ if how.starts_with(b"starmap") => {
+                        let list = args.flatten().next().unwrap_or(Value::Unknown);
+                        let arg = |at| Value::Each(Box::new(list.clone()), Place::Arg(at));
+                        (0..4).map(arg).collect()
+                    }
                     _ if holds(how, b"map") => args.flatten().map(each).collect(),
                     _ => args.flatten().collect(),
                 }
             };
-            // Each list in the list of `starmap` holds all arguments.
-            let times = if how.starts_with(b"starmap") { 4 } else { 1 };
-            let values = vec![values; times].concat().into_iter();
+            let values = values.into_iter();
             found.push(Call {
                 at,
                 args: values.map(|value| Arg { key: None, value }).collect(),
@@ -278,7 +352,9 @@ impl<'a> Code<'a> {
         }
         let is_name = |b: &&u8| is_name_byte(**b) || **b == b'.' || **b == b'%';
         start -= before[..start].iter().rev().take_while(is_name).count();
-        self.takes(before.len() - start)?;
+        if !self.takes(before.len() - start) {
+            return None;
+        }
         Some(Reader::new(&before[start..], self.language).expression(true))
     }
 
@@ -304,73 +380,60 @@ impl<'a> Code<'a> {
 
     /// The commands that this call starts, each with whether a shell reads it.
     /// `calls` are all calls with a name in them, in the order of the code.
-    pub fn commands(&self, call: &Call, calls: &[&Call]) -> Option<Vec<(Vec<u8>, bool)>> {
+    pub fn commands(&self, call: &Call, calls: &[&Call]) -> Vec<(Vec<u8>, bool)> {
         let mut found = Vec::new();
-        self.follow(call, calls, &Env::new(), 0, &mut found)?;
-        Some(found)
+        self.follow(call, calls, &Env::new(), &mut Vec::new(), &mut found);
+        found
     }
 
+    /// What this call would start if its function were a shell.
+    pub fn as_command(&self, call: &Call) -> Vec<(Vec<u8>, bool)> {
+        self.lines(b"", &call.args, true, &Env::new())
+    }
+
+    // `inside` are the functions that lead to this call.
     fn follow(
         &self,
         call: &Call,
         calls: &[&Call],
         env: &Env,
-        depth: usize,
+        inside: &mut Vec<usize>,
         found: &mut Vec<(Vec<u8>, bool)>,
-    ) -> Option<()> {
+    ) {
         let to = match &call.to {
             To::Program { name, has_shell } => {
                 let made = self.lines(name, &call.args, *has_shell, env);
-                self.takes(made.iter().map(|(text, _)| text.len() + 16).sum())?;
+                self.takes(made.iter().map(|(text, _)| text.len() + 16).sum());
                 found.extend(made);
-                return Some(());
+                return;
             }
             To::Own(to) => to,
         };
-        if depth == DEEPEST {
-            return Some(());
+        if inside.len() == MOST_FUNCTIONS {
+            self.is_cut.set(true);
+            return;
         }
         for at in self.by_name.get(to).into_iter().flatten() {
+            // A call in the function that it calls is followed for itself.
+            if inside.contains(at) || self.left.get() == 0 {
+                continue;
+            }
             let function = &self.functions[*at];
             let inner = self.bind(function, &call.args, env);
+            if !self.seen.borrow_mut().insert((*at, inner.clone())) {
+                continue;
+            }
+            inside.push(*at);
             let from = calls.partition_point(|call| call.at < function.start);
             let to = calls.partition_point(|call| call.at < function.end);
             for call in &calls[from..to] {
-                self.takes(16)?;
-                // Any other call is followed for itself.
-                let is_given = |name: &[u8]| inner.contains_key(name) || self.uses(name, &inner);
-                let mut names = call.args.iter().flat_map(|arg| arg.value.names());
-                if names.any(is_given) {
-                    self.follow(call, calls, &inner, depth + 1, found)?;
+                if !self.takes(1) {
+                    break;
                 }
+                self.follow(call, calls, &inner, inside, found);
             }
+            inside.pop();
         }
-        Some(())
-    }
-
-    // Whether a variable is made of what the function gets: `c = ["sh"] + args`.
-    fn uses(&self, name: &[u8], env: &Env) -> bool {
-        let mut seen: Vec<Vec<u8>> = vec![name.to_vec()];
-        let mut at = 0;
-        while at < seen.len().min(MOST_VALUES) {
-            for value in self.assigned(&seen[at]).iter() {
-                let names = value.names();
-                if self.takes(names.len()).is_none() {
-                    self.left.set(0);
-                    return false;
-                }
-                for name in names {
-                    if env.contains_key(name) {
-                        return true;
-                    }
-                    if !seen.iter().any(|one| one == name) {
-                        seen.push(name.to_vec());
-                    }
-                }
-            }
-            at += 1;
-        }
-        false
     }
 
     // What each parameter is in this call.
@@ -481,13 +544,11 @@ impl<'a> Code<'a> {
 
     // Every value of an expression. `busy` are the names that are looked up.
     fn flat(&self, value: &Value, env: &Env, busy: &mut Vec<Vec<u8>>) -> Vec<Flat> {
-        if self.takes(2).is_none() {
-            self.left.set(0);
-            return vec![Flat::Text(UNKNOWN.to_vec())];
-        }
         let mut found = match value {
             Value::Text(text) => vec![Flat::Text(text.clone())],
             Value::Unknown | Value::Dict(_) => Vec::new(),
+            // Only what stands in the call itself is still read.
+            Value::Item(_) | Value::Name(_) | Value::Each(..) if self.left.get() == 0 => Vec::new(),
             Value::Item(one) => {
                 let known = match &**one {
                     Value::Name(name) => self.assigned(name),
@@ -507,24 +568,18 @@ impl<'a> Code<'a> {
             }
             Value::Name(name) => {
                 let mut found = env.get(name).cloned().unwrap_or_default();
-                if !busy.contains(name) && busy.len() < DEEPEST {
+                let is_busy = busy.contains(name);
+                if busy.len() < DEEPEST && (!is_busy || found.is_empty()) {
                     busy.push(name.clone());
                     for value in self.assigned(name).iter() {
+                        // `c = c + ["x"]`
+                        if is_busy {
+                            let names = value.names();
+                            if !self.takes(names.len()) || names.contains(&&name[..]) {
+                                continue;
+                            }
+                        }
                         found.extend(self.flat(value, env, busy));
-                    }
-                    busy.pop();
-                } else if found.is_empty() && busy.len() < DEEPEST {
-                    // `c = c + ["x"]`
-                    busy.push(name.clone());
-                    for value in self.assigned(name).iter() {
-                        let names = value.names();
-                        if self.takes(names.len()).is_none() {
-                            self.left.set(0);
-                            break;
-                        }
-                        if !names.contains(&&name[..]) {
-                            found.extend(self.flat(value, env, busy));
-                        }
                     }
                     busy.pop();
                 }
@@ -537,14 +592,14 @@ impl<'a> Code<'a> {
             Value::List(all) => {
                 let mut lists: Vec<Flat> = vec![Flat::List(Vec::new())];
                 for one in all {
-                    lists = beside(lists, &self.flat(one, env, busy));
+                    self.beside(&mut lists, &self.flat(one, env, busy));
                 }
                 lists
             }
             Value::Join(all) => {
                 let mut texts: Vec<Flat> = vec![Flat::Text(Vec::new())];
                 for one in all {
-                    texts = beside(texts, &self.flat(one, env, busy));
+                    self.beside(&mut texts, &self.flat(one, env, busy));
                 }
                 texts
             }
@@ -559,11 +614,11 @@ impl<'a> Code<'a> {
                 let join = |one: Flat| Flat::Text(one.words().join(&b' '));
                 self.flat(one, env, busy).into_iter().map(join).collect()
             }
-            Value::Each(one, is_deep) => {
+            Value::Each(one, place) => {
                 let mut found = Vec::new();
                 if busy.len() < DEEPEST {
                     busy.push(Vec::new());
-                    for one in self.elements(one, *is_deep, 0) {
+                    for one in self.elements(one, *place, 0) {
                         found.extend(self.flat(&one, env, busy));
                     }
                     busy.pop();
@@ -574,32 +629,67 @@ impl<'a> Code<'a> {
         found.dedup();
         if found.len() > MOST_VALUES * MOST_VALUES {
             found.truncate(MOST_VALUES * MOST_VALUES);
+            self.is_cut.set(true);
         }
         if found.is_empty() {
             found.push(Flat::Text(UNKNOWN.to_vec()));
         }
+        self.takes(1 + found.iter().map(Flat::len).sum::<usize>());
         found
     }
 
-    fn elements(&self, value: &Value, is_deep: bool, depth: usize) -> Vec<Value> {
-        match value {
-            Value::List(all) | Value::Dict(all) if is_deep => {
-                let inner = all.iter().flat_map(|one| match one {
-                    Value::List(inner) => inner.clone(),
-                    one => vec![one.clone()],
-                });
-                inner.collect()
+    // Puts each of the second behind each of the first.
+    fn beside(&self, first: &mut Vec<Flat>, second: &[Flat]) {
+        let len = first.len();
+        let all = len * second.len();
+        let is_each = all <= MOST_VALUES;
+        let wanted = if is_each { all } else { len.max(second.len()) };
+        if wanted > len {
+            // Each value is copied, and it may be a long list.
+            let copied = first.iter().map(Flat::len).sum::<usize>() * wanted / len;
+            if !self.takes(copied) {
+                return;
             }
-            Value::List(all) | Value::Dict(all) => all.clone(),
+            *first = match is_each {
+                true => first
+                    .iter()
+                    .flat_map(|one| vec![one.clone(); second.len()])
+                    .collect(),
+                false => first.iter().cycle().take(wanted).cloned().collect(),
+            };
+        }
+        for (one, two) in first.iter_mut().zip(second.iter().cycle()) {
+            one.add(two);
+        }
+    }
+
+    fn elements(&self, value: &Value, place: Place, depth: usize) -> Vec<Value> {
+        match value {
+            Value::List(all) | Value::Dict(all) => {
+                let is_dict = matches!(value, Value::Dict(_));
+                let part = |one: &Value| match (one, place) {
+                    // `for name, value in {}.items()`
+                    (one, Place::Whole) | (one, Place::Of(_, 2)) if is_dict => vec![one.clone()],
+                    (Value::List(inner), Place::Of(at, names)) if inner.len() == names => {
+                        vec![inner[at].clone()]
+                    }
+                    (Value::List(inner), Place::Of(..)) => inner.clone(),
+                    (Value::List(inner), Place::Arg(at)) => {
+                        inner.get(at).cloned().into_iter().collect()
+                    }
+                    (one, _) => vec![one.clone()],
+                };
+                all.iter().flat_map(part).collect()
+            }
             Value::Any(all) | Value::Join(all) => {
-                let all = all.iter().map(|one| self.elements(one, is_deep, depth));
+                let all = all.iter().map(|one| self.elements(one, place, depth));
                 all.flatten().collect()
             }
             Value::Name(name) if depth < DEEPEST => {
                 let values = self.assigned(name);
                 let all = values
                     .iter()
-                    .map(|one| self.elements(one, is_deep, depth + 1));
+                    .map(|one| self.elements(one, place, depth + 1));
                 all.flatten().collect()
             }
             Value::Split(one) => match &**one {
@@ -618,7 +708,7 @@ impl<'a> Code<'a> {
         let mut found: Vec<Value> = Vec::new();
         let mut sums = 0;
         // To look for a name takes far less time than to read an expression.
-        let mut may_read = self.takes(self.text.len() / 64).is_some();
+        let mut may_read = self.takes(self.text.len() / 64);
         for at in memchr::memmem::find_iter(self.text, name) {
             let end = at + name.len();
             let is_part = at > 0 && is_name_byte(self.text[at - 1])
@@ -645,7 +735,7 @@ impl<'a> Code<'a> {
             } else {
                 continue;
             };
-            may_read = self.takes(len).is_some();
+            may_read = self.takes(len);
             sums = if adds { sums + 1 } else { 0 };
             found.push(match found.last() {
                 Some(last) if adds && sums < MOST_SUMS => Value::Join(vec![last.clone(), value]),
@@ -653,8 +743,9 @@ impl<'a> Code<'a> {
             });
         }
         let loops = self.loops.get_or_init(|| {
-            let loops = loops(self.text, self.language);
-            loops.into_iter().chain(self.blocks()).collect()
+            let mut loops = self.for_loops();
+            loops.extend(self.blocks());
+            loops
         });
         let of_name = loops.iter().filter(|(one, _)| one == name);
         for (_, value) in of_name {
@@ -668,25 +759,24 @@ impl<'a> Code<'a> {
         assigned.insert(name.to_vec(), found.clone());
         found
     }
-}
 
-// Each of the first with each of the second behind it.
-fn beside(first: Vec<Flat>, second: &[Flat]) -> Vec<Flat> {
-    let add = |one: &Flat, two: &Flat| match (one, two) {
-        (Flat::Text(one), Flat::Text(two)) => Flat::Text([&one[..], two].concat()),
-        // A text beside a list is one more word.
-        (Flat::Text(one), Flat::List(two)) if one.is_empty() => Flat::List(two.clone()),
-        (one, two) => Flat::List([one.clone().words(), two.clone().words()].concat()),
-    };
-    if first.len() * second.len() <= MOST_VALUES {
-        let pairs = first
-            .iter()
-            .flat_map(|one| second.iter().map(move |two| (one, two)));
-        return pairs.map(|(one, two)| add(one, two)).collect();
+    // `for a, b in LIST` and `for (const a of LIST)`: each name with its values.
+    fn for_loops(&self) -> Vec<(Vec<u8>, Value)> {
+        static LOOPS: LazyLock<Regex> = LazyLock::new(|| {
+            let loops = r"\b(?:for|foreach)[ \t]*\(?[ \t]*(?:const|let|var|my)?[ \t]*[\[(]?(?P<names>[$\w][\w, \t$]*?)[\])]?[ \t]+(?:in|of)[ \t]+";
+            Regex::new(loops).expect("the pattern can be read")
+        });
+        let mut found = Vec::new();
+        for one in LOOPS.captures_iter(self.text) {
+            let end = one.get(0).map_or(0, |all| all.end());
+            let mut reader = Reader::new(self.from(end), self.language);
+            let value = reader.expression(false);
+            self.takes(reader.at);
+            let names = one.name("names").map_or(&b""[..], |names| names.as_bytes());
+            found.extend(taken(names, &value));
+        }
+        found
     }
-    let most = first.len().max(second.len());
-    let pairs = first.iter().cycle().zip(second.iter().cycle()).take(most);
-    pairs.map(|(one, two)| add(one, two)).collect()
 }
 
 // How long the `=` behind a variable is, with a type before it, and whether it
@@ -706,33 +796,17 @@ fn assigns(after: &[u8]) -> Option<(usize, bool)> {
         .map(|all| (all.end(), adds))
 }
 
-// `for a, b in LIST` and `for (const a of LIST)`: each name with its values.
-fn loops(code: &[u8], language: Language) -> Vec<(Vec<u8>, Value)> {
-    static LOOPS: LazyLock<Regex> = LazyLock::new(|| {
-        let loops = r"\b(?:for|foreach)[ \t]*\(?[ \t]*(?:const|let|var|my)?[ \t]*[\[(]?(?P<names>[$\w][\w, \t$]*?)[\])]?[ \t]+(?:in|of)[ \t]+";
-        Regex::new(loops).expect("the pattern can be read")
-    });
-    let mut found = Vec::new();
-    for one in LOOPS.captures_iter(code) {
-        let end = one.get(0).map_or(0, |all| all.end());
-        let mut reader = Reader::new(&code[end..], language);
-        let value = reader.expression(false);
-        let names = one.name("names").map_or(&b""[..], |names| names.as_bytes());
-        found.extend(taken(names, &value));
-    }
-    found
-}
-
 // Each of the names that a loop gives, with its values.
 fn taken(names: &[u8], list: &Value) -> Vec<(Vec<u8>, Value)> {
     let names = names.split(|b| !is_name_byte(*b));
     let names: Vec<&[u8]> = names.filter(|name| !name.is_empty()).collect();
-    let is_deep = names.len() > 1;
-    let value = || Value::Each(Box::new(list.clone()), is_deep);
-    names
-        .into_iter()
-        .map(|name| (name.to_vec(), value()))
-        .collect()
+    let place = |at| match names.len() {
+        1 => Place::Whole,
+        len => Place::Of(at, len),
+    };
+    let value = |at| Value::Each(Box::new(list.clone()), place(at));
+    let names = names.iter().enumerate();
+    names.map(|(at, name)| (name.to_vec(), value(at))).collect()
 }
 
 // The functions of the code, in its order.
@@ -947,7 +1021,12 @@ impl<'a> Reader<'a> {
     }
 
     fn rest(&self) -> &'a [u8] {
-        self.code.get(self.at..).unwrap_or_default()
+        &self.code[self.at..]
+    }
+
+    // Code can end anywhere, also behind an open bracket.
+    fn skip(&mut self, len: usize) {
+        self.at = self.code.len().min(self.at + len);
     }
 
     // Blanks, and in brackets the ends of lines and comments too.
@@ -1008,7 +1087,7 @@ impl<'a> Reader<'a> {
             let value = self.expression(is_open);
             found.push(Arg { key, value });
             if self.at == start {
-                self.at += 1;
+                self.skip(1);
             }
         }
         self.depth -= 1;
@@ -1017,8 +1096,7 @@ impl<'a> Reader<'a> {
 
     /// The expression that starts here. Outside of brackets a line ends it.
     fn expression(&mut self, is_inner: bool) -> Value {
-        // Nobody writes this many brackets, and each takes a part of the stack.
-        if self.depth > 60 {
+        if self.depth > MOST_INNER {
             self.at = self.code.len();
             return Value::Unknown;
         }
@@ -1068,22 +1146,17 @@ impl<'a> Reader<'a> {
                     let value = self.behind(value);
                     sum.push(value);
                 }
-                b'%' if self.language == Ruby
-                    && rest.len() > 2
-                    && !rest[1].is_ascii_whitespace() =>
-                {
-                    let from = if matches!(rest[1], b'w' | b'W' | b'i') {
-                        2
-                    } else {
-                        1
-                    };
-                    let value = self.words(from);
+                b'%' if self.has_words() => {
+                    let from = rest[1..].iter().take_while(|b| is_name_byte(**b)).count();
+                    let value = self.words(1 + from);
                     sum.push(value);
                 }
                 // `"a %s" % x`
                 b'%' if matches!(sum.last(), Some(Value::Text(_))) => {
                     self.at += 1;
+                    self.depth += 1;
                     let value = self.expression(is_inner);
+                    self.depth -= 1;
                     let text = sum.pop();
                     if let Some(Value::Text(text)) = text {
                         let given = match value {
@@ -1143,10 +1216,38 @@ impl<'a> Reader<'a> {
         }
     }
 
+    // Whether `%w[a b]` or `%[a b]` starts here, and not `total%60` or
+    // `"%s" %[a]`.
+    fn has_words(&self) -> bool {
+        let (kind, rest) = match self.rest() {
+            [b'%', b'w' | b'W' | b'i' | b'I' | b'q' | b'Q', rest @ ..] => (true, rest),
+            [_, rest @ ..] => (false, rest),
+            [] => return false,
+        };
+        let before = &self.code[..self.at];
+        let is_operator = before
+            .trim_ascii_end()
+            .last()
+            .is_some_and(|b| is_name_byte(*b) || matches!(b, b')' | b']' | b'}' | b'"' | b'\''));
+        // `run %w[a b]`
+        let is_apart = kind && before.ends_with(b" ");
+        self.language == Ruby
+            && matches!(
+                rest.first(),
+                Some(b'[' | b'(' | b'{' | b'<' | b'|' | b'!' | b'/')
+            )
+            && (!is_operator || is_apart)
+    }
+
     // The members and calls behind a value: `x.y`, `x.split()`, `x[1:]`.
     fn behind(&mut self, value: Value) -> Value {
         let mut value = value;
+        let mut links = 0;
         loop {
+            links += 1;
+            if links > MOST_INNER / 4 {
+                value = Value::Unknown;
+            }
             let rest = self.rest();
             let marks: &[&[u8]] = match self.language {
                 Perl | Php => &[b"->", b"::"],
@@ -1158,8 +1259,10 @@ impl<'a> Reader<'a> {
             if rest.starts_with(b"[") {
                 self.at += 1;
                 self.args(true);
-                let item = Value::Item(Box::new(value.clone()));
-                value = Value::Any(vec![value, item]);
+                if matches!(value, Value::Name(_) | Value::Dict(_)) {
+                    let item = Value::Item(Box::new(value.clone()));
+                    value = Value::Any(vec![value, item]);
+                }
                 continue;
             }
             let Some(mark) = mark else { return value };
@@ -1190,7 +1293,8 @@ impl<'a> Reader<'a> {
 
     // `%w[a b]` and `qw(a b)`
     fn words(&mut self, from: usize) -> Value {
-        let rest = &self.rest()[from.min(self.rest().len())..];
+        self.skip(from);
+        let rest = self.rest();
         let close = match rest.first() {
             Some(b'[') => b']',
             Some(b'(') => b')',
@@ -1202,7 +1306,7 @@ impl<'a> Reader<'a> {
         let inner = rest.get(1..).unwrap_or_default();
         let len = inner.iter().position(|b| *b == close);
         let len = len.unwrap_or(inner.len());
-        self.at += from + 1 + len + 1;
+        self.skip(1 + len + 1);
         let words = inner[..len].split(u8::is_ascii_whitespace);
         let words = words.filter(|word| !word.is_empty());
         Value::List(words.map(|word| Value::Text(word.to_vec())).collect())
@@ -1213,7 +1317,7 @@ impl<'a> Reader<'a> {
         let rest = self.rest();
         let (inner, len) = quoted_len(rest);
         let quote = rest[0];
-        self.at += len;
+        self.skip(len);
         let mark: &[u8] = match self.language {
             Python if is_filled => b"{",
             Js if quote == b'`' => b"${",

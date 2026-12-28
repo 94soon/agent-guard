@@ -19,7 +19,7 @@ use values::{Arg, Call, Code, To, Value, holes};
 pub use values::UNKNOWN;
 
 /// How far the arguments of all calls are followed, for each byte of the code.
-const FURTHEST: usize = 64;
+const FURTHEST: usize = 16;
 
 static STARTS: LazyLock<Regex> = LazyLock::new(|| {
     let names = "system|exec(?:File)?(?:Sync)?|exec[lv]p?e?|[pP]open[23e]*|spawn(?:Sync|[lv]p?e?)?\
@@ -206,21 +206,22 @@ fn recipes(code: &[u8]) -> Started {
     }
 }
 
-/// What the code starts, or None if there is too much of it to follow.
-pub fn of(code: &[u8], language: Language) -> Option<Vec<Started>> {
+/// What the code starts. Where it is not followed to its end, the texts in it
+/// are read for themselves.
+pub fn of(code: &[u8], language: Language) -> Vec<Started> {
     if language == Language::Make {
-        return Some(vec![recipes(code)]);
+        return vec![recipes(code)];
     }
     if language == Language::Scripts {
-        return Some(scripts(code));
+        return scripts(code);
     }
     let mut found = Vec::new();
-    let left = code.len().saturating_mul(FURTHEST).max(1 << 16);
+    let left = code.len().saturating_mul(FURTHEST).max(1 << 18);
     let mut names: HashSet<Vec<u8>> = HashSet::new();
     let modules = OnceCell::new();
     let modules = || modules.get_or_init(|| Modules::of(code, language));
-    let values = OnceCell::new();
-    let values = || values.get_or_init(|| Code::new(code, language, left));
+    let read = OnceCell::new();
+    let values = || read.get_or_init(|| Code::new(code, language, left));
     // The calls that start what a variable or a function gives them.
     let mut calls: Vec<Call> = Vec::new();
     let mut behind_tick = 0;
@@ -256,10 +257,10 @@ pub fn of(code: &[u8], language: Language) -> Option<Vec<Started>> {
                 b'<' => b'>',
                 same => same,
             };
-            let rest = &code[end..];
+            let rest = values().from(end);
             let len = rest.iter().position(|b| *b == close);
             let len = len.unwrap_or(rest.len());
-            values().takes(len)?;
+            values().takes(len);
             if is_tick {
                 behind_tick = end + len + 1;
             } else {
@@ -279,8 +280,8 @@ pub fn of(code: &[u8], language: Language) -> Option<Vec<Started>> {
             let is_open = code[..end].ends_with(b"(");
             let is_pipe = call.name("pipe").is_some();
             let from = if is_open || is_pipe { end } else { end - 1 };
-            let args = Args::of(&code[from..], is_open);
-            values().takes(args.len)?;
+            let args = Args::of(values().from(from), is_open);
+            values().takes(args.len);
             let raw = &code[from..from + args.len];
             let name = call.name("name").map_or(&b""[..], |name| name.as_bytes());
             let is_direct = !args.list.is_empty()
@@ -319,8 +320,8 @@ pub fn of(code: &[u8], language: Language) -> Option<Vec<Started>> {
     let is_new = |name: &[u8]| modules().functions.contains(name) && !is_read(name);
     if !modules().functions.is_empty() {
         for (_, at, is_open) in values::calls(code, language, false, is_new) {
-            let texts = Args::of(&code[at..], is_open);
-            values().takes(texts.len)?;
+            let texts = Args::of(values().from(at), is_open);
+            values().takes(texts.len);
             names.extend(texts.names);
             let args = values().args(at, is_open);
             let to = To::Program {
@@ -332,7 +333,7 @@ pub fn of(code: &[u8], language: Language) -> Option<Vec<Started>> {
     }
     if !calls.is_empty() {
         let places: Vec<usize> = calls.iter().map(|call| call.at).collect();
-        calls.extend(values().own_calls(&places)?);
+        calls.extend(values().own_calls(&places));
         calls.sort_by_key(|call| call.at);
         let has_name = |arg: &Arg| !arg.value.names().is_empty();
         let open: Vec<&Call> = calls
@@ -344,7 +345,11 @@ pub fn of(code: &[u8], language: Language) -> Option<Vec<Started>> {
                 let first = call.args.first().map(|arg| arg.value.names());
                 names.extend(first.unwrap_or_default().into_iter().map(<[u8]>::to_vec));
             }
-            found.extend(values().commands(call, &open)?);
+            found.extend(values().commands(call, &open));
+        }
+        if values().is_cut() {
+            let own = calls.iter().filter(|call| matches!(call.to, To::Own(_)));
+            found.extend(own.flat_map(|call| values().as_command(call)));
         }
         found.sort_unstable();
         found.dedup();
@@ -355,11 +360,11 @@ pub fn of(code: &[u8], language: Language) -> Option<Vec<Started>> {
         has_shell,
     };
     let mut found: Vec<Started> = found.into_iter().map(sure).collect();
-    if !names.is_empty() {
+    if !names.is_empty() || read.get().is_some_and(Code::is_cut) {
         // The command is in a variable, so it may be any text of the code.
         found.extend(texts(code));
     }
-    Some(found)
+    found
 }
 
 fn in_shell(at: usize, value: Value) -> Call {
@@ -384,7 +389,7 @@ fn scripts(code: &[u8]) -> Vec<Started> {
         match byte {
             b'}' => break,
             b':' => is_value = true,
-            b',' => is_value = false,
+            b'{' | b',' => is_value = false,
             b'"' => {
                 let (text, len) = quoted(&code[at..]);
                 at += len;
@@ -676,7 +681,7 @@ mod tests {
                 _ if code.contains("qw") => Language::Perl,
                 _ => Language::Python,
             };
-            let found = of(code.as_bytes(), language).unwrap();
+            let found = of(code.as_bytes(), language);
             assert!(found.iter().all(|one| one.is_sure), "{code}: {found:?}");
             assert_eq!(said(&found), expected, "{code}");
         }
@@ -697,7 +702,7 @@ mod tests {
             ("c = 'a b'\nrun(['x', *c.split()])", &["x a b"]),
             ("c = ['a', 'b']\nrun(['x', ' '.join(c)])", &["x 'a b'"]),
             ("for c in ['a', 'b']: run(c)", &["a", "b"]),
-            ("for n, c in [('x', 'a')]: run(['b', c])", &["b a", "b x"]),
+            ("for n, c in [('x', 'a')]: run(['b', c])", &["b a"]),
             ("C = {'x': 'a'}\nrun(['b', C[k]])", &["b _", "b a"]),
             ("def f(c):\n  run(['b', c])\nf('a')", &["b _", "b a"]),
             (
@@ -715,7 +720,7 @@ mod tests {
         ];
         for (code, expected) in cases {
             let code = format!("from subprocess import run\n{code}");
-            let found = of(code.as_bytes(), Language::Python).unwrap();
+            let found = of(code.as_bytes(), Language::Python);
             let sure: Vec<_> = found.into_iter().filter(|one| one.is_sure).collect();
             assert_eq!(said(&sure), expected, "{code}");
         }
@@ -725,16 +730,81 @@ mod tests {
     #[test]
     fn a_command_in_a_variable_may_be_any_text() {
         let code = "from subprocess import run\nrun(c) # it's\nx('b c')";
-        let found = of(code.as_bytes(), Language::Python).unwrap();
+        let found = of(code.as_bytes(), Language::Python);
         let guessed: Vec<_> = found.into_iter().filter(|one| !one.is_sure).collect();
         assert_eq!(said(&guessed), ["b c"]);
     }
 
+    // A time that grows with the square of the length, or doubles with each
+    // index, is minutes here.
     #[test]
-    fn code_with_too_many_open_calls_is_not_followed() {
-        let found = |code: String| of(code.as_bytes(), Language::Ruby);
-        assert_eq!(found("system(".repeat(10_000)), None);
-        assert!(found("system('a b');".repeat(100_000)).is_some());
+    fn the_time_grows_with_the_length_of_the_code() {
+        let names: Vec<_> = (0..20_000).map(|at| format!("'file{at}.py', ")).collect();
+        let names = names.concat();
+        let start = std::time::Instant::now();
+        for (list, run) in [
+            (format!("['ruff', {names}]"), "run(c)"),
+            (format!("[{names}]"), "run(['ruff', *c])"),
+            (format!("a{}", "[0]".repeat(40)), "run(c)"),
+            (format!("a{}", "[0].b".repeat(20_000)), "run(c)"),
+            (format!("a{}", ".split()".repeat(30_000)), "run(c)"),
+            (format!("{}a", "'%s' % ".repeat(20_000)), "run(c)"),
+        ] {
+            let code = format!("from subprocess import run\nc = {list}\n{run}");
+            assert!(!of(code.as_bytes(), Language::Python).is_empty());
+        }
+        assert!(start.elapsed().as_secs() < 30);
+    }
+
+    // Once too much was read, a call is still read by itself.
+    #[test]
+    fn code_with_too_many_open_calls_is_read_to_its_end() {
+        let code = "system(".repeat(10_000) + "\nsystem('a')\nx('b c')";
+        let found = of(code.as_bytes(), Language::Ruby);
+        let said = said(&found);
+        assert!(said.contains(&"a") && said.contains(&"b c"), "{said:?}");
+    }
+
+    #[test]
+    fn code_that_ends_anywhere_is_read() {
+        use Language::{Awk, Js, Lua, Make, Other, Perl, Php, Python, Ruby, Scripts};
+        let python = "import subprocess as s\nC = {'a': ['b', 'c d']}\ndef f(*a, x=('y',), **k):\n  s.run(f\"{a!r} {x:>5} \\\n\" % (a, x), shell=True)\nfor n, (c, d) in [('a', ('b', 'c'))]:\n  f(C[n][0], *c.split(), x='%s {}'.format(d))\np.starmap(f, [('a', 'b')])\nc += '''e\\'''' if a else r'g'; s.run(c)";
+        let js = "const {execSync: x} = require('child_process'); const f = async ({ c, d = 'a' }, ...e) => x(`a ${c.b?.[0]} ${`b ${d}`}`);\nclass A { g(c) { x(c, () => {}) } }\n[['a'], ['b']].forEach(([c, i]) => f({ c, d: 'x' }));\n['a'].map(f); // it's\nspawn('a', [...e, `b`])";
+        let ruby = "def f(c, *d)\n  system(c, *(%w[a b]), (n%60).to_s)\n  puts %x(a #{c})\nend\nx = (\"%02d\" %n)\ny = (i%2) + %q(a b)\n%w(a b).each { |z| f z, \"#{x}\" }\nf.call(`a #{y}`)\nf \"%s-%s\" %[x, y]";
+        let perl = "sub f { my ($c, @d) = @_; system($c, (qw(a b)), \"a ${c} $d->{x}\"); }\nmy $x = ($i%2);\nf(\"a $x\", 'b');\nopen(F, \"a|\"); print qx{a $x}; f('%s' % x);";
+        let php = "<?php\nfunction f(string $c, ...$d) { exec(\"a {$c->b} $d\"); }\nforeach ($a as $b) { f('x' . $b); }\nf($x['a']['b'] ?? 'c');";
+        for (language, code) in [
+            (Python, python),
+            (Js, js),
+            (Ruby, ruby),
+            (Perl, perl),
+            (Php, php),
+            (
+                Lua,
+                "local function f(c) os.execute('a ' .. c) end\nf('b'); io.popen(x:format('%s'))",
+            ),
+            (
+                Awk,
+                "BEGIN { c = \"a \\\"b\"; c | getline x; print x | \"d\"; system(\"a \" c) }",
+            ),
+            (Make, "a:\n\t@b $(C) $$d $(shell e)\n"),
+            (
+                Scripts,
+                "{\"scripts\": {\"a\": \"b \\\"c\\\"\", \"d\": \"e\"}}",
+            ),
+            (Other, "do shell script \"a b\" & x\nexec(\"c\", [d])"),
+        ] {
+            for end in 0..=code.len() {
+                of(&code.as_bytes()[..end], language);
+                // The same code with a part of it missing.
+                of(&code.as_bytes()[end..], language);
+                let from = end + (code.len() - end) / 2;
+                of(
+                    &[&code.as_bytes()[..end], &code.as_bytes()[from..]].concat(),
+                    language,
+                );
+            }
+        }
     }
 
     fn said(found: &[Started]) -> Vec<&str> {

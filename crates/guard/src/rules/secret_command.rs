@@ -168,11 +168,7 @@ fn in_code(
     reading: &Reading<'_>,
     unread: &Unread,
 ) -> Option<Leak> {
-    let Some(started) = calls::of(code, language) else {
-        // What cannot be followed may do anything.
-        return Some(Leak::Environment);
-    };
-    started.iter().find_map(|command| {
+    calls::of(code, language).iter().find_map(|command| {
         // No program has the name of a word that only a shell knows.
         let first = command.text.split(u8::is_ascii_whitespace).next()?;
         if !command.has_shell && text::is_one_of(first, "set export declare typeset local") {
