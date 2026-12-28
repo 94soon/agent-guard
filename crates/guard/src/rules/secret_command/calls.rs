@@ -991,23 +991,35 @@ mod tests {
         assert!(said.contains(&"a") && said.contains(&"b c"), "{said:?}");
     }
 
-    #[test]
-    fn code_that_ends_anywhere_is_read() {
+    // A piece of code in each language.
+    fn samples() -> [(Language, &'static str); 13] {
         use Language::{Awk, Js, Lua, Make, Other, Perl, Php, Python, Ruby, Scripts};
         let python = "import subprocess as s\nC = {'a': ['b', 'c d']}\ndef f(*a, x=('y',), **k):\n  s.run(f\"{a!r} {x:>5} \\\n\" % (a, x), shell=True)\nfor n, (c, d) in [('a', ('b', 'c'))]:\n  f(C[n][0], *c.split(), x='%s {}'.format(d))\np.starmap(f, [('a', 'b')])\nc += '''e\\'''' if a else r'g'; s.run(c)";
         let js = "const {execSync: x} = require('child_process'); const f = async ({ c, d = 'a' }, ...e) => x(`a ${c.b?.[0]} ${`b ${d}`}`);\nclass A { g(c) { x(c, () => {}) } }\n[['a'], ['b']].forEach(([c, i]) => f({ c, d: 'x' }));\n['a'].map(f); // it's\nspawn('a', [...e, `b`])";
         let ruby = "def f(c, *d)\n  system(c, *(%w[a b]), (n%60).to_s)\n  puts %x(a #{c})\nend\nx = (\"%02d\" %n)\ny = (i%2) + %q(a b)\n%w(a b).each { |z| f z, \"#{x}\" }\nf.call(`a #{y}`)\nf \"%s-%s\" %[x, y]";
         let perl = "sub f { my ($c, @d) = @_; system($c, (qw(a b)), \"a ${c} $d->{x}\"); }\nmy $x = ($i%2);\nf(\"a $x\", 'b');\nopen(F, \"a|\"); print qx{a $x}; f('%s' % x);";
         let php = "<?php\nfunction f(string $c, ...$d) { exec(\"a {$c->b} $d\"); }\nforeach ($a as $b) { f('x' . $b); }\nf($x['a']['b'] ?? 'c');";
-        for (language, code) in [
+        [
             (Python, python),
+            (
+                Python,
+                "import subprocess\na = ['x', 'y z']\nb = a + ['c']\na = a + b\nfor i, (n, c) in enumerate(zip(a, b)):\n  subprocess.run(\"a '{{{{.N}}}}' {0[k]} {:>{w}}\".format(c, n, w=3), shell=True)\ndef g(cs):\n  for c in cs:\n    g(cs + [c]); subprocess.run(['x', '-c', c])\ng(a); os.system(' '.join(b))",
+            ),
             (Js, js),
             (Ruby, ruby),
+            (
+                Ruby,
+                "require 'open3'\nc = %w[a b]\nc += [\"d #{c}\"]\nsystem *c\n# system c\nputs Open3.capture2e %(a #{c[0]}) if system c, x: 1\nc.each do |d, e| exec d end\ndef h c = system(c)\nh c",
+            ),
             (Perl, perl),
             (Php, php),
             (
                 Lua,
                 "local function f(c) os.execute('a ' .. c) end\nf('b'); io.popen(x:format('%s'))",
+            ),
+            (
+                Lua,
+                "local c = [==[a ]] b]==]\nos.execute [[a b]]\nfor _, d in ipairs({c, [[e]]}) do os.execute(d) end",
             ),
             (
                 Awk,
@@ -1019,7 +1031,12 @@ mod tests {
                 "{\"scripts\": {\"a\": \"b \\\"c\\\"\", \"d\": \"e\"}}",
             ),
             (Other, "do shell script \"a b\" & x\nexec(\"c\", [d])"),
-        ] {
+        ]
+    }
+
+    #[test]
+    fn code_that_ends_anywhere_is_read() {
+        for (language, code) in samples() {
             for end in 0..=code.len() {
                 of(&code.as_bytes()[..end], language);
                 // The same code with a part of it missing.
@@ -1031,6 +1048,72 @@ mod tests {
                 );
             }
         }
+    }
+
+    // Code with parts cut out, said again and again, or put into other code. A
+    // longer run with another seed:
+    // DAMAGED_SEED=7 DAMAGED_SAMPLES=1000000 cargo test --release damaged -- --nocapture
+    #[test]
+    fn damaged_code_is_read() {
+        const BITS: &str = "% %w %w[ %( %q %Q{ ( ) [ ] { } {{ }} {:>{ \" ' ` ${ #{ $ @ * \\ , ,) ; : = \
+            += . .split( .append( .push( .format( .each .forEach( [0] [[ ]] [==[ \"\"\" f\"{ qw( => | \
+            -> def do end f( # -- // \u{ac00} \0 \"%s\" system exec =pod";
+        let set = |name, usual| std::env::var(name).map_or(usual, |text| text.parse().unwrap());
+        let mut state: u64 = 0x9e37_79b9_7f4a_7c15 ^ (set("DAMAGED_SEED", 1) * 7919);
+        let mut below = |most: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % most as u64) as usize
+        };
+        let samples = samples();
+        let bits: Vec<&[u8]> = BITS.split(' ').map(str::as_bytes).collect();
+        let count = set("DAMAGED_SAMPLES", 10_000);
+        let mut slowest = (std::time::Duration::ZERO, String::new());
+        for _ in 0..count {
+            let (language, code) = samples[below(samples.len())];
+            let mut code = code.as_bytes().to_vec();
+            for _ in 0..=below(5) {
+                let at = below(code.len() + 1);
+                let to = code.len().min(at + below(80));
+                let put = match below(8) {
+                    0 => {
+                        code.truncate(at);
+                        continue;
+                    }
+                    1 | 2 => {
+                        code.drain(if below(4) == 0 { 0..at } else { at..to });
+                        continue;
+                    }
+                    3 => code[at..to].repeat(1 + below(40)),
+                    4 => {
+                        let lines: Vec<_> = code.split_inclusive(|b| *b == b'\n').collect();
+                        let line = lines.get(below(lines.len().max(1)));
+                        line.map_or(Vec::new(), |line| line.repeat(1 + below(40)))
+                    }
+                    5 => {
+                        let other = samples[below(samples.len())].1.as_bytes();
+                        other[below(other.len())..].to_vec()
+                    }
+                    _ => {
+                        let bit = [bits[below(bits.len())], &b" "[..below(2)]].concat();
+                        bit.repeat(if below(6) == 0 { 1 + below(80) } else { 1 })
+                    }
+                };
+                code.splice(at..at, put);
+                code.truncate(20_000);
+            }
+            let text = || format!("{language:?}: {:?}", String::from_utf8_lossy(&code));
+            let start = std::time::Instant::now();
+            let read = std::panic::catch_unwind(|| of(&code, language));
+            let took = start.elapsed();
+            assert!(read.is_ok(), "{}", text());
+            assert!(took.as_secs() < 10, "{took:?} {}", text());
+            if took > slowest.0 {
+                slowest = (took, text());
+            }
+        }
+        println!("{count} samples, the slowest {:?} {}", slowest.0, slowest.1);
     }
 
     fn said(found: &[Started]) -> Vec<&str> {
