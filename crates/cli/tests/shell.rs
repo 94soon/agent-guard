@@ -296,6 +296,31 @@ fn the_functions_find_another_version_or_say_that_there_is_none() {
         );
         fs::rename(cache.join("1.2.3"), cache.join("1.10.0")).unwrap();
         assert!(shell.call("cat secret").told.contains(MASK));
+        // The newest version answers.
+        let versions = ["1.9.0", "1.10.0-rc.9", "1.10.0-rc.10", "1.10.0"];
+        for version in versions {
+            let bin = cache.join(version).join("bin");
+            fs::create_dir_all(&bin).unwrap();
+            let shim = format!("#!/bin/sh\necho {version}\n");
+            if version != "1.10.0" {
+                write_program(&bin.join("agent-guard"), &shim);
+            }
+        }
+        let command = cache.join("1.10.0/bin/agent-guard");
+        for version in versions.into_iter().rev() {
+            let told = shell.call("cat secret").told;
+            match version {
+                "1.10.0" => {
+                    assert!(told.contains(MASK), "{told}");
+                    fs::rename(&command, cache.join("kept")).unwrap();
+                }
+                _ => {
+                    assert_eq!(told, format!("{version}\n"));
+                    fs::remove_dir_all(cache.join(version)).unwrap();
+                }
+            }
+        }
+        fs::rename(cache.join("kept"), command).unwrap();
         fs::rename(cache.join("1.10.0"), cache.join("gone")).unwrap();
         let left = shell.call("cat secret");
         assert!(left.told.contains("NOT masked"), "{left:?}");
