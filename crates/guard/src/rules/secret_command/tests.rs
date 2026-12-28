@@ -1168,6 +1168,7 @@ fn functions_that_call_themselves_have_the_answer_of_what_they_start() {
             ("run('make test')", None),
             ("run('gh auth token')", Some(Leak::Store)),
             ("run('env')", Some(Leak::Environment)),
+            ("z = 'env'\nsubprocess.run(z)", Some(Leak::Environment)),
         ] {
             let code = code.replace("LAST", last);
             let code = format!("python3 - <<'E'\nimport os, subprocess\n{code}\nE");

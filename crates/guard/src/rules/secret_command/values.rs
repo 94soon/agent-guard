@@ -174,6 +174,8 @@ pub struct Code<'a> {
     language: Language,
     functions: Vec<Function>,
     by_name: HashMap<Vec<u8>, Vec<usize>>,
+    /// Where each name may get a value.
+    places: OnceCell<HashMap<&'a [u8], Vec<usize>>>,
     assigned: RefCell<HashMap<Vec<u8>, Rc<Vec<Value>>>>,
     loops: OnceCell<Vec<(Vec<u8>, Value)>>,
     /// The functions that were followed, each with what it got.
@@ -196,6 +198,7 @@ impl<'a> Code<'a> {
             language,
             functions,
             by_name,
+            places: OnceCell::new(),
             assigned: RefCell::default(),
             loops: OnceCell::new(),
             seen: RefCell::default(),
@@ -547,8 +550,7 @@ impl<'a> Code<'a> {
         let mut found = match value {
             Value::Text(text) => vec![Flat::Text(text.clone())],
             Value::Unknown | Value::Dict(_) => Vec::new(),
-            // Only what stands in the call itself is still read.
-            Value::Item(_) | Value::Name(_) | Value::Each(..) if self.left.get() == 0 => Vec::new(),
+            Value::Item(_) | Value::Each(..) if self.left.get() == 0 => Vec::new(),
             Value::Item(one) => {
                 let known = match &**one {
                     Value::Name(name) => self.assigned(name),
@@ -569,20 +571,26 @@ impl<'a> Code<'a> {
             Value::Name(name) => {
                 let mut found = env.get(name).cloned().unwrap_or_default();
                 let is_busy = busy.contains(name);
-                if busy.len() < DEEPEST && (!is_busy || found.is_empty()) {
-                    busy.push(name.clone());
-                    for value in self.assigned(name).iter() {
-                        // `c = c + ["x"]`
-                        if is_busy {
-                            let names = value.names();
-                            if !self.takes(names.len()) || names.contains(&&name[..]) {
-                                continue;
-                            }
-                        }
-                        found.extend(self.flat(value, env, busy));
-                    }
-                    busy.pop();
+                let is_spent = self.left.get() == 0;
+                let is_last = is_spent || busy.len() >= DEEPEST;
+                if is_busy && !found.is_empty() {
+                    return found;
                 }
+                let values = self.assigned(name);
+                let most = if is_spent { MOST_VALUES } else { usize::MAX };
+                busy.push(name.clone());
+                for value in values.iter().take(most) {
+                    // `c = c + ["x"]`, and where no other name is followed.
+                    if is_last || is_busy {
+                        let names = value.names();
+                        self.takes(names.len());
+                        if is_last && !names.is_empty() || names.contains(&&name[..]) {
+                            continue;
+                        }
+                    }
+                    found.extend(self.flat(value, env, busy));
+                }
+                busy.pop();
                 found
             }
             Value::Any(all) => {
@@ -707,16 +715,9 @@ impl<'a> Code<'a> {
         }
         let mut found: Vec<Value> = Vec::new();
         let mut sums = 0;
-        // To look for a name takes far less time than to read an expression.
-        let mut may_read = self.takes(self.text.len() / 64);
-        for at in memchr::memmem::find_iter(self.text, name) {
-            let end = at + name.len();
-            let is_part = at > 0 && is_name_byte(self.text[at - 1])
-                || self.text.get(end).is_some_and(|b| is_name_byte(*b));
-            if is_part || !may_read {
-                continue;
-            }
-            let after = &self.text[end..];
+        let places = self.places.get_or_init(|| given(self.text));
+        for at in places.get(name).into_iter().flatten() {
+            let after = self.from(*at);
             // `x.append("a")` adds words, and `x.extend(["a"])` a list of them.
             let adds = [&b".append("[..], b".push(", b".extend("];
             let added = adds.iter().find(|call| after.starts_with(call));
@@ -735,7 +736,7 @@ impl<'a> Code<'a> {
             } else {
                 continue;
             };
-            may_read = self.takes(len);
+            self.takes(len);
             sums = if adds { sums + 1 } else { 0 };
             found.push(match found.last() {
                 Some(last) if adds && sums < MOST_SUMS => Value::Join(vec![last.clone(), value]),
@@ -777,6 +778,21 @@ impl<'a> Code<'a> {
         }
         found
     }
+}
+
+// The end of each name that has something like `=` or `.push(` behind it.
+fn given(code: &[u8]) -> HashMap<&[u8], Vec<usize>> {
+    let mut found: HashMap<&[u8], Vec<usize>> = HashMap::new();
+    let mut at = 0;
+    for word in code.split(|b| !is_name_byte(*b)) {
+        let end = at + word.len();
+        let next = code[end..].iter().find(|b| !b" \t".contains(b));
+        if !word.is_empty() && next.is_some_and(|b| b"=:+|?.".contains(b)) {
+            found.entry(word).or_default().push(end);
+        }
+        at = end + 1;
+    }
+    found
 }
 
 // How long the `=` behind a variable is, with a type before it, and whether it
