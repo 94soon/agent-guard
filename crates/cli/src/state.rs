@@ -24,6 +24,8 @@ pub const MOST_RECORDS: usize = 999;
 const KEPT_RECORDS: usize = 899;
 /// How many letters end the name of a record. Older releases read no other.
 const SUFFIX: usize = 6;
+/// The folder in the private folder that keeps the notes.
+const NOTES: &str = "notes";
 /// No folder is read further than this.
 const MOST_ENTRIES: usize = 2000;
 
@@ -65,15 +67,15 @@ pub struct Record<'a> {
     pub start: SystemTime,
 }
 
-/// The private folder of the user. None where it cannot be used.
+/// The private folder of the user, made when something has to be kept. None
+/// where nothing tells its place.
 #[derive(Clone)]
 pub struct State(Option<PathBuf>);
 
 impl State {
     /// `base` is `XDG_STATE_HOME`, or `.local/state` in the home folder.
     pub fn open(base: &Path) -> Self {
-        let folder = base.join("agent-guard");
-        State(private(&folder).ok().map(|()| folder))
+        State(Some(base.join("agent-guard")))
     }
 
     pub fn of_user() -> Self {
@@ -85,13 +87,26 @@ impl State {
         }
     }
 
-    pub fn folder(&self) -> Option<&Path> {
-        self.0.as_deref()
+    /// Where the log is, or None if nothing was kept yet.
+    pub fn folder(&self) -> io::Result<Option<&Path>> {
+        let folder = self.path()?;
+        match is_private(folder) {
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            done => done.map(|()| Some(folder)),
+        }
+    }
+
+    fn path(&self) -> io::Result<&Path> {
+        let missing = "no variable names the folder of the user";
+        self.0
+            .as_deref()
+            .ok_or_else(|| io::Error::new(ErrorKind::Unsupported, missing))
     }
 
     /// Adds a record to the log and removes old ones.
     pub fn record(&self, record: &Record<'_>) -> io::Result<()> {
-        let folder = self.0.as_ref().ok_or(ErrorKind::NotFound)?;
+        let folder = self.path()?;
+        make_private(folder)?;
         let start = seconds(record.start);
         prune(folder, record.start);
         let id = format!("{start}-{}", random(SUFFIX)?);
@@ -132,7 +147,9 @@ impl State {
 
     /// Keeps a note until [`State::take`] or for a day.
     pub fn keep(&self, kind: &str, id: &str, text: &str) -> io::Result<()> {
-        let folder = self.notes()?;
+        let folder = self.path()?.join(NOTES);
+        make_private(self.path()?)?;
+        make_private(&folder)?;
         let name = name(kind, id)?;
         for entry in fs::read_dir(&folder)?.take(MOST_ENTRIES).flatten() {
             let changed = entry.metadata().and_then(|data| data.modified());
@@ -149,8 +166,10 @@ impl State {
 
     /// The note of this kind for `id`, which is gone after that.
     pub fn take(&self, kind: &str, id: &str) -> io::Result<Option<String>> {
-        let file = match (self.notes(), name(kind, id)) {
-            (Ok(folder), Ok(name)) => folder.join(name),
+        let file = match (self.folder(), name(kind, id)) {
+            (Ok(Some(folder)), Ok(name)) if is_private(&folder.join(NOTES)).is_ok() => {
+                folder.join(NOTES).join(name)
+            }
             // Nothing can be kept there either.
             _ => return Ok(None),
         };
@@ -160,26 +179,24 @@ impl State {
             Err(e) => Err(e),
         }
     }
-
-    fn notes(&self) -> io::Result<PathBuf> {
-        let folder = self.0.as_ref().ok_or(ErrorKind::NotFound)?.join("notes");
-        private(&folder)?;
-        Ok(folder)
-    }
 }
 
 /// Makes a folder that nobody else can use, or tells that it is not one.
-fn private(folder: &Path) -> io::Result<()> {
-    let data = match fs::symlink_metadata(folder) {
+fn make_private(folder: &Path) -> io::Result<()> {
+    match is_private(folder) {
         Err(e) if e.kind() == ErrorKind::NotFound => {
             DirBuilder::new()
                 .recursive(true)
                 .mode(0o700)
                 .create(folder)?;
-            fs::symlink_metadata(folder)?
+            is_private(folder)
         }
-        data => data?,
-    };
+        done => done,
+    }
+}
+
+fn is_private(folder: &Path) -> io::Result<()> {
+    let data = fs::symlink_metadata(folder)?;
     let is_private = data.is_dir() && data.uid() == owned::user() && data.mode() & 0o777 == 0o700;
     is_private
         .then_some(())
@@ -294,7 +311,9 @@ mod tests {
     fn old_records_go_in_a_batch() {
         let base = Folder::new("state-prune");
         let state = State::open(base.path());
-        let folder = state.0.as_deref().unwrap();
+        assert_eq!(state.folder().unwrap(), None);
+        let folder = state.path().unwrap();
+        make_private(folder).unwrap();
         let now = SystemTime::now();
         let add = |time: u64, count: usize| {
             for at in 0..count {
@@ -327,7 +346,8 @@ mod tests {
         let folder = state.0.as_deref().unwrap();
         fs::set_permissions(folder, fs::Permissions::from_mode(0o755)).unwrap();
         let state = State::open(base.path());
-        assert!(state.0.is_none());
+        assert!(state.folder().is_err());
+        assert_eq!(state.take("search", "toolu_1").unwrap(), None);
         assert!(state.keep("search", "toolu_1", "a").is_err());
         assert!(
             state

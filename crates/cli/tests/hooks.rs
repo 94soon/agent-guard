@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::io::Write;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -292,6 +293,20 @@ fn a_protected_file_shows_its_keys_when_the_user_wants_it() {
         input["tool_response"] = json!({"stdout": "seed quiet-harbor-7"});
         let masked = session.hook("hook-post-tool", input);
         assert!(masked.stdout.to_string().contains("seed [REDACTED]"));
+
+        // Neither the working folder nor a link to nothing gives rules.
+        fs::remove_file(folder.join("mask-deny-values.txt")).unwrap();
+        fs::remove_file(folder.join("mask-allow-keys.txt")).unwrap();
+        fs::remove_dir_all(session.repository().join(".git")).unwrap();
+        session.write("keys", "PORT\n");
+        let keys = session.repository().join("keys");
+        symlink(keys, folder.join("mask-allow-keys.txt")).unwrap();
+        let shown = read("cat .env");
+        assert!(shown.contains("it is in the working folder"), "{shown}");
+        assert!(!shown.contains("8080"), "{shown}");
+        symlink("nowhere", folder.join("mask-deny-values.txt")).unwrap();
+        let shown = read("cat .env");
+        assert!(shown.contains("mask-deny-values.txt cannot"), "{shown}");
     }
 }
 
@@ -337,7 +352,7 @@ fn a_file_that_a_tool_named_is_checked_wherever_it_is() {
         }
         session.git(&["update-index", "--skip-worktree", "passed-over"]);
         session.git(&["update-index", "--assume-unchanged", "same"]);
-        std::os::unix::fs::symlink("ignored", session.repository().join("link")).unwrap();
+        symlink("ignored", session.repository().join("link")).unwrap();
         let after = |tool: &str, input: Value| {
             let result = json!({"success": true});
             session.hook(

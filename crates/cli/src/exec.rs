@@ -14,6 +14,7 @@ use std::time::SystemTime;
 
 use guard::{Host, mask, names_secret};
 
+use crate::event::Event;
 use crate::hook;
 use crate::settings::{self, Settings};
 use crate::state::{Outcome, Record, State};
@@ -157,6 +158,9 @@ struct Masker {
 
 impl Masker {
     fn new(home: &Path, settings: &Settings, command: &[OsString]) -> Result<Self, String> {
+        if let Some(why) = hook::left_behind(Event::PostTool, settings, home) {
+            return Err(why);
+        }
         let guard = hook::guard(Host::Claude, home, settings)?;
         let folder = env::current_dir().map_err(|e| e.to_string())?;
         let mut known = hook::known_values(&guard, settings, &folder);

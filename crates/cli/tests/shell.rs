@@ -277,6 +277,12 @@ fn a_check_that_does_not_finish_masks_everything() {
     assert!(!shell.call("agx cat secret").told.contains(&shell.secret));
     fs::write(&settings, "AGENT_GUARD_OUTPUT_REDACT=off\n").unwrap();
     assert!(shell.call("agx cat secret").told.contains(&shell.secret));
+    fs::write(&settings, "AGENT_GUARD_PII_HOOK_MODE=on\n").unwrap();
+    for script in ["echo a > b; cat b", "agx cat b"] {
+        let left = shell.call(script);
+        assert!(left.told.contains(MASK), "{left:?}");
+        assert!(left.told.contains("AGENT_GUARD_PII_HOOK_MODE"), "{left:?}");
+    }
 }
 
 #[test]

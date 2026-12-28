@@ -214,18 +214,27 @@ impl Settings {
         value.lines().map(Path::new)
     }
 
-    /// Each setting with its value, as a user reads it.
+    /// Each setting with its value, as a user reads it. A user may have put
+    /// anything into one, and an agent can read what this prints, so it holds only
+    /// words that are known and numbers.
     pub fn shown(&self) -> impl Iterator<Item = (&'static str, String)> {
         NAMES.iter().map(|(name, kind)| {
-            let value = match kind {
-                Kind::Ranked(..) => self.word(name).to_owned(),
-                Kind::Free(default) => self.values.get(name).map_or(*default, |v| v).to_owned(),
-                _ => {
-                    let value = self.values.get(name).map_or(NOT_SET, String::as_str);
-                    value.replace('\n', ", ")
+            let value = self.values.get(name).map(String::as_str);
+            let shown = match (kind, value) {
+                (Kind::Ranked(..), _) => self.word(name).to_owned(),
+                (Kind::Free(default), None) => (*default).to_owned(),
+                (Kind::Free(_), Some(value)) => {
+                    let is_known = matches!(value, "on" | "off") || value.parse::<usize>().is_ok();
+                    let shown = if is_known { value } else { "(another value)" };
+                    shown.to_owned()
                 }
+                (_, None) => NOT_SET.to_owned(),
+                (_, Some(files)) => match files.lines().count() {
+                    1 => "(a file)".to_owned(),
+                    count => format!("({count} files)"),
+                },
             };
-            (*name, value)
+            (*name, shown)
         })
     }
 }

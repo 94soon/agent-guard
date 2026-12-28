@@ -1,7 +1,7 @@
 //! Runs the commands that a user or a build server runs.
 
-use std::fs;
-use std::os::unix::fs::MetadataExt;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::process::Command;
 
 use secret_filter_fake::{fake, seed};
@@ -153,7 +153,7 @@ fn the_smoke_test_passes_and_leaves_no_record() {
     let folder = Folder::new("smoke");
     let (code, said, errors) = run(&folder, &["smoke-test"], &[]);
     assert_eq!((code, &*errors), (0, ""), "{said}");
-    assert!(run(&folder, &["logs"], &[]).1.contains("  none\n"));
+    assert_eq!(run(&folder, &["logs"], &[]).1, "The log is empty.\n");
 }
 
 #[test]
@@ -172,6 +172,15 @@ fn the_doctor_fails_for_what_has_to_be_changed() {
     assert_eq!(code, 0, "{said}");
     assert!(said.contains("  AGENT_GUARD_OUTPUT_REDACT=on\n"), "{said}");
     assert_eq!(run(&folder, &["check", "--record-unmasked"], &[]).0, 0);
+    let value = fake("jwt", seed());
+    let given = [
+        ("AGENT_GUARD_LOG_MODE", value.value()),
+        ("AGENT_GUARD_SCAN_INPUT_MAX_BYTES", value.value()),
+        ("AGENT_GUARD_MASK_DENY_VALUES", value.value()),
+    ];
+    let (_, said, _) = run(&folder, &["doctor"], &given);
+    assert!(said.contains("AGENT_GUARD_LOG_MODE="), "{said}");
+    assert!(!said.contains(value.value()), "a value of a setting");
     let (code, said) = doctor("/nowhere");
     assert_eq!(code, 1);
     assert!(said.contains("  FIX   git"), "{said}");
@@ -231,6 +240,23 @@ fn the_log_is_exported_to_a_new_file_that_only_the_user_reads() {
     assert_eq!(fs::read_to_string(&out).unwrap(), exported);
     assert_eq!(fs::metadata(&out).unwrap().mode() & 0o777, 0o600);
     assert_eq!(run(&folder, &to, &[]).0, 1);
+
+    let kept = folder.path().join("home/.local/state/agent-guard");
+    fs::set_permissions(&kept, Permissions::from_mode(0o755)).unwrap();
+    for args in [&["logs"][..], &["logs", "export"]] {
+        let (code, said, why) = run(&folder, args, &[]);
+        assert_eq!((code, &*said), (1, ""), "{why}");
+    }
+}
+
+#[test]
+fn a_log_that_is_off_makes_no_folder() {
+    let folder = Folder::new("no-log");
+    fs::write(folder.path().join("a"), "a\n").unwrap();
+    let off = [("AGENT_GUARD_LOG_MODE", "off")];
+    assert_eq!(run(&folder, &["scan-path", "a"], &off).0, 0);
+    assert_eq!(run(&folder, &["logs"], &off).0, 0);
+    assert!(!folder.path().join("home/.local").exists());
 }
 
 #[test]

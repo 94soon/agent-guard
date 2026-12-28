@@ -33,27 +33,26 @@ const FIELDS: [&str; 14] = [
 pub fn run(args: &[&str]) -> Option<ExitCode> {
     let state = State::of_user();
     let done = match args {
-        [] | ["status"] => {
-            status(&state);
-            Ok(())
+        [] | ["status"] => status(&state),
+        ["export"] => {
+            export(&state).and_then(|text| io::stdout().lock().write_all(text.as_bytes()))
         }
-        ["export"] => io::stdout().lock().write_all(export(&state).as_bytes()),
         ["export", "--output", file] => export_to(&state, Path::new(file)),
         _ => return None,
     };
     Some(match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("agent-guard: the log cannot be exported: {error}");
+            eprintln!("agent-guard: the log cannot be read or exported: {error}");
             ExitCode::FAILURE
         }
     })
 }
 
-fn status(state: &State) {
-    let Some(folder) = state.folder() else {
-        println!("The log has no private folder to be in.");
-        return;
+fn status(state: &State) -> io::Result<()> {
+    let Some(folder) = state.folder()? else {
+        println!("The log is empty.");
+        return Ok(());
     };
     println!(
         "The log is in {} and keeps a week or {} runs.",
@@ -61,7 +60,7 @@ fn status(state: &State) {
         state::MOST_RECORDS
     );
     let mut blocks = BTreeMap::new();
-    for record in lines(state) {
+    for record in lines(state)? {
         if record["phase"] == "finished" && record["outcome"] == "blocked" {
             // Releases before 4.0 wrote the reason into another field.
             let named = ["rule", "reason"].iter().find_map(|f| record[*f].as_str());
@@ -79,19 +78,17 @@ fn status(state: &State) {
     for (reason, count) in blocks {
         println!("  {count} {reason}");
     }
+    Ok(())
 }
 
-fn export(state: &State) -> String {
-    let lines: Vec<String> = lines(state).iter().map(Value::to_string).collect();
-    match lines.is_empty() {
-        true => String::new(),
-        false => lines.join("\n") + "\n",
-    }
+fn export(state: &State) -> io::Result<String> {
+    let lines = lines(state)?;
+    Ok(lines.iter().map(|line| format!("{line}\n")).collect())
 }
 
 /// Never writes over a file, and nobody else can read the new one.
 fn export_to(state: &State, file: &Path) -> io::Result<()> {
-    let text = export(state);
+    let text = export(state)?;
     let mut options = OpenOptions::new();
     let mut file = options
         .write(true)
@@ -102,20 +99,23 @@ fn export_to(state: &State, file: &Path) -> io::Result<()> {
 }
 
 /// The lines of the log, from the oldest run to the newest.
-fn lines(state: &State) -> Vec<Value> {
-    let Some(folder) = state.folder() else {
-        return Vec::new();
+fn lines(state: &State) -> io::Result<Vec<Value>> {
+    let mut lines = Vec::new();
+    let Some(folder) = state.folder()? else {
+        return Ok(lines);
     };
+    fs::read_dir(folder)?;
     let mut records = state::records(folder);
     records.sort_unstable();
-    let texts = records
-        .into_iter()
-        .filter_map(|(_, name)| fs::read_to_string(folder.join(name)).ok());
-    let mut lines = Vec::new();
-    for text in texts {
-        lines.extend(text.lines().filter_map(checked));
+    for (_, name) in records {
+        match fs::read_to_string(folder.join(name)) {
+            Ok(text) => lines.extend(text.lines().filter_map(checked)),
+            // Another run removed it just now.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
     }
-    lines
+    Ok(lines)
 }
 
 /// The known fields of a line, all of them numbers or short words.

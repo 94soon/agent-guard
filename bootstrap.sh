@@ -108,6 +108,14 @@ main() {
   if find "$stage" -mindepth 1 ! -type f ! -type d -print | grep -q .; then
     die "archive contains a symlink or special file"
   fi
+  for entry in "$stage"/* "$stage"/.[!.]* "$stage"/..?*; do
+    [ -e "$entry" ] || continue
+    case ${entry##*/} in
+      .claude-plugin | .codex-plugin | *.md | LICENSE | assets | bin | codex-skills | commands) ;;
+      deployment | docs | hooks | hooks.json | install.sh | libexec | skills) ;;
+      *) die "archive contains an unexpected entry: ${entry##*/}" ;;
+    esac
+  done
   "$stage/bin/agent-guard" version >/dev/null || die "the downloaded program does not run"
   [ -x "$stage/install.sh" ] || die "archive has no installer"
 
