@@ -28,7 +28,7 @@ const MOST_SUMS: usize = 16;
 const DEEPEST: usize = 6;
 
 /// An expression, as far as it says which text comes out.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     Text(Vec<u8>),
     Name(Vec<u8>),
@@ -481,7 +481,7 @@ impl<'a> Code<'a> {
 
     // Every value of an expression. `busy` are the names that are looked up.
     fn flat(&self, value: &Value, env: &Env, busy: &mut Vec<Vec<u8>>) -> Vec<Flat> {
-        if self.takes(8).is_none() {
+        if self.takes(2).is_none() {
             self.left.set(0);
             return vec![Flat::Text(UNKNOWN.to_vec())];
         }
@@ -657,7 +657,12 @@ impl<'a> Code<'a> {
             loops.into_iter().chain(self.blocks()).collect()
         });
         let of_name = loops.iter().filter(|(one, _)| one == name);
-        found.extend(of_name.map(|(_, value)| value.clone()));
+        for (_, value) in of_name {
+            // Most code loops over a few lists, and a name again and again.
+            if found.len() > 256 || !found.contains(value) {
+                found.push(value.clone());
+            }
+        }
         let found = Rc::new(found);
         let mut assigned = self.assigned.borrow_mut();
         assigned.insert(name.to_vec(), found.clone());
