@@ -790,6 +790,7 @@ fn a_file_that_an_interpreter_runs_is_code() {
             "A=(-c 'CODE'); python3 \"${A[@]}\"",
             "parallel python3 -c ::: 'CODE'",
             "cat > a <<'E'\nCODE\nE\nln -s a b.py; python3 b.py",
+            "cat > a <<'E'\nCODE\nE\ncp a b; cp b c; cp c d; cp d e; cp e f; cp f g; cp g h; python3 h",
             "cat > a <<'E'\nCODE\nE\nfind . -name a -exec python3 {} \\;",
             "cat > a <<'E'\nCODE\nE\nls a | xargs python3",
             "ssh h 'cat > a.py; python3 a.py' <<'E'\nCODE\nE",
@@ -798,6 +799,23 @@ fn a_file_that_an_interpreter_runs_is_code() {
             let code = python.replace("TEXT", text);
             commands.push((way.replace("CODE", &code), expected));
         }
+        let python = "python3 -c 'import os; os.system(\"TEXT\")'";
+        let node = "node -e \"require('child_process').execSync('TEXT')\"";
+        for way in [
+            "cat > Makefile <<'E'\nx:\n\t@CODE\nE\nmake x",
+            "cat > c.yml <<'E'\nx:\n  - run: CODE\nE\ndocker compose -f c.yml up",
+            "cat > Taskfile.yml <<'E'\ntasks:\n  x: CODE\nE\ntask x",
+            "crontab - <<'E'\n0 5 * * * CODE\nE",
+            "cat > x.sh <<'E'\ncd x\nCODE\nE\nsh x.sh",
+        ] {
+            for code in [python, node] {
+                let command = way.replace("CODE", &code.replace("TEXT", text));
+                commands.push((command, expected));
+            }
+        }
+        let script = node.replace("TEXT", text).replace('"', "\\\"");
+        let file = "cat > package.json <<'E'\n{\"scripts\": {\"x\": \"CODE\"}}\nE\nnpm run x";
+        commands.push((file.replace("CODE", &script), expected));
     }
     each(&commands);
     all(

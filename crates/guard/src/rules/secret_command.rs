@@ -251,7 +251,8 @@ fn runs(reading: &Reading<'_>, sort: Sort, unread: &Unread) -> Option<Leak> {
                             let after = &nodes[at + 1..];
                             // In a message `run python3 -c x` is a sentence.
                             let is_guess = sort == Sort::Guess
-                                && matches!(&command.name, Fact::Known(name) if names_interpreter(name));
+                                && (matches!(&command.name, Fact::Known(name) if names_interpreter(name))
+                                    || starts_behind_a_label(command, text));
                             let mut words = words_of(command).filter(|_| is_guess);
                             of_command(command, sort, after, text)
                                 .or_else(|| in_scripts(command, text, reading, unread))
@@ -283,6 +284,18 @@ fn runs(reading: &Reading<'_>, sort: Sort, unread: &Unread) -> Option<Leak> {
         });
     });
     leak.or_else(|| spread::check(reading))
+}
+
+// `- run: python3 -c CODE` and `0 5 * * * python3 -c CODE`: a file of another
+// form, whose lines start with a name or a time.
+fn starts_behind_a_label(command: &Command, text: &[u8]) -> bool {
+    let is_label = |word: &&[u8]| {
+        let is_time = |b: &u8| b.is_ascii_digit() || b"*/,-".contains(b);
+        word.ends_with(b":") || word.iter().all(is_time)
+    };
+    let mut words = words_of(command).map(|word| &text[word.span.clone()]);
+    let first = words.find(|word| !is_label(word));
+    first.is_some_and(|word| names_interpreter(text::basename(word)))
 }
 
 // The first leak in the words of a command that a shell reads, as far as the

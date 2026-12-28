@@ -74,6 +74,10 @@ impl Language {
         if is_one_of(name, "Makefile makefile GNUmakefile") {
             return Some(Make);
         }
+        // Its scripts hold `node -e CODE`.
+        if name == b"package.json" {
+            return Some(Js);
+        }
         let ending = name.rsplit(|b| *b == b'.').next()?;
         Some(match ending {
             b"py" => Python,
@@ -182,7 +186,7 @@ impl Codes {
 }
 
 /// How often one name may lead to another: `cp a b; cp b c; python3 c`.
-const MOST_ROUNDS: usize = 6;
+const MOST_ROUNDS: usize = 32;
 
 #[derive(Default)]
 struct Finder<'a> {
@@ -594,24 +598,21 @@ impl<'a> Finder<'a> {
     fn interpreter(&self, command: &'a Command, text: &'a [u8]) -> Option<Given<'a>> {
         let words: Vec<&Word> = output::after_name(command).collect();
         let from_xargs = command.has_wrapper("xargs");
+        let mut unknown = None;
         if let Fact::Known(name) = &command.name {
             if let Some(language) = Language::of_program(name) {
                 return Some(given(language, &words, text, from_xargs));
             }
         } else {
-            // `"$PYTHON" -c CODE`, or `p=python3; $p -c CODE`
+            // `"$PYTHON" -c CODE`
             let at = words.iter().position(|w| !assigns(w, text))?;
             let raw = text[words[at].span.clone()].to_ascii_lowercase();
-            let around = || {
-                self.lists
-                    .first()
-                    .and_then(|(nodes, text)| of_nodes(nodes, text))
-            };
-            if let Some(language) = Language::named_in(&raw).or_else(around) {
+            if let Some(language) = Language::named_in(&raw) {
                 return Some(given(language, &words[at + 1..], text, from_xargs));
             }
+            unknown = Some(&words[at + 1..]);
         }
-        words.iter().enumerate().find_map(|(at, word)| {
+        let named = words.iter().enumerate().find_map(|(at, word)| {
             let may_start = !matches!(
                 word.role,
                 Role::Pattern | Role::Message | Role::Printed | Role::Read | Role::Write
@@ -626,6 +627,11 @@ impl<'a> Finder<'a> {
                 }
             };
             Some(given(language?, &words[at + 1..], text, from_xargs))
+        });
+        // `p=python3; $p -c CODE`
+        named.or_else(|| {
+            let (words, (nodes, around)) = (unknown?, self.lists.first()?);
+            Some(given(of_nodes(nodes, around)?, words, text, from_xargs))
         })
     }
 }
