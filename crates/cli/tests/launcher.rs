@@ -210,7 +210,11 @@ fn a_damaged_program_never_looks_like_a_clean_check() {
 
 #[test]
 fn a_withheld_output_has_the_form_of_its_tool() {
-    for (name, program) in [("no-program", None), ("empty-program", Some(""))] {
+    for (name, program) in [
+        ("no-program", None),
+        ("empty-program", Some("")),
+        ("dead-program", Some("kill -9 $$")),
+    ] {
         let plugin = plugin(name, program);
         for (tool, form) in [
             ("Bash", "/stdout"),
