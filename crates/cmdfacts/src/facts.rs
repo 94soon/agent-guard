@@ -3,6 +3,9 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::Path;
 use std::rc::Rc;
 
 use crate::cwd::{Cwd, Disk, Looks, Made, climbs};
@@ -70,6 +73,14 @@ pub(crate) fn add(script: &mut Script, text: &[u8], around: &World<'_>) {
         functions_move: Rc::default(),
         cdpath: (around.is_set)(b"CDPATH") || holds(&plain, b"CDPATH"),
         moves: names_cd(&plain),
+        git_is_led: holds(&plain, b"GIT_")
+            || [
+                &b"GIT_DIR"[..],
+                b"GIT_WORK_TREE",
+                b"GIT_CEILING_DIRECTORIES",
+            ]
+            .into_iter()
+            .any(around.is_set),
         anywhere: Rc::new(Cell::new(holds(&plain, b"chpwd"))),
         physical: false,
         trusted: !script
@@ -150,6 +161,8 @@ struct State<'a> {
     cdpath: bool,
     // The text names `cd`, `pushd` or `popd`.
     moves: bool,
+    // A variable can tell git where its repository is.
+    git_is_led: bool,
     // Something that runs by itself (`trap`, `chpwd`) can move the shell.
     anywhere: Rc<Cell<bool>>,
     // `cd ..` may follow links.
@@ -602,7 +615,7 @@ impl State<'_> {
                     // sudo only the last one counts.
                     let base = if name == b"git" { &command.cwd } else { &start };
                     let to = literal(word).filter(|_| !is_filled(word, &fills));
-                    let to = to.map(|to| base.entered(&to[from..]));
+                    let to = to.map(|to| base.entered(&to[from..], self.around.disk));
                     let mut cwd = to.unwrap_or_else(Cwd::unknown);
                     cwd.made = self.made.get();
                     command.cwd = Rc::new(cwd);
@@ -1208,6 +1221,26 @@ impl State<'_> {
         Fact::Known(values)
     }
 
+    // What `$(git rev-parse --show-toplevel)` prints where only the disk tells.
+    fn printed_top(&self, script: &Script, text: &[u8], quote: Quote) -> Option<Vec<u8>> {
+        let mut nodes = nodes_inside(script, script.text.as_deref().unwrap_or(text));
+        let (Some(Kind::Command(command)), None) = (nodes.next().map(|n| &n.kind), nodes.next())
+        else {
+            return None;
+        };
+        let words: Option<Vec<&[u8]>> = words_of(command).map(literal).collect();
+        let asks = words? == [&b"git"[..], b"rev-parse", b"--show-toplevel"];
+        let made = command.cwd.made;
+        if !asks || !command.trusted || self.git_is_led || made != Made::Nothing {
+            return None;
+        }
+        let folder = Path::new(OsStr::from_bytes(command.cwd.one()?));
+        let top = self.around.disk.top(folder)?.into_os_string().into_vec();
+        // Without quotes the shell would split it.
+        let is_plain = |b: &u8| b.is_ascii_alphanumeric() || b"/._-+@".contains(b);
+        (quote == Quote::Double || top.iter().all(is_plain)).then_some(top)
+    }
+
     fn value(&self, pieces: &[Piece], text: &[u8]) -> Fact<Vec<Value>> {
         let mut values = vec![Value::default()];
         let mut runtime = false;
@@ -1239,7 +1272,9 @@ impl State<'_> {
                         continue;
                     }
                 },
-                Part::Code(script) => match printed_body(script, text) {
+                Part::Code(script) => match printed_body(script, text)
+                    .or_else(|| self.printed_top(script, text, piece.quote))
+                {
                     Some(bytes) => vec![plain(bytes)],
                     None => {
                         runtime = true;
@@ -1548,12 +1583,17 @@ fn finds_programs(word: &Word, text: &[u8]) -> bool {
     ) || name.eq_ignore_ascii_case(b"path")
 }
 
+// What stands between the brackets of a substitution, without the last one.
+fn nodes_inside<'a>(script: &'a Script, text: &'a [u8]) -> impl Iterator<Item = &'a Node> {
+    script.nodes.iter().filter(|n| {
+        n.kind != Kind::Blank && (n.kind != Kind::Operator || !b"\n)".contains(&text[n.span.start]))
+    })
+}
+
 /// `$(cat <<'EOF' ...)`: the lines it prints are its value.
 fn printed_body(script: &Script, text: &[u8]) -> Option<Vec<u8>> {
     let text = script.text.as_deref().unwrap_or(text);
-    let mut nodes = script.nodes.iter().filter(|n| {
-        n.kind != Kind::Blank && (n.kind != Kind::Operator || !b"\n)".contains(&text[n.span.start]))
-    });
+    let mut nodes = nodes_inside(script, text);
     let (Some(command), Some(body), None) = (nodes.next(), nodes.next(), nodes.next()) else {
         return None;
     };

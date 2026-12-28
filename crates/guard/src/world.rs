@@ -5,6 +5,7 @@ use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
+use cmdfacts::text::holds;
 use cmdfacts::{Disk, Script};
 
 use crate::lists::is_exempt;
@@ -54,5 +55,22 @@ impl Disk for Files {
     fn list(&self, path: &Path) -> Vec<PathBuf> {
         let entries = fs::read_dir(path).into_iter().flatten().flatten();
         entries.map(|entry| entry.path()).collect()
+    }
+
+    fn real(&self, path: &Path) -> Option<PathBuf> {
+        path.canonicalize().ok()
+    }
+
+    // The first folder on the way up that holds `.git`. The settings of a
+    // repository can name another one.
+    fn top(&self, folder: &Path) -> Option<PathBuf> {
+        let folder = folder.canonicalize().ok()?;
+        let top = folder.ancestors().find(|dir| dir.join(".git").exists())?;
+        let git = top.join(".git");
+        let is_plain = || {
+            let settings = fs::read(git.join("config")).unwrap_or_default();
+            git.join("HEAD").exists() && !holds(&settings.to_ascii_lowercase(), b"worktree")
+        };
+        (git.is_file() || is_plain()).then(|| top.to_path_buf())
     }
 }

@@ -23,6 +23,14 @@ impl Disk for NoDisk {
     fn list(&self, _: &Path) -> Vec<PathBuf> {
         Vec::new()
     }
+
+    fn real(&self, _: &Path) -> Option<PathBuf> {
+        None
+    }
+
+    fn top(&self, _: &Path) -> Option<PathBuf> {
+        None
+    }
 }
 
 fn full(text: &[u8]) -> Script {

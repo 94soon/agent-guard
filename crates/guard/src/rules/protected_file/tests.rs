@@ -1548,6 +1548,10 @@ fn a_read_by_a_glob_counts_by_the_setting() {
         "cat held/*.txt",
         "echo held/*",
         "rm held/*",
+        // Nothing is below a file.
+        "cat held/*/main.tf",
+        "wc -l held/**/*.ts",
+        "rg x **/*.ts",
         // No file that is there now.
         "cat none/*",
         "cd $D && wc -l *.txt",

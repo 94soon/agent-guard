@@ -55,7 +55,7 @@ pub struct Rewritten {
 pub fn plan(reading: &Reading<'_>) -> Plan {
     let text = reading.text;
     let lists_files = |program: &&[u8]| holds(text, program);
-    let listers = [&b"find"[..], b"ls-files", b"--files"];
+    let listers = [&b"find"[..], b"ls-files", b"--files", b"ls -"];
     let also_readers = reading.lists.also_unnamed && listers.iter().any(lists_files);
     let mut searches = Searches {
         world: reading.world,
@@ -635,6 +635,22 @@ impl Searches<'_> {
             return self.found.push(search);
         }
         let args = args_of(name, &words[at + 1..]);
+        // The names of `ls FOLDER` lead nowhere from here.
+        let shows_all = has_option(&args, b"aAf", b"", &["--all", "--almost-all"]);
+        if name == b"ls" && shows_all && args.iter().all(|a| a.bytes().starts_with(b"-")) {
+            return self.found.push(Search {
+                tool: Tool::Find,
+                place: None,
+                folders: self.here(command),
+                walk: Walk {
+                    is_flat: true,
+                    ..Walk::default()
+                },
+                takes: Takes::All,
+                is_top: false,
+                reads_commits: false,
+            });
+        }
         let tool = match name {
             b"rg" if has_option(&args, b"", b"", &["--files"]) => Tool::Rg,
             b"git" if subcommand(&args) == b"ls-files" => Tool::Git,

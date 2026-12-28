@@ -247,6 +247,8 @@ fn a_search_without_a_sure_place_blocks_where_a_protected_file_is() {
         "find . -name '*.ts' $x | xargs grep x",
         "find . -files0-from a | xargs grep x",
         "sh -c 'find . -type f | xargs grep x'",
+        "cd src; ls -a | grep key | xargs cat",
+        "cd src && ls -1A | xargs head",
         "sh -c 'grep -r x .'",
         "sh <<'EOF'\ngrep -r x .\nEOF",
         "eval 'rg x'",

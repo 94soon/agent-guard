@@ -1262,9 +1262,12 @@ impl Judge<'_> {
             }
             let path = normalize(&live(value)[word.from..], self.world.home);
             let opens = |glob: &[u8]| {
-                walk(&world::Files, Path::new("/"), glob, &mut |path, _| {
-                    lists.protects(path.as_os_str().as_bytes())
-                })
+                walk(
+                    &world::Files,
+                    Path::new("/"),
+                    glob,
+                    &mut |path, is_whole| is_whole && lists.protects(path.as_os_str().as_bytes()),
+                )
             };
             self.glob = if path.starts_with(b"/") {
                 opens(&path).then_some(path)

@@ -21,6 +21,10 @@ pub trait Disk {
     fn is_folder(&self, path: &Path) -> bool;
     /// The paths of what a folder holds; none if it cannot be read.
     fn list(&self, folder: &Path) -> Vec<PathBuf>;
+    /// The path without links and `..`, if something is there.
+    fn real(&self, path: &Path) -> Option<PathBuf>;
+    /// The top folder that git tells of `folder`, if that is certain.
+    fn top(&self, folder: &Path) -> Option<PathBuf>;
 }
 
 /// Where a command may run.
@@ -101,12 +105,30 @@ impl Cwd {
     }
 
     /// Where a program is that goes to `path` from here. It follows links before
-    /// it takes `..`.
-    pub(crate) fn entered(&self, path: &[u8]) -> Self {
-        if climbs(path) {
-            return Cwd::unknown();
+    /// it takes `..`, so only the disk tells where that leads.
+    pub(crate) fn entered(&self, path: &[u8], disk: &dyn Disk) -> Self {
+        let to = self.below(path);
+        if !climbs(path) {
+            return to;
         }
-        self.below(path)
+        let real = |path: &[u8]| disk.real(Path::new(OsStr::from_bytes(path)));
+        let is_there = |dir: &Vec<u8>| {
+            let there = real(&[dir, &b"/"[..], path].concat());
+            there.is_some() && there == real(&clean(&[dir, &b"/"[..], path].concat()))
+        };
+        // A folder made before can be a link that a later `..` leaves.
+        let steps = path.split(|b| *b == b'/');
+        let climbs_first = !climbs(
+            &steps
+                .skip_while(|s| *s == b"..")
+                .collect::<Vec<_>>()
+                .join(&b'/'),
+        );
+        let is_sure = climbs_first || self.made == Made::Nothing;
+        match is_sure && self.dirs.iter().all(is_there) {
+            true => to,
+            false => Cwd::unknown(),
+        }
     }
 
     /// The same, but only for the folders that have a folder `path`.
@@ -125,7 +147,7 @@ impl Cwd {
             dirs,
             ..Cwd::default()
         };
-        from.entered(path)
+        from.entered(path, disk)
     }
 
     /// The names of the folders that a shell here puts in place of `glob`.
