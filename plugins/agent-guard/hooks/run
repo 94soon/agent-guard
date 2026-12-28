@@ -16,27 +16,12 @@ esac
 # empty or holds other text.
 "$root/libexec/$system/agent-guard" hook "$1" "$2" 10
 code=$?
-# Reads the input that no program took, for the name of the tool.
-input() {
-  tool=$(PATH=/usr/bin:/bin:/run/current-system/sw/bin \
-    sed -n 's/.*"tool_name" *: *"\([A-Za-z0-9_-]*\)".*/\1/p')
-}
-tool=
 case $code in
   10) exit 0 ;;
   2) exit 2 ;;
-  0)
-    input
-    why="the program for $system in this installation is damaged; install the agent-guard plugin again"
-    ;;
-  126 | 127)
-    input
-    why="there is no program for $system in this installation; install the agent-guard plugin again, or build the program with scripts/build-program.sh"
-    ;;
-  *)
-    input
-    why="the program ended with status $code"
-    ;;
+  0) why="the program for $system in this installation is damaged; install the agent-guard plugin again" ;;
+  126 | 127) why="there is no program for $system in this installation; install the agent-guard plugin again, or build the program with scripts/build-program.sh" ;;
+  *) why="the program ended with status $code" ;;
 esac
 why="agent-guard: the check did not finish: $why"
 echo "$why" >&2
@@ -52,6 +37,9 @@ case $1:$2 in
     ;;
   claude:hook-post-tool)
     # The host keeps the old result if the new one has the form of another tool.
+    # The input that no program took names the tool.
+    tool=$(PATH=/usr/bin:/bin:/run/current-system/sw/bin \
+      sed -n 's/.*"tool_name" *: *"\([A-Za-z0-9_-]*\)".*/\1/p')
     case $tool in
       Read) result='{"type":"text","file":{"filePath":"","content":"[REDACTED]","numLines":1,"startLine":1,"totalLines":1}}' ;;
       Write) result='{"type":"create","filePath":"","content":"[REDACTED]","structuredPatch":[],"originalFile":null,"userModified":false}' ;;

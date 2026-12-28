@@ -5,6 +5,8 @@ use std::io::Write;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -235,6 +237,39 @@ fn a_withheld_output_has_the_form_of_its_tool() {
             let answer: Value = serde_json::from_slice(&output.stdout).unwrap();
             let result = &answer["hookSpecificOutput"]["updatedToolOutput"];
             assert_eq!(result.pointer(form).unwrap(), "[REDACTED]", "{tool}");
+        }
+    }
+}
+
+#[test]
+fn only_a_withheld_output_waits_for_the_input() {
+    let plugin = plugin("open-input", None);
+    for host in ["claude", "codex"] {
+        for event in EVENTS {
+            if (host, event) == ("claude", "hook-post-tool") {
+                continue;
+            }
+            let mut child = Command::new("sh")
+                .arg(plugin.path().join("hooks/run"))
+                .args([host, event])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap();
+            // The input stays open here.
+            let input = child.stdin.take();
+            let start = Instant::now();
+            let ends = loop {
+                let ended = child.try_wait().unwrap();
+                if ended.is_some() || start.elapsed() > Duration::from_secs(20) {
+                    break ended;
+                }
+                sleep(Duration::from_millis(5));
+            };
+            drop(input);
+            child.wait().unwrap();
+            assert!(ends.is_some(), "{host} {event}");
         }
     }
 }
