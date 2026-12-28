@@ -465,6 +465,7 @@ fn an_added_rule_answers_in_the_form_of_the_host() {
         ] {
             assert!(log.contains(&format!(r#""added":["{id}"]"#)), "{id}\n{log}");
         }
+        assert!(log.contains(&format!(r#""host":"{host}""#)), "{log}");
     }
 }
 

@@ -119,6 +119,7 @@ fn a_search_counts_wherever_this_machine_runs_it() {
         "rg --odd x src",
         "rg x plain/*.env",
         "find -L plain -name '*.ts' | xargs grep x",
+        "find $D -name '*.ts' | xargs grep x",
         // The options of the command are not those of `find`.
         "find plain -exec grep x {} b -L \\;",
     ] {

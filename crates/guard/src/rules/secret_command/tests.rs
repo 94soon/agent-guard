@@ -46,6 +46,7 @@ fn a_listing_of_the_environment_blocks() {
             "for n in $(compgen -e); do eval echo \\$$n; done",
             "for n in $(compgen -e); do eval \"echo \\$$n\"; done",
             "eval \"echo \\${$n}\"",
+            "eval \"$n=\\$\"",
             "cat /proc/$$/environ",
             "echo \"$(env)\"",
             "bash -c 'env | sort'",
@@ -274,6 +275,11 @@ fn a_password_on_the_command_line_blocks() {
     ] {
         assert_eq!(leak(&command), Some(Leak::Password), "{command}");
     }
+    // Text that no program takes for an address.
+    for command in ["echo", "grep x -e", "git commit -m"] {
+        let command = format!("{command} 'see {}'", url.text);
+        assert_eq!(leak(&command), None, "{command}");
+    }
     all(
         &[
             "git clone https://user@example.test/x",
@@ -283,7 +289,8 @@ fn a_password_on_the_command_line_blocks() {
             "curl -u user: https://example.test",
             "curl -d'{\"u\":1}' https://example.test",
             "git clone https://user:@example.test/x",
-            "echo ://user@example.test",
+            "curl ://a:b@example.test",
+            "curl 'x ://a:b@example.test'",
             "docker pull docker://alpine:3@sha256:00",
         ],
         None,
@@ -354,6 +361,19 @@ fn the_value_of_a_secret_variable_may_not_go_to_a_file() {
         ],
         None,
     );
+}
+
+#[test]
+fn only_the_name_of_a_variable_names_a_secret() {
+    for (name, secret) in [
+        ("EXAMPLE_TOKEN", true),
+        ("example_token_old", true),
+        ("EXAMPLE_TOKEN_FILE", false),
+        ("EXAMPLE-TOKEN", false),
+        ("", false),
+    ] {
+        assert_eq!(names_secret(name.as_bytes()), secret, "{name}");
+    }
 }
 
 #[test]

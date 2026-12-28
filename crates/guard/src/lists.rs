@@ -420,6 +420,12 @@ mod tests {
         ] {
             assert_eq!(lists.protects(path.as_bytes()), protected, "{path}");
         }
+        // `box[0-9].db` is no pattern for the matcher.
+        let mut matcher = lists.matcher(false);
+        for (path, protected) in [("/vault- .txt", true), ("/vault-/.txt", false)] {
+            let start = matcher.start();
+            assert_eq!(matcher.matches_after(&start, path.as_bytes()), protected);
+        }
     }
 
     #[test]
