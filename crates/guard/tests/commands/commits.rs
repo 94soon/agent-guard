@@ -108,7 +108,8 @@ fn a_commit_or_a_push_is_found_wherever_it_can_run() {
     ] {
         repo.stop_at(place, &forms.map(|form| form.replace("GIT", git)));
     }
-    repo.stop_at("sub/a, line 1", &["g\"i\"t comm\\it"]);
+    let spelled = ["g\"i\"t comm\\it", "{git,commit}", "{git,commit,-m,x}; ls"];
+    repo.stop_at("sub/a, line 1", &spelled);
     repo.pass(&[
         "cat <<'EOF'\n$(git commit -m x)\nEOF",
         "echo '$(git push origin main)'",
