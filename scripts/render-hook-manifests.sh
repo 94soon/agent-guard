@@ -38,14 +38,15 @@ CLAUDE_POST_MATCHER='^(Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell|apply_p
 
 # Plugin command: hooks/run in the version folder that the host names, or in the
 # `current` link beside it when an update removed that folder during a session.
-# Where neither is there, it says so and ends with @STATUS@: a hook that stands
-# between the agent and a tool, a result or a prompt blocks it.
+# hooks/run ends the shell that reads it. Where neither is there, the command says
+# so and ends with @STATUS@: a hook that stands between the agent and a tool, a
+# result or a prompt blocks it.
 # Keep `${@ROOT_VAR@:-}`: Claude writes the path in place of the exact text
 # `${CLAUDE_PLUGIN_ROOT}`, and in this form the path comes from the environment
 # alone, where no character of it is read as shell. Codex runs the command in
 # the shell of the user, which may not be a POSIX one.
 PLUGIN_TEMPLATE=$(cat <<'EOF'
-r=${@ROOT_VAR@:-}; [ -f "$r/hooks/run" ] || r=${r%/*}/current; [ -f "$r/hooks/run" ] && exec sh "$r/hooks/run" @HOST@ @SUB@; cat >/dev/null; echo "agent-guard: the plugin is not where @ROOT_VAR@ says, so nothing was checked; start a new session or install the plugin again" >&2; exit @STATUS@
+r=${@ROOT_VAR@:-}; [ -f "$r/hooks/run" ] || r=${r%/*}/current; [ -f "$r/hooks/run" ] && set -- @HOST@ @SUB@ "$r" && . "$r/hooks/run"; cat >/dev/null; echo "agent-guard: the plugin is not where @ROOT_VAR@ says, so nothing was checked; start a new session or install the plugin again" >&2; exit @STATUS@
 EOF
 )
 

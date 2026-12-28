@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "r=${CLAUDE_PLUGIN_ROOT:-}; [ -f \"$r/hooks/run\" ] || r=${r%/*}/current; [ -f \"$r/hooks/run\" ] && exec sh \"$r/hooks/run\" claude hook-pre-tool; cat >/dev/null; echo \"agent-guard: the plugin is not where CLAUDE_PLUGIN_ROOT says, so nothing was checked; start a new session or install the plugin again\" >&2; exit 2",
+            "command": "r=${CLAUDE_PLUGIN_ROOT:-}; [ -f \"$r/hooks/run\" ] || r=${r%/*}/current; [ -f \"$r/hooks/run\" ] && set -- claude hook-pre-tool \"$r\" && . \"$r/hooks/run\"; cat >/dev/null; echo \"agent-guard: the plugin is not where CLAUDE_PLUGIN_ROOT says, so nothing was checked; start a new session or install the plugin again\" >&2; exit 2",
             "timeout": 60,
             "statusMessage": "agent-guard: checking tool call",
             "onFailure": "block"
@@ -20,7 +20,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "r=${CLAUDE_PLUGIN_ROOT:-}; [ -f \"$r/hooks/run\" ] || r=${r%/*}/current; [ -f \"$r/hooks/run\" ] && exec sh \"$r/hooks/run\" claude hook-post-tool; cat >/dev/null; echo \"agent-guard: the plugin is not where CLAUDE_PLUGIN_ROOT says, so nothing was checked; start a new session or install the plugin again\" >&2; exit 2",
+            "command": "r=${CLAUDE_PLUGIN_ROOT:-}; [ -f \"$r/hooks/run\" ] || r=${r%/*}/current; [ -f \"$r/hooks/run\" ] && set -- claude hook-post-tool \"$r\" && . \"$r/hooks/run\"; cat >/dev/null; echo \"agent-guard: the plugin is not where CLAUDE_PLUGIN_ROOT says, so nothing was checked; start a new session or install the plugin again\" >&2; exit 2",
             "timeout": 20,
             "statusMessage": "agent-guard: scanning tool output"
           }
@@ -33,7 +33,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "r=${CLAUDE_PLUGIN_ROOT:-}; [ -f \"$r/hooks/run\" ] || r=${r%/*}/current; [ -f \"$r/hooks/run\" ] && exec sh \"$r/hooks/run\" claude hook-post-tool-failure; cat >/dev/null; echo \"agent-guard: the plugin is not where CLAUDE_PLUGIN_ROOT says, so nothing was checked; start a new session or install the plugin again\" >&2; exit 0",
+            "command": "r=${CLAUDE_PLUGIN_ROOT:-}; [ -f \"$r/hooks/run\" ] || r=${r%/*}/current; [ -f \"$r/hooks/run\" ] && set -- claude hook-post-tool-failure \"$r\" && . \"$r/hooks/run\"; cat >/dev/null; echo \"agent-guard: the plugin is not where CLAUDE_PLUGIN_ROOT says, so nothing was checked; start a new session or install the plugin again\" >&2; exit 0",
             "timeout": 20,
             "statusMessage": "agent-guard: scanning failed tool output"
           }
@@ -46,7 +46,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "r=${CLAUDE_PLUGIN_ROOT:-}; [ -f \"$r/hooks/run\" ] || r=${r%/*}/current; [ -f \"$r/hooks/run\" ] && exec sh \"$r/hooks/run\" claude hook-stop; cat >/dev/null; echo \"agent-guard: the plugin is not where CLAUDE_PLUGIN_ROOT says, so nothing was checked; start a new session or install the plugin again\" >&2; exit 0",
+            "command": "r=${CLAUDE_PLUGIN_ROOT:-}; [ -f \"$r/hooks/run\" ] || r=${r%/*}/current; [ -f \"$r/hooks/run\" ] && set -- claude hook-stop \"$r\" && . \"$r/hooks/run\"; cat >/dev/null; echo \"agent-guard: the plugin is not where CLAUDE_PLUGIN_ROOT says, so nothing was checked; start a new session or install the plugin again\" >&2; exit 0",
             "timeout": 20,
             "statusMessage": "agent-guard: scanning changes"
           }
@@ -59,7 +59,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "r=${CLAUDE_PLUGIN_ROOT:-}; [ -f \"$r/hooks/run\" ] || r=${r%/*}/current; [ -f \"$r/hooks/run\" ] && exec sh \"$r/hooks/run\" claude hook-session-start; cat >/dev/null; echo \"agent-guard: the plugin is not where CLAUDE_PLUGIN_ROOT says, so nothing was checked; start a new session or install the plugin again\" >&2; exit 0",
+            "command": "r=${CLAUDE_PLUGIN_ROOT:-}; [ -f \"$r/hooks/run\" ] || r=${r%/*}/current; [ -f \"$r/hooks/run\" ] && set -- claude hook-session-start \"$r\" && . \"$r/hooks/run\"; cat >/dev/null; echo \"agent-guard: the plugin is not where CLAUDE_PLUGIN_ROOT says, so nothing was checked; start a new session or install the plugin again\" >&2; exit 0",
             "timeout": 5,
             "statusMessage": "agent-guard: checking setup"
           }
@@ -72,7 +72,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "r=${CLAUDE_PLUGIN_ROOT:-}; [ -f \"$r/hooks/run\" ] || r=${r%/*}/current; [ -f \"$r/hooks/run\" ] && exec sh \"$r/hooks/run\" claude hook-user-prompt; cat >/dev/null; echo \"agent-guard: the plugin is not where CLAUDE_PLUGIN_ROOT says, so nothing was checked; start a new session or install the plugin again\" >&2; exit 2",
+            "command": "r=${CLAUDE_PLUGIN_ROOT:-}; [ -f \"$r/hooks/run\" ] || r=${r%/*}/current; [ -f \"$r/hooks/run\" ] && set -- claude hook-user-prompt \"$r\" && . \"$r/hooks/run\"; cat >/dev/null; echo \"agent-guard: the plugin is not where CLAUDE_PLUGIN_ROOT says, so nothing was checked; start a new session or install the plugin again\" >&2; exit 2",
             "timeout": 10,
             "statusMessage": "agent-guard: scanning prompt",
             "onFailure": "block"

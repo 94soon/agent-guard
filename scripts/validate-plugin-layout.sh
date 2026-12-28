@@ -51,7 +51,8 @@ check 'the managed settings name the release tag' \
 # Codex lists a hook that has no statusMessage as "Unnamed hook".
 hooks='[.hooks[][].hooks[]] | length > 0
   and all(.[]; .type == "command" and (.command | contains($root)) and (.command | length <= 600)
-    and (.command | contains("exec sh \"$r/hooks/run\" " + $host + " hook-")))
+    and (.command | contains("set -- " + $host + " hook-"))
+    and (.command | contains(" \"$r\" && . \"$r/hooks/run\";")))
   and ([.[].statusMessage] | all(.[]; startswith("agent-guard: ")) and (unique | length) == length)'
 check 'each Claude hook has a name and starts hooks/run' \
   json "$P/hooks/hooks.json" "$hooks" --arg host claude --arg root 'r=${CLAUDE_PLUGIN_ROOT:-}'

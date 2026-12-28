@@ -85,18 +85,29 @@ fn each_hook_of_a_host_starts_the_program_of_its_plugin() {
         for groups in manifest["hooks"].as_object().unwrap().values() {
             events += 1;
             let command = groups[0]["hooks"][0]["command"].as_str().unwrap();
-            let start =
-                |root: &Path| answer(Command::new("sh").args(["-c", command]).env(variable, root));
+            let start_in = |shell: &str, root: &Path| {
+                answer(
+                    Command::new(shell)
+                        .args(["-c", command])
+                        .env(variable, root),
+                )
+            };
+            let start = |root: &Path| start_in("sh", root);
             // An update removed the folder of the version that the session knows.
-            for root in [versions.path(), &versions.path().join("1.0.0")] {
-                let output = start(root);
+            let removed = versions.path().join("1.0.0");
+            let mut outputs = vec![start(versions.path()), start(&removed)];
+            // A host may start its hooks with the shell of the user.
+            let shells = ["/bin/bash", "/bin/dash", "/bin/zsh"];
+            let shells = shells.iter().filter(|shell| Path::new(shell).exists());
+            outputs.extend(shells.map(|shell| start_in(shell, versions.path())));
+            for output in outputs {
                 let said = String::from_utf8(output.stdout).unwrap();
                 let event = said.strip_prefix(&format!("hook {host} ")).expect(&said);
                 let event = event.strip_suffix(": the input\n").expect(&said);
                 assert!(EVENTS.contains(&event) && command.contains(event), "{said}");
             }
             let output = start(&empty.path().join("1.0.0"));
-            let blocks = ["hook-pre-tool", "hook-post-tool;", "hook-user-prompt"];
+            let blocks = ["hook-pre-tool ", "hook-post-tool ", "hook-user-prompt "];
             let blocks = blocks.iter().any(|event| command.contains(event));
             let code = if blocks { 2 } else { 0 };
             assert_eq!(output.status.code(), Some(code), "{command}");
