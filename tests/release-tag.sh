@@ -35,7 +35,7 @@ case " $* " in
       shift
     done
     mkdir -p "$dir"
-    printf '#!/bin/sh\necho "%s"\n' "${name#program }" > "$dir/agent-guard" ;;
+    printf '#!/bin/sh\necho "%s"\n[ "$*" != is-whole ] || exit 10\n' "${name#program }" > "$dir/agent-guard" ;;
   *) exit 2 ;;
 esac
 STUB

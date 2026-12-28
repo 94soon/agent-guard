@@ -11,6 +11,13 @@ while [ -L "$self" ]; do
 done
 system=$(PATH=/usr/bin:/bin:/run/current-system/sw/bin uname -sm)
 program=${self%/*}/../libexec/$system/agent-guard
-[ -x "$program" ] && exec "$program" "$@"
+if [ -x "$program" ]; then
+  # Only the program itself ends with 10. A shell ends with 0 for a file that is
+  # empty or holds other text.
+  "$program" is-whole </dev/null >/dev/null 2>&1
+  [ "$?" -eq 10 ] && exec "$program" "$@"
+  echo "agent-guard: the program for $system in this installation is damaged, so nothing was checked; install agent-guard again" >&2
+  exit 2
+fi
 echo "agent-guard: there is no program for $system in this installation, so nothing was checked; install agent-guard again, or build the program with scripts/build-program.sh" >&2
 exit 2

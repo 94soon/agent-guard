@@ -51,6 +51,10 @@ case $1:$2 in
     # The host keeps the old result if the new one has the form of another tool.
     case $tool in
       Read) result='{"type":"text","file":{"filePath":"","content":"[REDACTED]","numLines":1,"startLine":1,"totalLines":1}}' ;;
+      Write) result='{"type":"create","filePath":"","content":"[REDACTED]","structuredPatch":[],"originalFile":null,"userModified":false}' ;;
+      Edit) result='{"filePath":"","oldString":"","newString":"[REDACTED]","originalFile":null,"structuredPatch":[],"userModified":false,"replaceAll":false}' ;;
+      Grep) result='{"mode":"content","numFiles":0,"filenames":[],"content":"[REDACTED]","numLines":0,"totalLines":0}' ;;
+      Glob) result='{"filenames":["[REDACTED]"],"durationMs":0,"numFiles":1,"truncated":false,"totalMatches":1,"countIsComplete":true}' ;;
       mcp__*) result='[{"type":"text","text":"[REDACTED]"}]' ;;
       # Most calls are shell commands.
       *) result='{"stdout":"[REDACTED]","stderr":"","interrupted":false,"isImage":false,"noOutputExpected":false}' ;;

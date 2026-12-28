@@ -126,6 +126,7 @@ fn each_hook_of_a_host_starts_the_program_of_its_plugin() {
 #[test]
 fn a_uname_of_a_project_does_not_choose_the_program() {
     let plugin = plugin("uname", Some("cat; exit 10"));
+    // The command asks whether the program is whole, without an input.
     let tools = common::Folder::new("uname-tools");
     let fake = "#!/bin/sh\necho ../../elsewhere\n";
     common::write_program(&tools.path().join("uname"), fake);
@@ -155,7 +156,8 @@ fn a_session_of_an_older_release_starts_the_program() {
 
 #[test]
 fn the_command_starts_the_program_through_links() {
-    let with = plugin("command", Some("printf '%s|' \"$@\"; exit 7"));
+    let program = "[ \"$1\" = is-whole ] && exit 10\nprintf '%s|' \"$@\"; exit 7";
+    let with = plugin("command", Some(program));
     let folder = common::Folder::new("command-links");
     let [first, second] = ["first", "second"].map(|name| folder.path().join(name));
     symlink(with.path().join("bin/agent-guard"), &first).unwrap();
@@ -171,12 +173,52 @@ fn the_command_starts_the_program_through_links() {
 }
 
 #[test]
+fn a_damaged_program_never_looks_like_a_clean_check() {
+    let plugin = plugin("command-damaged", Some(""));
+    let libexec = fs::read_dir(plugin.path().join("libexec")).unwrap();
+    let program = libexec.last().unwrap().unwrap().path().join("agent-guard");
+    let command = plugin.path().join("bin/agent-guard");
+    for text in [
+        "",
+        "# a comment\n",
+        "exit 0\n",
+        "#!/bin/sh\nexit 0\n",
+        "\0\0",
+    ] {
+        common::write_program(&program, text);
+        let shells = ["/bin/sh", "/bin/bash", "/bin/dash", "/bin/zsh"];
+        for shell in shells.iter().filter(|shell| Path::new(shell).exists()) {
+            for words in [
+                "scan-staged",
+                "scan-path .",
+                "check",
+                "exec true",
+                "version",
+            ] {
+                let mut start = Command::new(shell);
+                let output = answer(start.arg(&command).args(words.split(' ')));
+                assert_eq!(output.status.code(), Some(2), "{shell} {words}: {text:?}");
+                let said = String::from_utf8_lossy(&output.stderr);
+                assert!(
+                    said.contains("is damaged, so nothing was checked"),
+                    "{said}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_withheld_output_has_the_form_of_its_tool() {
     for (name, program) in [("no-program", None), ("empty-program", Some(""))] {
         let plugin = plugin(name, program);
         for (tool, form) in [
             ("Bash", "/stdout"),
             ("Read", "/file/content"),
+            ("Write", "/content"),
+            ("Edit", "/newString"),
+            ("Grep", "/content"),
+            ("Glob", "/filenames/0"),
             ("mcp__docs__read", "/0/text"),
         ] {
             let input = serde_json::json!({

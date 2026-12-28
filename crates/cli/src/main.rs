@@ -72,6 +72,8 @@ fn main() -> ExitCode {
         ["shell-init", ..] => texts().and_then(|args| shell::init(&args)),
         ["smoke-test"] => Some(smoke::run()),
         ["update"] => Some(update::run()),
+        // `bin/agent-guard` asks before it hands over.
+        ["is-whole"] => Some(ExitCode::from(10)),
         ["version" | "--version"] => {
             println!("agent-guard {}", env!("CARGO_PKG_VERSION"));
             Some(ExitCode::SUCCESS)
