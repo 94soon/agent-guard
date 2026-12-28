@@ -15,6 +15,7 @@
 //! built-in one found.
 
 mod config;
+mod prose;
 
 use std::fmt;
 use std::fs;
@@ -381,7 +382,9 @@ pub fn explain_rules(text: &str) -> Result<Vec<Explained>, String> {
 fn find(filter: &Filter, text: &[u8], options: &FindOptions<'_>) -> Result<Vec<Found>, Error> {
     let search = |text| {
         let found = filter.find(text, options);
-        found.map_err(|error| Error(error.to_string()))
+        let mut found = found.map_err(|error| Error(error.to_string()))?;
+        found.retain(|item| !prose::says_no_value(text, item));
+        Ok(found)
     };
     if text.len() <= MAX_INPUT_BYTES {
         return search(text);

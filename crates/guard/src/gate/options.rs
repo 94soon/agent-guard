@@ -58,12 +58,16 @@ pub fn args(words: &[&Word]) -> Vec<Arg> {
     let mut args = Vec::new();
     for word in words {
         match &word.value {
-            Fact::Known(values) => args.extend(values.iter().map(|value| {
-                // `-?` can stand for `-a`. In the name of a file, git reads a glob
-                // like the shell.
-                let is_option = value.bytes.starts_with(b"-") && !value.globs.is_empty();
-                (!is_option).then(|| value.bytes.clone())
-            })),
+            Fact::Known(values) => {
+                for value in values {
+                    // `-?` can stand for `-a`, and for more than one word. In the
+                    // name of a file, git reads a glob like the shell.
+                    match value.bytes.starts_with(b"-") && !value.globs.is_empty() {
+                        true => args.extend([None, None]),
+                        false => args.push(Some(value.bytes.clone())),
+                    }
+                }
+            }
             _ => args.push(None),
         }
     }

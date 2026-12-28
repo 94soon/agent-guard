@@ -899,10 +899,13 @@ mod tests {
     #[test]
     fn a_protected_name_that_the_last_commit_holds_may_be_read() {
         let folder = Folder::new("guard-committed");
-        for name in ["a.pem", "b.pem", ".aws/config"] {
+        for name in ["a.pem", "b.pem", "sub/c.pem", ".aws/config"] {
             folder.write(name);
         }
         commit(folder.path());
+        folder.write("nested/d.pem");
+        commit(&folder.path().join("nested"));
+        folder.link("sub", "link");
         std::fs::write(folder.path().join("b.pem"), "changed").unwrap();
         folder.link("a.pem", "linked.pem");
         let world = World {
@@ -914,6 +917,11 @@ mod tests {
             ("cat a.pem", true),
             ("cat ./a.pem | head -3", true),
             ("grep -c x a.pem", true),
+            ("cd sub && cat c.pem", true),
+            ("cd sub; cat c.pem", false),
+            ("cd nested && cat d.pem", false),
+            ("cd link && cat c.pem", false),
+            ("cd .. && cat c.pem", false),
             ("cd sub && cat ../a.pem", false),
             ("env -C sub cat ../a.pem", false),
             ("cat a.pem b.pem", false),

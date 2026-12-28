@@ -499,6 +499,7 @@ fn a_new_file_that_a_commit_may_add_is_looked_at() {
     repo.write("r/clean", "SECRET\n");
     // The glob can stand for an option.
     repo.stops_at("git commit -? -m x", "clean", 1);
+    repo.stops_at("git commit -m -? -m x", "clean", 1);
 }
 
 #[test]

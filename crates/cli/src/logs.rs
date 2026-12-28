@@ -83,7 +83,10 @@ fn status(state: &State) -> io::Result<()> {
 
 fn export(state: &State) -> io::Result<String> {
     let lines = lines(state)?;
-    Ok(lines.iter().map(|line| format!("{line}\n")).collect())
+    Ok(lines
+        .iter()
+        .flat_map(|l| [l.to_string(), "\n".into()])
+        .collect())
 }
 
 /// Never writes over a file, and nobody else can read the new one.

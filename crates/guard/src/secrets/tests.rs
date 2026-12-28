@@ -54,6 +54,25 @@ fn each_place_acts_on_its_own_findings() {
 }
 
 #[test]
+fn an_update_of_the_rules_masks_no_fewer_kinds_of_values() {
+    /// Raise it when more are masked. Look at each name before you lower it.
+    const MASKED: usize = 235;
+    let scanner = Scanner::default();
+    let is_masked = |name: &&str| {
+        let made = fake(name, 11);
+        let start = made.text.find(made.value()).unwrap();
+        let end = start + made.value().len();
+        let found = scanner.find_in_output(made.text.as_bytes(), &[]).unwrap();
+        found
+            .iter()
+            .any(|item| item.start <= start && end <= item.end)
+    };
+    let names = secret_filter_fake::rules().chain(secret_filter_fake::shapes());
+    let (masked, shown): (Vec<&str>, Vec<&str>) = names.partition(is_masked);
+    assert!(masked.len() >= MASKED, "{} and not {shown:?}", masked.len());
+}
+
+#[test]
 fn a_value_that_is_not_right_behind_its_name_is_found() {
     let scanner = Scanner::default();
     let value = fake("assigned-value", seed());
