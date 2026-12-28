@@ -9,7 +9,7 @@ while [ -L "$self" ]; do
     *) self=${self%/*}/$target ;;
   esac
 done
-system=$(uname -sm)
+system=$(PATH=/usr/bin:/bin:/run/current-system/sw/bin uname -sm)
 program=${self%/*}/../libexec/$system/agent-guard
 [ -x "$program" ] && exec "$program" "$@"
 echo "agent-guard: there is no program for $system in this installation, so nothing was checked; install agent-guard again, or build the program with scripts/build-program.sh" >&2

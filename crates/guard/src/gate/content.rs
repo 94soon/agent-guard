@@ -5,9 +5,10 @@ use std::fs;
 use std::io::{self, BufRead, BufReader};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 
 use crate::repository;
+use crate::running::Running;
 
 /// The lines that a change adds to one file.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -231,19 +232,16 @@ pub struct Sent {
 }
 
 /// A git that runs and will answer.
-pub struct Asked(Child);
+pub struct Asked(Running);
 
 impl Asked {
     fn start(mut git: Command) -> Result<Self, Error> {
-        git.stdout(Stdio::piped())
-            .spawn()
-            .map(Asked)
-            .map_err(failed)
+        Running::start(&mut git).map(Asked).map_err(failed)
     }
 
     // Its output, or None if it says no.
     fn answer(self) -> Result<Option<Vec<u8>>, Error> {
-        let out = self.0.wait_with_output().map_err(failed)?;
+        let out = self.0.output().map_err(failed)?;
         match out.status.code() {
             Some(0) => Ok(Some(out.stdout)),
             Some(_) => Ok(None),
@@ -253,7 +251,7 @@ impl Asked {
 
     /// Gives `each` the files of the patches it prints.
     pub fn patch(mut self, each: Each<'_>) -> Result<(), Error> {
-        let out = self.0.stdout.take().expect("it is piped");
+        let out = self.0.take_stdout().expect("it is piped");
         let read = read_patch(BufReader::new(out), each);
         let status = self.0.wait().map_err(failed)?;
         read?;

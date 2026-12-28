@@ -24,15 +24,18 @@ static LOG: OnceLock<State> = OnceLock::new();
 pub struct Run {
     pub host: Host,
     pub event: Event,
+    /// The status that tells the caller that the event may go on.
+    pass: u8,
     start: SystemTime,
 }
 
 impl Run {
     /// From here on the hook answers, whatever happens to the check.
-    pub fn begin(host: Host, event: Event) -> Self {
+    pub fn begin(host: Host, event: Event, pass: u8) -> Self {
         let run = Run {
             host,
             event,
+            pass,
             start: SystemTime::now(),
         };
         panic::set_hook(Box::new(move |_| run.give_up("the program failed")));
@@ -54,6 +57,10 @@ impl Run {
 
     /// Answers for a check that does not finish.
     pub fn give_up(&self, why: &str) -> ! {
+        for id in guard::running::ids() {
+            // Nothing waits for it any longer.
+            unsafe { libc::kill(id as i32, libc::SIGKILL) };
+        }
         let input = INPUT.get().map_or(&[][..], Vec::as_slice);
         self.answer(&unfinished(self.host, self.event, why, input))
     }
@@ -68,7 +75,7 @@ impl Run {
         if ANSWERED.set(answer.code).is_err() {
             // The first answer ends the program, unless the log holds it up.
             thread::sleep(Duration::from_secs(1));
-            process::exit(ANSWERED.get().map_or(2, |code| (*code).into()));
+            process::exit(ANSWERED.get().map_or(2, |code| self.status(*code)));
         }
         _ = io::stderr().write_all(answer.stderr.as_bytes());
         let mut out = io::stdout();
@@ -89,8 +96,15 @@ impl Run {
         }
         // Without the text, only the status tells that a call may not go on.
         process::exit(match written {
-            Ok(()) => answer.code.into(),
+            Ok(()) => self.status(answer.code),
             Err(_) => 2,
         })
+    }
+
+    fn status(&self, code: u8) -> i32 {
+        match code {
+            0 => self.pass.into(),
+            code => code.into(),
+        }
     }
 }

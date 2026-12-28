@@ -222,6 +222,46 @@ fn an_output_is_masked_in_the_form_of_the_host() {
 }
 
 #[test]
+fn an_output_with_a_cut_emoji_is_masked_in_the_form_of_its_tool() {
+    let token = token();
+    let session = Session::new("cut", "claude");
+    for (tool, result, place) in [
+        (
+            "Read",
+            r#"{"type": "text", "file": {"filePath": "/a", "content": "TEXT"}}"#,
+            "/file/content",
+        ),
+        (
+            "mcp__docs__read",
+            r#"[{"type": "text", "text": "TEXT"}]"#,
+            "/0/text",
+        ),
+    ] {
+        let result = result.replace("TEXT", &format!(r"a {token} \ud83d"));
+        let input = format!(r#"{{"tool_name": "{tool}", "tool_response": {result}}}"#);
+        let masked = session.send("hook-post-tool", &input, &[]);
+        assert_eq!(masked.code, 0, "{}", masked.stderr);
+        let new = masked.output("updatedToolOutput").pointer(place);
+        assert_eq!(new, Some(&json!("a [REDACTED] \u{fffd}")), "{tool}");
+    }
+}
+
+#[test]
+fn a_shell_call_without_the_text_of_a_command_blocks() {
+    for host in HOSTS {
+        let session = Session::new("no-text", host);
+        for tool in ["Bash", "shell"] {
+            for command in [json!(["cat", "a"]), Value::Null] {
+                let input = json!({"tool_name": tool, "tool_input": {"command": command}});
+                let answer = session.hook("hook-pre-tool", input);
+                assert_eq!(answer.code, 2, "{tool} {command}");
+                assert!(answer.stderr.contains("reason=check_failed"), "{tool}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_protected_file_shows_its_keys_when_the_user_wants_it() {
     for host in HOSTS {
         let session = Session::new("view", host);
@@ -589,6 +629,8 @@ fn what_an_older_release_checked_blocks_until_it_is_moved() {
         let start = session.hook("hook-session-start", json!({}));
         let message = start.stdout["systemMessage"].as_str().unwrap_or_default();
         assert_eq!(message.contains("Every call is blocked"), events[0]);
+        // A setting that blocks is not one that does nothing.
+        assert!(!events[2] || !message.contains("does nothing"), "{message}");
     };
     session.set("AGENT_GUARD_PII_HOOK_MODE=mask");
     blocks([true, true, true, false]);
@@ -640,7 +682,6 @@ fn each_run_is_logged_unless_the_log_is_off() {
 
 #[test]
 fn no_other_variable_turns_the_log_or_a_check_off() {
-    // The first candidate of 4.0 kept nothing where this was set.
     let compare = [("AGENT_GUARD_COMPARE", "1")];
     for host in HOSTS {
         let session = Session::new("compare", host);

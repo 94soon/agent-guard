@@ -5,7 +5,7 @@ use guard::mask;
 use guard::{Block, Change, Host, Reason};
 use serde_json::{Value, json};
 
-use crate::event::Event;
+use crate::event::{Event, Head, Input};
 use crate::state::Outcome;
 
 /// The first Claude Code that reads the reason to block from the standard
@@ -210,14 +210,10 @@ pub fn unfinished(host: Host, event: Event, why: &str, input: &[u8]) -> Answer {
     match event {
         Event::PreTool | Event::Prompt => Answer::blocked(host, event, &block),
         Event::PostTool => {
-            let input: Value = serde_json::from_slice(input).unwrap_or_default();
-            let mut result = match &input["tool_response"] {
-                // Most calls are shell commands.
-                Value::Null => json!({
-                    "stdout": "?", "stderr": "", "interrupted": false,
-                    "isImage": false, "noOutputExpected": false,
-                }),
-                result => result.clone(),
+            let read = Input::read(input, event).map(|mut input| input.take("tool_response"));
+            let mut result = match read {
+                Ok(result) if !result.is_null() => result,
+                _ => stand_in(input),
             };
             let outcome = mask::withhold(&mut result);
             let why = format!(
@@ -242,6 +238,25 @@ pub fn unfinished(host: Host, event: Event, why: &str, input: &[u8]) -> Answer {
             let text = format!("agent-guard: {}", block.text.replace('\n', " "));
             failed(Answer::shown(host, event, &text, None))
         }
+    }
+}
+
+// A result in the form of the tool, where the one it gave cannot be read. The
+// host keeps the old one if the form is another.
+fn stand_in(input: &[u8]) -> Value {
+    let input = String::from_utf8_lossy(input);
+    let call: Head = serde_json::from_str(&input).unwrap_or_default();
+    match &*call.tool_name {
+        "Read" => json!({"type": "text", "file": {
+            "filePath": call.tool_input["file_path"], "content": "?",
+            "numLines": 1, "startLine": 1, "totalLines": 1,
+        }}),
+        tool if tool.starts_with("mcp__") => json!([{"type": "text", "text": "?"}]),
+        // Most calls are shell commands.
+        _ => json!({
+            "stdout": "?", "stderr": "", "interrupted": false,
+            "isImage": false, "noOutputExpected": false,
+        }),
     }
 }
 
@@ -342,5 +357,24 @@ mod tests {
         // Also when the event itself cannot be read.
         let answer = unfinished(Host::Claude, Event::PostTool, "x", b"{");
         assert!(answer.stdout.contains(r#""stdout":"[REDACTED]""#));
+    }
+
+    #[test]
+    fn a_result_that_cannot_be_read_is_replaced_in_the_form_of_its_tool() {
+        let deep = [&"[".repeat(200)[..], "\"value\"", &"]".repeat(200)].concat();
+        for (tool, form) in [
+            ("Bash", "/stdout"),
+            ("Read", "/file/content"),
+            ("mcp__docs__read", "/0/text"),
+        ] {
+            let input = format!(
+                r#"{{"tool_name": "{tool}", "tool_input": {{"file_path": "/a"}}, "tool_response": {deep}}}"#
+            );
+            let answer = unfinished(Host::Claude, Event::PostTool, "x", input.as_bytes());
+            let output: Value = answer.stdout.parse().unwrap();
+            let new = &output["hookSpecificOutput"]["updatedToolOutput"];
+            assert_eq!(new.pointer(form), Some(&json!("[REDACTED]")), "{tool}");
+            assert!(!answer.stdout.contains("value\""), "{tool}");
+        }
     }
 }

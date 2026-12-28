@@ -60,12 +60,13 @@ fn answer(command: &mut Command) -> Output {
 
 #[test]
 fn an_answer_of_the_program_goes_to_the_host_as_it_is() {
-    for code in [0, 2] {
-        let script = format!("echo \"$@: $(cat)\"; echo note >&2; exit {code}");
+    // Only the program knows the status that means a pass.
+    for (ends, code) in [(10, 0), (2, 2)] {
+        let script = format!("echo \"$@: $(cat)\"; echo note >&2; exit {ends}");
         let plugin = plugin(&format!("answer-{code}"), Some(&script));
         let output = run(&plugin, "codex", "hook-stop");
         assert_eq!(output.status.code(), Some(code));
-        assert_eq!(output.stdout, b"hook codex hook-stop: the input\n");
+        assert_eq!(output.stdout, b"hook codex hook-stop 10: the input\n");
         assert_eq!(output.stderr, b"note\n");
     }
 }
@@ -76,7 +77,8 @@ fn each_hook_of_a_host_starts_the_program_of_its_plugin() {
         ("claude", "hooks/hooks.json", "CLAUDE_PLUGIN_ROOT"),
         ("codex", "hooks.json", "PLUGIN_ROOT"),
     ] {
-        let versions = plugin(&format!("versions-{host}"), Some("echo \"$@: $(cat)\""));
+        let echo = "echo \"$@: $(cat)\"; exit 10";
+        let versions = plugin(&format!("versions-{host}"), Some(echo));
         symlink(".", versions.path().join("current")).unwrap();
         let empty = common::Folder::new(&format!("empty-{host}"));
         let manifest = fs::read(Path::new(PLUGIN).join(manifest)).unwrap();
@@ -103,7 +105,7 @@ fn each_hook_of_a_host_starts_the_program_of_its_plugin() {
             for output in outputs {
                 let said = String::from_utf8(output.stdout).unwrap();
                 let event = said.strip_prefix(&format!("hook {host} ")).expect(&said);
-                let event = event.strip_suffix(": the input\n").expect(&said);
+                let event = event.strip_suffix(" 10: the input\n").expect(&said);
                 assert!(EVENTS.contains(&event) && command.contains(event), "{said}");
             }
             let output = start(&empty.path().join("1.0.0"));
@@ -118,12 +120,33 @@ fn each_hook_of_a_host_starts_the_program_of_its_plugin() {
 }
 
 #[test]
+fn a_uname_of_a_project_does_not_choose_the_program() {
+    let plugin = plugin("uname", Some("cat; exit 10"));
+    let tools = common::Folder::new("uname-tools");
+    let fake = "#!/bin/sh\necho ../../elsewhere\n";
+    common::write_program(&tools.path().join("uname"), fake);
+    let path = std::env::var("PATH").unwrap();
+    let path = format!("{}:{path}", tools.path().display());
+    let run = plugin.path().join("hooks/run");
+    let shells = ["/bin/sh", "/bin/bash", "/bin/dash", "/bin/zsh"];
+    for shell in shells.iter().filter(|shell| Path::new(shell).exists()) {
+        let mut hook = Command::new(shell);
+        hook.arg(&run).args(["claude", "hook-pre-tool"]);
+        let output = answer(hook.env("PATH", &path));
+        assert_eq!(output.stdout, b"the input", "{shell}: {output:?}");
+    }
+    let command = plugin.path().join("bin/agent-guard");
+    let output = answer(Command::new(command).env("PATH", &path));
+    assert_eq!(output.stdout, b"the input");
+}
+
+#[test]
 fn a_session_of_an_older_release_starts_the_program() {
     let plugin = plugin("older-session", Some("echo \"$@\""));
     let launcher = plugin.path().join("hooks/launch.sh");
     let args = ["claude", "hook-pre-tool", "/x/3.23.0"];
     let output = answer(Command::new("sh").arg(launcher).args(args));
-    assert_eq!(output.stdout, b"hook claude hook-pre-tool\n");
+    assert_eq!(output.stdout, b"hook claude hook-pre-tool 10\n");
 }
 
 #[test]
@@ -147,6 +170,8 @@ fn the_command_starts_the_program_through_links() {
 fn a_check_that_did_not_finish_never_looks_clean() {
     let programs = [
         ("missing", None, "there is no program for"),
+        ("damaged", Some(""), "is damaged"),
+        ("other-text", Some("true"), "is damaged"),
         ("killed", Some("kill -9 $$"), "ended with status 137"),
         (
             "failed",

@@ -21,6 +21,7 @@ mod prompt;
 mod reading;
 mod repository;
 mod rules;
+pub mod running;
 pub mod secrets;
 mod sha256;
 #[cfg(test)]

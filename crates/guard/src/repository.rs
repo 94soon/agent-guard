@@ -6,6 +6,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::running::Running;
+
 /// Settings of the environment that lead git to another repository.
 const LEADS_ELSEWHERE: [&str; 11] = [
     "GIT_DIR",
@@ -49,7 +51,7 @@ pub fn states(path: &[u8], folder: &Path, files: &[&Path]) -> Option<Vec<State>>
         for name in LEADS_ELSEWHERE {
             command.env_remove(name);
         }
-        let out = command.output().ok()?;
+        let out = Running::start(&mut command).ok()?.output().ok()?;
         out.status.success().then_some(out.stdout)
     };
     let top = run(folder, &["rev-parse", "--show-toplevel"], &[])?;

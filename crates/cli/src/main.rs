@@ -49,11 +49,14 @@ fn main() -> ExitCode {
     let paths: Vec<_> = args.iter().skip(1).map(Path::new).collect();
     let texts = || -> Option<Vec<&str>> { args[1..].iter().map(|arg| arg.to_str()).collect() };
     let done = match words[..] {
-        ["hook", host, event] => Some(hook::run(host, event)),
+        ["hook", host, event] => Some(hook::run(host, event, 0)),
+        // `hooks/run` gives the status that means a pass, because a damaged
+        // program that a shell reads as an empty script ends with 0 too.
+        ["hook", host, event, pass] => pass.parse().ok().map(|pass| hook::run(host, event, pass)),
         // Settings files written for older releases call a hook like this.
         [event] if event.starts_with("hook-") => {
             let host = std::env::var("AGENT_GUARD_HOOK_HOST");
-            Some(hook::run(host.as_deref().unwrap_or("claude"), event))
+            Some(hook::run(host.as_deref().unwrap_or("claude"), event, 0))
         }
         // The shell integration of older releases gives the option.
         ["check"] | ["check", "--record-unmasked"] => Some(doctor::check()),

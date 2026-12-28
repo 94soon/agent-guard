@@ -9,6 +9,7 @@ dependencies = [
  "guard",
  "libc",
  "secret-filter-fake",
+ "serde",
  "serde_json",
 ]
 

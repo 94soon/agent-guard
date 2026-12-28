@@ -9,12 +9,20 @@ root=${3:-${0%/*}/..}
 case ${BASH_VERSION:+$MACHTYPE} in
   arm64-apple-darwin*) system='Darwin arm64' ;;
   x86_64-apple-darwin*) system='Darwin x86_64' ;;
-  *) system=$(uname -sm) ;;
+  # The folders of the system, whatever PATH a project sets.
+  *) system=$(PATH=/usr/bin:/bin:/run/current-system/sw/bin uname -sm) ;;
 esac
-"$root/libexec/$system/agent-guard" hook "$1" "$2"
+# Only the program itself ends with 10. A shell ends with 0 for a file that is
+# empty or holds other text.
+"$root/libexec/$system/agent-guard" hook "$1" "$2" 10
 code=$?
 case $code in
-  0 | 2) exit "$code" ;;
+  10) exit 0 ;;
+  2) exit 2 ;;
+  0)
+    cat >/dev/null
+    why="the program for $system in this installation is damaged; install the agent-guard plugin again"
+    ;;
   126 | 127)
     cat >/dev/null
     why="there is no program for $system in this installation; install the agent-guard plugin again, or build the program with scripts/build-program.sh"

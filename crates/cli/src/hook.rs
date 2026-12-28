@@ -25,17 +25,19 @@ use crate::{rules, shell, view};
 /// The kind of note that tells what was left out of a folder search.
 const SEARCH_NOTE: &str = "search";
 
-pub fn run(host: &str, command: &str) -> ExitCode {
+/// Answers one event. The program ends with the status `pass` where the event may
+/// go on.
+pub fn run(host: &str, command: &str, pass: u8) -> ExitCode {
     let host = match host {
         "claude" => Host::Claude,
         "codex" => Host::Codex,
-        _ => return ExitCode::SUCCESS,
+        _ => return ExitCode::from(pass),
     };
     // A later version of a host may have events that this one does not know.
     let Some(event) = Event::of(command) else {
-        return ExitCode::SUCCESS;
+        return ExitCode::from(pass);
     };
-    let run = Run::begin(host, event);
+    let run = Run::begin(host, event, pass);
     let hook = Hook::new(run).unwrap_or_else(|why| run.give_up(&why));
     let answer = hook.answer();
     let answer = answer.unwrap_or_else(|block| Answer::blocked(host, event, &block));
@@ -69,7 +71,7 @@ impl Hook {
             run.log_to(state.clone());
         }
         let text = run.input()?;
-        let input = Input::read(text)?;
+        let input = Input::read(text, run.event)?;
         let settings =
             settings.map_err(|why| format!("the personal settings cannot be used: {why}"))?;
         if let Some(why) = left_behind(run.event, &settings, &home) {
@@ -125,6 +127,10 @@ impl Hook {
     fn before_tool(&self) -> Result<Answer, Block> {
         let (guard, world) = (&self.guard, self.world());
         let (command, input) = (self.input.command(), &self.input.tool_input);
+        if self.input.is_unknown_command() {
+            let why = "the shell got no command as text, so nothing could read it";
+            return Err(Block::check_failed(why));
+        }
         let checked = match command {
             Some(command) => guard.check_command(command, &world),
             None => guard.check_call(&self.input.tool, input, &world),
