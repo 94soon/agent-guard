@@ -615,12 +615,17 @@ fn what_a_program_gets_is_compared_with_the_written_name() {
         &[
             "T=$(mktemp); export T; cat > \"$T\" <<'E'\ncat .env\nE\nfrob",
             "g() { frob *.txt; }; cat > run.txt <<'E'\ncat .env\nE\ng",
+            "g() { wc -l < \"$x\"; }; cat > run.txt <<'E'\n.env\nE\nread -r x < r*; g",
+            "g() { wc -l < \"$1\"; }; cat > run.txt <<'E'\n.env\nE\nls",
             "{ sleep 1; frob *.txt; } &\ncat > run.txt <<'E'\ncat .env\nE",
         ],
         true,
     );
     all(
         &[
+            // The name of a copy is no name of the file that was written.
+            "x=$(date); cat > run.txt <<'E'\ncat .env\nE\ncp b \"$x\"; make",
+            "x=r; cat > run.txt <<'E'\ncat .env\nE\nln -s b \"$x\"*; make",
             "frob *.txt; cat > run.txt <<'E'\ncat .env\nE",
             "frob *.txt && cat > run.txt <<'E'\ncat .env\nE",
         ],
@@ -645,6 +650,9 @@ fn a_hook_or_a_program_can_run_a_written_file_by_itself() {
             "T=$(mktemp); echo 'cat .env' > \"$T\"b; git commit -m x",
             "echo '.env' > run.sh; make",
             "git tag -m 'cat .env' x; cat .git/TAG_EDITMSG | sh",
+            "echo 'cat .env' | git commit -F - | tee run",
+            "echo 'cat .env' > \"$D/a.md\"; sh a\".md\"",
+            "echo 'see .env' > a.md; cat <<E\n$(sh a.md)\nE",
             "echo 'see .env' > a.md; python3 <<< \"$(frob)\"",
         ],
         true,
@@ -777,6 +785,11 @@ fn a_written_script_blocks_beside_whatever_may_run_it() {
         "ls > >(python3 a.py)",
         "a=($(python3 a.py))",
         "cat \"${x:-$(python3 a.py)}\"",
+        "wc -l < <(python3 a.py)",
+        "cat <<< \"$(python3 a.py)\"",
+        "cat <<E\n$(python3 a.py)\nE",
+        "bash <<'E'\npython3 a.py\nE",
+        "python3 a.py; { ls; }",
         "echo 'x",
     ] {
         let line = format!("cat > run.txt <<'E'\ncat .env\nE\n{rest}");
@@ -785,6 +798,7 @@ fn a_written_script_blocks_beside_whatever_may_run_it() {
     all(
         &[
             "cat > a.md <<'E'\nrun python3 with .env\nE\nfrob",
+            "cat > a.md <<'E'\nread .env\nE\ncat <<'E'\nrun python3\nE\nfrob",
             "if true; then cat > a.md <<'E'\nrun python3 with .env\nE\nfi; frob",
         ],
         false,
@@ -1323,6 +1337,8 @@ fn text_no_shell_can_read_blocks_only_with_a_protected_name_and_says_so() {
         assert_eq!(unread(text), None, "{text}");
     }
     assert_eq!(unread("cat .env"), Some(false));
+    // Nobody knows what uses the variable.
+    assert_eq!(unread("x=.env; echo 'open"), Some(false));
     // What follows may give `cat` another meaning.
     assert_eq!(unread("cat .env; cat 'open"), Some(true));
 }
@@ -1868,6 +1884,8 @@ fn a_folder_option_leads_to_the_same_answer_as_a_cd() {
             // Each folder goes on from the one before.
             "make -C .config -C gh hosts.yml",
             "cd .config && make -C gh hosts.yml",
+            // Each command has folders of its own.
+            "make -C a config.json; make -C .docker config.json",
             "cd $X; make -C .docker config.json",
         ],
         true,

@@ -122,10 +122,20 @@ fn names_interpreter(text: &[u8]) -> bool {
     })
 }
 
+// The text of the commands, without that of the here-documents no shell runs.
 fn without_bodies(nodes: &[Node], text: &[u8], out: &mut Vec<u8>) {
     for node in nodes {
         match &node.kind {
-            Kind::Body(_) => {}
+            Kind::Body(body) => {
+                let code = body.text.pieces.iter().filter_map(|p| match &p.part {
+                    Part::Code(script) => Some(script),
+                    _ => None,
+                });
+                for script in body.script.iter().chain(code) {
+                    let text = script.text.as_deref().unwrap_or(text);
+                    without_bodies(&script.nodes, text, out);
+                }
+            }
             Kind::Compound(_, inner) => without_bodies(inner, text, out),
             _ => out.extend_from_slice(&text[node.span.clone()]),
         }
@@ -832,21 +842,20 @@ impl Judge<'_> {
             !lower.is_empty()
                 && find(&text[word.span.clone()].to_ascii_lowercase(), &lower).is_some()
                 && count(all, &lower) == 1
-                && !self.files().is_named_twice(&lower)
+                && !self.files().is_named_beside(word, &lower)
         };
         // A here-document can hold commands too.
         let named = !is_once(&self.lower().0);
         let comes_back = rest.names.has(Source::PROGRAM)
             || rest.names.has(Source::ANY)
             || rest.names.has(Source::NAMED) && named;
-        let handed_on =
-            named && (self.files().hands_on(&lower) || self.files().moves(&lower) && rest.programs);
+        let moved_on = named && self.files().moves(&lower) && rest.programs;
         let may_run = self.uses.runs
             && (self.interpreter
                 || !is_once(&self.lower().1)
                 || !fed && (self.uses.unnamed || !is_text_name(name)));
         !comes_back
-            && !handed_on
+            && !moved_on
             && !may_run
             && !is_script(name)
             && !is_given(Some(&lower))

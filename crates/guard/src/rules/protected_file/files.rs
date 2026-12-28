@@ -109,11 +109,10 @@ pub(super) struct Files {
     // A part may run after the next one, or change what it means.
     unordered: bool,
     copies: HashMap<Place, Copied>,
-    // The words of the commands that may run, move or hand on a file, and of
-    // those of them that may only move it.
-    handed: HashSet<Vec<u8>>,
+    // The words of the commands that may only move a file.
     moved: HashSet<Vec<u8>>,
-    // What else those words can name, each with its part.
+    // What the words of the commands that may run, move or hand on a file can
+    // name besides, each with its part.
     guesses: HashSet<(Guess, usize)>,
     // What the variables can hold, and which of them programs get: those that
     // are exported, all of them after `set -a`, and `X=... program`.
@@ -218,19 +217,17 @@ impl Files {
         }
     }
 
-    /// Whether two words name `name`, in lower case, once the shell has put
-    /// them together: `li"st"`, or `$n` with a known value. The disk may not
-    /// tell `List` from `list`.
-    pub(super) fn is_named_twice(&self, name: &[u8]) -> bool {
+    /// Whether another word than `target` names `name`, in lower case, once the
+    /// shell has put it together: `li"st"`, or `$n` with a known value. The disk
+    /// may not tell `List` from `list`.
+    pub(super) fn is_named_beside(&self, target: &Word, name: &[u8]) -> bool {
         let holds = |(value, _): &&(Vec<u8>, Place)| find(value, name).is_some();
-        self.values.iter().filter(holds).nth(1).is_some()
+        // The values have no `"$DIR/list"`.
+        let own = usize::from(literal(target).is_some());
+        self.values.iter().filter(holds).nth(own).is_some()
     }
 
-    /// Whether a command that may run a file, move it or hand it on names it.
-    pub(super) fn hands_on(&self, name: &[u8]) -> bool {
-        self.handed.iter().any(|w| find(w, name).is_some())
-    }
-
+    /// Whether a command that may only move a file names it.
     pub(super) fn moves(&self, name: &[u8]) -> bool {
         self.moved.iter().any(|w| find(w, name).is_some())
     }
@@ -857,10 +854,9 @@ impl Files {
             for value in values {
                 let value = value.bytes.to_ascii_lowercase();
                 held.add(self.held.get(basename(&value)).copied().unwrap_or_default());
-                match row {
-                    Some(_) => self.moved.insert(value),
-                    None => self.handed.insert(value),
-                };
+                if row.is_some() {
+                    self.moved.insert(value);
+                }
             }
         }
         // The copy of a copy.
