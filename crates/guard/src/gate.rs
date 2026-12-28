@@ -442,6 +442,7 @@ impl Gate<'_> {
                     call.may_be_new |= may_be_new;
                 }
             }
+            self.config_is_led |= name == b"config" && options::sets_aliases(rest);
             options::note_moves(name, rest, &mut self.moved);
             self.turns_off |= !self.is_guess && name == b"config" && options::sets_hooks(rest);
             return Ok(());

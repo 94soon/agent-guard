@@ -112,10 +112,10 @@ pub fn globals(args: &[Arg]) -> (Globals, Option<(&Arg, &[Arg])>) {
                             .aliases
                             .push((key[6..].to_owned(), value.to_owned()));
                     }
-                    let key = key.to_ascii_lowercase();
-                    globals.leads_config |= is_alias && name != b"-c"
-                        || key.starts_with("include")
-                        || key == "help.autocorrect";
+                    globals.leads_config |= match is_alias {
+                        true => name != b"-c",
+                        false => leads_to_aliases(key.as_bytes()),
+                    };
                 }
             }
             (b"-c" | b"--config-env", None) => globals.leads_config = true,
@@ -244,10 +244,12 @@ fn add(args: &[Arg], is_filled: bool) -> Act {
         letters: b"",
         attached: b"",
         long: "--chmod --pathspec-from-file",
-        flags: "--all --no-ignore-removal --update --force",
+        flags: "--all --no-ignore-removal --update --force --interactive --patch --edit",
     };
     let operands = walk(args, &known, |name, _| match name {
         b"-A" | b"--all" | b"--no-ignore-removal" | b"--pathspec-from-file" => is_all = true,
+        // Their menus go through all files.
+        b"-i" | b"--interactive" | b"-p" | b"--patch" | b"-e" | b"--edit" => is_all = true,
         b"-u" | b"--update" => untracked = false,
         b"-f" | b"--force" => ignored = true,
         _ => {}
@@ -428,6 +430,18 @@ pub fn sets_hooks(args: &[Arg]) -> bool {
             .is_some_and(|a| a.starts_with(b"--uns") || a == b"unset")
     };
     at + 1 < args.len() || args.iter().any(unsets)
+}
+
+/// Whether `git config` with these words may give git another alias.
+pub fn sets_aliases(args: &[Arg]) -> bool {
+    let is_key = |arg: &Arg| arg.as_ref().is_none_or(|key| leads_to_aliases(key));
+    args.iter().any(is_key)
+}
+
+// Whether git may take a name for another command once this is set.
+fn leads_to_aliases(key: &[u8]) -> bool {
+    let key = key.to_ascii_lowercase();
+    key.starts_with(b"alias.") || key.starts_with(b"include") || key == b"help.autocorrect"
 }
 
 /// The word as text that a shell reads as this one word.

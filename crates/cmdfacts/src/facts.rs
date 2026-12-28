@@ -806,9 +806,16 @@ impl State<'_> {
             _ => b"",
         };
         let joins = matches!(name, Fact::Known(name) if name == b"eval" || name == b"ssh");
-        let mut run: Vec<&mut &mut Word> = words
+        let is_run = |w: &&mut Word| w.role == Role::Program("sh");
+        // Behind the first of the words that are joined, an option is one too.
+        // eval has none of its own.
+        let first = match name {
+            Fact::Known(name) if name == b"eval" && words[0].role == Role::Name => 1,
+            _ => words.iter().position(|w| is_run(&w)).unwrap_or(words.len()),
+        };
+        let mut run: Vec<&mut &mut Word> = words[first..]
             .iter_mut()
-            .filter(|w| w.role == Role::Program("sh"))
+            .filter(|w| joins || is_run(w))
             .collect();
         if joins && run.len() > 1 {
             let texts: Option<Vec<&[u8]>> = run.iter().map(|w| literal(w)).collect();

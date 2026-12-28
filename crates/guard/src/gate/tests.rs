@@ -159,6 +159,14 @@ fn a_commit_is_judged_by_what_the_command_stages() {
         ("git add -f ignored; git commit -m x", "ignored", 1),
         ("ls | xargs git add; git commit -m x", "clean", 1),
         ("cd sub && git add -A && git commit -m x", "clean", 1),
+        ("git add --interactive; git commit -m x", "clean", 1),
+        ("git add -i; git commit -m x", "clean", 1),
+        ("git add -p; git commit -m x", "clean", 1),
+        ("git add -e && git commit -m x", "clean", 1),
+        ("eval 'git add -A && git commit -m x'", "clean", 1),
+        ("eval git add -u \\; git commit -m x", "clean", 1),
+        ("eval git add -A \\&\\& git commit -m x", "clean", 1),
+        ("eval 'git add -A;' git commit -m x", "clean", 1),
     ] {
         repo.stops_at(command, path, line);
     }
@@ -522,6 +530,11 @@ fn an_alias_from_other_settings_may_stand_for_a_commit() {
         "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.ci GIT_CONFIG_VALUE_0=commit git ci -m x",
         "git -c include.path=x ci -m x",
         "git -c help.autocorrect=1 comit -m x",
+        "git config alias.ci commit && git ci -m x",
+        "git config set --global Alias.ci commit; git ci -m x",
+        "git config \"$KEY\" commit; git ci -m x",
+        "git config include.path x; git ci -m x",
+        "git config help.autocorrect 1; git comit -m x",
     ];
     commands.iter().for_each(|command| repo.passes(command));
     repo.write("r/clean", "SECRET\n");
