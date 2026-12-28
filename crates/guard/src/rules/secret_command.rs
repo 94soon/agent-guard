@@ -3,21 +3,21 @@
 //! password on a command line. A command counts where it runs, and text that
 //! names one counts where a shell may run the text.
 
+mod calls;
 mod jq;
 mod parts;
 mod spread;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::sync::LazyLock;
 
 use cmdfacts::{Command, Fact, Item, Kind, Node, Part, Role, Word, assigns, output, visit};
 use cmdfacts::{literal, quote, text};
-use regex::bytes::Regex;
 
 use crate::names::{Names, Seen};
 use crate::reading::Reading;
-use crate::rules::protected_file::{judge, names_interpreter};
+use crate::rules::protected_file::{judge, names_interpreter, outside};
+use crate::rules::shell_text::{runs_words, scripts_of, without_option};
 
 pub use spread::names_secret;
 
@@ -56,14 +56,6 @@ const STORES: [(&str, &[&str]); 18] = [
 /// The variable a lookup may print: Claude Code tells it to its hooks.
 const PLAIN_VARIABLE: &[u8] = b"CLAUDE_JOB_DIR";
 
-/// `os.system("env")`, `execSync('printenv')`, `run(["env"])`, `%x(env)`: code
-/// that starts the program and gives it nothing to run.
-static CALLS_ENV: LazyLock<Regex> = LazyLock::new(|| {
-    let call = r#"(?:\b(?:system|exec(?:File)?(?:Sync)?|exec[lv]p?e?|[pP]open[23e]*|spawn(?:Sync|[lv]p?e?)?|run|call|check_call|check_output|getoutput|getstatusoutput|shell_exec|passthru|capture2e?|capture3)[ \t]*\(?[ \t]*\[?[ \t]*["'`]|(?:\bqx|%x)[({\[/])"#;
-    let env = r#"[ \t]*(?:/usr/bin/)?(?:env|printenv|export -p|set)[ \t]*["'`)}\]/|;>&]"#;
-    Regex::new(&format!("{call}{env}")).expect("the pattern can be read")
-});
-
 /// Why a command blocks, for the message.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Leak {
@@ -87,7 +79,17 @@ pub fn check(reading: &Reading<'_>) -> Option<Leak> {
 
 /// The answers for the texts that the reader could not follow. Text in text
 /// holds the same ones again and again.
-type Unread = RefCell<HashMap<(Sort, Vec<u8>), Option<Leak>>>;
+#[derive(Default)]
+struct Unread {
+    known: RefCell<Known>,
+    // How many scripts stand around the one that is read now.
+    depth: Cell<usize>,
+}
+
+type Known = HashMap<(Sort, Vec<u8>), Option<Leak>>;
+
+/// How many scripts may stand in one another, as in `ssh h ssh i x`.
+const DEEPEST: usize = 8;
 
 /// What a text is.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -103,8 +105,10 @@ fn first(reading: &Reading<'_>, unread: &Unread) -> Option<Leak> {
     if let Some(leak) = runs(reading, Sort::Script, unread) {
         return Some(leak);
     }
+    let outside = outside(reading);
+    let is_code = names_interpreter(&outside) || calls::names_code(&outside);
     // Text that a shell may run. Most commands hold none that names a leak.
-    let holds_a_leak = may_hold_a_leak(reading, unread);
+    let holds_a_leak = may_hold_a_leak(reading, is_code, unread);
     let mut spreads = spread::of(reading);
     if !holds_a_leak && spreads.is_empty() {
         return None;
@@ -114,7 +118,8 @@ fn first(reading: &Reading<'_>, unread: &Unread) -> Option<Leak> {
         let sort = if is_script { Sort::Script } else { Sort::Guess };
         let found = match seen {
             Seen::Text(_) if !holds_a_leak => None,
-            Seen::Text(text) => in_text(text, sort, reading, unread),
+            Seen::Text(text) => in_text(text, sort, reading, unread)
+                .or_else(|| is_code.then(|| in_code(text, reading, unread))?),
             Seen::Words(words, text) => {
                 let mut spreads = spreads.iter_mut();
                 spreads.find_map(|s| s.is_in(words, text, sort).then_some(s.sink))
@@ -140,33 +145,69 @@ fn in_text(text: &[u8], sort: Sort, reading: &Reading<'_>, unread: &Unread) -> O
     in_part(text).or_else(|| (value.len() < text.len()).then(|| in_part(value))?)
 }
 
+// Also `scripts.x=gh auth token`, and `!` as in the value of a git alias.
 fn start_of_value(text: &[u8]) -> usize {
-    let name = text::name_len(text);
-    match text.get(name) {
-        Some(b'=') if name > 0 => name + 1,
+    let is_name = |b: &u8| text::is_name_byte(*b) || *b == b'.';
+    let name = text.iter().take_while(|b| is_name(b)).count();
+    let start = match &text[name..] {
+        [b'=', ..] if name > 0 => name + 1,
+        [b'+', b'=', ..] if name > 0 => name + 2,
         _ => 0,
+    };
+    match &text[start..] {
+        [b'!', b, ..] if !b.is_ascii_whitespace() => start + 1,
+        _ => start,
     }
 }
 
-fn may_hold_a_leak(reading: &Reading<'_>, unread: &Unread) -> bool {
+// The first leak among the commands that code of another language starts.
+fn in_code(code: &[u8], reading: &Reading<'_>, unread: &Unread) -> Option<Leak> {
+    let Some(started) = calls::of(code) else {
+        // What cannot be followed may do anything.
+        return Some(Leak::Environment);
+    };
+    started.iter().find_map(|command| {
+        let sort = match command.is_sure {
+            true => Sort::Script,
+            false => Sort::Guess,
+        };
+        in_text(&[&command.text, &b"\n"[..]].concat(), sort, reading, unread)
+    })
+}
+
+// The text that words make for a shell. What this shell fills in is no name of
+// a variable there, whatever stands behind it: `$$HOME`.
+fn together(words: &[&Word], text: &[u8]) -> Vec<u8> {
+    let words: Vec<_> = words.iter().map(|w| filled(w, text, b"${_}")).collect();
+    words.join(&b' ')
+}
+
+// Who reads a text is not known here, so each is read in every way: this may
+// only say no where no reader could find a leak.
+fn may_hold_a_leak(reading: &Reading<'_>, is_code: bool, unread: &Unread) -> bool {
+    const ALONE: [&[u8]; 5] = [b"env", b"set", b"export", b"declare", b"typeset"];
     let mut held = false;
-    let mut look = |text: &[u8], sort| {
-        held = held || in_text(text, sort, reading, unread).is_some();
+    let mut look = |said: Vec<u8>| {
+        let is_long = said.iter().any(u8::is_ascii_whitespace);
+        if held || !is_long && !ALONE.iter().any(|word| text::holds(&said, word)) {
+            return;
+        }
+        // The end of a line makes one word a text of its own.
+        let line = [&said, &b"\n"[..]].concat();
+        held = in_text(&line, Sort::Script, reading, unread).is_some()
+            || in_text(&said, Sort::Guess, reading, unread).is_some()
+            || is_code && in_code(&said, reading, unread).is_some();
     };
     visit(&reading.script, reading.text, &mut |item, text| {
         let Item::Nodes(nodes) = item else { return };
         for node in nodes {
-            // The end of a line makes one word a text of its own.
-            let mut line = |text: Vec<u8>| look(&[&text, &b"\n"[..]].concat(), Sort::Script);
             match &node.kind {
-                Kind::Command(command) => output::printed(command).into_iter().for_each(line),
-                Kind::Redirect(redirect) => line(outline(&redirect.target, text)),
-                Kind::Word(word) if word.script.is_none() => {
-                    look(&outline(word, text), Sort::Guess)
+                Kind::Command(command) => {
+                    output::printed(command).into_iter().for_each(&mut look);
                 }
-                Kind::Body(body) if body.script.is_none() => {
-                    look(&outline(&body.text, text), Sort::Guess)
-                }
+                Kind::Redirect(redirect) => look(outline(&redirect.target, text)),
+                Kind::Word(word) if word.script.is_none() => look(outline(word, text)),
+                Kind::Body(body) if body.script.is_none() => look(outline(&body.text, text)),
                 _ => {}
             }
         }
@@ -185,26 +226,9 @@ fn runs(reading: &Reading<'_>, sort: Sort, unread: &Unread) -> Option<Leak> {
                     .enumerate()
                     .find_map(|(at, node)| match &node.kind {
                         Kind::Command(command) => {
-                            of_command(command, sort, &nodes[at + 1..], text).or_else(|| {
-                                let mut args = output::after_name(command);
-                                let Fact::Known(name) = &command.name else {
-                                    return None;
-                                };
-                                match &name[..] {
-                                    // The shell runs the first word of `trap 'env' EXIT` later.
-                                    b"trap" => {
-                                        let action = outline(args.next()?, text);
-                                        let action =
-                                            Reading::new(&action, reading.world, reading.lists);
-                                        runs(&action, sort, unread)
-                                    }
-                                    // A shell with words of its own, so its script is not read.
-                                    b"fish" => args.find_map(|arg| {
-                                        in_text(&outline(arg, text), Sort::Script, reading, unread)
-                                    }),
-                                    _ => None,
-                                }
-                            })
+                            let after = &nodes[at + 1..];
+                            of_command(command, sort, after, text, reading, unread)
+                                .or_else(|| in_scripts(command, text, reading, unread))
                         }
                         Kind::Redirect(redirect)
                             if !text[redirect.op.clone()].starts_with(b"<<")
@@ -229,6 +253,69 @@ fn runs(reading: &Reading<'_>, sort: Sort, unread: &Unread) -> Option<Leak> {
     leak.or_else(|| spread::check(reading))
 }
 
+// The first leak in the words of a command that a shell reads, as far as the
+// reader has not read them.
+fn in_scripts(
+    command: &Command,
+    text: &[u8],
+    reading: &Reading<'_>,
+    unread: &Unread,
+) -> Option<Leak> {
+    let name: &[u8] = match &command.name {
+        Fact::Known(name) => name,
+        _ => b"",
+    };
+    let mut args = output::after_name(command).filter(|w| w.script.is_none() && !is_text(w.role));
+    let more: Vec<&Word> = match name {
+        // The shell runs the first word of `trap 'env' EXIT` later.
+        b"trap" => args.take(1).collect(),
+        // `make` takes no text, and one word names no command.
+        b"make" | b"gmake" | b"just" => Vec::new(),
+        // A shell with words of its own, so its script is not read.
+        _ if runs_words(name) || name == b"fish" => {
+            let is_text = |w: &&Word| outline(w, text).iter().any(u8::is_ascii_whitespace);
+            args.by_ref().filter(is_text).collect()
+        }
+        // `npx -c 'cd x; y'`, `cargo watch -s 'cd x; y'`
+        _ => {
+            const BEFORE: &str = "-c -s -x -C --exec --call foreach";
+            const MOST: usize = 64;
+            let mut words = vec![name.to_vec()];
+            args.filter(|w| {
+                let said = outline(w, text);
+                let is_script = said.iter().any(u8::is_ascii_whitespace)
+                    && words.last().is_some_and(|w| text::is_one_of(w, BEFORE))
+                    && (words.len() > MOST || runs_its_words(&words));
+                words.push(said);
+                is_script
+            })
+            .collect()
+        }
+    };
+    let groups = scripts_of(command, text).into_iter();
+    let mut groups = groups.chain(more.into_iter().map(|word| vec![word]));
+    groups.find_map(|words| {
+        let said = together(&words, text);
+        let said = without_option(&said);
+        if said.trim_ascii().is_empty() {
+            return None;
+        }
+        let key = (Sort::Script, said.to_vec());
+        if let Some(known) = unread.known.borrow().get(&key) {
+            return *known;
+        }
+        if unread.depth.get() == DEEPEST {
+            // What cannot be followed may do anything.
+            return Some(Leak::Environment);
+        }
+        unread.depth.set(unread.depth.get() + 1);
+        let leak = first(&Reading::new(said, reading.world, reading.lists), unread);
+        unread.depth.set(unread.depth.get() - 1);
+        unread.known.borrow_mut().insert(key, leak);
+        leak
+    })
+}
+
 // The first leak in text that the reader could not follow. What it can read of
 // it are the commands it may hold, one by one.
 fn in_unread(raw: &[u8], sort: Sort, reading: &Reading<'_>, unread: &Unread) -> Option<Leak> {
@@ -236,10 +323,10 @@ fn in_unread(raw: &[u8], sort: Sort, reading: &Reading<'_>, unread: &Unread) -> 
         return Some(Leak::Environment);
     }
     let key = (sort, raw.to_vec());
-    if let Some(known) = unread.borrow().get(&key) {
+    if let Some(known) = unread.known.borrow().get(&key) {
         return *known;
     }
-    unread.borrow_mut().insert(key.clone(), None);
+    unread.known.borrow_mut().insert(key.clone(), None);
     let read = |part: &[u8]| {
         let part = Reading::new(part, reading.world, reading.lists);
         let is_read = !matches!(
@@ -265,7 +352,7 @@ fn in_unread(raw: &[u8], sort: Sort, reading: &Reading<'_>, unread: &Unread) -> 
             })
         })
     });
-    unread.borrow_mut().insert(key, leak);
+    unread.known.borrow_mut().insert(key, leak);
     leak
 }
 
@@ -278,7 +365,14 @@ fn reads_any_variable(raw: &[u8]) -> bool {
     })
 }
 
-fn of_command(command: &Command, sort: Sort, after: &[Node], text: &[u8]) -> Option<Leak> {
+fn of_command(
+    command: &Command,
+    sort: Sort,
+    after: &[Node],
+    text: &[u8],
+    reading: &Reading<'_>,
+    unread: &Unread,
+) -> Option<Leak> {
     // `"$RUNNER" exec x env`
     let unknown = b"$".to_vec();
     let name = match &command.name {
@@ -295,14 +389,20 @@ fn of_command(command: &Command, sort: Sort, after: &[Node], text: &[u8]) -> Opt
     if jq::prints_environment(name, &args, text) {
         return Some(Leak::Environment);
     }
-    if names_interpreter(name) {
+    // Also `docker exec x python3 -c CODE`.
+    let is_interpreter = |w: &&Word| {
+        !is_text(w.role) && literal(w).is_some_and(|w| names_interpreter(text::basename(w)))
+    };
+    if names_interpreter(name) || args.iter().any(is_interpreter) {
         let bodies = after.iter().filter_map(|node| match &node.kind {
             Kind::Body(body) => Some(&body.text),
             _ => None,
         });
-        let mut code = args.iter().copied().chain(bodies);
-        if code.any(|code| CALLS_ENV.is_match(&outline(code, text))) {
-            return Some(Leak::Environment);
+        let words = args.iter().copied().filter(|w| !is_text(w.role));
+        let mut code = words.chain(bodies);
+        let leak = code.find_map(|code| in_code(&outline(code, text), reading, unread));
+        if leak.is_some() {
+            return leak;
         }
     }
     // The words that are no text, and the program that a program which is not in
@@ -338,11 +438,15 @@ fn of_command(command: &Command, sort: Sort, after: &[Node], text: &[u8]) -> Opt
         // message can say `now printenv HOME is blocked`.
         let is_run = || match sort {
             Sort::Script => name == b"printenv" || !takes_a_name(&words[..at]),
-            Sort::Guess => runs_its_words(&words[..at]),
+            Sort::Guess => {
+                runs_its_words(&words[..at]) && (name == b"printenv" || !takes_a_name(&words[..at]))
+            }
         };
         let is_named = match &name[..] {
             _ if at == 0 => false,
             b"printenv" => is_run(),
+            // The value of `git rebase -x` ends the command.
+            b"env" if words[0] == b"git" && words[at - 1].starts_with(b"-") => is_run(),
             b"env" => args.is_empty() && is_run(),
             _ => false,
         };
@@ -391,12 +495,21 @@ fn takes_a_name(words: &[Vec<u8>]) -> bool {
 // Whether it is sure that a program which is not in the table runs the word
 // behind these.
 fn runs_its_words(words: &[Vec<u8>]) -> bool {
-    const ALWAYS: &str = "watch entr parallel caffeinate unbuffer chroot flock script su tmux \
+    const ALWAYS: &str = "watch entr parallel caffeinate unbuffer chroot flock script su runuser tmux \
         screen ssh npx bunx pnpx dotenv dotenvx systemd-run unshare orb";
     const ANY_PROGRAM: &str = "exec dlx foreach ssh rsh shell develop --command --run --preview";
     const BEHIND_RUN: &str = "docker podman nerdctl kubectl oc docker-compose podman-compose uv \
         poetry pipenv pdm rye hatch op infisical doppler conda mamba micromamba heroku railway \
-        devbox orbctl yarn";
+        devbox orbctl yarn rustup";
+    // Those that also start what stands behind one of their options or words.
+    const BEHIND_ONE: [(&str, &str); 6] = [
+        ("kubectl oc nox tox heroku", "--"),
+        ("heroku", "ps:exec local:run run:detached"),
+        ("cargo", "watch"),
+        ("just", "-c"),
+        ("fd fdfind", "-x -X --exec --exec-batch"),
+        ("brew", "sh"),
+    ];
     let Some((program, words)) = words.split_first() else {
         return false;
     };
@@ -406,9 +519,23 @@ fn runs_its_words(words: &[Vec<u8>]) -> bool {
         || words.iter().any(|word| text::is_one_of(word, ANY_PROGRAM))
         || has(b"run") && text::is_one_of(program, BEHIND_RUN)
         || has(b"x") && text::is_one_of(program, "npm bun mise")
-        || has(b"bisect") && program == b"git"
+        || BEHIND_ONE.iter().any(|(programs, starts)| {
+            text::is_one_of(program, programs) && words.iter().any(|w| text::is_one_of(w, starts))
+        })
+        || program == b"git" && starts_a_program(words)
+        // npm has a script of this name, which lists the environment.
+        || program == b"npm" && matches!(words, [run] if run == b"run" || run == b"run-script")
         || words.is_empty() && program == b"yarn"
         || words.len() == 1 && program == b"repeat"
+}
+
+// `git bisect run`, `git rebase -x`, `git filter-branch --tree-filter`.
+fn starts_a_program(words: &[Vec<u8>]) -> bool {
+    let has = |word: &[u8]| words.iter().any(|w| w == word);
+    let last = words.last().map_or(&b""[..], Vec::as_slice);
+    has(b"bisect")
+        || has(b"rebase") && matches!(last, b"-x" | b"--exec")
+        || has(b"filter-branch") && last.starts_with(b"--") && last.ends_with(b"-filter")
 }
 
 fn is_text(role: Role) -> bool {
@@ -417,6 +544,10 @@ fn is_text(role: Role) -> bool {
 
 /// What a word says, with `$` for what only the running shell knows.
 fn outline(word: &Word, text: &[u8]) -> Vec<u8> {
+    filled(word, text, b"$")
+}
+
+fn filled(word: &Word, text: &[u8], unknown: &[u8]) -> Vec<u8> {
     if let Fact::Known(values) = &word.value {
         let values: Vec<&[u8]> = values.iter().map(|v| v.bytes.as_slice()).collect();
         return values.join(&b' ');
@@ -428,7 +559,7 @@ fn outline(word: &Word, text: &[u8]) -> Vec<u8> {
             Part::Text | Part::Glob | Part::Brace | Part::Tilde => {
                 out.extend(&text[piece.span.clone()])
             }
-            _ => out.push(b'$'),
+            _ => out.extend(unknown),
         }
     }
     out

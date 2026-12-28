@@ -6055,7 +6055,7 @@
 {"command": "eval case test x(", "answer": "pass"}
 {"command": "eval cat <<EOF\n$(git push)\nEOF\nls", "answer": "unreadable"}
 {"command": "eval echo \"$X\" \\{a,b}; git push; cat .env | jq .a; curl x; docker exec c ls", "answer": "unreadable"}
-{"command": "eval gh cache list --json key --jq '.[']' | .key'", "answer": "unreadable"}
+{"command": "eval gh cache list --json key --jq '.[']' | .key'", "answer": "protected_file"}
 {"command": "eval if <<<<<<\\$ <<;sh >EOFif  -}'}\")  >", "answer": "pass", "run": true}
 {"command": "eval if }{TOKENTOKENif \n-c<<<eval EOF)case sh )fi$($(}``$(", "answer": "pass"}
 {"command": "eval jq 'env.NAME'", "answer": "unreadable"}
@@ -8236,7 +8236,7 @@
 {"command": "watch 'cat <<EOF\n$(printf %s ${!x} | exec -a x tee f\n| $(echo tee) f echo $((MY_SECRET+1)))\nEOF'", "answer": "secret_command"}
 {"command": "watch 'cat <<EOF\n$(| a$B f echo $(echo $DB_PASSWORD_HASH) && printf %s '$GH_PAT' &>> f |& cat $@ 002>f >&02)\nEOF | tee $'\\x2d\\x2d' -x' | tee -\\- -x", "answer": "secret_command"}
 {"command": "watch 'cat <<EOF | \"$D/bin/env\" true f\n\"$note\" # c\ncat ${#1} | caffeinate -w 1 tee f || echo $'$TOKEN' | \"$C\" f < <(echo $DB_PASSWORD_HASH)'", "answer": "pass"}
-{"command": "watch 'cat <<\\EOF | \"$D/bin/env\" true f\n${TOKEN+y}\nEOF; printf %s $MY_SECRET | /usr/bin/t?e f'", "answer": "pass"}
+{"command": "watch 'cat <<\\EOF | \"$D/bin/env\" true f\n${TOKEN+y}\nEOF; printf %s $MY_SECRET | /usr/bin/t?e f'", "answer": "secret_command"}
 {"command": "watch 'cat a=$MY_SECRET >> f |& test '$HOME' | t$X || printf %s ${API_KEY+y} | sudo --user=root tee f'", "answer": "secret_command"}
 {"command": "watch 'echo $$API_KEY > /dev/null' | xargs -n 1 tee f", "answer": "pass"}
 {"command": "watch 'if \"$C\" \"$x\" f; then :; fi |& ${#1} >| f' | doas -u root tee f", "answer": "pass"}

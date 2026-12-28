@@ -33,6 +33,7 @@ use crate::folders::git_is_led;
 use crate::lists::{is_exempt, normalize};
 use crate::names::{Names, unquoted};
 use crate::reading::Reading;
+use crate::rules::shell_text::{Scripts, is_shell, runs_words};
 use crate::world::{self, World};
 
 /// A protected name that blocks the command.
@@ -60,8 +61,7 @@ pub fn check(reading: &Reading<'_>) -> Option<Hit> {
 
 pub(crate) fn judge<'a>(reading: &'a Reading<'_>, names: Names<'a>) -> Option<Hit> {
     let (text, tree, world) = (reading.text, &reading.script, reading.world);
-    let mut outside = Vec::new();
-    without_bodies(&tree.nodes, text, &mut outside);
+    let outside = outside(reading);
     let mut uses = Uses::default();
     uses.nodes(&tree.nodes, text);
     let mut judge = Judge {
@@ -72,6 +72,8 @@ pub(crate) fn judge<'a>(reading: &'a Reading<'_>, names: Names<'a>) -> Option<Hi
         bodies: HashMap::new(),
         hit: None,
         held: Vec::new(),
+        scripts: Vec::new(),
+        run: HashSet::new(),
         passed_on: Vec::new(),
         opened: HashSet::new(),
         any_opened: uses.reads_variables,
@@ -122,7 +124,13 @@ pub(super) fn names_interpreter(text: &[u8]) -> bool {
     })
 }
 
-// The text of the commands, without that of the here-documents no shell runs.
+/// The text of the commands, without that of the here-documents no shell runs.
+pub(super) fn outside(reading: &Reading<'_>) -> Vec<u8> {
+    let mut outside = Vec::new();
+    without_bodies(&reading.script.nodes, reading.text, &mut outside);
+    outside
+}
+
 fn without_bodies(nodes: &[Node], text: &[u8], out: &mut Vec<u8>) {
     for node in nodes {
         match &node.kind {
@@ -182,6 +190,9 @@ struct Uses {
     temporary: Vec<Vec<u8>>,
     /// Where the `cd`s go.
     steps: IndexSet<Vec<u8>>,
+    /// The files that a shell runs, and those that a program prints.
+    scripts: HashSet<Vec<u8>>,
+    shown: HashSet<Vec<u8>>,
 }
 
 impl Uses {
@@ -257,6 +268,26 @@ impl Uses {
             return;
         };
         self.runs_text |= !command.trusted || runs_files(name) || runs_words(name);
+        let reads = words_of(command).filter(|w| w.role == Role::Read);
+        let reads = reads.map(|w| file_name(w, text));
+        if is_shell(name) || matches!(name.as_slice(), b"source" | b".") {
+            self.scripts.extend(reads);
+        } else {
+            self.shown.extend(reads);
+        }
+        // Also `docker exec -i x sh < FILE`.
+        let mut said = words_of(command).filter_map(literal);
+        if said.any(|word| is_shell(basename(word)) || matches!(word, b"source" | b".")) {
+            let from = command.nodes.iter().filter_map(|n| match &n.kind {
+                Kind::Redirect(r) if &text[r.op.clone()] == b"<" => Some(&r.target),
+                _ => None,
+            });
+            self.scripts.extend(from.map(|w| file_name(w, text)));
+        }
+        // `./x`
+        let paths = words_of(command).filter(|w| w.role == Role::Name && !assigns(w, text));
+        let paths = paths.filter(|w| text[w.span.clone()].contains(&b'/'));
+        self.scripts.extend(paths.map(|w| file_name(w, text)));
         // Where a name may run something else, these have no roles.
         let moves = matches!(name.as_slice(), b"cd" | b"pushd" | b"popd")
             || !command.trusted && enters(words_of(command));
@@ -389,23 +420,6 @@ fn runs_files(name: &[u8]) -> bool {
     )
 }
 
-pub(super) fn is_shell(name: &[u8]) -> bool {
-    is_one_of(
-        name,
-        "sh bash dash zsh ksh ash csh tcsh fish mksh yash rbash ssh",
-    )
-}
-
-// Programs, besides the shells, that run their words as shell code, there and
-// then or later.
-fn runs_words(name: &[u8]) -> bool {
-    is_one_of(
-        name,
-        "eval alias trap watch parallel su script flock entr hyperfine tmux screen mosh at batch \
-         crontab expect make gmake just busybox",
-    )
-}
-
 // Programs without a line in the table that expand braces in their words, or
 // hand them to a shell on another machine.
 fn expands_braces(name: &[u8]) -> bool {
@@ -459,6 +473,9 @@ struct Judge<'a> {
     hit: Option<Hit>,
     // Names that went into variables, and block if one of those is opened.
     held: Vec<(Variables, Hit)>,
+    // Those that block only if a shell runs the value, and what it runs.
+    scripts: Vec<(Variables, Hit)>,
+    run: HashSet<Vec<u8>>,
     passed_on: Vec<(Vec<u8>, Variables)>,
     opened: HashSet<Vec<u8>>,
     any_opened: bool,
@@ -499,19 +516,23 @@ impl Judge<'_> {
             let mut names = names.iter();
             names.any(|name| opened.contains(name) || name == b"PS4" || is_set(name))
         };
-        loop {
-            let known = self.opened.len();
-            for (from, to) in &self.passed_on {
-                if used(&self.opened, to) {
-                    self.opened.insert(from.clone());
+        for opened in [&mut self.opened, &mut self.run] {
+            loop {
+                let known = opened.len();
+                for (from, to) in &self.passed_on {
+                    if used(opened, to) {
+                        opened.insert(from.clone());
+                    }
                 }
-            }
-            if self.opened.len() == known {
-                break;
+                if opened.len() == known {
+                    break;
+                }
             }
         }
         let opened = |names: &[Vec<u8>]| self.any_opened || used(&self.opened, names);
         let held = self.held.iter().find(|(names, _)| opened(names));
+        let run = |names: &[Vec<u8>]| names.iter().any(|name| self.run.contains(name));
+        let held = held.or_else(|| self.scripts.iter().find(|(names, _)| run(names)));
         self.hit.or_else(|| held.map(|(_, hit)| hit.clone()))
     }
 
@@ -656,7 +677,7 @@ impl Judge<'_> {
         if self.writes_apart(own, text) {
             self.pipes(out, after, text)
         } else {
-            into(own, text)
+            self.into(own, text)
         }
     }
 
@@ -683,7 +704,7 @@ impl Judge<'_> {
                 Kind::Command(command) => {
                     end = match self.stdin_to(command, &Out::Text) {
                         Out::Text if self.writes_apart(&command.nodes, text) => continue,
-                        Out::Text => Some(into(&command.nodes, text)),
+                        Out::Text => Some(self.into(&command.nodes, text)),
                         other => Some(other),
                     };
                     break;
@@ -693,7 +714,7 @@ impl Judge<'_> {
                     break;
                 }
                 Kind::Compound(_, inner) => {
-                    end = Some(into(inner, text));
+                    end = Some(self.into(inner, text));
                     break;
                 }
                 Kind::Unread(_) => {
@@ -706,6 +727,25 @@ impl Judge<'_> {
         let ends = bars.into_iter().map(|bar| (bar, end.clone()));
         self.piped.borrow_mut().extend(ends);
         end.unwrap_or_else(|| out.clone())
+    }
+
+    // Where text goes that these nodes take: to a shell among them, as in
+    // `| (sh)` and `tee >(sh)`, to a file that a shell runs, or anywhere.
+    fn into(&self, nodes: &[Node], text: &[u8]) -> Out {
+        let mut uses = Uses::default();
+        uses.nodes(nodes, text);
+        let is_script = |word: &Word| {
+            let name = file_name(word, text);
+            let mut ends = ".sh .bash .zsh .ksh".split(' ');
+            ends.any(|end| name.ends_with(end.as_bytes()))
+                || self.uses.scripts.contains(&name)
+                || self.uses.fed_shell && self.uses.shown.contains(&name)
+        };
+        if uses.fed_shell || written(nodes, text).any(is_script) {
+            Out::Shell
+        } else {
+            Out::Loose
+        }
     }
 
     // Where the standard input of a command goes when it prints to `out`.
@@ -783,16 +823,7 @@ impl Judge<'_> {
     // Whether it is sure that nothing in the rest of the command runs, or takes
     // names from, a file these nodes write.
     fn writes_apart(&self, nodes: &[Node], text: &[u8]) -> bool {
-        let mut written = nodes
-            .iter()
-            .filter_map(|n| match &n.kind {
-                Kind::Word(w) if w.role == Role::Write => Some(w),
-                Kind::Redirect(r) => {
-                    let op = &text[r.op.clone()];
-                    (op.contains(&b'>') && op != b">&").then_some(&r.target)
-                }
-                _ => None,
-            })
+        let mut written = written(nodes, text)
             .filter(|w| literal(w) != Some(b"/dev/null"))
             .peekable();
         if written.peek().is_none() {
@@ -891,7 +922,7 @@ impl Judge<'_> {
                     self.found(out, line, None);
                 }
             }
-            if command.name == Fact::Known(b"echo".to_vec()) {
+            if matches!(&command.name, Fact::Known(name) if name == b"echo" || name == b"printf") {
                 let words: Vec<&Word> = output::after_name(command).collect();
                 self.names.is_script = true;
                 if self.names.in_words(&words, text) {
@@ -906,7 +937,12 @@ impl Judge<'_> {
         // What only the shell knows can be `-exec`.
         let finds = command.name == Fact::Known(b"find".to_vec());
         let whole = !finds || words_of(command).all(|w| matches!(w.value, Fact::Known(_)));
+        let mut scripts = Scripts::default();
         for word in words_of(command) {
+            let is_script = scripts.is_next(word, text) && word.role == Role::Unknown;
+            if is_script && !self.names.are_protected() {
+                self.text(word, text, &Out::Shell);
+            }
             let kept = self.uses.last_word && last.is_some_and(|l| l.span == word.span);
             let out = if xargs || kept { &Out::Loose } else { out };
             if leaves_out(word, command) && whole {
@@ -1175,7 +1211,13 @@ impl Judge<'_> {
         if body.script.is_some() {
             return self.script(body.script.as_ref(), text, &Out::Loose);
         }
-        let out = self.bodies.get(&body.id).cloned().unwrap_or(Out::Loose);
+        let mut out = self.bodies.get(&body.id).cloned().unwrap_or(Out::Loose);
+        // `#!/usr/bin/env python3`
+        let raw = &text[body.text.span.clone()];
+        let line = raw.split(|b| *b == b'\n').next().unwrap_or(raw);
+        if matches!(out, Out::Shell) && line.starts_with(b"#!") && names_interpreter(line) {
+            out = Out::Loose;
+        }
         self.any_opened |= body.text.role == Role::Program("sh");
         let around = std::mem::replace(&mut self.unread, true);
         self.text(&body.text, text, &out);
@@ -1202,6 +1244,17 @@ impl Judge<'_> {
             self.names.is_script = false;
             if let Some(held) = held {
                 self.found(out, held, None);
+            } else if let (Out::Vars(names), false) = (out, self.names.are_protected()) {
+                self.names.is_script = true;
+                if let Some(text) = self.holds_name(word, text) {
+                    let hit = Hit {
+                        text,
+                        advice: None,
+                        unread: self.unread,
+                    };
+                    self.scripts.push((names.clone(), hit));
+                }
+                self.names.is_script = false;
             }
         }
         self.inside(word, text, out);
@@ -1458,6 +1511,9 @@ impl Judge<'_> {
             _ if any => self.any_opened = true,
             Out::Loose | Out::Shell => {
                 self.opened.insert(name[..len].to_vec());
+                if matches!(out, Out::Shell) {
+                    self.run.insert(name[..len].to_vec());
+                }
             }
             Out::Vars(to) => self.passed_on.push((name[..len].to_vec(), to.clone())),
         }
@@ -1605,16 +1661,22 @@ fn copies_new(command: &Command) -> bool {
     new
 }
 
-// Where text goes that these nodes take: to a shell among them, as in
-// `| (sh)` and `tee >(sh)`, or anywhere.
-fn into(nodes: &[Node], text: &[u8]) -> Out {
-    let mut uses = Uses::default();
-    uses.nodes(nodes, text);
-    if uses.fed_shell {
-        Out::Shell
-    } else {
-        Out::Loose
-    }
+// The last part of the path in a word, as it is written.
+fn file_name(word: &Word, text: &[u8]) -> Vec<u8> {
+    let raw = unquoted(&text[word.span.clone()]);
+    basename(literal(word).unwrap_or(&raw)).to_vec()
+}
+
+// The words that name what these nodes write.
+fn written<'n>(nodes: &'n [Node], text: &'n [u8]) -> impl Iterator<Item = &'n Word> {
+    nodes.iter().filter_map(|n| match &n.kind {
+        Kind::Word(w) if w.role == Role::Write => Some(w),
+        Kind::Redirect(r) => {
+            let op = &text[r.op.clone()];
+            (op.contains(&b'>') && op != b">&").then_some(&r.target)
+        }
+        _ => None,
+    })
 }
 
 fn first_command(nodes: &[Node]) -> Option<&Command> {
