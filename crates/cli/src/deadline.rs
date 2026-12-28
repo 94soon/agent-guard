@@ -108,3 +108,6 @@ impl Run {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

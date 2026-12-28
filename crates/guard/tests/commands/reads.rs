@@ -1,0 +1,406 @@
+use super::*;
+
+/// A repository with templates in the last commit, and protected files beside
+/// them.
+fn place(name: &str) -> Place {
+    let place = Place::new(name);
+    for name in [
+        ".env.example",
+        "infra/app.env.sample",
+        "README.md",
+        "list.txt",
+        "docs/a.md",
+        "sub/keep",
+    ] {
+        place.0.write(&format!("w/{name}"));
+    }
+    place.git("w", "add .");
+    place.git("w", "commit -qm one");
+    for name in [
+        ".env",
+        "terraform.rc",
+        "secret.pem",
+        "x.pem",
+        "y.pem()",
+        "sub/x.pem",
+    ] {
+        place.0.write(&format!("w/{name}"));
+    }
+    place.0.link("../.env", "w/infra/link.env.example");
+    place
+        .0
+        .link("../.env", "w/:(literal)infra/svc.env.template");
+    place
+}
+
+#[test]
+fn a_name_is_read_without_its_quotes() {
+    let place = place("quotes");
+    place.all(
+        "protected_file",
+        &[
+            "cat terraform'.'rc",
+            "cat terra\\form.rc",
+            "cat terra$'\\x66'orm.rc",
+            "cat \"te\"*",
+            "cat te*",
+            "cat <terraform.rc",
+            "cat \"./terraform.rc\"",
+            "cat te[\\ r]raform.rc",
+            "cat te[\" \"r]ra\"form.rc\"",
+            "cat te[' 'r]ra'form.rc'",
+            "cat te\"r\"[\\ r]aform.rc",
+            "cat te[\\ r]ra\"form.rc\"\necho x",
+            "echo a\\ b; cat te\"r\"[r]aform.rc",
+            "sh -c 'cat terra\\form.rc'",
+            "bash -c \"cat te*\"",
+            "echo \"$(cat terra'form.rc')\"",
+            "true|cat \"terraform.rc\"",
+        ],
+    );
+    place.all(
+        "pass",
+        &[
+            "echo \"[t\" \"]\"'?*'",
+            "echo a\\ b \"[t\" \"]\"?*",
+            "echo 'a\\' \"[t\" \"]\"'?*'\necho x",
+            "cat \"te[ r]\"ra'form.rc'",
+            "cat 'te*'",
+        ],
+    );
+}
+
+#[test]
+fn only_an_operator_outside_quotes_starts_a_command() {
+    let place = place("operators");
+    place.all(
+        "protected_file",
+        &[
+            "sort \"x;rg\" -g '!secret.pem' secret.pem",
+            "sort $(echo x;rg ) -g secret.pem",
+            "sort ${unset_v:-x;rg } -g secret.pem",
+            "rg zz x & sort -g secret.pem",
+            "cat .env&x.env.example",
+            "echo $$'\\' ' ; rg -g '!;cat secret.pem;x=' '",
+            "x=$(: #it's\n) ; y=') ; rg -g '!;cat secret.pem;y=' '",
+            "(:)#it's\n:; y=' ; rg -g '!;cat secret.pem;y=' '",
+            "echo $'\\'' ' ; grep -c ' ;cat .env;echo ' x ' #'",
+            "echo $'a\\'b' ' ; grep -c ' ;cat .env;echo ' x ' #'",
+            "echo \"${x:-\"'\"}\" ' ; grep -c ' ;cat .env;echo ' x ' #'",
+            "echo \"${x:-${y}\"'\"}\" ' ; grep -c ' ;cat .env;echo ' x ' #'",
+            "rg -g \"!$(cat .env >&2)\" zz x",
+            "eval cat '.env;x.env.example'",
+            "cat .env.example .env",
+            "cat .env # .env.example",
+            "# see .env.example\ncat .env",
+        ],
+    );
+    place.all(
+        "pass",
+        &[
+            "cat \".env.example\" 2>&1 | head -1",
+            "# don't\ncat .env.example",
+            "cat\t.env.example # inspect .env.example",
+            "echo a ;cat .env.example",
+            "X='a b' cat .env.example",
+            "grep -c ' ;cat .env;echo ' README.md",
+            "grep -c '` ;cat .env;echo ' README.md",
+            "echo $'it\\'s' \"${x:-\"a b\"}\"",
+        ],
+    );
+}
+
+#[test]
+fn a_name_put_together_from_known_values_blocks() {
+    let place = place("values");
+    place.all(
+        "protected_file",
+        &[
+            "f=.e; f+=nv; cat \"$f\"",
+            "f=.e; echo \"$(cat \"${f}nv\")\"",
+            "f=.e; eval \"cat ${f}nv\"",
+            "f=.e; sh -c \"cat ${f}nv\"",
+            "p=$'\\056e'; cat \"${p}nv\"",
+            "p=\".*\"; cat $p",
+            "p=\"some dir/.ssh\"; q=$p; cat \"$q/config\"",
+            "d=.ssh; cat ~/\"$d/id_ed25519\"",
+            "o=--file=.e; grep \"${o}nv\" README.md",
+            "for o in --file=.e; do grep \"${o}nv\" README.md; done",
+            "cat \"$(pwd)/.e\"\"nv\"",
+            "cat \"$PWD/.e\"\"nv\"",
+            "p=.e; for f in README.md \"${p}nv\"; do cat \"$f\"; done",
+            "for f in nv; do echo \"$(cat \".e$f\")\"; done",
+            "for f in e*; do cat \".$f\"; done",
+            "p=.e; for f in \"$p\"*; do cat \"$f\"; done",
+            "p=\".*\"; for f in \"$p\"; do cat $f; done",
+            "cat \"$F\"; f=.e; cat \"${f}nv\"",
+            // The shell puts the value in before the command gets its own.
+            "d=.ssh; d=safe cat \"$d/config\"",
+            "d=.ssh; env d=safe cat \"$d/config\"",
+            "d=.ssh; d=safe eval \"cat $d/config\"",
+            "for f in .ssh; do f=safe cat \"$f/config\"; done",
+        ],
+    );
+    place.all(
+        "pass",
+        &[
+            "f=README.md g=$f; cat \"$g\"",
+            "f=READ; f+=ME.md; cat \"$f\"",
+            "f=READ; eval \"cat ${f}ME.md\"",
+            "f=.e; cat \"${f}nv.example\"",
+            "f=README.md; printf -v out %s f; cat \"$f\"",
+            "f=./script.sh; . \"$f\"",
+            "opt=-e; grep \"$opt\" \"$PAT\" README.md",
+            "f=README.md; for f in \"$f\"; do cat \"$f\"; done",
+            "for f in docs/*.md README.md; do diff \"$f\" \"old/$f\"; done",
+            "for f in docs/a.md; do n=$(wc -l < \"$f\"); echo `head -1 \"$f\"`; done",
+            "for f in docs; do env f=safe cat \"$f/a.md\"; done",
+            "for n in 5 10; do head -n\"$n\" README.md; tail -$n README.md; done",
+            "for f in - README.md; do cat \"$f\"; done",
+        ],
+    );
+}
+
+#[test]
+fn a_variable_where_no_file_is_opened_passes() {
+    place("options").all(
+        "pass",
+        &[
+            "cat README.md # \"$F\" .env",
+            "uniq README.md \"$OUT\"",
+            "rg --replace \"$REP\" \"$PAT\" README.md",
+            "jq -n --args '$ARGS.positional' \"$VALUE\"",
+            "source ./script.sh \"$ARG\"",
+            "cp --target-directory \"$DEST\" README.md",
+            "awk '{print v}' v=\"$VALUE\" README.md",
+            "awk -F \"$SEP\" \"$PROG\" README.md",
+            "bash -s -- \"$ARG\" <<'EOF'\nprintf '%s\\n' \"$1\"\nEOF",
+            "diff -x \"$PAT\" -I \"$PAT\" a b",
+            "cmp -i \"$SKIP\" README.md LICENSE",
+            "sed -i '' \"$SCRIPT\" README.md",
+            "sed -i.bak \"$SCRIPT\" README.md",
+            "base64 --wrap \"$WIDTH\" README.md",
+            "[[ \"$a\" < \"$b\" ]]",
+            "(( count < $limit ))",
+            "jq . <<< \"$json\"",
+        ],
+    );
+}
+
+#[test]
+fn a_pathspec_names_the_files_that_git_takes_it_for() {
+    let place = place("pathspecs");
+    place.all(
+        "unreadable",
+        &[
+            "git grep -n NAME -- ':(glob).env'",
+            "git grep -n NAME -- ':(glob).env.example' .env",
+            "git checkout origin/main -- ':(glob).env'",
+            "git checkout origin/main -- .env",
+            "git show HEAD:.env",
+        ],
+    );
+    // For other programs it is a path as it stands, here with a link.
+    place.all(
+        "protected_file",
+        &["cat ':(literal)infra/svc.env.template'"],
+    );
+    place.all(
+        "pass",
+        &[
+            "git checkout origin/main -- .env.example",
+            "git checkout origin/main -- ':(glob).env.example'",
+            "git ls-files -- 'tests/docs*.test.ts' 'tests/env.test.ts'",
+        ],
+    );
+}
+
+#[test]
+fn a_program_that_can_open_the_name_in_its_text_blocks() {
+    let place = place("programs");
+    place.all(
+        "unreadable",
+        &[
+            "node -e 'console.log(require(\"fs\").readFileSync(\".env.example\".slice(0, 4)))'",
+            "python3 -c 'print(open(\".env.example\"[:4]).read())'",
+            "jq -n 'import \"lib\" as l; \".env.example\"'",
+            "node -e 'require(\"fs\").readFileSync(\"server.pem\")'",
+            "agent-browser eval 'fs.readFileSync(\"server.pem\")'",
+        ],
+    );
+    place.all(
+        "pass",
+        &[
+            "gh api repos/o/r/pulls/1/files --jq '.[] | select(.filename==\".env.example\") | .patch'",
+            "gh pr view 1 --json files --jq '.files[] | select(.path==\"infra/app.env.sample\")'",
+            "jq -r '.[] | select(.filename==\"infra/app.env.sample\") | \"\\(.patch)\"' files.json",
+            "git diff --name-only | awk '$1==\"infra/app.env.sample\"'",
+        ],
+    );
+}
+
+#[test]
+fn a_name_with_brackets_after_it_is_still_a_name() {
+    let place = place("brackets");
+    place.all(
+        "protected_file",
+        &[
+            "cat server.pem",
+            "cat *.pem",
+            "cat 'y.pem()'",
+            "agent-browser eval 'T.sec.pem()' < server.pem",
+            "agent-browser eval 'T.sec.pem()' > out.pem",
+        ],
+    );
+    place.all(
+        "unreadable",
+        &[
+            "zsh -c 'cat x.pem(N)'",
+            "agent-browser eval 'T.sec.pem()' *.pem",
+            "agent-browser eval 'T.sec.pem ()'",
+            "agent-browser eval 'T.sec.pem(N)'",
+            "agent-browser eval 'dir/x.pem()'",
+            "agent-browser eval 'x.pem()'",
+            "cd ./sub && agent-browser eval 'x.pem()'",
+            "echo x.pem()",
+        ],
+    );
+}
+
+#[test]
+fn a_template_is_followed_to_the_file_it_links_to() {
+    let place = place("templates");
+    place.all(
+        "protected_file",
+        &[
+            "cat infra/link.env.example; echo exit=$?",
+            "cd infra && cat link.env.example",
+            "tail -n 1 ./infra/../infra/link.env.example",
+        ],
+    );
+    // What is run first may put a link there.
+    place.all(
+        "unreadable",
+        &[
+            "$X sub; cat .env.example",
+            "eval \"$X\"; cat .env.example",
+            "echo $X\n$Y sub; cat .env.example",
+            "echo $X & $Y sub; cat .env.example",
+        ],
+    );
+    place.all(
+        "pass",
+        &[
+            "npx eslint .env.example; printf '%s\\n' \"$HOME\"",
+            "echo \"$PWD\" $HOME | cat; cat .env.example",
+            "cd infra && cat app.env.sample; echo exit=$?",
+        ],
+    );
+}
+
+#[test]
+fn options_from_the_environment_can_make_a_search_pattern_a_file() {
+    let place = place("environment");
+    let guard = Guard::new(Host::Claude);
+    for (command, set, passes) in [
+        ("grep .env list.txt", "", true),
+        ("grep .env list.txt", "GREP_OPTIONS", false),
+        ("rg .env list.txt", "", true),
+        ("rg .env list.txt", "RIPGREP_CONFIG_PATH", false),
+        ("rg .env list.txt", "GREP_OPTIONS", true),
+        (
+            "RIPGREP_CONFIG_PATH=./c rg x list.txt; grep .env",
+            "",
+            false,
+        ),
+    ] {
+        let answer = place.ask(&guard, command, set);
+        assert_eq!(answer.is_ok(), passes, "{set} {command}: {answer:?}");
+    }
+}
+
+#[test]
+fn a_committed_file_may_be_read_while_it_is_what_the_commit_holds() {
+    let place = Place::new("committed");
+    for name in [
+        "w/tests/secrets.yaml",
+        "w/config/staging.env",
+        "w/settings.env",
+        "w/swapped.env",
+        "w/changed.env",
+        "w/.aws/credentials",
+        "w/k8s/config",
+        "w/README.md",
+        "outside/settings.env",
+        "other/settings.env",
+    ] {
+        place.0.write(name);
+    }
+    place.0.link("k8s", "w/.kube");
+    place.0.link("../outside/settings.env", "w/link.env");
+    place.git("other", "init -q .");
+    for folder in ["w", "other"] {
+        place.git(folder, "add .");
+        place.git(folder, "commit -qm one");
+    }
+    let path = |name: &str| place.0.path().join(name);
+    std::fs::write(path("w/changed.env"), "a").unwrap();
+    std::fs::remove_file(path("w/swapped.env")).unwrap();
+    place.0.link("../outside/settings.env", "w/swapped.env");
+    place.0.link("../outside", "w/folder");
+    place.0.link("config", "w/linked");
+    for name in ["w/staged.env", "w/local.env"] {
+        place.0.write(name);
+    }
+    place.git("w", "add staged.env");
+
+    let top = path("w").display().to_string();
+    let outside = path("outside").display().to_string();
+    place.all(
+        "pass",
+        &[
+            "cat tests/secrets.yaml",
+            "head -n 5 config/staging.env | grep a",
+            "tail -n 5 \"config/staging.env\"",
+            "grep -n name settings.env",
+            &format!("cat {top}/config/staging.env"),
+        ],
+    );
+    place.all(
+        "protected_file",
+        &[
+            "cat local.env",
+            "cat staged.env",
+            "cat changed.env",
+            "cat link.env",
+            "cat swapped.env",
+            "cat folder/settings.env",
+            "cat linked/staging.env",
+            "cat .aws/credentials",
+            "cat .kube/config",
+            "cat ../outside/settings.env",
+            &format!("cat {outside}/settings.env"),
+            "cat config/staging.env local.env",
+            "cat config/staging.env; cat local.env",
+            "cd ../outside && cat settings.env",
+            "cat README.md > config/staging.env",
+            "sed -i s/a/b/ config/staging.env",
+            "uniq README.md settings.env",
+            "sort --files0-from config/staging.env",
+            "diff config/staging.env ../outside",
+        ],
+    );
+    // Another version of the file, another machine, or a program of its own.
+    place.all(
+        "unreadable",
+        &[
+            "git diff --cached -- config/staging.env",
+            "git log -p -- config/staging.env",
+            "git -C ../outside show settings.env",
+            "ssh build-host cat config/staging.env",
+            "docker exec api cat config/staging.env",
+            "alias cat=tac; cat config/staging.env",
+            "python3 -c 'print(open(\"config/staging.env\").read())'",
+        ],
+    );
+}
