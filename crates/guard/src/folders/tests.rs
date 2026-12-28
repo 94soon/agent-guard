@@ -128,6 +128,35 @@ fn a_search_counts_wherever_this_machine_runs_it() {
 }
 
 #[test]
+fn an_option_is_told_from_a_value_that_looks_like_one() {
+    let folder = folder_with(&["a.ts", ".env"]);
+    for (text, is_search) in [
+        ("grep -rex .", true),
+        ("grep -e -r .", false),
+        ("grep recurse .", false),
+        ("./odd sh 'gr\"e\"p -r x .'", true),
+        ("./odd sh 'git grep x'", true),
+        ("./odd sh 'git log x'", false),
+    ] {
+        let is_changed = plan_in(&folder, text) != Plan::Unchanged;
+        assert_eq!(is_changed, is_search, "{text}");
+    }
+    let folder = folder_with(&["a.ts", ".git/server.key"]);
+    assert_ne!(plan_in(&folder, "grep -r x ."), Plan::Unchanged);
+}
+
+#[test]
+fn more_names_than_a_command_should_hold_are_left_out_by_the_list() {
+    for (count, by_name) in [(MOST_NAMES, true), (MOST_NAMES + 1, false)] {
+        let names: Vec<String> = (0..count).map(|at| format!("n{at}.pem")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let new = rewritten(&folder_with(&names), "grep -r x .");
+        assert_eq!(new.contains("'n7.pem'"), by_name, "{new}");
+        assert_eq!(new.contains("'*.[pP][eE][mM]'"), !by_name, "{new}");
+    }
+}
+
+#[test]
 fn each_search_leaves_a_file_out_once() {
     let folder = folder_with(&["a.ts", ".env", "src/b.ts"]);
     folder.make(".git");
