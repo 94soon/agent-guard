@@ -11,8 +11,8 @@ const READERS: &str = "[ [[ : basename cat cd cksum cmp comm cut date df diff di
                        egrep expr false fgrep file grep head hostname id jq let ls md5sum nl od \
                        popd printf ps pushd pwd readlink realpath rg seq sha256sum shasum sleep \
                        stat strings tac tail test tr true type uname wait wc which whoami";
-const GIT_READERS: &str = "blame cat-file describe grep log ls-files ls-tree merge-base rev-list \
-                           rev-parse shortlog show status";
+const GIT_READERS: &str = "blame cat-file describe diff grep log ls-files ls-tree merge-base \
+                           rev-list rev-parse shortlog show status";
 
 pub fn may_change_files(reading: &Reading<'_>) -> bool {
     let mut may_change = false;
@@ -42,9 +42,51 @@ fn only_reads(command: &Command) -> bool {
         let mut words = words_of(command).filter_map(literal);
         words.any(|word| word == b"git")
             && words.next().is_some_and(|sub| is_one_of(sub, GIT_READERS))
+            // `--output=FILE`, and `git grep -O PROGRAM`.
+            && !words.any(|word| {
+                let starts = |option: &str| word.starts_with(option.as_bytes());
+                starts("--ou") || starts("--op") || starts("-O")
+            })
     };
-    command.trusted && (name.is_empty() || is_one_of(name, READERS))
-        || command.trusted && name == b"git" && is_git_reader()
+    command.trusted
+        && (name.is_empty()
+            || is_one_of(name, READERS)
+            || name == b"git" && is_git_reader()
+            || name == b"find" && only_finds(command)
+            || name == b"sort" && only_sorts(command)
+            || name == b"sed" && only_prints(command))
+}
+
+// The words after the name, or None if only the shell or `xargs` knows one.
+fn arguments(command: &Command) -> Option<Vec<&[u8]>> {
+    let words: Vec<&[u8]> = words_of(command).map(literal).collect::<Option<_>>()?;
+    let is_name = |word: &&[u8]| matches!(&command.name, Fact::Known(name) if name == word);
+    let at = words.iter().position(is_name)?;
+    (command.wrappers.is_empty()).then(|| words[at + 1..].to_vec())
+}
+
+// `-exec`, `-ok`, `-delete`, `-fprint` and `-fls` are all that does more.
+fn only_finds(command: &Command) -> bool {
+    let acts: [&[u8]; 4] = [b"-exec", b"-ok", b"-delete", b"-f"];
+    let is_safe = |word: &&[u8]| {
+        !acts.iter().any(|act| word.starts_with(act)) || [&b"-follow"[..], b"-f"].contains(word)
+    };
+    arguments(command).is_some_and(|words| words.iter().all(is_safe))
+}
+
+// Only `-o FILE` writes, and it may stand among other letters. The programs that
+// options such as `--compress-program` start have long names.
+fn only_sorts(command: &Command) -> bool {
+    let is_safe =
+        |word: &&[u8]| !word.starts_with(b"-") || !word.starts_with(b"--") && !word.contains(&b'o');
+    arguments(command).is_some_and(|words| words.iter().all(is_safe))
+}
+
+// `sed -n 1,5p FILE`. Other scripts can write.
+fn only_prints(command: &Command) -> bool {
+    let is_range = |b: &u8| b.is_ascii_digit() || b",$p; ".contains(b);
+    matches!(arguments(command).as_deref(), Some([b"-n", script, files @ ..])
+        if script.iter().all(is_range) && !files.iter().any(|file| file.starts_with(b"-")))
 }
 
 #[cfg(test)]
@@ -67,6 +109,24 @@ mod tests {
             ("cat <<'E' 2>&1\na > b\nE", false),
             ("x=$(git log -1)", false),
             ("for f in *; do wc -l \"$f\"; done", false),
+            ("git diff --stat main | tail -3", false),
+            ("git diff --output=a", true),
+            ("git log -p --outp a", true),
+            ("git grep -O'tee a' x", true),
+            ("find . -name '*.rs' -follow -type f", false),
+            ("find . -name a -delete", true),
+            ("find . -execdir rm {} +", true),
+            ("find . -okdir rm {} +", true),
+            ("find . -fprintf a %p", true),
+            ("find . $x", true),
+            ("echo . | xargs find", true),
+            ("LC_ALL=C sort -t: -k2,2 -un a", false),
+            ("sort -uo a a", true),
+            ("sort --outp=a a", true),
+            ("sed -n '1,5p; $p' a", false),
+            ("sed -n '1w b' a", true),
+            ("sed -n 1p a -i", true),
+            ("sed 1d a", true),
             ("echo x > a", true),
             ("ls &> out", true),
             ("x=$(make)", true),

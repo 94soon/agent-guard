@@ -119,6 +119,34 @@ impl Git {
         Asked::start(git)
     }
 
+    /// Asks for the lines that the index adds to the last commit.
+    pub fn staged(&self) -> Result<Asked, Error> {
+        self.diff(&["--cached".into()])
+    }
+
+    /// Asks for the lines that the files that git knows add to the index.
+    pub fn changed(&self, specs: &[OsString]) -> Result<Asked, Error> {
+        self.diff(&[&["--".into()], specs].concat())
+    }
+
+    /// Asks for the names of the files that git does not know, with those it
+    /// ignores if `ignored`.
+    pub fn unknown(&self, specs: &[OsString], ignored: bool) -> Result<Asked, Error> {
+        let mut git = self.command();
+        git.args(["ls-files", "-z", "--others", "--full-name"]);
+        if !ignored {
+            git.arg("--exclude-standard");
+        }
+        git.arg("--").args(specs);
+        Asked::start(git)
+    }
+
+    fn diff(&self, args: &[OsString]) -> Result<Asked, Error> {
+        let mut git = self.command();
+        git.arg("diff").args(DIFF_OPTIONS).args(args);
+        Asked::start(git)
+    }
+
     /// The commits that a push sends.
     pub fn sent_by(&self, push: &Push) -> Result<Sent, Error> {
         let head = ["rev-parse", "--verify", "--quiet", "HEAD"];
@@ -203,7 +231,7 @@ pub struct Sent {
 }
 
 /// A git that runs and will answer.
-struct Asked(Child);
+pub struct Asked(Child);
 
 impl Asked {
     fn start(mut git: Command) -> Result<Self, Error> {
@@ -223,8 +251,8 @@ impl Asked {
         }
     }
 
-    // Gives `each` the files of the patches it prints.
-    fn patch(mut self, each: Each<'_>) -> Result<(), Error> {
+    /// Gives `each` the files of the patches it prints.
+    pub fn patch(mut self, each: Each<'_>) -> Result<(), Error> {
         let out = self.0.stdout.take().expect("it is piped");
         let read = read_patch(BufReader::new(out), each);
         let status = self.0.wait().map_err(failed)?;
@@ -237,7 +265,7 @@ impl Asked {
 }
 
 pub struct Repository {
-    git: Git,
+    pub git: Git,
     pub top: PathBuf,
     /// The other parents of the commit that ends a merge.
     merged: Vec<OsString>,
@@ -275,18 +303,18 @@ impl Repository {
         Ok(Some(repository))
     }
 
-    /// The lines that the index adds to the last commit, or to every parent of
-    /// a merge.
-    pub fn staged(&self, each: Each<'_>) -> Result<(), Error> {
-        let cached = OsString::from("--cached");
+    /// The lines that the index adds to the last commit, which `asked` says, or
+    /// to every parent of a merge.
+    pub fn staged(&self, asked: Asked, each: Each<'_>) -> Result<(), Error> {
         let mut added = Vec::new();
-        self.diff(&[cached.clone()], &mut |file| {
+        asked.patch(&mut |file| {
             added.push(file);
             Ok(())
         })?;
         for parent in &self.merged {
             let mut new = Vec::new();
-            self.diff(&[cached.clone(), parent.clone()], &mut |file| {
+            let asked = self.git.diff(&["--cached".into(), parent.clone()])?;
+            asked.patch(&mut |file| {
                 new.push(file);
                 Ok(())
             })?;
@@ -304,28 +332,9 @@ impl Repository {
         Ok(answer.and_then(|url| String::from_utf8(url).ok()))
     }
 
-    /// The lines that the files that git knows add to the index.
-    pub fn changed(&self, specs: &[OsString], each: Each<'_>) -> Result<(), Error> {
-        self.diff(&[&["--".into()], specs].concat(), each)
-    }
-
-    /// The same with the files that git does not know, and those it ignores if
-    /// `ignored`. One of more than `most` bytes is an error.
-    pub fn changed_and_new(
-        &self,
-        specs: &[OsString],
-        ignored: bool,
-        most: usize,
-        each: Each<'_>,
-    ) -> Result<(), Error> {
-        let mut git = self.git.command();
-        git.args(["ls-files", "-z", "--others", "--full-name"]);
-        if !ignored {
-            git.arg("--exclude-standard");
-        }
-        git.arg("--").args(specs);
-        let names = Asked::start(git)?;
-        self.changed(specs, each)?;
+    /// The files that `names` says git does not know. One of more than `most`
+    /// bytes is an error.
+    pub fn unknown(&self, names: Asked, most: usize, each: Each<'_>) -> Result<(), Error> {
         let names = names.answer()?.ok_or("git ls-files failed")?;
         for name in names.split(|b| *b == 0).filter(|name| !name.is_empty()) {
             let file = self.top.join(OsStr::from_bytes(name));
@@ -378,12 +387,6 @@ impl Repository {
         first.patch(each)?;
         next.patch(each)?;
         rest.patch(each)
-    }
-
-    fn diff(&self, args: &[OsString], each: Each<'_>) -> Result<(), Error> {
-        let mut git = self.git.command();
-        git.arg("diff").args(DIFF_OPTIONS).args(args);
-        Asked::start(git)?.patch(each)
     }
 }
 

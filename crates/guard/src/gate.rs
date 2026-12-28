@@ -20,7 +20,7 @@ use cmdfacts::{
     words_of,
 };
 
-use self::content::{Added, Error, Git, Moved, Repository, Sent};
+use self::content::{Added, Error, Git, Moved, Push, Repository, Sent};
 use self::options::{Act, Arg, Files, Globals};
 use crate::folders::is_shell;
 use crate::reading::Reading;
@@ -107,16 +107,17 @@ pub fn in_changes(
     programs: &[u8],
     scanner: &Scanner,
 ) -> Result<Option<Vec<Secret>>, Error> {
-    let Some(repository) = Repository::open(Git::new(programs, folder, &[])?)? else {
-        return Ok(None);
+    let git = Git::new(programs, folder, &[])?;
+    let all = [OsString::from(WHOLE)];
+    let asked = Asked {
+        staged: Some(git.staged()?),
+        changed: Some(git.changed(&all)?),
+        unknown: Some(git.unknown(&all, false)?),
+        ..Asked::default()
     };
-    let all = Act::Add {
-        files: Files::All,
-        untracked: true,
-        ignored: false,
-    };
-    let acts = [Act::Commit(Files::None), all];
-    scan(&repository, &acts, None, folder, scanner).map(Some)
+    let repository = Repository::open(git)?;
+    let found = repository.map(|repository| scan(&repository, asked, folder, scanner));
+    found.transpose()
 }
 
 /// Finds the secrets in what is staged in the repository around `folder`, or
@@ -126,10 +127,64 @@ pub fn in_index(
     programs: &[u8],
     scanner: &Scanner,
 ) -> Result<Option<Vec<Secret>>, Error> {
-    let repository = Repository::open(Git::new(programs, folder, &[])?)?;
-    let acts = [Act::Commit(Files::None)];
-    let found = repository.map(|repository| scan(&repository, &acts, None, folder, scanner));
+    let git = Git::new(programs, folder, &[])?;
+    let asked = Asked {
+        staged: Some(git.staged()?),
+        ..Asked::default()
+    };
+    let repository = Repository::open(git)?;
+    let found = repository.map(|repository| scan(&repository, asked, folder, scanner));
     found.transpose()
+}
+
+/// The pattern for the whole repository, also from a folder in it.
+const WHOLE: &str = ":/";
+
+/// The gits that say what an act would record. They start before anything waits
+/// for one of them, also before it is known whether there is a repository.
+#[derive(Default)]
+struct Asked<'a> {
+    staged: Option<content::Asked>,
+    changed: Option<content::Asked>,
+    /// The names of the files that git does not know.
+    unknown: Option<content::Asked>,
+    push: Option<&'a Push>,
+    /// What the push sends, where that is known already.
+    sent: Option<Sent>,
+}
+
+impl<'a> Asked<'a> {
+    fn about(act: &'a Act, git: &Git) -> Result<Self, Error> {
+        let (files, ignored) = match act {
+            Act::Commit(files) => (files, None),
+            Act::Add {
+                files,
+                untracked,
+                ignored,
+            } => (files, untracked.then_some(*ignored)),
+            Act::Push(_) | Act::Any => (&Files::None, None),
+        };
+        let whole = [OsString::from(WHOLE)];
+        let specs = match files {
+            Files::None => None,
+            Files::All => Some(&whole[..]),
+            Files::Named(specs) => Some(&specs[..]),
+        };
+        let records_index = matches!(act, Act::Commit(_) | Act::Any);
+        let unknown = specs.zip(ignored);
+        Ok(Asked {
+            staged: records_index.then(|| git.staged()).transpose()?,
+            changed: specs.map(|specs| git.changed(specs)).transpose()?,
+            unknown: unknown
+                .map(|(specs, ignored)| git.unknown(specs, ignored))
+                .transpose()?,
+            push: match act {
+                Act::Push(push) => Some(push),
+                _ => None,
+            },
+            sent: None,
+        })
+    }
 }
 
 /// One use of git that puts something into a commit or sends commits.
@@ -336,28 +391,37 @@ impl Gate<'_> {
             };
         };
         for folder in folders {
-            let mut sent = None;
+            let mut asked = Asked::default();
             let repository = match opened.entry((folder.clone(), call.options.clone())) {
-                Entry::Occupied(known) => known.into_mut(),
+                Entry::Occupied(known) => {
+                    let known = known.into_mut();
+                    if let Some(repository) = known {
+                        asked = Asked::about(&call.act, &repository.git)?;
+                    }
+                    known
+                }
                 Entry::Vacant(new) if folder.is_dir() => {
                     let git = Git::new(self.home.path, folder, &call.options)?;
+                    asked = Asked::about(&call.act, &git)?;
+                    let mut sent = None;
                     // Git answers both at once.
-                    new.insert(thread::scope(|scope| {
-                        let asked = match &call.act {
-                            Act::Push(push) => Some(scope.spawn(|| git.sent_by(push))),
-                            _ => None,
-                        };
+                    let repository = thread::scope(|scope| {
+                        let push = asked.push;
+                        let asked = push.map(|push| scope.spawn(|| git.sent_by(push)));
                         let repository = Repository::open(git.clone());
                         sent = asked.map(|asked| asked.join().expect("it does not panic"));
                         repository
-                    })?)
+                    })?;
+                    if repository.is_some() {
+                        asked.sent = sent.transpose()?;
+                    }
+                    new.insert(repository)
                 }
                 Entry::Vacant(new) => new.insert(None),
             };
             match repository {
                 Some(repository) => {
-                    let acts = std::slice::from_ref(&call.act);
-                    let found = scan(repository, acts, sent.transpose()?, folder, scanner)?;
+                    let found = scan(repository, asked, folder, scanner)?;
                     if let Some(first) = found.into_iter().next() {
                         return Err(Stop::Secret(first));
                     }
@@ -373,12 +437,10 @@ impl Gate<'_> {
     }
 }
 
-// Looks through all that `acts` would record. `sent` is what a push sends, where
-// that is known already.
+// Looks through all that git says of the acts it was asked about.
 fn scan(
     repository: &Repository,
-    acts: &[Act],
-    mut sent: Option<Sent>,
+    asked: Asked<'_>,
     folder: &Path,
     scanner: &Scanner,
 ) -> Result<Vec<Secret>, Error> {
@@ -405,35 +467,17 @@ fn scan(
         }
         Ok(())
     };
-    for act in acts {
-        if matches!(act, Act::Commit(_) | Act::Any) {
-            repository.staged(&mut each)?;
-        }
-        let (files, untracked) = match act {
-            Act::Push(push) => {
-                repository.outgoing(push, sent.take(), &mut each)?;
-                (&Files::None, None)
-            }
-            Act::Commit(files) => (files, None),
-            Act::Add {
-                files,
-                untracked,
-                ignored,
-            } => (files, untracked.then_some(*ignored)),
-            Act::Any => (&Files::None, None),
-        };
-        let specs = match files {
-            Files::None => continue,
-            // The whole repository, also from a folder in it.
-            Files::All => &[OsString::from(":/")][..],
-            Files::Named(specs) => specs,
-        };
-        match untracked {
-            Some(ignored) => {
-                repository.changed_and_new(specs, ignored, scanner.most_new_bytes, &mut each)?;
-            }
-            None => repository.changed(specs, &mut each)?,
-        }
+    if let Some(staged) = asked.staged {
+        repository.staged(staged, &mut each)?;
+    }
+    if let Some(push) = asked.push {
+        repository.outgoing(push, asked.sent, &mut each)?;
+    }
+    if let Some(changed) = asked.changed {
+        changed.patch(&mut each)?;
+    }
+    if let Some(names) = asked.unknown {
+        repository.unknown(names, scanner.most_new_bytes, &mut each)?;
     }
     match unfinished {
         Some(why) if secrets.is_empty() => Err(why),

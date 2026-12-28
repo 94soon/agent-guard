@@ -5,6 +5,7 @@ use std::fs;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::thread;
 use std::time::SystemTime;
 
 use guard::mask;
@@ -193,8 +194,36 @@ impl Hook {
     }
 
     fn after_tool(&mut self) -> Answer {
-        let mut result = self.input.take("tool_response");
-        let mut answer = match self.ran_as_told() {
+        let result = self.input.take("tool_response");
+        let this = &*self;
+        // Most of the time goes into waiting for git.
+        let (mut answer, changes) = thread::scope(|scope| {
+            let changes = scope.spawn(|| this.check_changes_of_call());
+            let answer = this.check_result(result);
+            (answer, changes.join().expect("a panic ends the program"))
+        });
+        if let Err(block) = changes {
+            answer.stderr = format!("{block}\n{}", answer.stderr);
+            answer.code = 2;
+            answer.outcome = match block.reason {
+                Reason::SecretValue => Outcome::Blocked,
+                _ => Outcome::Degraded,
+            };
+            answer.rule = Some(block.reason.code());
+        }
+        answer
+    }
+
+    fn check_changes_of_call(&self) -> Result<(), Block> {
+        let (guard, tool) = (&self.guard, &self.input.tool);
+        match guard.may_change_files(tool, self.input.command(), &self.world()) {
+            true => guard.check_changes(&self.input.folder, &self.path),
+            false => Ok(()),
+        }
+    }
+
+    fn check_result(&self, mut result: Value) -> Answer {
+        match self.ran_as_told() {
             false => {
                 let outcome = mask::withhold(&mut result);
                 let why = "agent-guard: withheld the output of this search, because it ran \
@@ -213,20 +242,7 @@ impl Hook {
                 Ok(outcome) => Answer::replaced(self.host, &result, outcome, None),
                 Err(e) => self.unfinished(&e.to_string()),
             },
-        };
-        let (guard, world) = (&self.guard, self.world());
-        if guard.may_change_files(&self.input.tool, self.input.command(), &world) {
-            if let Err(block) = guard.check_changes(&self.input.folder, &self.path) {
-                answer.stderr = format!("{block}\n{}", answer.stderr);
-                answer.code = 2;
-                answer.outcome = match block.reason {
-                    Reason::SecretValue => Outcome::Blocked,
-                    _ => Outcome::Degraded,
-                };
-                answer.rule = Some(block.reason.code());
-            }
         }
-        answer
     }
 
     fn mask(&self, result: &mut Value) -> Result<mask::Outcome, Error> {
