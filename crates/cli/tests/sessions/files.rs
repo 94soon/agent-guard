@@ -62,7 +62,6 @@ fn a_secret_is_found_wherever_a_call_holds_it() {
     let patch = format!("*** Begin Patch\n*** Add File: a\n+{token}\n*** End Patch\n");
     for (host, tool, input) in [
         ("codex", "apply_patch", json!({"command": patch})),
-        ("codex", "apply_patch", json!(patch)),
         (
             "claude",
             "Write",
@@ -83,6 +82,8 @@ fn a_secret_is_found_wherever_a_call_holds_it() {
         let clean = input.to_string().replace(&token, "a");
         assert_eq!(call(clean.parse().unwrap()).reason(), "", "{tool}");
     }
+    let call = json!({"tool_name": "apply_patch", "tool_input": patch});
+    assert_eq!(Session::of("codex", "calls").hook(PRE, call).code, 2);
 }
 
 #[test]
