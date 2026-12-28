@@ -2,6 +2,7 @@
 //! to a file they write or to curl and wget.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use cmdfacts::glob::meets;
 use cmdfacts::text::{basename, holds, is_name_byte, is_one_of, name_len};
@@ -13,7 +14,7 @@ use cmdfacts::{
 use super::{Leak, Sort};
 use crate::lists::Lists;
 use crate::reading::Reading;
-use crate::rules::protected_file::names_interpreter;
+use crate::rules::code_text::Codes;
 use crate::rules::shell_text::{Scripts, is_shell, joined, without_option};
 use crate::world::World;
 
@@ -98,10 +99,10 @@ pub struct Spread<'a> {
     depth: usize,
     // How much was read of the texts that the shell puts together.
     read: usize,
-    // Whether the here-documents of the script that is read now carry it, and
-    // those that also name a server.
+    // Whether the here-documents of the script that is read now carry it.
     bodies: HashMap<usize, bool>,
-    asks: HashSet<usize>,
+    // Which texts of the command that is read now are code of another language.
+    codes: Rc<Codes>,
     // Whether a function of the text prints it, and whether the text runs curl
     // or wget anywhere.
     from_functions: bool,
@@ -122,7 +123,7 @@ impl<'a> Spread<'a> {
             depth: 0,
             read: 0,
             bodies: HashMap::new(),
-            asks: HashSet::new(),
+            codes: reading.codes(),
             from_functions: false,
             has_client: false,
             found: false,
@@ -174,9 +175,10 @@ impl<'a> Spread<'a> {
                 Kind::Body(body) => {
                     let carries = !body.quoted && self.word(&body.text, text);
                     self.bodies.insert(body.id, carries);
-                    if carries && names_a_server(&text[body.text.span.clone()]) {
-                        self.asks.insert(body.id);
-                    }
+                    self.found |= carries
+                        && self.sink == Leak::ToServer
+                        && self.is_run(&body.text)
+                        && names_a_server(&text[body.text.span.clone()]);
                 }
                 Kind::Compound(_, inner) => self.read_bodies(inner, text),
                 _ => {}
@@ -338,16 +340,19 @@ impl<'a> Spread<'a> {
                 printed.add(self.script(script, text, false));
             }
         }
-        // Code of another language that holds the value and an address, or a
-        // `curl` that `"$@"` starts later.
-        let is_code = names_interpreter(name) && {
-            let mut words = args
-                .iter()
-                .filter(|w| !w.role.opens() || w.script.is_none());
-            let bodies = redirects(&command.nodes).filter_map(|r| r.body);
-            given && words.any(|w| names_a_server(&text[w.span.clone()]))
-                || bodies.into_iter().any(|id| self.asks.contains(&id))
-        };
+        // Code of another language that holds an address and gets the value, or
+        // a `curl` that `"$@"` starts later.
+        let targets = redirects(&command.nodes).map(|r| &r.target);
+        let words: Vec<&Word> = words_of(command).chain(targets).collect();
+        let code = words.iter().filter(|w| self.is_run(w));
+        let code: Vec<&[u8]> = code.map(|w| &text[w.span.clone()]).collect();
+        // `sys.argv`, `ARGV` and `Deno.args`
+        let takes_args = code
+            .iter()
+            .any(|code| holds(&code.to_ascii_lowercase(), b"arg"));
+        let mut gets =
+            |w: &Word| (self.is_run(w) || takes_args && !assigns(w, text)) && self.word(w, text);
+        let is_code = code.iter().any(|code| names_a_server(code)) && words.iter().any(|w| gets(w));
         let is_kept = name == b"set" && client == Some(true);
         self.found |= self.sink == Leak::ToServer && (is_code || is_kept);
         // What it reads becomes words of the command.
@@ -422,9 +427,16 @@ impl<'a> Spread<'a> {
         }
         self.depth += 1;
         let inner = Reading::new(said, self.world, self.lists);
+        let around = std::mem::replace(&mut self.codes, inner.codes());
         let printed = self.script(&inner.script, said, input);
+        self.codes = around;
         self.depth -= 1;
         printed
+    }
+
+    // Whether an interpreter runs the text of a word.
+    fn is_run(&self, word: &Word) -> bool {
+        self.codes.get(word).is_some_and(|code| code.is_run)
     }
 
     // Whether the shell puts the text of a variable here that the command set.

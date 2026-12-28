@@ -8,6 +8,7 @@ use cmdfacts::text::{find, holds};
 
 use crate::lists::Lists;
 use crate::matcher::Matcher;
+use crate::rules::code_text::Language;
 
 /// The names of the folder with the user's own settings, in lower case.
 const SETTINGS: [&[u8]; 3] = [
@@ -200,6 +201,8 @@ pub(crate) struct Names<'a> {
     pub lists: &'a Lists,
     /// Whether a shell reads the text that is looked at now, for sure.
     pub is_script: bool,
+    /// The language of that text, where it is code.
+    pub language: Option<Language>,
     // Instead of the protected names.
     other: Option<Look<'a>>,
     literal: Option<Matcher>,
@@ -211,7 +214,8 @@ type Look<'a> = Box<dyn FnMut(Seen<'_>, bool) -> bool + 'a>;
 
 /// A text that may name a file or run.
 pub(crate) enum Seen<'t> {
-    Text(&'t [u8]),
+    /// With its language, where it is code.
+    Text(&'t [u8], Option<Language>),
     /// Words of a script that only its shell knows, with the text of the script.
     Words(&'t [&'t Word], &'t [u8]),
 }
@@ -221,6 +225,7 @@ impl<'a> Names<'a> {
         Names {
             lists,
             is_script: false,
+            language: None,
             other: None,
             literal: None,
             globs: None,
@@ -229,7 +234,9 @@ impl<'a> Names<'a> {
 
     pub fn of_settings(lists: &'a Lists) -> Self {
         Names::of_text(lists, |seen, _| {
-            let Seen::Text(text) = seen else { return false };
+            let Seen::Text(text, _) = seen else {
+                return false;
+            };
             let text = text.to_ascii_lowercase();
             SETTINGS.iter().any(|name| holds(&text, name))
         })
@@ -251,7 +258,7 @@ impl<'a> Names<'a> {
     /// looked for. No protected name is.
     pub fn runs(&mut self, text: &[u8]) -> bool {
         let line = [text, b"\n"].concat();
-        let line = Seen::Text(&line);
+        let line = Seen::Text(&line, None);
         self.other.as_mut().is_some_and(|look| look(line, true))
     }
 
@@ -267,7 +274,7 @@ impl<'a> Names<'a> {
 
     pub fn literal(&mut self, text: &[u8]) -> bool {
         if let Some(look) = &mut self.other {
-            return look(Seen::Text(text), self.is_script);
+            return look(Seen::Text(text, self.language), self.is_script);
         }
         let lists = self.lists;
         let all = || Mode::Literal.matcher(lists);

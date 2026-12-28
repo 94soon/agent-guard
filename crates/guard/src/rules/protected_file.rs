@@ -33,6 +33,7 @@ use crate::folders::git_is_led;
 use crate::lists::{is_exempt, normalize};
 use crate::names::{Names, unquoted};
 use crate::reading::Reading;
+use crate::rules::code_text::{Codes, names_interpreter};
 use crate::rules::shell_text::{Scripts, is_shell, runs_words};
 use crate::world::{self, World};
 
@@ -68,6 +69,7 @@ pub(crate) fn judge<'a>(reading: &'a Reading<'_>, names: Names<'a>) -> Option<Hi
         world,
         names,
         interpreter: names_interpreter(&outside),
+        codes: reading.codes(),
         outside,
         bodies: HashMap::new(),
         hit: None,
@@ -109,23 +111,8 @@ const TEMPORARY: [&[u8]; 4] = [
     b"/private/var/folders/",
 ];
 
-// Whether a text names a program that could run a file for its name.
-pub(super) fn names_interpreter(text: &[u8]) -> bool {
-    let mut words = text.split(|b| !(is_name_byte(*b) || b".-".contains(b)));
-    words.any(|word| {
-        let name = word.split(|b| *b == b'.').next().unwrap_or(word);
-        let version = name.strip_prefix(b"python");
-        version.is_some_and(|version| version.iter().all(u8::is_ascii_digit))
-            || is_one_of(
-                name,
-                "node nodejs ruby perl php lua deno bun awk gawk mawk osascript tclsh Rscript \
-                 swift java jshell",
-            )
-    })
-}
-
-/// The text of the commands, without that of the here-documents no shell runs.
-pub(super) fn outside(reading: &Reading<'_>) -> Vec<u8> {
+// The text of the commands, without that of the here-documents no shell runs.
+fn outside(reading: &Reading<'_>) -> Vec<u8> {
     let mut outside = Vec::new();
     without_bodies(&reading.script.nodes, reading.text, &mut outside);
     outside
@@ -467,6 +454,7 @@ struct Judge<'a> {
     // that could run a written file.
     outside: Vec<u8>,
     interpreter: bool,
+    codes: Rc<Codes>,
     uses: Uses,
     // Where the text of each here-document goes.
     bodies: HashMap<usize, Out>,
@@ -1240,7 +1228,9 @@ impl Judge<'_> {
         if !matches!(out, Out::Text) {
             self.keep_parts(word, text);
             self.names.is_script = matches!(out, Out::Shell);
+            self.names.language = self.codes.get(word).map(|code| code.language);
             let held = self.holds_name(word, text);
+            self.names.language = None;
             self.names.is_script = false;
             if let Some(held) = held {
                 self.found(out, held, None);
@@ -1625,7 +1615,7 @@ fn is_fed(nodes: &[Node], text: &[u8]) -> bool {
 }
 
 // Whether a program that is not told of a file of this name takes it for text.
-fn is_text_name(name: &[u8]) -> bool {
+pub(super) fn is_text_name(name: &[u8]) -> bool {
     let mut ends = "ignore .md .txt .log .rst .csv .out .patch .diff".split(' ');
     name != b"CMakeLists.txt" && ends.any(|end| name.ends_with(end.as_bytes()))
 }
@@ -1662,13 +1652,13 @@ fn copies_new(command: &Command) -> bool {
 }
 
 // The last part of the path in a word, as it is written.
-fn file_name(word: &Word, text: &[u8]) -> Vec<u8> {
+pub(super) fn file_name(word: &Word, text: &[u8]) -> Vec<u8> {
     let raw = unquoted(&text[word.span.clone()]);
     basename(literal(word).unwrap_or(&raw)).to_vec()
 }
 
 // The words that name what these nodes write.
-fn written<'n>(nodes: &'n [Node], text: &'n [u8]) -> impl Iterator<Item = &'n Word> {
+pub(super) fn written<'n>(nodes: &'n [Node], text: &'n [u8]) -> impl Iterator<Item = &'n Word> {
     nodes.iter().filter_map(|n| match &n.kind {
         Kind::Word(w) if w.role == Role::Write => Some(w),
         Kind::Redirect(r) => {

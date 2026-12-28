@@ -12,11 +12,12 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use cmdfacts::{Command, Fact, Item, Kind, Node, Part, Role, Word, assigns, output, visit};
-use cmdfacts::{literal, quote, text};
+use cmdfacts::{literal, quote, text, words_of};
 
 use crate::names::{Names, Seen};
 use crate::reading::Reading;
-use crate::rules::protected_file::{judge, names_interpreter, outside};
+use crate::rules::code_text::{Language, names_interpreter};
+use crate::rules::protected_file::judge;
 use crate::rules::shell_text::{runs_words, scripts_of, without_option};
 
 pub use spread::names_secret;
@@ -105,10 +106,8 @@ fn first(reading: &Reading<'_>, unread: &Unread) -> Option<Leak> {
     if let Some(leak) = runs(reading, Sort::Script, unread) {
         return Some(leak);
     }
-    let outside = outside(reading);
-    let is_code = names_interpreter(&outside) || calls::names_code(&outside);
     // Text that a shell may run. Most commands hold none that names a leak.
-    let holds_a_leak = may_hold_a_leak(reading, is_code, unread);
+    let holds_a_leak = may_hold_a_leak(reading, unread);
     let mut spreads = spread::of(reading);
     if !holds_a_leak && spreads.is_empty() {
         return None;
@@ -117,9 +116,9 @@ fn first(reading: &Reading<'_>, unread: &Unread) -> Option<Leak> {
     let look = |seen: Seen<'_>, is_script: bool| {
         let sort = if is_script { Sort::Script } else { Sort::Guess };
         let found = match seen {
-            Seen::Text(_) if !holds_a_leak => None,
-            Seen::Text(text) => in_text(text, sort, reading, unread)
-                .or_else(|| is_code.then(|| in_code(text, reading, unread))?),
+            Seen::Text(..) if !holds_a_leak => None,
+            Seen::Text(text, language) => in_text(text, sort, reading, unread)
+                .or_else(|| in_code(text, language?, reading, unread)),
             Seen::Words(words, text) => {
                 let mut spreads = spreads.iter_mut();
                 spreads.find_map(|s| s.is_in(words, text, sort).then_some(s.sink))
@@ -161,12 +160,22 @@ fn start_of_value(text: &[u8]) -> usize {
 }
 
 // The first leak among the commands that code of another language starts.
-fn in_code(code: &[u8], reading: &Reading<'_>, unread: &Unread) -> Option<Leak> {
-    let Some(started) = calls::of(code) else {
+fn in_code(
+    code: &[u8],
+    language: Language,
+    reading: &Reading<'_>,
+    unread: &Unread,
+) -> Option<Leak> {
+    let Some(started) = calls::of(code, language) else {
         // What cannot be followed may do anything.
         return Some(Leak::Environment);
     };
     started.iter().find_map(|command| {
+        // No program has the name of a word that only a shell knows.
+        let first = command.text.split(u8::is_ascii_whitespace).next()?;
+        if !command.has_shell && text::is_one_of(first, "set export declare typeset local") {
+            return None;
+        }
         let sort = match command.is_sure {
             true => Sort::Script,
             false => Sort::Guess,
@@ -184,10 +193,10 @@ fn together(words: &[&Word], text: &[u8]) -> Vec<u8> {
 
 // Who reads a text is not known here, so each is read in every way: this may
 // only say no where no reader could find a leak.
-fn may_hold_a_leak(reading: &Reading<'_>, is_code: bool, unread: &Unread) -> bool {
+fn may_hold_a_leak(reading: &Reading<'_>, unread: &Unread) -> bool {
     const ALONE: [&[u8]; 5] = [b"env", b"set", b"export", b"declare", b"typeset"];
     let mut held = false;
-    let mut look = |said: Vec<u8>| {
+    let mut look = |said: Vec<u8>, language: Option<Language>| {
         let is_long = said.iter().any(u8::is_ascii_whitespace);
         if held || !is_long && !ALONE.iter().any(|word| text::holds(&said, word)) {
             return;
@@ -196,18 +205,27 @@ fn may_hold_a_leak(reading: &Reading<'_>, is_code: bool, unread: &Unread) -> boo
         let line = [&said, &b"\n"[..]].concat();
         held = in_text(&line, Sort::Script, reading, unread).is_some()
             || in_text(&said, Sort::Guess, reading, unread).is_some()
-            || is_code && in_code(&said, reading, unread).is_some();
+            || language.is_some_and(|known| in_code(&said, known, reading, unread).is_some());
     };
+    let language = |word: &Word| reading.codes().get(word).map(|code| code.language);
     visit(&reading.script, reading.text, &mut |item, text| {
         let Item::Nodes(nodes) = item else { return };
         for node in nodes {
             match &node.kind {
                 Kind::Command(command) => {
-                    output::printed(command).into_iter().for_each(&mut look);
+                    let printed = output::printed(command).into_iter();
+                    printed.for_each(|line| look(line, None));
                 }
-                Kind::Redirect(redirect) => look(outline(&redirect.target, text)),
-                Kind::Word(word) if word.script.is_none() => look(outline(word, text)),
-                Kind::Body(body) if body.script.is_none() => look(outline(&body.text, text)),
+                Kind::Redirect(redirect) => {
+                    let word = &redirect.target;
+                    look(outline(word, text), language(word));
+                }
+                Kind::Word(word) if word.script.is_none() => {
+                    look(outline(word, text), language(word));
+                }
+                Kind::Body(body) if body.script.is_none() => {
+                    look(outline(&body.text, text), language(&body.text));
+                }
                 _ => {}
             }
         }
@@ -218,6 +236,10 @@ fn may_hold_a_leak(reading: &Reading<'_>, is_code: bool, unread: &Unread) -> boo
 // The first leak among the commands of a text.
 fn runs(reading: &Reading<'_>, sort: Sort, unread: &Unread) -> Option<Leak> {
     let mut leak = None;
+    let in_word = |word: &Word, text: &[u8]| {
+        let code = reading.codes().get(word).filter(|code| code.is_run)?;
+        in_code(&outline(word, text), code.language, reading, unread)
+    };
     visit(&reading.script, reading.text, &mut |item, text| {
         leak = leak.or_else(|| match item {
             Item::Nodes(nodes) => {
@@ -227,8 +249,13 @@ fn runs(reading: &Reading<'_>, sort: Sort, unread: &Unread) -> Option<Leak> {
                     .find_map(|(at, node)| match &node.kind {
                         Kind::Command(command) => {
                             let after = &nodes[at + 1..];
-                            of_command(command, sort, after, text, reading, unread)
+                            // In a message `run python3 -c x` is a sentence.
+                            let is_guess = sort == Sort::Guess
+                                && matches!(&command.name, Fact::Known(name) if names_interpreter(name));
+                            let mut words = words_of(command).filter(|_| is_guess);
+                            of_command(command, sort, after, text)
                                 .or_else(|| in_scripts(command, text, reading, unread))
+                                .or_else(|| words.find_map(|word| in_word(word, text)))
                         }
                         Kind::Redirect(redirect)
                             if !text[redirect.op.clone()].starts_with(b"<<")
@@ -236,6 +263,11 @@ fn runs(reading: &Reading<'_>, sort: Sort, unread: &Unread) -> Option<Leak> {
                         {
                             Some(Leak::Environment)
                         }
+                        Kind::Redirect(redirect) if sort == Sort::Script => {
+                            in_word(&redirect.target, text)
+                        }
+                        Kind::Word(word) if sort == Sort::Script => in_word(word, text),
+                        Kind::Body(body) => in_word(&body.text, text),
                         Kind::Unread(_) => {
                             in_unread(&text[node.span.clone()], sort, reading, unread)
                         }
@@ -365,14 +397,7 @@ fn reads_any_variable(raw: &[u8]) -> bool {
     })
 }
 
-fn of_command(
-    command: &Command,
-    sort: Sort,
-    after: &[Node],
-    text: &[u8],
-    reading: &Reading<'_>,
-    unread: &Unread,
-) -> Option<Leak> {
+fn of_command(command: &Command, sort: Sort, after: &[Node], text: &[u8]) -> Option<Leak> {
     // `"$RUNNER" exec x env`
     let unknown = b"$".to_vec();
     let name = match &command.name {
@@ -388,22 +413,6 @@ fn of_command(
     }
     if jq::prints_environment(name, &args, text) {
         return Some(Leak::Environment);
-    }
-    // Also `docker exec x python3 -c CODE`.
-    let is_interpreter = |w: &&Word| {
-        !is_text(w.role) && literal(w).is_some_and(|w| names_interpreter(text::basename(w)))
-    };
-    if names_interpreter(name) || args.iter().any(is_interpreter) {
-        let bodies = after.iter().filter_map(|node| match &node.kind {
-            Kind::Body(body) => Some(&body.text),
-            _ => None,
-        });
-        let words = args.iter().copied().filter(|w| !is_text(w.role));
-        let mut code = words.chain(bodies);
-        let leak = code.find_map(|code| in_code(&outline(code, text), reading, unread));
-        if leak.is_some() {
-            return leak;
-        }
     }
     // The words that are no text, and the program that a program which is not in
     // the table may run: `docker exec x vault read y`.
