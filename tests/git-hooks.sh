@@ -57,7 +57,8 @@ if commit_one "$REPO"; then
 else
   not_ok "hook with the executable present lets a clean commit through: $(cat "$CASE_ROOT/commit.err")"
 fi
-secret=$(openssl rand -hex 20)
+# A rule for a name like `api_token` skips some random values. This one skips none.
+secret=ghp_$(openssl rand -hex 18)
 (cd "$REPO" && printf 'api_token=%s\n' "$secret" >config.txt && git add config.txt \
   && git commit -q -m x) >"$CASE_ROOT/commit.out" 2>&1
 status=$?

@@ -10,6 +10,15 @@ fn rules(found: Result<Vec<Found>, Error>) -> Vec<String> {
     found.iter().map(|item| item.rule.to_string()).collect()
 }
 
+// A token that the rule `jwt` finds and no other one: some random tokens fit a
+// second rule too.
+fn token() -> String {
+    let scanner = Scanner::default();
+    let mut tokens = (seed()..).map(|seed| fake("jwt", seed).text);
+    let is_alone = |text: &String| rules(scanner.find_in_output(text.as_bytes(), &[])) == ["jwt"];
+    tokens.find(is_alone).expect("a token")
+}
+
 fn in_repository(scanner: &Scanner, text: &str, path: &str, ignored: &IgnoreList) -> Vec<String> {
     let mut time = Duration::from_secs(10);
     let found = scanner.find_in_repository(text.as_bytes(), Some(path), &[], ignored, &mut time);
@@ -66,7 +75,7 @@ fn a_rule_file_adds_to_each_place_by_the_class_of_a_rule() {
         assert_eq!(!found.is_empty(), blocks);
     }
     // The built-in rule of the same name goes on.
-    let token = fake("jwt", seed()).text;
+    let token = token();
     let both = format!("CUST-1 {token}");
     let found = scanner.find_in_output(both.as_bytes(), &[]);
     assert_eq!(rules(found), ["jwt", "number"]);
@@ -86,7 +95,7 @@ fn a_rule_file_that_finds_too_much_hides_no_other_finding() {
     assert!(scanner.find_in_output(many.as_bytes(), &[]).is_err());
 
     // The first is found by the built-in rule of this name.
-    let token = fake("jwt", seed()).text;
+    let token = token();
     for text in [&*token, "key-1"] {
         let text = format!("{many}\n{text}\n");
         let text = text.as_bytes();
@@ -103,7 +112,7 @@ fn a_rule_file_that_finds_too_much_hides_no_other_finding() {
 
 #[test]
 fn an_allow_comment_counts_in_the_repository_alone() {
-    let text = format!("{} # gitleaks:allow\n", fake("jwt", seed()).text);
+    let text = format!("{} # gitleaks:allow\n", token());
     let scanner = Scanner::default();
     let none = IgnoreList::default();
     assert_eq!(in_repository(&scanner, &text, "a", &none), [""; 0]);
@@ -134,7 +143,7 @@ fn a_checksum_of_a_lockfile_is_no_secret() {
         let found = rules(scanner.find_in_input(line.as_bytes(), None));
         (found == ["generic-api-key"]).then_some(line)
     });
-    let text = line.unwrap() + fake("jwt", seed()).value() + "\n";
+    let text = line.unwrap() + &token() + "\n";
     let blocked = |path| {
         [
             rules(scanner.find_in_input(text.as_bytes(), Some(path))),
@@ -152,7 +161,7 @@ fn a_checksum_of_a_lockfile_is_no_secret() {
 fn an_ignore_file_covers_a_rule_at_a_line_of_a_file() {
     let folder = Folder::new("ignore");
     let heuristic = fake("generic-api-key", seed()).text;
-    let token = fake("jwt", seed()).text;
+    let token = token();
     let text = format!("first\n{heuristic}\n{token}\n");
     let line = 3 + heuristic.matches('\n').count();
     let scanner = Scanner::default();
@@ -202,7 +211,7 @@ fn the_pieces_of_a_large_text_share_their_ends() {
 
 #[test]
 fn a_large_text_is_searched_to_its_end() {
-    let token = fake("jwt", seed()).text;
+    let token = token();
     let mut text = b"0123456789abcde\n".repeat(MAX_INPUT_BYTES / 16 + 1);
     let lines = text.len() / 16;
     text.extend(token.as_bytes());
@@ -264,7 +273,7 @@ fn a_configuration_adds_to_the_built_in_rules_or_replaces_them() {
         file
     };
     let rule = |id: &str| format!("[[rules]]\nid = \"{id}\"\nregex = '''{id}-[0-9]+'''\n");
-    let token = fake("jwt", seed()).text;
+    let token = token();
     let text = format!("mine-1 base-1\n{token}");
     let text = text.as_bytes();
 
