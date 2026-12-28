@@ -3,7 +3,7 @@
 //! give.
 
 use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::LazyLock;
 
@@ -53,7 +53,7 @@ pub enum Value {
     /// `" ".join(a)`
     Line(Box<Value>),
     /// What a loop takes out of a list.
-    Each(Box<Value>, Place),
+    Each(Rc<Value>, Place),
     Unknown,
 }
 
@@ -160,15 +160,40 @@ impl Value {
             Value::List(all) | Value::Dict(all) | Value::Join(all) | Value::Any(all) => {
                 all.iter().flat_map(Value::names).collect()
             }
-            Value::Item(one) | Value::Split(one) | Value::Line(one) | Value::Each(one, _) => {
-                one.names()
-            }
+            Value::Item(one) | Value::Split(one) | Value::Line(one) => one.names(),
+            Value::Each(one, _) => one.names(),
             Value::Text(_) | Value::Unknown => Vec::new(),
         }
     }
 }
 
-/// The code, with what its names mean.
+/// What the code gives to a variable in one place.
+struct Given {
+    value: Value,
+    has_names: bool,
+    /// How much code it is.
+    len: usize,
+}
+
+/// All that the code gives to a variable.
+#[derive(Default)]
+struct Assigned {
+    /// First those that name the variable itself.
+    all: Vec<Given>,
+    on_itself: usize,
+    /// `x = {"a": "b"}`: no value of `x`, but of `x["a"]`.
+    dicts: Vec<Value>,
+    /// How much code it is.
+    len: usize,
+}
+
+// The entry of an `Env` for what a loop takes out of this parameter.
+fn each_of(name: &[u8]) -> Vec<u8> {
+    [name, b"[]"].concat()
+}
+
+/// The code, with what its names mean. Whatever goes from a name to its values,
+/// or from a function to the calls in it, takes from `left`.
 pub struct Code<'a> {
     text: &'a [u8],
     language: Language,
@@ -176,12 +201,14 @@ pub struct Code<'a> {
     by_name: HashMap<Vec<u8>, Vec<usize>>,
     /// Where each name may get a value.
     places: OnceCell<HashMap<&'a [u8], Vec<usize>>>,
-    assigned: RefCell<HashMap<Vec<u8>, Rc<Vec<Value>>>>,
-    loops: OnceCell<Vec<(Vec<u8>, Value)>>,
+    assigned: RefCell<HashMap<Vec<u8>, Rc<Assigned>>>,
+    loops: OnceCell<HashMap<Vec<u8>, Vec<Value>>>,
     /// The functions that were followed, each with what it got.
     seen: RefCell<HashSet<(usize, Env)>>,
-    /// How many bytes may still be read or made.
+    /// How many bytes may still be read or made. The last of them are for the
+    /// plain texts that a name has: what is given to it is not followed then.
     left: Cell<usize>,
+    reserve: usize,
     /// Whether something was not followed to its end.
     is_cut: Cell<bool>,
 }
@@ -202,7 +229,8 @@ impl<'a> Code<'a> {
             assigned: RefCell::default(),
             loops: OnceCell::new(),
             seen: RefCell::default(),
-            left: Cell::new(left),
+            left: Cell::new(left + left / 4),
+            reserve: left / 4,
             is_cut: Cell::new(false),
         }
     }
@@ -211,10 +239,14 @@ impl<'a> Code<'a> {
     /// more.
     pub fn takes(&self, len: usize) -> bool {
         self.left.set(self.left.get().saturating_sub(len));
-        if self.left.get() == 0 {
+        if self.is_spent() {
             self.is_cut.set(true);
         }
-        self.left.get() > 0
+        !self.is_spent()
+    }
+
+    fn is_spent(&self) -> bool {
+        self.left.get() <= self.reserve
     }
 
     pub fn is_cut(&self) -> bool {
@@ -224,9 +256,9 @@ impl<'a> Code<'a> {
     /// The code from here on, or a little of it if too much was read before.
     pub fn from(&self, at: usize) -> &'a [u8] {
         let rest = &self.text[at..];
-        match self.left.get() {
-            0 => &rest[..rest.len().min(A_FEW)],
-            _ => rest,
+        match self.is_spent() {
+            true => &rest[..rest.len().min(A_FEW)],
+            false => rest,
         }
     }
 
@@ -252,6 +284,7 @@ impl<'a> Code<'a> {
         // The functions that start something, also by another one.
         let mut places = started.to_vec();
         let mut may_start = vec![false; self.functions.len()];
+        let mut starting: HashSet<&[u8]> = HashSet::new();
         let mut grew = true;
         for _ in 0..MOST_FUNCTIONS {
             places.sort_unstable();
@@ -267,8 +300,12 @@ impl<'a> Code<'a> {
             if !grew {
                 break;
             }
-            let starts = |name: &[u8]| self.by_name[name].iter().any(|at| may_start[*at]);
-            let own = calls.iter().filter(|(name, ..)| starts(name));
+            let functions = self.functions.iter().zip(&may_start);
+            starting = functions
+                .filter(|(_, may_start)| **may_start)
+                .map(|(function, _)| &function.name[..])
+                .collect();
+            let own = calls.iter().filter(|(name, ..)| starting.contains(name));
             places.extend(own.map(|(_, at, _)| *at));
             places.extend(found.iter().map(|call| call.at));
         }
@@ -277,7 +314,7 @@ impl<'a> Code<'a> {
         }
         for (name, at, is_open) in calls {
             // With more functions than these, any may start something.
-            if grew || self.by_name[name].iter().any(|at| may_start[*at]) {
+            if grew || starting.contains(name) {
                 found.push(Call {
                     at,
                     args: self.args(at, is_open),
@@ -303,7 +340,7 @@ impl<'a> Code<'a> {
                 continue;
             }
             let (from, at) = hand.get(0).map_or((0, 0), |all| (all.start(), all.end()));
-            let each = |value: Value| Value::Each(Box::new(value), Place::Whole);
+            let each = |value: Value| Value::Each(Rc::new(value), Place::Whole);
             let values: Vec<Value> = if get("end") == b")" {
                 let list = self.value_before(from);
                 list.into_iter().map(each).collect()
@@ -316,8 +353,8 @@ impl<'a> Code<'a> {
                 match how {
                     // Each list in the list of `starmap` holds all arguments.
                     _ if how.starts_with(b"starmap") => {
-                        let list = args.flatten().next().unwrap_or(Value::Unknown);
-                        let arg = |at| Value::Each(Box::new(list.clone()), Place::Arg(at));
+                        let list = Rc::new(args.flatten().next().unwrap_or(Value::Unknown));
+                        let arg = |at| Value::Each(list.clone(), Place::Arg(at));
                         (0..4).map(arg).collect()
                     }
                     _ if holds(how, b"map") => args.flatten().map(each).collect(),
@@ -375,7 +412,7 @@ impl<'a> Code<'a> {
             let names = block.name("a").or(block.name("b"));
             found.extend(taken(
                 names.map_or(&b""[..], |names| names.as_bytes()),
-                &value,
+                value,
             ));
         }
         found
@@ -405,9 +442,7 @@ impl<'a> Code<'a> {
     ) {
         let to = match &call.to {
             To::Program { name, has_shell } => {
-                let made = self.lines(name, &call.args, *has_shell, env);
-                self.takes(made.iter().map(|(text, _)| text.len() + 16).sum());
-                found.extend(made);
+                found.extend(self.lines(name, &call.args, *has_shell, env));
                 return;
             }
             To::Own(to) => to,
@@ -418,7 +453,7 @@ impl<'a> Code<'a> {
         }
         for at in self.by_name.get(to).into_iter().flatten() {
             // A call in the function that it calls is followed for itself.
-            if inside.contains(at) || self.left.get() == 0 {
+            if !self.takes(1) || inside.contains(at) {
                 continue;
             }
             let function = &self.functions[*at];
@@ -442,6 +477,7 @@ impl<'a> Code<'a> {
     // What each parameter is in this call.
     fn bind(&self, function: &Function, args: &[Arg], env: &Env) -> Env {
         let mut inner = Env::new();
+        self.takes(function.params.len() * args.len());
         let places: Vec<&Value> = args
             .iter()
             .filter(|arg| arg.key.is_none())
@@ -469,6 +505,12 @@ impl<'a> Code<'a> {
                     .unwrap_or(Value::Unknown),
             };
             inner.insert(param.name.clone(), self.flat(&value, env, &mut Vec::new()));
+            // What a loop in the function takes out of it.
+            let each = Value::Each(Rc::new(value), Place::Whole);
+            let each = self.flat(&each, env, &mut Vec::new());
+            if each != [Flat::Text(UNKNOWN.to_vec())] {
+                inner.insert(each_of(&param.name), each);
+            }
         }
         inner
     }
@@ -502,45 +544,54 @@ impl<'a> Code<'a> {
             return Vec::new();
         };
         let flat = |value: &Value| self.flat(value, env, &mut Vec::new());
+        let is_list = |one: &Flat| matches!(one, Flat::List(_));
+        let first = flat(first);
+        // What stands behind the first: a list, or all the others.
+        let mut behind = rest.first().map(|value| flat(value)).unwrap_or_default();
+        behind.retain(is_list);
+        let is_known = |value: &&Value| flat(value) != [Flat::Text(UNKNOWN.to_vec())];
+        if (behind.is_empty() || first.iter().any(is_list)) && rest.iter().any(is_known) {
+            let rest = rest.iter().map(|value| (*value).clone());
+            behind = flat(&Value::List(rest.collect()));
+        }
+        // `execv` names the program twice.
+        let from = usize::from(is_exec);
+        let behind = behind.into_iter().map(Flat::words);
+        let behind: Vec<_> = behind
+            .map(|words| words.into_iter().skip(from).collect::<Vec<_>>())
+            .collect();
+        // `spawn(cmd)` takes the name of a program, the others a line.
+        let is_program = name.starts_with(b"spawn") || name.starts_with(b"execFile");
         let mut found = Vec::new();
-        for first in flat(first) {
-            let first = match first {
-                Flat::List(words) => {
-                    found.push((line(&words), has_shell));
-                    continue;
+        for first in first {
+            let mut made = Vec::new();
+            match first {
+                // `system(*a, *b)`, and `popen(a, "r")`
+                Flat::List(first) => {
+                    for words in &behind {
+                        made.push((line(&[&first[..], words].concat()), has_shell));
+                    }
+                    made.push((line(&first), has_shell));
                 }
-                Flat::Text(text) => text,
-            };
-            // `x(cmd, (error, out) => ...)`
-            if name.is_empty() && matches!(rest.first(), Some(Value::Any(_))) {
-                found.push((first.clone(), true));
-            }
-            let second = rest.first().map(|value| flat(value)).unwrap_or_default();
-            let is_list = |one: &Flat| matches!(one, Flat::List(_));
-            if second.iter().any(is_list) {
-                for words in second.into_iter().filter(is_list) {
-                    let words = words.words();
-                    // `execv` names the program twice.
-                    let from = usize::from(is_exec && !words.is_empty());
-                    let words = [vec![first.clone()], words[from..].to_vec()].concat();
-                    found.push((line(&words), has_shell));
+                Flat::Text(first) => {
+                    // `x(cmd, (error, out) => ...)`
+                    if name.is_empty() && matches!(rest.first(), Some(Value::Any(_))) {
+                        made.push((first.clone(), true));
+                    }
+                    for words in &behind {
+                        let words = [std::slice::from_ref(&first), words].concat();
+                        made.push((line(&words), has_shell));
+                    }
+                    if behind.is_empty() {
+                        made.push((first, has_shell || !is_program));
+                    }
                 }
-                continue;
             }
-            let is_known = |value: &&Value| flat(value) != [Flat::Text(UNKNOWN.to_vec())];
-            if rest.iter().any(is_known) {
-                let rest: Vec<Value> = rest.iter().map(|value| (*value).clone()).collect();
-                for words in flat(&Value::List(rest)) {
-                    let words = words.words();
-                    let from = usize::from(is_exec);
-                    let words = [vec![first.clone()], words[from.min(words.len())..].to_vec()];
-                    found.push((line(&words.concat()), has_shell));
-                }
-                continue;
+            self.takes(made.iter().map(|(text, _)| text.len() + 16).sum());
+            found.extend(made);
+            if self.left.get() == 0 {
+                break;
             }
-            // `spawn(cmd)` takes the name of a program, the others a line.
-            let is_program = name.starts_with(b"spawn") || name.starts_with(b"execFile");
-            found.push((first, has_shell || !is_program));
         }
         found
     }
@@ -552,15 +603,18 @@ impl<'a> Code<'a> {
             Value::Unknown | Value::Dict(_) => Vec::new(),
             Value::Item(_) | Value::Each(..) if self.left.get() == 0 => Vec::new(),
             Value::Item(one) => {
-                let known = match &**one {
-                    Value::Name(name) => self.assigned(name),
-                    one => Rc::new(vec![one.clone()]),
+                let (known, name) = match &**one {
+                    Value::Name(name) => (self.assigned(name), each_of(name)),
+                    _ => Default::default(),
                 };
+                let known = known.dicts.iter().chain([&**one]);
                 let mut found = Vec::new();
-                if busy.len() < DEEPEST {
-                    busy.push(Vec::new());
-                    for one in known.iter() {
+                // `d = {"a": d["b"]}` is not followed again.
+                if busy.len() < DEEPEST && (name.is_empty() || !busy.contains(&name)) {
+                    busy.push(name);
+                    for one in known {
                         if let Value::Dict(all) = one {
+                            self.takes(1);
                             found.extend(all.iter().flat_map(|one| self.flat(one, env, busy)));
                         }
                     }
@@ -571,24 +625,27 @@ impl<'a> Code<'a> {
             Value::Name(name) => {
                 let mut found = env.get(name).cloned().unwrap_or_default();
                 let is_busy = busy.contains(name);
-                let is_spent = self.left.get() == 0;
-                let is_last = is_spent || busy.len() >= DEEPEST;
-                if is_busy && !found.is_empty() {
-                    return found;
-                }
-                let values = self.assigned(name);
-                let most = if is_spent { MOST_VALUES } else { usize::MAX };
+                let is_known = is_busy && !found.is_empty();
+                // Too much was read: only what stands beside the first name.
+                let is_behind = self.is_spent() && busy.iter().any(|name| !name.is_empty());
+                let values = match self.left.get() {
+                    0 => Rc::default(),
+                    _ if is_known || is_behind => Rc::default(),
+                    _ => self.assigned(name),
+                };
+                // `c = c + ["x"]` is not followed again.
+                let from = if is_busy { values.on_itself } else { 0 };
                 busy.push(name.clone());
-                for value in values.iter().take(most) {
-                    // `c = c + ["x"]`, and where no other name is followed.
-                    if is_last || is_busy {
-                        let names = value.names();
-                        self.takes(names.len());
-                        if is_last && !names.is_empty() || names.contains(&&name[..]) {
-                            continue;
-                        }
+                for given in &values.all[from..] {
+                    self.takes(1);
+                    if self.left.get() == 0 {
+                        break;
                     }
-                    found.extend(self.flat(value, env, busy));
+                    let is_last = busy.len() > DEEPEST;
+                    if is_last && given.has_names || self.is_spent() && given.len > A_FEW {
+                        continue;
+                    }
+                    found.extend(self.flat(&given.value, env, busy));
                 }
                 busy.pop();
                 found
@@ -626,14 +683,20 @@ impl<'a> Code<'a> {
                 let mut found = Vec::new();
                 if busy.len() < DEEPEST {
                     busy.push(Vec::new());
-                    for one in self.elements(one, *place, 0) {
+                    let (elements, names) = self.elements(one, *place);
+                    for one in elements {
                         found.extend(self.flat(&one, env, busy));
+                    }
+                    if *place == Place::Whole {
+                        let given = names.iter().filter_map(|name| env.get(&each_of(name)));
+                        found.extend(given.flatten().cloned());
                     }
                     busy.pop();
                 }
                 found
             }
         };
+        self.takes(1 + found.iter().map(Flat::len).sum::<usize>());
         found.dedup();
         if found.len() > MOST_VALUES * MOST_VALUES {
             found.truncate(MOST_VALUES * MOST_VALUES);
@@ -642,7 +705,6 @@ impl<'a> Code<'a> {
         if found.is_empty() {
             found.push(Flat::Text(UNKNOWN.to_vec()));
         }
-        self.takes(1 + found.iter().map(Flat::len).sum::<usize>());
         found
     }
 
@@ -655,7 +717,8 @@ impl<'a> Code<'a> {
         if wanted > len {
             // Each value is copied, and it may be a long list.
             let copied = first.iter().map(Flat::len).sum::<usize>() * wanted / len;
-            if !self.takes(copied) {
+            self.takes(copied);
+            if self.left.get() == 0 {
                 return;
             }
             *first = match is_each {
@@ -666,56 +729,79 @@ impl<'a> Code<'a> {
                 false => first.iter().cycle().take(wanted).cloned().collect(),
             };
         }
+        // What stands in the call itself is always read.
+        let added = second.iter().map(Flat::len).max().unwrap_or(0);
+        self.takes(wanted * added);
+        if self.left.get() == 0 && wanted > 1 {
+            return;
+        }
         for (one, two) in first.iter_mut().zip(second.iter().cycle()) {
             one.add(two);
         }
     }
 
-    fn elements(&self, value: &Value, place: Place, depth: usize) -> Vec<Value> {
-        match value {
-            Value::List(all) | Value::Dict(all) => {
-                let is_dict = matches!(value, Value::Dict(_));
-                let part = |one: &Value| match (one, place) {
-                    // `for name, value in {}.items()`
-                    (one, Place::Whole) | (one, Place::Of(_, 2)) if is_dict => vec![one.clone()],
-                    (Value::List(inner), Place::Of(at, names)) if inner.len() == names => {
-                        vec![inner[at].clone()]
+    // What a loop over this gives to a name, and the names that lead to it.
+    // Each name is looked up once: `a = a + b` and `b = b + a` have an end.
+    fn elements(&self, value: &Value, place: Place) -> (Vec<Value>, BTreeSet<Vec<u8>>) {
+        let mut found = Vec::new();
+        let mut names = BTreeSet::new();
+        let mut todo = vec![value.clone()];
+        while let Some(value) = todo.pop() {
+            self.takes(1);
+            if self.left.get() == 0 {
+                break;
+            }
+            let is_dict = matches!(value, Value::Dict(_));
+            match value {
+                Value::List(all) | Value::Dict(all) => {
+                    self.takes(all.len());
+                    found.extend(all.into_iter().flat_map(|one| match (one, place) {
+                        // `for name, value in {}.items()`
+                        (one, Place::Whole | Place::Of(_, 2)) if is_dict => vec![one],
+                        (Value::List(inner), Place::Of(at, names)) if inner.len() == names => {
+                            inner.into_iter().skip(at).take(1).collect()
+                        }
+                        (Value::List(inner), Place::Of(..)) => inner,
+                        (Value::List(inner), Place::Arg(at)) => {
+                            inner.into_iter().skip(at).take(1).collect()
+                        }
+                        (one, _) => vec![one],
+                    }));
+                }
+                Value::Any(all) | Value::Join(all) => todo.extend(all.into_iter().rev()),
+                Value::Name(name) if !names.contains(&name) => {
+                    let known = self.assigned(&name);
+                    self.takes(known.len / 8);
+                    if self.left.get() > 0 {
+                        let all = known.all.iter().map(|given| &given.value);
+                        todo.extend(all.chain(&known.dicts).rev().cloned());
                     }
-                    (Value::List(inner), Place::Of(..)) => inner.clone(),
-                    (Value::List(inner), Place::Arg(at)) => {
-                        inner.get(at).cloned().into_iter().collect()
+                    names.insert(name);
+                }
+                Value::Split(one) => {
+                    if let Value::Text(text) = *one {
+                        found.extend(words(&text).into_iter().map(Value::Text));
                     }
-                    (one, _) => vec![one.clone()],
-                };
-                all.iter().flat_map(part).collect()
+                }
+                _ => {}
             }
-            Value::Any(all) | Value::Join(all) => {
-                let all = all.iter().map(|one| self.elements(one, place, depth));
-                all.flatten().collect()
-            }
-            Value::Name(name) if depth < DEEPEST => {
-                let values = self.assigned(name);
-                let all = values
-                    .iter()
-                    .map(|one| self.elements(one, place, depth + 1));
-                all.flatten().collect()
-            }
-            Value::Split(one) => match &**one {
-                Value::Text(text) => words(text).into_iter().map(Value::Text).collect(),
-                _ => Vec::new(),
-            },
-            _ => Vec::new(),
         }
+        (found, names)
     }
 
     // What the code gives to a variable, wherever it does.
-    fn assigned(&self, name: &[u8]) -> Rc<Vec<Value>> {
+    fn assigned(&self, name: &[u8]) -> Rc<Assigned> {
         if let Some(known) = self.assigned.borrow().get(name) {
             return known.clone();
         }
-        let mut found: Vec<Value> = Vec::new();
+        let given = |value: Value, len| Given {
+            has_names: !value.names().is_empty(),
+            value,
+            len,
+        };
+        let mut found: Vec<Given> = Vec::new();
         let mut sums = 0;
-        let places = self.places.get_or_init(|| given(self.text));
+        let places = self.places.get_or_init(|| given_places(self.text));
         for at in places.get(name).into_iter().flatten() {
             let after = self.from(*at);
             // `x.append("a")` adds words, and `x.extend(["a"])` a list of them.
@@ -738,24 +824,42 @@ impl<'a> Code<'a> {
             };
             self.takes(len);
             sums = if adds { sums + 1 } else { 0 };
-            found.push(match found.last() {
-                Some(last) if adds && sums < MOST_SUMS => Value::Join(vec![last.clone(), value]),
-                _ => value,
-            });
+            let (value, len) = match found.last() {
+                Some(last) if adds && sums < MOST_SUMS => {
+                    (Value::Join(vec![last.value.clone(), value]), last.len + len)
+                }
+                _ => (value, len),
+            };
+            found.push(given(value, len));
         }
         let loops = self.loops.get_or_init(|| {
-            let mut loops = self.for_loops();
-            loops.extend(self.blocks());
+            let mut loops: HashMap<Vec<u8>, Vec<Value>> = HashMap::new();
+            for (name, value) in self.for_loops().into_iter().chain(self.blocks()) {
+                let known = loops.entry(name).or_default();
+                // Most code loops over a few lists, and a name again and again.
+                if known.len() > 256 || !known.contains(&value) {
+                    known.push(value);
+                }
+            }
             loops
         });
-        let of_name = loops.iter().filter(|(one, _)| one == name);
-        for (_, value) in of_name {
-            // Most code loops over a few lists, and a name again and again.
-            if found.len() > 256 || !found.contains(value) {
-                found.push(value.clone());
-            }
-        }
-        let found = Rc::new(found);
+        let of_name = loops.get(name).into_iter().flatten();
+        found.extend(of_name.map(|value| given(value.clone(), 0)));
+        let len = found.iter().map(|given| 8 + given.len).sum();
+        let (dicts, found): (Vec<_>, Vec<_>) = found
+            .into_iter()
+            .partition(|given| matches!(given.value, Value::Dict(_)));
+        let (mut all, others): (Vec<_>, Vec<_>) = found
+            .into_iter()
+            .partition(|given| given.value.names().contains(&name));
+        let on_itself = all.len();
+        all.extend(others);
+        let found = Rc::new(Assigned {
+            all,
+            on_itself,
+            dicts: dicts.into_iter().map(|given| given.value).collect(),
+            len,
+        });
         let mut assigned = self.assigned.borrow_mut();
         assigned.insert(name.to_vec(), found.clone());
         found
@@ -774,20 +878,33 @@ impl<'a> Code<'a> {
             let value = reader.expression(false);
             self.takes(reader.at);
             let names = one.name("names").map_or(&b""[..], |names| names.as_bytes());
-            found.extend(taken(names, &value));
+            found.extend(taken(names, value));
         }
         found
     }
 }
 
 // The end of each name that has something like `=` or `.push(` behind it.
-fn given(code: &[u8]) -> HashMap<&[u8], Vec<usize>> {
+fn given_places(code: &[u8]) -> HashMap<&[u8], Vec<usize>> {
     let mut found: HashMap<&[u8], Vec<usize>> = HashMap::new();
     let mut at = 0;
+    let mut first: &[u8] = b"";
     for word in code.split(|b| !is_name_byte(*b)) {
         let end = at + word.len();
+        if code[..at].ends_with(b"\n") {
+            first = b"";
+        }
+        if first.is_empty() {
+            first = word;
+        }
         let next = code[end..].iter().find(|b| !b" \t".contains(b));
-        if !word.is_empty() && next.is_some_and(|b| b"=:+|?.".contains(b)) {
+        let is_given = match next {
+            // `if x: y = z` gives nothing to `x`.
+            Some(b':') => !is_one_of(first, "if elif while for with"),
+            Some(b) => b"=+|?.".contains(b),
+            None => false,
+        };
+        if !word.is_empty() && is_given {
             found.entry(word).or_default().push(end);
         }
         at = end + 1;
@@ -813,14 +930,15 @@ fn assigns(after: &[u8]) -> Option<(usize, bool)> {
 }
 
 // Each of the names that a loop gives, with its values.
-fn taken(names: &[u8], list: &Value) -> Vec<(Vec<u8>, Value)> {
+fn taken(names: &[u8], list: Value) -> Vec<(Vec<u8>, Value)> {
     let names = names.split(|b| !is_name_byte(*b));
     let names: Vec<&[u8]> = names.filter(|name| !name.is_empty()).collect();
     let place = |at| match names.len() {
         1 => Place::Whole,
         len => Place::Of(at, len),
     };
-    let value = |at| Value::Each(Box::new(list.clone()), place(at));
+    let list = Rc::new(list);
+    let value = |at| Value::Each(list.clone(), place(at));
     let names = names.iter().enumerate();
     names.map(|(at, name)| (name.to_vec(), value(at))).collect()
 }
@@ -857,12 +975,12 @@ fn functions(code: &[u8], language: Language) -> Vec<Function> {
         }
         let params = get(["p", "q", "r", "s", "t", "u", "v", "w"]);
         let params = params.map_or(&b""[..], |params| params.as_bytes());
-        let line = code[..name.start()].iter().rposition(|b| *b == b'\n');
+        let line = memchr::memrchr(b'\n', &code[..name.start()]);
         let line = line.map_or(0, |at| at + 1);
         let indent = code[line..].iter().take_while(|b| b" \t".contains(b));
         let function = Function {
             name: name.as_bytes().to_vec(),
-            params: parameters(params, language),
+            params: parameters(params, language, false),
             start: define.get(0).map_or(0, |all| all.end()),
             end: code.len(),
         };
@@ -881,7 +999,8 @@ fn functions(code: &[u8], language: Language) -> Vec<Function> {
     found.into_iter().map(|(function, _)| function).collect()
 }
 
-fn parameters(text: &[u8], language: Language) -> Vec<Param> {
+// `is_inner` is for the names in `{ cmd, host }`, which hold no such list.
+fn parameters(text: &[u8], language: Language, is_inner: bool) -> Vec<Param> {
     let mut found = Vec::new();
     // The comma in `x: dict[str, int]` starts no parameter.
     let mut depth = 0;
@@ -896,9 +1015,9 @@ fn parameters(text: &[u8], language: Language) -> Vec<Param> {
     let mut place = 0;
     for part in parts {
         let part = part.trim_ascii();
-        if let Some(inner) = part.strip_prefix(b"{") {
+        if let Some(inner) = part.strip_prefix(b"{").filter(|_| !is_inner) {
             let end = inner.iter().position(|b| *b == b'}');
-            for field in parameters(&inner[..end.unwrap_or(inner.len())], language) {
+            for field in parameters(&inner[..end.unwrap_or(inner.len())], language, true) {
                 found.push(Param {
                     place,
                     is_field: true,
@@ -935,6 +1054,85 @@ fn parameters(text: &[u8], language: Language) -> Vec<Param> {
     found
 }
 
+/// Whether the name that starts here is called with what stands at `at`, as in
+/// `system cmd` and `system *%w[a b]`, and is no word of a text or a comment.
+pub fn is_bare_call(code: &[u8], start: usize, at: usize, language: Language) -> bool {
+    const BEFORE: &str = "do then else elsif begin ensure rescue return and or not if unless while \
+        until when puts print p";
+    const BEHIND: &str = "if unless while until and or end do then rescue";
+    let is_blank = |b: &u8| b" \t".contains(b);
+    let is_value = match (&code[at..], language) {
+        ([b'$' | b'@', b, ..], Ruby | Perl) => is_name_byte(*b) || b"{@".contains(b),
+        ([b'q', b'w', b, ..], Perl) => b"([{</|! ".contains(b),
+        ([b'*', b, ..], Ruby) => is_name_byte(*b) || b"%@[(".contains(b),
+        ([b'%', rest @ ..], Ruby) => {
+            let rest = match rest {
+                [b'w' | b'W' | b'i' | b'I' | b'q' | b'Q', rest @ ..] => rest,
+                rest => rest,
+            };
+            matches!(rest, [b'[' | b'(' | b'{' | b'<' | b'|' | b'!' | b'/', ..])
+        }
+        (rest, Ruby) => {
+            let word = |text: &[u8]| text.iter().take_while(|b| is_name_byte(**b)).count();
+            let len = word(rest);
+            let behind = &rest[len..];
+            let blanks = behind.iter().take_while(|b| is_blank(b)).count();
+            let next = &behind[blanks..];
+            len > 0
+                && !is_one_of(&rest[..len], BEHIND)
+                && !rest[0].is_ascii_digit()
+                && match next {
+                    []
+                    | [
+                        b'\n' | b'\r' | b',' | b';' | b')' | b'}' | b'#' | b'|' | b'&',
+                        ..,
+                    ] => true,
+                    [b'.', b, ..] | [b':', b':' | b'/', b, ..] if blanks == 0 => is_name_byte(*b),
+                    [b'[', ..] => blanks == 0,
+                    [b'+' | b'?', b, ..] => is_blank(b),
+                    _ => is_one_of(&next[..word(next)], BEHIND),
+                }
+        }
+        _ => false,
+    };
+    if !is_value {
+        return false;
+    }
+    // Only the end of a very long line is looked at.
+    let before = &code[start.saturating_sub(4 * A_FEW)..start];
+    let line = memchr::memrchr(b'\n', before).map_or(before, |at| &before[at + 1..]);
+    let mut last = b' ';
+    let is_comment = line.iter().any(|b| {
+        let is_mark = *b == b'#' && is_blank(&last);
+        last = *b;
+        is_mark
+    });
+    let modules = [
+        "Open3.", "IO.", "Kernel.", "Process.", "Open3::", "Kernel::", "CORE::",
+    ];
+    let line = modules
+        .iter()
+        .find_map(|module| line.strip_suffix(module.as_bytes()))
+        .unwrap_or(line)
+        .trim_ascii_end();
+    let word = line.iter().rev().take_while(|b| is_name_byte(**b)).count();
+    let is_called = match line.last() {
+        None => true,
+        Some(b) if is_name_byte(*b) => is_one_of(&line[line.len() - word..], BEFORE),
+        Some(b) => b";({[|&=!,?:>".contains(b),
+    };
+    // `=pod` to `=cut` and `=begin` to `=end`, as far as one page before
+    let is_manual = || {
+        let page = &code[start.saturating_sub(64 * A_FEW)..];
+        let mark = memchr::memmem::rfind(&page[..page.len() - (code.len() - start)], b"\n=");
+        mark.is_some_and(|at| {
+            let mark = &page[at + 2..];
+            mark[0].is_ascii_alphabetic() && !mark.starts_with(b"cut") && !mark.starts_with(b"end")
+        })
+    };
+    !is_comment && is_called && !is_manual()
+}
+
 /// The places behind each `name(` that is wanted, with whether there is a
 /// parenthesis. A call of another thing, `x.name(`, is one if methods count.
 pub fn calls(
@@ -963,6 +1161,9 @@ pub fn calls(
                 Some((blanks + 1, true))
             }
             rest if is_bare && matches!(rest.get(blanks), Some(b'"' | b'\'' | b'[' | b'%')) => {
+                Some((blanks, false))
+            }
+            _ if is_bare && is_bare_call(code, start, at + blanks, language) => {
                 Some((blanks, false))
             }
             rest if language == Ruby && rest.starts_with(b".call(") => Some((6, true)),
@@ -1132,6 +1333,12 @@ impl<'a> Reader<'a> {
                     sum.push(value);
                 }
                 b'[' => {
+                    if let Some((text, len)) = long_text(rest).filter(|_| self.language == Lua) {
+                        self.skip(len);
+                        let value = self.behind(Value::Text(text.to_vec()));
+                        sum.push(value);
+                        continue;
+                    }
                     self.at += 1;
                     let all = self.args(true).into_iter().map(|arg| arg.value).collect();
                     let value = self.behind(Value::List(all));
@@ -1164,7 +1371,12 @@ impl<'a> Reader<'a> {
                 }
                 b'%' if self.has_words() => {
                     let from = rest[1..].iter().take_while(|b| is_name_byte(**b)).count();
-                    let value = self.words(1 + from);
+                    let value = match rest[1] {
+                        b'w' | b'W' | b'i' | b'I' => self.words(1 + from),
+                        b'q' => Value::Text(self.enclosed(1 + from).to_vec()),
+                        _ => holes(self.enclosed(1 + from), b"#{", Ruby, self.depth),
+                    };
+                    let value = self.behind(value);
                     sum.push(value);
                 }
                 // `"a %s" % x`
@@ -1179,7 +1391,7 @@ impl<'a> Reader<'a> {
                             Value::List(all) => all,
                             value => vec![value],
                         };
-                        sum.push(filled(&text, b"%s", &given));
+                        sum.push(filled(&text, &given));
                     }
                 }
                 b'/' => {
@@ -1201,7 +1413,10 @@ impl<'a> Reader<'a> {
                     } else if word == b"qw" && self.language == Perl {
                         let value = self.words(2);
                         sum.push(value);
-                    } else if is_one_of(word, "if or and else for while unless in of") {
+                    } else if is_one_of(word, "if or and else for while unless in of")
+                        || matches!(self.language, Ruby | Lua)
+                            && is_one_of(word, "do end rescue then until")
+                    {
                         self.at += len;
                         any.extend(joined(std::mem::take(&mut sum)));
                     } else if is_one_of(word, "await new not async yield return") {
@@ -1309,23 +1524,33 @@ impl<'a> Reader<'a> {
 
     // `%w[a b]` and `qw(a b)`
     fn words(&mut self, from: usize) -> Value {
-        self.skip(from);
-        let rest = self.rest();
-        let close = match rest.first() {
-            Some(b'[') => b']',
-            Some(b'(') => b')',
-            Some(b'{') => b'}',
-            Some(b'<') => b'>',
-            Some(same) => *same,
-            None => b' ',
-        };
-        let inner = rest.get(1..).unwrap_or_default();
-        let len = inner.iter().position(|b| *b == close);
-        let len = len.unwrap_or(inner.len());
-        self.skip(1 + len + 1);
-        let words = inner[..len].split(u8::is_ascii_whitespace);
+        let words = self.enclosed(from).split(u8::is_ascii_whitespace);
         let words = words.filter(|word| !word.is_empty());
         Value::List(words.map(|word| Value::Text(word.to_vec())).collect())
+    }
+
+    // What stands between the bracket that comes then and its other one.
+    fn enclosed(&mut self, from: usize) -> &'a [u8] {
+        self.skip(from);
+        let rest = self.rest();
+        let open = rest.first().copied().unwrap_or(b' ');
+        let close = match open {
+            b'[' => b']',
+            b'(' => b')',
+            b'{' => b'}',
+            b'<' => b'>',
+            same => same,
+        };
+        let inner = rest.get(1..).unwrap_or_default();
+        let mut depth = 0;
+        let len = inner.iter().position(|b| {
+            depth += i32::from(*b == open && open != close);
+            depth -= i32::from(*b == close);
+            depth < 0
+        });
+        let len = len.unwrap_or(inner.len());
+        self.skip(1 + len + 1);
+        &inner[..len]
     }
 
     // The text that starts here, with the names that are filled in.
@@ -1412,22 +1637,59 @@ fn joined(mut sum: Vec<Value>) -> Option<Value> {
     }
 }
 
-// The text with what is given in place of each mark.
-fn filled(text: &[u8], mark: &[u8], given: &[Value]) -> Value {
+/// The text of Lua that starts here, `[[a b]]` or `[=[a b]=]`, and how long it is
+/// with its brackets.
+pub fn long_text(rest: &[u8]) -> Option<(&[u8], usize)> {
+    let inner = rest.strip_prefix(b"[")?;
+    let level = inner.iter().take_while(|b| **b == b'=').count();
+    let text = inner[level..].strip_prefix(b"[")?;
+    let close = [b"]", &inner[..level], b"]"].concat();
+    let len = memchr::memmem::find(text, &close).unwrap_or(text.len());
+    Some((&text[..len], rest.len().min(len + 2 * close.len())))
+}
+
+// The text with what is given in place of each `%s`.
+fn filled(text: &[u8], given: &[Value]) -> Value {
     let mut parts = Vec::new();
     let mut from = 0;
     let mut given = given.iter();
-    for at in memchr::memmem::find_iter(text, mark) {
+    for at in memchr::memmem::find_iter(text, b"%s") {
         parts.push(Value::Text(text[from..at].to_vec()));
         parts.push(given.next().cloned().unwrap_or(Value::Unknown));
-        // `{}`, `{0}` and `{name}`
-        let len = match mark {
-            b"{" => text[at..].iter().position(|b| *b == b'}'),
-            _ => None,
-        };
-        from = len.map_or(at + mark.len(), |len| at + len + 1);
+        from = at + 2;
     }
     parts.push(Value::Text(text[from..].to_vec()));
+    Value::Join(parts)
+}
+
+// The same with `{}`, `{0}`, `{name[a]}` and `{:>{width}}`. `{{` is a brace.
+fn formatted(text: &[u8], given: &[Value]) -> Value {
+    let mut parts = Vec::new();
+    let mut plain = Vec::new();
+    let mut given = given.iter();
+    let mut at = 0;
+    while let Some(byte) = text.get(at) {
+        let is_brace = matches!(byte, b'{' | b'}');
+        if is_brace && text.get(at + 1) == Some(byte) {
+            plain.push(*byte);
+            at += 2;
+        } else if *byte == b'{' {
+            let mut depth = 0;
+            let len = text[at..].iter().take(A_FEW).position(|b| {
+                depth += i32::from(*b == b'{');
+                depth -= i32::from(*b == b'}');
+                depth == 0
+            });
+            parts.push(Value::Text(std::mem::take(&mut plain)));
+            parts.push(given.next().cloned().unwrap_or(Value::Unknown));
+            // What stands behind an open one is still read.
+            at += len.unwrap_or(0) + 1;
+        } else {
+            plain.push(*byte);
+            at += 1;
+        }
+    }
+    parts.push(Value::Text(plain));
     Value::Join(parts)
 }
 
@@ -1466,7 +1728,7 @@ fn called(base: Option<Value>, name: &[u8], args: Vec<Arg>) -> Value {
             Value::Line(Box::new(one))
         }
         (b"format", Some(Value::Text(text))) if holds(&text, b"{") => {
-            filled(&text, b"{", &args.collect::<Vec<_>>())
+            formatted(&text, &args.collect::<Vec<_>>())
         }
         (b"concat", Some(base)) => Value::Join([base].into_iter().chain(args).collect()),
         // `os.environ.get("X", "x")`

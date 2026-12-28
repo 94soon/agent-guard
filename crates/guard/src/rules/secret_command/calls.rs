@@ -14,7 +14,7 @@ use regex::bytes::Regex;
 
 use super::spread::names_secret;
 use crate::rules::code_text::Language;
-use values::{Arg, Call, Code, To, Value, holes};
+use values::{Arg, Call, Code, To, Value, holes, is_bare_call, long_text};
 
 pub use values::UNKNOWN;
 
@@ -31,6 +31,14 @@ static STARTS: LazyLock<Regex> = LazyLock::new(|| {
     // awk: `"make" | getline x` and `print x | "make"`.
     let awk = r#""(?P<from>(?:[^"\\]|\\.)*)"[ \t]*\|&?[ \t]*getline\b|\bprintf?\b[^\n;{}|]*\|[ \t]*"(?P<to>(?:[^"\\]|\\.)*)"|\b(?P<variable>\w+)[ \t]*\|&?[ \t]*getline\b"#;
     Regex::new(&format!("{call}|{others}|{awk}")).expect("the pattern can be read")
+});
+
+// The names that Ruby and Perl also call without a parenthesis. Those with a
+// quote or a list behind them are among the others.
+static BARE: LazyLock<Regex> = LazyLock::new(|| {
+    let names = r"system|exec|spawn|popen[23e]?|capture2e?|capture3|pipeline(?:_[rw]+)?";
+    Regex::new(&format!(r"\b(?P<name>{names})[ \t]+(?P<arg>[\w$@*%])"))
+        .expect("the pattern can be read")
 });
 
 /// A command in code.
@@ -129,6 +137,8 @@ impl Modules {
     // `call` and `exec` are names of other things too.
     fn starts(&self, name: &[u8], before: &[u8], language: Language) -> bool {
         use Language::{Awk, Js, Lua, Make, Other, Perl, Php, Python, Ruby, Scripts};
+        // Only the end of a very long line is looked at.
+        let before = &before[before.len().saturating_sub(1024)..];
         let before = [&b"."[..], b"->", b"::"]
             .iter()
             .find_map(|mark| before.strip_suffix(*mark));
@@ -225,6 +235,7 @@ pub fn of(code: &[u8], language: Language) -> Vec<Started> {
     // The calls that start what a variable or a function gives them.
     let mut calls: Vec<Call> = Vec::new();
     let mut behind_tick = 0;
+    let mut behind_long = 0;
     for call in STARTS.captures_iter(code) {
         let end = call.get(0).map_or(0, |all| all.end());
         if let Some(name) = call.name("name") {
@@ -280,10 +291,26 @@ pub fn of(code: &[u8], language: Language) -> Vec<Started> {
             let is_open = code[..end].ends_with(b"(");
             let is_pipe = call.name("pipe").is_some();
             let from = if is_open || is_pipe { end } else { end - 1 };
-            let args = Args::of(values().from(from), is_open);
+            let name = call.name("name").map_or(&b""[..], |name| name.as_bytes());
+            // `system(%(a b))`, `system(*%w<a b>)` and `os.execute [[a b]]` hold
+            // no quote.
+            let rest = values().from(from);
+            let first = rest.trim_ascii_start();
+            let long = long_text(first).filter(|_| language == Language::Lua);
+            let is_ruby = language == Language::Ruby && matches!(first, [b'%' | b'*', ..]);
+            if !is_pipe && (long.is_some() || is_ruby) {
+                if from < behind_long {
+                    continue;
+                }
+                behind_long = long.map_or(0, |(_, len)| from + rest.len() - first.len() + len);
+                let read = values().args(from, is_open);
+                names.extend(read.iter().flat_map(names_of));
+                calls.push(started_by(name, from, read));
+                continue;
+            }
+            let args = Args::of(rest, is_open);
             values().takes(args.len);
             let raw = &code[from..from + args.len];
-            let name = call.name("name").map_or(&b""[..], |name| name.as_bytes());
             let is_direct = !args.list.is_empty()
                 || name.starts_with(b"spawn")
                 || name.starts_with(b"execFile")
@@ -313,6 +340,24 @@ pub fn of(code: &[u8], language: Language) -> Vec<Started> {
             }
             let commands = args.commands(is_pipe).into_iter();
             found.extend(commands.map(|text| (text, has_shell)));
+        }
+    }
+    // `system cmd`
+    let has_bare = matches!(language, Language::Ruby | Language::Perl);
+    for call in BARE.captures_iter(if has_bare { code } else { b"" }) {
+        let (Some(name), Some(arg)) = (call.name("name"), call.name("arg")) else {
+            continue;
+        };
+        let before = &code[..name.start()];
+        let is_member = before.ends_with(b".") || before.ends_with(b"::");
+        let name = name.as_bytes();
+        if is_bare_call(code, before.len(), arg.start(), language)
+            && modules().starts(name, before, language)
+            && (is_member || !values().defines(name))
+        {
+            let read = values().args(arg.start(), false);
+            names.extend(read.iter().flat_map(names_of));
+            calls.push(started_by(name, arg.start(), read));
         }
     }
     // `r("make")` behind `from subprocess import run as r`
@@ -365,6 +410,19 @@ pub fn of(code: &[u8], language: Language) -> Vec<Started> {
         found.extend(texts(code));
     }
     found
+}
+
+fn names_of(arg: &Arg) -> Vec<Vec<u8>> {
+    let names = arg.value.names().into_iter();
+    names.map(<[u8]>::to_vec).collect()
+}
+
+fn started_by(name: &[u8], at: usize, args: Vec<Arg>) -> Call {
+    let to = To::Program {
+        name: name.to_vec(),
+        has_shell: false,
+    };
+    Call { at, args, to }
 }
 
 fn in_shell(at: usize, value: Value) -> Call {
@@ -597,6 +655,7 @@ fn unescaped(text: &[u8]) -> Vec<u8> {
 fn texts(code: &[u8]) -> Vec<Started> {
     let mut found = Vec::new();
     let mut list: Option<Vec<Vec<u8>>> = None;
+    let mut open_to = [0; 2];
     let mut at = 0;
     while let Some(&c) = code.get(at) {
         // The one in `it's` starts no text, but the one in `f'...'` does.
@@ -607,10 +666,18 @@ fn texts(code: &[u8]) -> Vec<Started> {
         };
         match c {
             b'"' | b'\'' | b'`' if c != b'\'' || !is_inner => {
+                // One in a text that no other one ended is `\'`, and ends at the
+                // same place.
+                let open = &mut open_to[usize::from(c == b'"')];
+                if c != b'`' && at < *open {
+                    at += 1;
+                    continue;
+                }
                 let (text, len) = quoted(&code[at..]);
                 let is_long = len > 1 && code[at + 1..].starts_with(&[c, c]);
                 let is_open = !is_long && c != b'`' && code[at..at + len].contains(&b'\n');
                 if is_open {
+                    *open = at + len - 1;
                     at += 1;
                     continue;
                 }
@@ -749,11 +816,170 @@ mod tests {
             (format!("a{}", "[0].b".repeat(20_000)), "run(c)"),
             (format!("a{}", ".split()".repeat(30_000)), "run(c)"),
             (format!("{}a", "'%s' % ".repeat(20_000)), "run(c)"),
+            (r"\'".repeat(50_000), "run(d)"),
         ] {
             let code = format!("from subprocess import run\nc = {list}\n{run}");
             assert!(!of(code.as_bytes(), Language::Python).is_empty());
         }
         assert!(start.elapsed().as_secs() < 30);
+    }
+
+    // Each name is followed once, however often it leads to itself or to another
+    // one. What the last line adds is still found.
+    #[test]
+    fn names_that_lead_to_each_other_are_followed_once() {
+        use Language::{Js, Python, Ruby};
+        const EACH: &str = "for f in files:\n  run(['a', f])";
+        let options = "if x: files = files + ['b', str(x)]\n";
+        let (list, dict) = ("m = m + [m, ['b', m]]\n", "m = {'x': m, 'y': m}\n");
+        let start = std::time::Instant::now();
+        for times in [30, 300] {
+            let ring = |at: usize| {
+                let (next, other) = ((at + 1) % times, (at + 2) % times);
+                format!("n{at} = n{next} + n{other} + ['b']\n")
+            };
+            let ring: String = (0..times).map(ring).collect::<Vec<_>>().concat();
+            let many = |line: &str| line.repeat(times);
+            for (language, code) in [
+                (
+                    Python,
+                    many("files = files + ['b']\n") + "files += ['z']\n" + EACH,
+                ),
+                (Python, many(options) + "files = files + ['z']\n" + EACH),
+                (Python, many(options) + "files = ['z']\nrun(['a', *files])"),
+                (
+                    Python,
+                    many("files = files + b\nb = b + files\n") + "b = ['z']\n" + EACH,
+                ),
+                (Python, ring + "files = n0 + ['z']\n" + EACH),
+                (
+                    Python,
+                    many("for files in files: pass\n") + "files = ['z']\n" + EACH,
+                ),
+                (
+                    Python,
+                    many(list) + "m = [['a', 'z']]\nfor c, d in m: run([c, d])",
+                ),
+                (Python, many(dict) + "m = {'x': 'z'}\nrun(['a', m[0]])"),
+                (Python, many("c = c + ' ' + c\n") + "c = 'a z'\nrun(c)"),
+                (
+                    Js,
+                    many("files = files.filter(f => f);\n")
+                        + "files = ['z'];\nfor (const f of files) spawnSync('a', [f]);",
+                ),
+                (
+                    Ruby,
+                    many("files = files + %w[b]\n")
+                        + "files = %w[z]\nfiles.each { |f| system 'a', f }",
+                ),
+            ] {
+                let code = match language {
+                    Python => format!("from subprocess import run\n{code}"),
+                    _ => code,
+                };
+                let found = of(code.as_bytes(), language);
+                assert!(said(&found).contains(&"a z"), "{times} times: {code:.300}");
+            }
+        }
+        assert!(start.elapsed().as_secs() < 30);
+    }
+
+    #[test]
+    fn a_format_with_any_braces_is_filled_in() {
+        for (form, given, expected) in [
+            ("a {} b", "'x'", "a x b"),
+            ("a '{{{{.N}}}}' {}", "'x'", "a '{{.N}}' x"),
+            ("{{\"n\": \"{}\"}}", "'x'", "{\"n\": \"x\"}"),
+            ("a '{{print ${}}}'", "'2'", "a '{print $2}'"),
+            ("a {:>{w}} b", "'x', w=9", "a x b"),
+            ("a {0[k]} {1.k!r:>5}", "'x', 'y'", "a x y"),
+            ("a {} b {", "'x', 'y'", "a x b y"),
+            ("a { b", "'x'", "a x b"),
+            ("a }} } b", "'x'", "a }} } b"),
+            ("a {{ b", "'x'", "a { b"),
+            ("a {} {}", "'x'", "a x _"),
+        ] {
+            let code = format!("c = \"\"\"{form}\"\"\".format({given})\nos.system(c)");
+            let found = of(code.as_bytes(), Language::Python);
+            assert!(said(&found).contains(&expected), "{form}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn a_call_without_a_parenthesis_is_read_like_one_with_it() {
+        use Language::{Lua, Perl, Ruby};
+        for (language, code) in [
+            (Ruby, "c = 'a z'\nsystem c"),
+            (Ruby, "c = 'a z'\nexec c if x"),
+            (Ruby, "c = 'a z'\nok = system c, chdir: x"),
+            (Ruby, "c = %w[a z]\nsystem *c"),
+            (Ruby, "system *%w[a z]"),
+            (Ruby, "system %(a z)"),
+            (Ruby, "system(%(a z))"),
+            (Ruby, "system(*%w<a z>)"),
+            (Ruby, "system(*%w[a], *%w[z])"),
+            (Ruby, "c = %w[a]\nsystem *c, 'z'"),
+            (Ruby, "exec %q{a z}"),
+            (Ruby, "c = 'z'\nsystem %[a #{c}]"),
+            (Ruby, "o, s = Open3.capture2e *%w[a z]"),
+            (Ruby, "['a z'].each do |c| system c end"),
+            (
+                Ruby,
+                "def f(c)\n  puts c\n  system c or abort\nend\nx = 'a z'\nf x",
+            ),
+            (Perl, "my $c = 'a z';\nsystem $c;"),
+            (Perl, "my @c = ('a', 'z');\nexec @c or die;"),
+            (Perl, "system qw(a z);"),
+            (Lua, "os.execute [[a z]]"),
+            (Lua, "os.execute([==[a z]==])"),
+            (Lua, "local c = [[a z]]\nos.execute(c)"),
+        ] {
+            let found = of(code.as_bytes(), language);
+            let mut sure = found.iter().filter(|one| one.is_sure);
+            assert!(sure.any(|one| one.text == b"a z"), "{code}: {found:?}");
+        }
+        // The names in a text, a comment, and of other things.
+        for (language, code) in [
+            (Ruby, "# system c"),
+            (Ruby, "x = 1 # then system c"),
+            (Ruby, "puts 'the operating system c is'"),
+            (Ruby, "puts \"use exec c, or not\""),
+            (Ruby, "system = c\nputs system"),
+            (Ruby, "file_system c\ndb.exec c"),
+            (Ruby, "def system c\nend"),
+            (Ruby, "x\n=begin\n  system c\n=end"),
+            (Perl, "print 1;\n=pod\n\n  system $c\n\n=cut"),
+            (Perl, "print \"the system $c is\";"),
+        ] {
+            let code = format!("c = 'a z'\n{code}");
+            let found = of(code.as_bytes(), language);
+            assert!(found.is_empty(), "{code}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn a_loop_in_a_function_takes_what_the_call_gives() {
+        for (language, code) in [
+            (
+                Language::Python,
+                "def f(h, cs):\n  for c in cs:\n    subprocess.run(['a', h, c])\nf('h', ['x', 'z'])",
+            ),
+            (
+                Language::Python,
+                "def f(*cs):\n  for c in cs:\n    subprocess.run(['a', 'h', c])\nf('x', 'z')",
+            ),
+            (
+                Language::Js,
+                "const f = (cs) => cs.forEach(c => spawnSync('a', ['h', c]));\nf(['x', 'z'])",
+            ),
+            (
+                Language::Ruby,
+                "def f(cs)\n  cs.each { |c| system('a', 'h', c) }\nend\nf(%w[x z])",
+            ),
+        ] {
+            let found = of(code.as_bytes(), language);
+            assert!(said(&found).contains(&"a h z"), "{code}: {found:?}");
+        }
     }
 
     // Once too much was read, a call is still read by itself.
