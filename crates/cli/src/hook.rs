@@ -323,7 +323,12 @@ impl Hook {
             "off" => Ok(()),
             _ => guard.check_prompt(text),
         };
-        let blocked = match guard.check_mentions(text, &self.world()) {
+        let mut world = self.world();
+        // The folder of the hook need not be that of the session.
+        if self.input.text("cwd").is_empty() {
+            world.cwd = b"";
+        }
+        let blocked = match guard.check_mentions(text, &world) {
             Err(block) => Some(block),
             Ok(()) if mode == "warn" => None,
             Ok(()) => checked.clone().err(),

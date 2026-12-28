@@ -3,7 +3,8 @@ use std::time::{Duration, Instant};
 use super::*;
 
 fn sees(session: &Session, prompt: &str) -> bool {
-    let answer = session.hook(PROMPT, json!({"prompt": prompt}));
+    let cwd = session.path("work");
+    let answer = session.hook(PROMPT, json!({"prompt": prompt, "cwd": cwd}));
     answer.reason() == "protected_file"
 }
 
@@ -41,6 +42,17 @@ fn a_mention_is_found_after_every_blank_and_in_every_name() {
     }
     for prompt in ["@notes.md", "@none.key", "mail me@tls.key", "tls.key"] {
         assert!(!sees(&session, prompt), "{prompt:?}");
+    }
+}
+
+#[test]
+fn a_mention_blocks_where_the_host_names_no_folder() {
+    let session = Session::new("no-folder");
+    for cwd in [Value::Null, json!(""), json!(3), json!(["x"])] {
+        for (prompt, reason) in [("see @notes.md", "check_failed"), ("mail me@a.b", "")] {
+            let answer = session.hook(PROMPT, json!({"prompt": prompt, "cwd": cwd}));
+            assert_eq!(answer.reason(), reason, "{prompt} in {cwd}");
+        }
     }
 }
 
