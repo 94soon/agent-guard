@@ -1,9 +1,10 @@
 //! What the user says about the views of protected files, and the command that
 //! prints one.
 
+use std::env;
 use std::fs;
 use std::io::ErrorKind;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use guard::view::{View, ViewRules};
@@ -21,9 +22,10 @@ const SHOWN: &str = "mask-allow-keys.txt";
 pub fn rules(home: &Path, settings: &Settings) -> Result<(ViewRules, Option<String>), String> {
     let folder = home.join(settings::FOLDER);
     let mut rules = ViewRules::default();
-    match fs::read_to_string(folder.join(HIDDEN)) {
+    let file = folder.join(HIDDEN);
+    match fs::read_to_string(&file) {
         Ok(text) => rules.hide(HIDDEN, &text)?,
-        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) if e.kind() == ErrorKind::NotFound && !file.is_symlink() => {}
         Err(e) => return Err(format!("{HIDDEN} cannot be read: {e}")),
     }
     for file in settings.paths(settings::MASK_DENY_VALUES) {
@@ -35,7 +37,12 @@ pub fn rules(home: &Path, settings: &Settings) -> Result<(ViewRules, Option<Stri
     if !file.exists() && !file.is_symlink() {
         return Ok((rules, None));
     }
-    let read = |real| fs::read_to_string(real).map_err(|e| format!("it cannot be read: {e}"));
+    // What a session works on can come from somewhere else.
+    let here = env::current_dir().and_then(|here| here.canonicalize());
+    let read = |real: PathBuf| match &here {
+        Ok(here) if real.starts_with(here) => Err("it is in the working folder".to_owned()),
+        _ => fs::read_to_string(real).map_err(|e| format!("it cannot be read: {e}")),
+    };
     let text = owned::check(&file).and_then(read);
     let shown = text
         .map_err(|why| format!("{SHOWN} does not count: {why}"))

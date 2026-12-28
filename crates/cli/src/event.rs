@@ -166,6 +166,11 @@ impl Input {
         is_shell(&self.tool) && !is_text("command") && !is_text("cmd")
     }
 
+    /// Whether the user wrote something that is not text.
+    pub fn is_unknown_prompt(&self) -> bool {
+        !self.all["prompt"].is_string()
+    }
+
     /// A text beside the input of the tool, empty if there is none.
     pub fn text(&self, name: &str) -> &str {
         first(&self.all, &[name])

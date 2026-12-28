@@ -35,12 +35,24 @@ impl Answer {
             rule: Some(block.reason.code()),
             ..Answer::default()
         };
-        if event == Event::PreTool && host == Host::Claude && reads_reason() {
-            answer.say(json!({"hookSpecificOutput": {
-                "hookEventName": event.name(),
-                "permissionDecision": "deny",
-                "permissionDecisionReason": reason,
-            }}));
+        if host == Host::Claude && reads_reason() {
+            answer.say(match event {
+                Event::PreTool => json!({"hookSpecificOutput": {
+                    "hookEventName": event.name(),
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": reason,
+                }}),
+                // Claude Code would show the prompt again, with what is secret in it.
+                Event::Prompt => json!({
+                    "decision": "block",
+                    "reason": reason,
+                    "hookSpecificOutput": {
+                        "hookEventName": event.name(),
+                        "suppressOriginalPrompt": true,
+                    },
+                }),
+                _ => json!({"decision": "block", "reason": reason}),
+            });
         }
         answer.stderr = reason + "\n";
         answer
@@ -251,6 +263,16 @@ fn stand_in(input: &[u8]) -> Value {
             "filePath": call.tool_input["file_path"], "content": "?",
             "numLines": 1, "startLine": 1, "totalLines": 1,
         }}),
+        "Agent" | "Task" => json!({
+            "status": "completed", "prompt": "?", "agentId": "?",
+            "content": [{"type": "text", "text": "?"}],
+            "totalToolUseCount": 0, "totalDurationMs": 0, "totalTokens": 0,
+            "usage": {"input_tokens": 0, "output_tokens": 0},
+        }),
+        "WebFetch" => json!({
+            "bytes": 0, "code": 200, "codeText": "?", "result": "?",
+            "durationMs": 0, "url": "?",
+        }),
         tool if tool.starts_with("mcp__") => json!([{"type": "text", "text": "?"}]),
         // Most calls are shell commands.
         _ => json!({
@@ -365,6 +387,8 @@ mod tests {
         for (tool, form) in [
             ("Bash", "/stdout"),
             ("Read", "/file/content"),
+            ("Agent", "/content/0/text"),
+            ("WebFetch", "/result"),
             ("mcp__docs__read", "/0/text"),
         ] {
             let input = format!(

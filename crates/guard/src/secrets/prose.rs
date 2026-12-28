@@ -1,0 +1,123 @@
+//! Tells words that say something about a secret from its value.
+
+use std::sync::LazyLock;
+
+use regex::bytes::Regex;
+use secret_filter::{Class, Found, Origin};
+
+/// How many lines below a value may hold the real one.
+const LINES_BELOW: usize = 2;
+
+/// What can stand in the place of a value. Folders and names are made of words,
+/// because longer ones can be random letters.
+static WORDS: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r"(?x)^(?:
+            (?:~|\.{1,2})?(?:/\.?[A-Za-z]{1,15}(?:[._-][A-Za-z]{1,15}){0,4}){2,8}
+            | (?:GET|PUT|POST|PATCH|DELETE|HEAD)\x20
+              (?:/(?:v[0-9]{1,2}|\{[A-Za-z_]{1,15}\}|:?[A-Za-z]{1,15}(?:[_-][A-Za-z]{1,15}){0,4})){2,8}
+            | _?(?:present|unknown)_?
+        )$",
+    )
+});
+/// The first word of a sentence about a secret.
+static FIRST: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r"(?x)^(?:
+            must|should|shall|may|can|cannot|will|is|was|has|needs
+            | [A-Z0-9]{1,5}[A-Z]-[0-9]{1,6}[^\x00-\x7F]{0,4}
+        )$",
+    )
+});
+static MORE_WORDS: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[ \t]+\p{L}+[ \t]+\p{L}+"));
+static COMMIT: LazyLock<Regex> = LazyLock::new(|| pattern(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})\.$"));
+static NAMES_COMMIT: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(r"(?i)[ \t](?:commit|sha|rev|revision|merge|head|tree)[ \t]*:[ \t]{1,3}$")
+});
+/// A word that can be a value.
+static VALUE: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(r"[A-Za-z]{16}|[A-Za-z][0-9]|[0-9][A-Za-z]|[0-9]{5}|[A-Za-z0-9][@#$%^&*!+][A-Za-z0-9]")
+});
+
+fn pattern(text: &str) -> Regex {
+    Regex::new(text).expect("the pattern can be read")
+}
+
+/// Whether what stands behind a secret name is a sentence, a path or a commit id.
+///
+/// It is only that if nothing near it looks like a value, because the name can
+/// belong to that one.
+pub fn says_no_value(text: &[u8], found: &Found) -> bool {
+    let value = &text[found.start..found.end];
+    let line = memchr::memrchr(b'\n', &text[..found.start]).map_or(0, |at| at + 1);
+    let before = &text[line..found.start];
+    if found.rule == "generic-api-key" && found.origin == Origin::Gitleaks {
+        return COMMIT.is_match(value) && NAMES_COMMIT.is_match(before);
+    }
+    if found.origin != Origin::SecretFilter || found.class == Class::Key {
+        return false;
+    }
+    let after = &text[found.end..];
+    let is_sentence = || {
+        FIRST.is_match(value)
+            && before.trim_ascii_end().ends_with(b":")
+            && MORE_WORDS.is_match(after)
+    };
+    let mut near = after.split(|b| *b == b'\n').take(1 + LINES_BELOW);
+    (WORDS.is_match(value) || is_sentence()) && !near.any(|line| VALUE.is_match(line))
+}
+
+#[cfg(test)]
+mod tests {
+    use secret_filter_fake::{fake, seed};
+
+    use crate::secrets::Scanner;
+
+    #[test]
+    fn words_about_a_secret_pass_and_a_value_near_them_does_not() {
+        let scanner = Scanner::default();
+        let passes = |text: &str| scanner.find_in_prompt(text.as_bytes()).unwrap().is_empty();
+        let value = fake("assigned-value", seed());
+        for text in [
+            "API_TOKEN=~/keys/api_token",
+            "API_TOKEN=/run/secrets/api_token",
+            "`API_TOKEN=../keys/api-token.txt`",
+            "API_TOKEN=/run/secrets/a\nDB_PASSWORD=/run/secrets/b",
+            "- login client secret: must be rotated monthly and never logged",
+            "- setClientSecret: AUTH-1234 인수 조건을 따른다.",
+            "- setClientSecret: 12A-3456의 인수 조건을 따른다.",
+            "client secret: `PUT /v1/clients/{id}/secret` must store the new value",
+            "secret: present",
+            "API_TOKEN=_unknown_",
+        ] {
+            assert!(passes(text), "{text}");
+            for more in [" VALUE", "\nVALUE", "\n\nVALUE"] {
+                let more = more.replace("VALUE", value.value());
+                assert!(!passes(&format!("{text}{more}")), "{text} with a value");
+            }
+        }
+        for text in [
+            "password: AUTH-1234",
+            "API_TOKEN=/quietharbor",
+            "API_TOKEN=/run/quietharborstonebridge",
+            "client secret: must",
+            "client secret: `PUT /v1/quietharborstonebridge`",
+            "passphrase: correct horse battery staple",
+        ] {
+            assert!(!passes(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_commit_id_may_end_a_sentence() {
+        let scanner = Scanner::default();
+        let id = "0123456789abcdef0123456789abcdef01234567";
+        let passes = |text: &str| {
+            let found = scanner.find_in_input(text.as_bytes(), None);
+            found.unwrap().is_empty()
+        };
+        assert!(passes(&format!("The token fix commit: {id}.")));
+        assert!(!passes(&format!("The token: {id}.")));
+        assert!(!passes(&format!("The token fix commit: {id}.x")));
+    }
+}

@@ -1066,15 +1066,23 @@ impl Judge<'_> {
         let (Some(value), Fact::Known(name)) = (literal(word), &command.name) else {
             return false;
         };
+        // Only where the call starts or below: elsewhere is another repository.
+        let below = command
+            .cwd
+            .one()
+            .and_then(|now| now.strip_prefix(self.world.cwd));
+        let file = match below {
+            Some(b"") => value.to_vec(),
+            Some([b'/', below @ ..]) if !value.starts_with(b"/") => [below, b"/", value].concat(),
+            _ => return false,
+        };
         command.trusted
-            // Only where the call starts: a command before may have moved it.
-            && command.cwd.one() == Some(self.world.cwd)
             && word.from == 0
             && READERS.contains(&&name[..])
             // No command before this one may have changed the file.
             && command.cwd.made == Made::Nothing
             && self.names.literal(value)
-            && self.names.lists.is_committed(value, self.world.folder(), self.world.path)
+            && self.names.lists.is_committed(&file, self.world.folder(), self.world.path)
     }
 
     // Whether a program that is not in the table gets this one word, which holds

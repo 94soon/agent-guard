@@ -78,11 +78,15 @@ impl Hook {
             return Err(why);
         }
         let mut guard = guard(run.host, &home, &settings)?;
-        if run.event == Event::PreTool {
+        if matches!(run.event, Event::PreTool | Event::PostTool) {
             for mut added in rules::of_user(&home)? {
                 // Each use of an exception has to be in the log.
                 if settings.is_off(settings::LOG_MODE) {
                     added.allows.clear();
+                }
+                // The others judged the call before it ran.
+                if run.event == Event::PostTool {
+                    added.rules.clear();
                 }
                 guard.add(added);
             }
@@ -221,11 +225,19 @@ impl Hook {
     }
 
     fn check_changes_of_call(&self) -> Result<(), Block> {
-        let (guard, tool) = (&self.guard, &self.input.tool);
-        match guard.may_change_files(tool, self.input.command(), &self.world()) {
-            true => guard.check_changes(&self.input.folder, &self.path),
-            false => Ok(()),
+        let (guard, tool, input) = (&self.guard, &self.input.tool, &self.input.tool_input);
+        if !guard.may_change_files(tool, self.input.command(), &self.world()) {
+            return Ok(());
         }
+        thread::scope(|scope| {
+            let written = scope.spawn(|| guard.check_written(tool, input, &self.world()));
+            let changes = guard.check_changes(&self.input.folder, &self.path);
+            let written = written.join().expect("a panic ends the program");
+            match changes {
+                Err(block) if block.reason == Reason::SecretValue => Err(block),
+                changes => written.and(changes),
+            }
+        })
     }
 
     fn check_result(&self, mut result: Value) -> Answer {
@@ -300,6 +312,10 @@ impl Hook {
 
     fn prompt(&mut self) -> Result<Answer, Block> {
         let guard = &self.guard;
+        if self.input.is_unknown_prompt() {
+            let why = "the prompt is no text, so nothing could read it";
+            return Err(Block::check_failed(why));
+        }
         let text = self.input.text("prompt");
         let session = self.input.text("session_id");
         let mode = self.settings.word(settings::PROMPT_GUARD_MODE);
@@ -312,8 +328,7 @@ impl Hook {
             Ok(()) if mode == "warn" => None,
             Ok(()) => checked.clone().err(),
         };
-        if let Some(block) = blocked {
-            let mut answer = Answer::blocked(self.host, self.event, &block);
+        if let Some(mut block) = blocked {
             // The names in the frame are said again, so they must hold no secret.
             let is_clean = |i: &Injected| guard.check_prompt(&i.told_to_agent()).is_ok();
             if let Some(injected) = Injected::read(text).filter(is_clean) {
@@ -321,12 +336,10 @@ impl Hook {
                 let note = old.ok().flatten().unwrap_or_default() + &injected.told_to_agent();
                 // The next prompt says nothing of it then.
                 if self.state.keep(injected::NOTE, session, &note).is_ok() {
-                    answer.stderr = answer.stderr.trim_end().to_owned();
-                    answer.stderr += &injected.told_to_user();
-                    answer.stderr += "\n";
+                    block.text += &injected.told_to_user();
                 }
             }
-            return Ok(answer);
+            return Ok(Answer::blocked(self.host, self.event, &block));
         }
         let note = self.state.take(injected::NOTE, session);
         let note = note.ok().flatten().unwrap_or_default();
@@ -479,6 +492,12 @@ pub fn guard(host: Host, home: &Path, settings: &Settings) -> Result<Guard, Stri
     };
     let mut lists =
         read(settings::DENY_READ_PATHS)?.map_or_else(Lists::default, |t| Lists::new(&t));
+    if lists.is_empty() {
+        return Err(
+            "the file in AGENT_GUARD_DENY_READ_PATHS names no file, so nothing would be protected"
+                .to_owned(),
+        );
+    }
     lists.allows_committed = settings.word(settings::TRACKED_FILE_EXCEPTION) == "on";
     lists.in_any_case = settings.word(settings::DENY_ANY_CASE) == "on";
     lists.also_unnamed = settings.word(settings::DENY_GLOB_READS) == "on";

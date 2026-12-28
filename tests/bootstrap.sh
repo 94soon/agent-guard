@@ -201,6 +201,17 @@ grep -q 'symlink or special file' "$CASE_ROOT/err"
 installed_state_unchanged
 check 'an archive with a link in it changes nothing'
 
+for name in extra .extra; do
+  mkdir -p "$CASE_ROOT/with$name"
+  tar -xzf "$CASE_ROOT/valid.tar.gz" -C "$CASE_ROOT/with$name"
+  : >"$CASE_ROOT/with$name/$name"
+  offer "$CASE_ROOT/with$name"
+  refused install_again
+  grep -q "unexpected entry: $name" "$CASE_ROOT/err"
+  installed_state_unchanged
+done
+check 'an archive with a file that no release has changes nothing'
+
 cp "$CASE_ROOT/valid.tar.gz" "$CASE_ROOT/download/agent-guard-2.0.0.tar.gz"
 refused install_again
 installed_state_unchanged

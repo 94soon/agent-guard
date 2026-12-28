@@ -70,7 +70,7 @@ impl Lists {
     pub fn new(protected: &str) -> Self {
         let lines = protected
             .lines()
-            .filter(|line| !line.is_empty() && !line.starts_with('#'));
+            .filter(|line| !line.trim().is_empty() && !line.starts_with('#'));
         let entry = |line| {
             let name = without_brackets(line);
             Entry {
@@ -86,6 +86,11 @@ impl Lists {
             in_any_case: true,
             also_unnamed: true,
         }
+    }
+
+    /// Whether it protects nothing.
+    pub fn is_empty(&self) -> bool {
+        self.protected.is_empty()
     }
 
     /// Also protects the files of another list, which an added rule names.

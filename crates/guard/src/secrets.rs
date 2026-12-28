@@ -4,8 +4,7 @@
 //!
 //! | Place | Findings |
 //! |---|---|
-//! | A prompt | all of them |
-//! | Tool output, which is masked | those of [`Class::Key`] and [`Class::Assigned`], and all that block an edit |
+//! | A prompt, and tool output, which is masked | all of them |
 //! | A command, an edit and the repository | those of the rules of gitleaks, of the user, and in `OWN_RULES_THAT_BLOCK` |
 //!
 //! Personal data, which only an added rule finds, is masked in output and passes
@@ -16,12 +15,14 @@
 //! built-in one found.
 
 mod config;
+mod prose;
 
 use std::fmt;
 use std::fs;
 use std::io::ErrorKind;
 use std::ops::Range;
 use std::path::Path;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use secret_filter::{Class, Filter, FindOptions, Found, MAX_INPUT_BYTES, Origin};
@@ -66,6 +67,18 @@ const OWN_RULES_THAT_BLOCK: [&str; 3] = [
     "generic-joined-reference-id",
     "vendor-token",
 ];
+
+/// Rules for a value that does not stand right behind its name. They act as
+/// those of `secret-filter` with the class `Guess` do, but block no edit.
+fn beside_names() -> Filter {
+    // The words of the names, with what may stand before and behind them.
+    const NAME: &str = r"[\w.-]*(?:passw(?:or)?d|passphrase|db[_-]?pass|secret|token|(?:secret|session|api|access|private|signing|encryption)[_-]?key|credential|bearer|webhook|[_-](?:pat|pwd))(?:[_-][a-z0-9]+)*";
+    const KEYWORDS: &str = r#"["passw", "passphrase", "dbpass", "db_pass", "db-pass", "secret", "token", "sessionkey", "session_key", "session-key", "apikey", "api_key", "api-key", "accesskey", "access_key", "access-key", "privatekey", "private_key", "private-key", "signingkey", "signing_key", "signing-key", "encryptionkey", "encryption_key", "encryption-key", "credential", "bearer", "webhook", "_pat", "-pat", "_pwd", "-pwd"]"#;
+    let rules = include_str!("secrets/beside-names.toml")
+        .replace("KEYWORDS", KEYWORDS)
+        .replace("NAME", NAME);
+    Filter::with_configs(&[&rules]).expect("the rules of this crate can be read")
+}
 
 /// How a larger text is cut: the size of a piece, and what two pieces share.
 const PIECE_BYTES: usize = MAX_INPUT_BYTES / 2;
@@ -130,6 +143,7 @@ pub struct Scanner {
     /// A repository with more new text than this is not looked through.
     pub most_new_bytes: usize,
     filter: Filter,
+    beside_names: OnceLock<Filter>,
     // The built-in rules, when the user's configuration goes without them.
     // Output is masked by them all the same.
     for_output: Option<Filter>,
@@ -143,6 +157,7 @@ impl Default for Scanner {
         Scanner {
             most_new_bytes: NEW_BYTES,
             filter: Filter::builtin(),
+            beside_names: OnceLock::new(),
             for_output: None,
             added: Vec::new(),
         }
@@ -167,6 +182,7 @@ impl Scanner {
         Ok(Scanner {
             most_new_bytes: NEW_BYTES,
             filter,
+            beside_names: OnceLock::new(),
             for_output: (!layers.has_default_rules).then(Filter::builtin),
             added: Vec::new(),
         })
@@ -239,6 +255,9 @@ impl Scanner {
         let options = FindOptions::default();
         let mut found = find(&self.filter, text, &options)?;
         if found.is_empty() {
+            found = find(self.beside_names.get_or_init(beside_names), text, &options)?;
+        }
+        if found.is_empty() {
             let added = self.find_added(text, &options, &mut found);
             found.retain(|item| item.class != Class::Personal);
             if found.is_empty() {
@@ -258,8 +277,9 @@ impl Scanner {
         if let Some(filter) = &self.for_output {
             found.extend(find(filter, text, &FindOptions::default())?);
         }
+        let beside_names = self.beside_names.get_or_init(beside_names);
+        found.extend(find(beside_names, text, &FindOptions::default())?);
         self.find_added(text, &FindOptions::default(), &mut found)?;
-        found.retain(|item| item.class != Class::Guess || blocks(item));
         Ok(found)
     }
 
@@ -362,7 +382,9 @@ pub fn explain_rules(text: &str) -> Result<Vec<Explained>, String> {
 fn find(filter: &Filter, text: &[u8], options: &FindOptions<'_>) -> Result<Vec<Found>, Error> {
     let search = |text| {
         let found = filter.find(text, options);
-        found.map_err(|error| Error(error.to_string()))
+        let mut found = found.map_err(|error| Error(error.to_string()))?;
+        found.retain(|item| !prose::says_no_value(text, item));
+        Ok(found)
     };
     if text.len() <= MAX_INPUT_BYTES {
         return search(text);

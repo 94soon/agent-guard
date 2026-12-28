@@ -47,6 +47,10 @@ fn run(plugin: &common::Folder, host: &str, event: &str) -> Output {
 }
 
 fn answer(command: &mut Command) -> Output {
+    answer_to("the input", command)
+}
+
+fn answer_to(input: &str, command: &mut Command) -> Output {
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -54,7 +58,7 @@ fn answer(command: &mut Command) -> Output {
         .spawn()
         .unwrap();
     // A program that ends early leaves the input unread.
-    _ = child.stdin.take().unwrap().write_all(b"the input");
+    _ = child.stdin.take().unwrap().write_all(input.as_bytes());
     child.wait_with_output().unwrap()
 }
 
@@ -164,6 +168,29 @@ fn the_command_starts_the_program_through_links() {
     let output = answer(Command::new(without.path().join("bin/agent-guard")).arg("check"));
     assert_eq!(output.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&output.stderr).contains("there is no program for"));
+}
+
+#[test]
+fn a_withheld_output_has_the_form_of_its_tool() {
+    for (name, program) in [("no-program", None), ("empty-program", Some(""))] {
+        let plugin = plugin(name, program);
+        for (tool, form) in [
+            ("Bash", "/stdout"),
+            ("Read", "/file/content"),
+            ("mcp__docs__read", "/0/text"),
+        ] {
+            let input = serde_json::json!({
+                "tool_name": tool, "tool_response": "\"tool_name\":\"Bash\"\n",
+            });
+            let run = plugin.path().join("hooks/run");
+            let mut command = Command::new("sh");
+            command.arg(run).args(["claude", "hook-post-tool"]);
+            let output = answer_to(&input.to_string(), &mut command);
+            let answer: Value = serde_json::from_slice(&output.stdout).unwrap();
+            let result = &answer["hookSpecificOutput"]["updatedToolOutput"];
+            assert_eq!(result.pointer(form).unwrap(), "[REDACTED]", "{tool}");
+        }
+    }
 }
 
 #[test]
