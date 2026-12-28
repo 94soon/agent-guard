@@ -401,6 +401,18 @@ fn reads(text: &[u8]) -> bool {
     words.any(|word| is_one_of(basename(word), READERS))
 }
 
+// Whether a text names a program that copies the files it is given, or sends
+// them to a server.
+fn copies(text: &[u8]) -> bool {
+    let mut words = text.split(|b| b.is_ascii_whitespace() || b"'\"`;|&()".contains(b));
+    let uploads =
+        |word: &[u8]| word.starts_with(b"-T") || word == b"--upload-file" || word.contains(&b'@');
+    words
+        .clone()
+        .any(|word| is_one_of(basename(word), "cp scp rsync"))
+        || words.clone().any(|word| basename(word) == b"curl") && words.any(uploads)
+}
+
 // `git grep` and `git ls-files`.
 fn subcommand<'a>(args: &[Arg<'a>]) -> &'a [u8] {
     let mut args = args.iter();
@@ -466,6 +478,13 @@ impl Searches<'_> {
                     piped = false;
                 }
                 Kind::Compound(_, inner) => {
+                    let raw = &text[node.span.clone()];
+                    // `ls -a | while read f; do cat "$f"; done`
+                    if piped && holds(raw, b"read ") && self.opens(raw) {
+                        for lister in &before {
+                            self.lister(lister, text, own, mentions(raw, true));
+                        }
+                    }
                     self.nodes(inner, text, own);
                     piped = false;
                 }
@@ -479,6 +498,11 @@ impl Searches<'_> {
                 _ => {}
             }
         }
+    }
+
+    // Whether a text opens the files it is told the names of.
+    fn opens(&self, text: &[u8]) -> bool {
+        mentions(text, false) || self.also_readers && (reads(text) || copies(text))
     }
 
     // Text that is not read as commands, though it may be some.
@@ -548,9 +572,7 @@ impl Searches<'_> {
         let raw = &text[words[at].span.start..words[words.len() - 1].span.end];
         // Where a name is not trusted, no command behind it is read.
         let xargs = name == b"xargs" || command.has_wrapper("xargs");
-        let also_readers = self.also_readers;
-        let opens = |raw| mentions(raw, false) || also_readers && reads(raw);
-        if xargs && opens(raw) {
+        if xargs && self.opens(raw) {
             // The files it searches are the ones a command before it lists.
             let known = self.found.len();
             for lister in before {
@@ -564,7 +586,7 @@ impl Searches<'_> {
             }
         }
         if name == b"find" {
-            if words.iter().any(|w| find::runs(literal(w))) && opens(raw) {
+            if words.iter().any(|w| find::runs(literal(w))) && self.opens(raw) {
                 self.lister(command, text, own, mentions(raw, true));
             }
             return;
