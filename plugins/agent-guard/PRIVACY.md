@@ -1,6 +1,6 @@
 # Privacy and Data Handling
 
-Last updated: 2026-12-27
+Last updated: 2026-12-28
 
 Agent Guard works on your computer. It sends nothing anywhere: there is no Agent
 Guard service, account, telemetry, crash report or analytics. It keeps no text that
@@ -67,6 +67,9 @@ the hooks. Codex may connect to its own services when it starts. Set
 - Disable or uninstall the plugin to stop all hooks.
 - Set `AGENT_GUARD_LOG_MODE=off` to keep no log.
 - Delete `~/.local/state/agent-guard` to remove what is stored.
+- If you used the first candidate of 4.0, delete `~/.local/state/agent-guard-compare`
+  too. It holds the times and results of the calls that the candidate compared, and
+  nothing uses it any more. If you set `XDG_STATE_HOME`, both folders are there.
 
 Report a vulnerability as [SECURITY.md](SECURITY.md) says. For questions, see
 [SUPPORT.md](SUPPORT.md).

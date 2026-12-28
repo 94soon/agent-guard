@@ -637,3 +637,30 @@ fn each_run_is_logged_unless_the_log_is_off() {
     session.send("hook-pre-tool", &bash("ls").to_string(), &off);
     assert_eq!(count(&folder), 2);
 }
+
+#[test]
+fn no_other_variable_turns_the_log_or_a_check_off() {
+    // The first candidate of 4.0 kept nothing where this was set.
+    let compare = [("AGENT_GUARD_COMPARE", "1")];
+    for host in HOSTS {
+        let session = Session::new("compare", host);
+        session.write(".env", "A=1\n");
+        let send =
+            |command: &str| session.send("hook-pre-tool", &bash(command).to_string(), &compare);
+        assert_eq!(send("cat .env").code, 2);
+        assert_eq!(send("rg x").code, 0);
+        let folder = session.folder.path().join(".local/state/agent-guard");
+        let names = |folder: &Path| -> Vec<String> {
+            let entries = fs::read_dir(folder).unwrap();
+            let name = |entry: std::io::Result<fs::DirEntry>| entry.unwrap().file_name();
+            entries
+                .map(|entry| name(entry).to_string_lossy().into_owned())
+                .collect()
+        };
+        let runs = names(&folder);
+        let runs = runs.iter().filter(|name| name.starts_with("event-"));
+        assert_eq!(runs.count(), 2, "{host}");
+        // What the search left out, for the check after it.
+        assert_eq!(names(&folder.join("notes")).len(), 1, "{host}");
+    }
+}
