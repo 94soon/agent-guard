@@ -448,6 +448,9 @@ fn a_prompt_passes_by_the_mode_of_the_user() {
             0
         );
         assert_eq!(send().code, 2, "seed {}", seed());
+        for unread in [json!({"prompt": ["hi"]}), json!({})] {
+            assert_eq!(session.hook("hook-user-prompt", unread).code, 2);
+        }
         session.set("AGENT_GUARD_PROMPT_GUARD_MODE=warn\n");
         let warned = send();
         assert_eq!(warned.code, 0);
@@ -471,6 +474,11 @@ fn a_mention_of_a_protected_file_blocks_in_claude_code_only() {
         session.set("AGENT_GUARD_PROMPT_GUARD_MODE=off\n");
         let answer = session.hook("hook-user-prompt", json!({"prompt": "see @.env"}));
         assert_eq!(answer.code, code, "{host}");
+        // Nothing tells which file it is.
+        let prompt = json!({"prompt": "see @a", "cwd": "gone"});
+        assert_eq!(session.hook("hook-user-prompt", prompt).code, code);
+        let prompt = json!({"prompt": "to a@example.com", "cwd": "gone"});
+        assert_eq!(session.hook("hook-user-prompt", prompt).code, 0);
     }
 }
 

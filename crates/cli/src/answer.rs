@@ -263,6 +263,16 @@ fn stand_in(input: &[u8]) -> Value {
             "filePath": call.tool_input["file_path"], "content": "?",
             "numLines": 1, "startLine": 1, "totalLines": 1,
         }}),
+        "Agent" | "Task" => json!({
+            "status": "completed", "prompt": "?", "agentId": "?",
+            "content": [{"type": "text", "text": "?"}],
+            "totalToolUseCount": 0, "totalDurationMs": 0, "totalTokens": 0,
+            "usage": {"input_tokens": 0, "output_tokens": 0},
+        }),
+        "WebFetch" => json!({
+            "bytes": 0, "code": 200, "codeText": "?", "result": "?",
+            "durationMs": 0, "url": "?",
+        }),
         tool if tool.starts_with("mcp__") => json!([{"type": "text", "text": "?"}]),
         // Most calls are shell commands.
         _ => json!({
@@ -377,6 +387,8 @@ mod tests {
         for (tool, form) in [
             ("Bash", "/stdout"),
             ("Read", "/file/content"),
+            ("Agent", "/content/0/text"),
+            ("WebFetch", "/result"),
             ("mcp__docs__read", "/0/text"),
         ] {
             let input = format!(

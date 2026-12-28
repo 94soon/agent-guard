@@ -205,7 +205,13 @@ impl Guard {
             return Ok(());
         }
         let home = Path::new(OsStr::from_bytes(world.home));
-        let mut held = prompt::mentions(text, world.folder(), home)
+        let named = prompt::mentions(text, world.folder(), home);
+        if !named.is_empty() && !world.folder().is_dir() {
+            let why = "the folder of the session is not there, so the files that the prompt names \
+                       with @ cannot be looked up";
+            return Err(Block::check_failed(why));
+        }
+        let mut held = named
             .into_iter()
             .filter(|path| path.exists() || path.is_symlink())
             .map(|path| path.to_string_lossy().into_owned());

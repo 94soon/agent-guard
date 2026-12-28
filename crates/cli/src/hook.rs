@@ -312,6 +312,10 @@ impl Hook {
 
     fn prompt(&mut self) -> Result<Answer, Block> {
         let guard = &self.guard;
+        if self.input.is_unknown_prompt() {
+            let why = "the prompt is no text, so nothing could read it";
+            return Err(Block::check_failed(why));
+        }
         let text = self.input.text("prompt");
         let session = self.input.text("session_id");
         let mode = self.settings.word(settings::PROMPT_GUARD_MODE);
