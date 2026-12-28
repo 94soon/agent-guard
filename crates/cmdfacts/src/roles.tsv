@@ -127,8 +127,8 @@ sh,bash,dash,zsh,ksh,ash	-	-c	program:sh	-
 sh,bash,dash,zsh,ksh,ash	-	1	read	-c
 sh,bash,dash,zsh,ksh,ash	-	stdin	program:sh	-
 eval	-	*	program:sh	-
-ssh	-	-p -i -l -o -F	unknown	-
-ssh	-	-[tTqvAnN46]	flag	-
+ssh	-	-p -i -l -o -F -B -b -c -D -E -e -I -J -L -m -O -Q -R -S -W -w	unknown	-
+ssh	-	-[aACfGgKkMNnqsTtVvXxYy46]	flag	-
 ssh	-	1	url	-
 ssh	-	*	program:sh	-
 ssh	-	stdin	program:sh	-

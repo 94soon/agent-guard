@@ -360,6 +360,7 @@ pub fn assign(name: &[u8], args: &[Arg<'_>]) -> Vec<(Role, usize)> {
     // The operands: their places among the words.
     let mut operands = Vec::new();
     let mut only_operands = false;
+    let joins = |row: &&Row| row.place == "*" && row.role == Some(Role::Program("sh"));
     while out.len() < words.len() {
         let word = words[out.len()];
         // Before the operands have started, it may be any option. The values of
@@ -387,6 +388,9 @@ pub fn assign(name: &[u8], args: &[Arg<'_>]) -> Vec<(Role, usize)> {
             }
             operands.push(out.len());
             out.push((Role::Unknown, 0));
+            // The words that a shell gets as one text are its own, options too.
+            let place = operands.len().to_string();
+            only_operands |= under.iter().any(joins) && !under.iter().any(|r| r.place == place);
             continue;
         };
         if word == b"--" {
