@@ -1,4 +1,4 @@
-use std::os::unix::process::CommandExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -7,15 +7,46 @@ use super::*;
 /// What `doctor` says of a Codex that is this shell script, which can keep what
 /// it hears.
 fn ask_codex(session: &mut Session, script: &str) -> String {
+    let output = doctor(session, script).output().unwrap();
+    let said = String::from_utf8(output.stdout).unwrap();
+    said.lines().filter(|line| line.contains("Codex")).collect()
+}
+
+fn doctor(session: &mut Session, script: &str) -> Command {
     let bin = session.path("bin");
     fs::create_dir(&bin).unwrap();
     let head = "#!/bin/sh\nhear() { read -r line; echo \"$line\" >>\"$HOME/heard\"; }\n";
     common::write_program(&bin.join("codex"), &format!("{head}{script}\n"));
     let path = format!("{}:/usr/bin:/bin", bin.display());
     session.variables.push(("PATH", path));
-    let output = session.command(PROGRAM).arg("doctor").output().unwrap();
-    let said = String::from_utf8(output.stdout).unwrap();
-    said.lines().filter(|line| line.contains("Codex")).collect()
+    let mut doctor = session.command(PROGRAM);
+    doctor.arg("doctor");
+    doctor
+}
+
+/// A Codex that never answers, and tells the id of a program that it started.
+const HANGS: &str = "sleep 60 & echo $! >\"$HOME/draft\"; mv \"$HOME/draft\" \"$HOME/pid\"; wait";
+
+/// Waits for the end of the program that `HANGS` started.
+fn wait_for_its_end(session: &Session) {
+    let start = Instant::now();
+    let pid = fs::read_to_string(session.path("pid")).unwrap();
+    let is_there = || {
+        let mut ps = Command::new("ps");
+        let ps = ps.args(["-o", "stat=", "-p", pid.trim()]).output().unwrap();
+        let state = String::from_utf8(ps.stdout).unwrap();
+        // What ended can wait for its parent to notice.
+        !state.trim().is_empty() && !state.starts_with('Z')
+    };
+    while is_there() {
+        assert!(start.elapsed() < Duration::from_secs(20), "{pid}");
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn send(signal: i32, child: &Child) {
+    // SAFETY: the call takes no pointers, and nobody waited for the child yet.
+    assert_eq!(unsafe { libc::kill(child.id() as i32, signal) }, 0);
 }
 
 /// A Codex that lists the hooks of the plugin, `change` with each.
@@ -87,22 +118,56 @@ fn a_codex_that_does_not_answer_is_never_said_to_trust_the_hooks() {
 #[test]
 fn a_codex_that_hangs_is_ended_with_the_programs_it_started() {
     let start = Instant::now();
-    let hangs = "sleep 60 & echo $! >\"$HOME/pid\"; wait";
     let mut session = Session::new("codex-hangs");
-    let said = ask_codex(&mut session, hangs);
+    let said = ask_codex(&mut session, HANGS);
     assert!(start.elapsed() < Duration::from_secs(20));
     assert!(said.contains("it did not answer initialize"), "{said}");
-    let pid = fs::read_to_string(session.path("pid")).unwrap();
-    let is_there = || {
-        let mut ps = Command::new("ps");
-        let ps = ps.args(["-o", "stat=", "-p", pid.trim()]).output().unwrap();
-        let state = String::from_utf8(ps.stdout).unwrap();
-        // What ended can wait for its parent to notice.
-        !state.trim().is_empty() && !state.starts_with('Z')
-    };
-    while is_there() {
-        assert!(start.elapsed() < Duration::from_secs(20), "{pid}");
-        thread::sleep(Duration::from_millis(50));
+    wait_for_its_end(&session);
+}
+
+#[test]
+fn a_doctor_that_is_ended_leaves_no_codex() {
+    for signal in [libc::SIGHUP, libc::SIGINT, libc::SIGTERM] {
+        let mut session = Session::new(&format!("codex-ended-{signal}"));
+        let mut doctor = doctor(&mut session, HANGS);
+        let mut doctor = doctor.stdout(Stdio::null()).spawn().unwrap();
+        while !session.path("pid").exists() {
+            // It gives Codex 10 seconds.
+            assert_eq!(doctor.try_wait().unwrap(), None);
+            thread::sleep(Duration::from_millis(20));
+        }
+        send(signal, &doctor);
+        assert_eq!(doctor.wait().unwrap().signal(), Some(signal));
+        wait_for_its_end(&session);
+    }
+}
+
+#[test]
+fn a_hook_that_the_host_stops_leaves_no_program() {
+    let session = Session::new("stopped");
+    let run = session.install().join("hooks/run");
+    for shell in ["/bin/sh", "/bin/bash", "/bin/dash", "/bin/zsh"] {
+        if !Path::new(shell).exists() {
+            continue;
+        }
+        let mut hook = session.command(shell);
+        hook.arg(&run)
+            .args(["claude", PRE])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut child = hook.spawn().unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        // More than a pipe holds, so the program reads when this is written. The
+        // input has no end, and the program waits for it.
+        stdin.write_all(&[b' '; 1 << 18]).unwrap();
+        let start = Instant::now();
+        send(libc::SIGTERM, &child);
+        // The output is open for as long as one of them runs.
+        let status = child.wait_with_output().unwrap().status;
+        assert_eq!(status.signal(), Some(libc::SIGTERM), "{shell}");
+        assert!(start.elapsed() < Duration::from_secs(20), "{shell}");
+        drop(stdin);
     }
 }
 

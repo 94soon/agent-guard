@@ -6,13 +6,16 @@ use std::panic;
 use std::process;
 use std::sync::OnceLock;
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use guard::Host;
 
 use crate::answer::{Answer, LATE, unfinished};
 use crate::event::Event;
 use crate::state::{Record, State};
+
+/// How often a run looks whether its caller is still there.
+const LOOK: Duration = Duration::from_millis(100);
 
 /// The status of the first answer.
 static ANSWERED: OnceLock<u8> = OnceLock::new();
@@ -39,8 +42,19 @@ impl Run {
             start: SystemTime::now(),
         };
         panic::set_hook(Box::new(move |_| run.give_up("the program failed")));
+        // SAFETY: the call takes nothing and cannot fail.
+        let caller = || unsafe { libc::getppid() };
+        let first = caller();
         thread::spawn(move || {
-            thread::sleep(event.limit());
+            let start = Instant::now();
+            // A host that stops a hook ends the shell that waits for this program,
+            // and the shell passes no signal on.
+            while start.elapsed() < event.limit() {
+                if caller() != first {
+                    run.give_up("the host stopped it");
+                }
+                thread::sleep(LOOK);
+            }
             run.give_up(LATE);
         });
         run

@@ -8,6 +8,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -43,7 +44,37 @@ pub fn hooks(folder: &Path) -> Hooks {
     ask(folder).map_or_else(Hooks::Unknown, |reply| read(&reply))
 }
 
+/// The group of the server that runs now, or 0.
+static GROUP: AtomicI32 = AtomicI32::new(0);
+
+/// Lets a signal that ends this program end the server too: it has a group of its
+/// own, so that the programs it starts can be ended with it.
+fn end_server_on_signals() {
+    extern "C" fn end(signal: libc::c_int) {
+        let group = GROUP.load(Ordering::SeqCst);
+        // SAFETY: a handler may make these calls, and no call takes a pointer.
+        unsafe {
+            if group > 0 {
+                libc::kill(-group, libc::SIGKILL);
+            }
+            libc::signal(signal, libc::SIG_DFL);
+            libc::raise(signal);
+        }
+    }
+    let end = end as extern "C" fn(libc::c_int);
+    for signal in [libc::SIGHUP, libc::SIGINT, libc::SIGTERM] {
+        // SAFETY: the handler calls nothing that a handler may not call.
+        unsafe {
+            // `nohup` leaves a signal ignored, and it stays so.
+            if libc::signal(signal, end as libc::sighandler_t) == libc::SIG_IGN {
+                libc::signal(signal, libc::SIG_IGN);
+            }
+        }
+    }
+}
+
 fn ask(folder: &Path) -> Result<Value, String> {
+    end_server_on_signals();
     let child = Command::new("codex")
         .arg("app-server")
         // The folder it starts in could choose another configuration.
@@ -78,6 +109,7 @@ struct Server {
 
 impl Server {
     fn new(mut child: Child) -> Self {
+        GROUP.store(child.id() as i32, Ordering::SeqCst);
         let out = BufReader::new(child.stdout.take().unwrap());
         let (sender, lines) = mpsc::channel();
         thread::spawn(move || {
@@ -124,6 +156,7 @@ impl Drop for Server {
         // SAFETY: the call takes no pointers. The group is the one of the child,
         // which nobody waited for yet, so the number is still its own.
         unsafe { libc::kill(-(self.child.id() as i32), libc::SIGKILL) };
+        GROUP.store(0, Ordering::SeqCst);
         _ = self.child.wait();
     }
 }
