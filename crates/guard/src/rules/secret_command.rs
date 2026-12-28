@@ -432,7 +432,12 @@ fn of_command(
         words.push(value);
     }
     starts.into_iter().find_map(|at| {
-        let name = text::basename(&words[at]).to_vec();
+        let name = match &words[at][..] {
+            // `cp a build/env`: programs stand in a folder of their own.
+            path if path.ends_with(b"/env") && !path.ends_with(b"bin/env") => path,
+            path => text::basename(path),
+        };
+        let name = name.to_vec();
         let args: Vec<&[u8]> = words[at + 1..].iter().map(Vec::as_slice).collect();
         // `env` is the name of a folder too: `docker exec x env`, `rm -r env`. A
         // message can say `now printenv HOME is blocked`.
@@ -525,8 +530,17 @@ fn runs_its_words(words: &[Vec<u8>]) -> bool {
         || program == b"git" && starts_a_program(words)
         // npm has a script of this name, which lists the environment.
         || program == b"npm" && {
-            let mut names = words.iter().rev().filter(|w| !w.starts_with(b"-"));
-            names.next().is_some_and(|w| text::is_one_of(w, "run run-script"))
+            let at = words.iter().position(|w| text::is_one_of(w, "run run-script"));
+            let mut behind = at.map_or(&[][..], |at| &words[at + 1..]).iter();
+            at.is_some() && loop {
+                match behind.next() {
+                    Some(w) if text::is_one_of(w, "-w --workspace --prefix") => {
+                        behind.next();
+                    }
+                    Some(w) if w.starts_with(b"-") => {}
+                    last => break last.is_none(),
+                }
+            }
         }
         || words.is_empty() && program == b"yarn"
         || words.len() == 1 && program == b"repeat"
