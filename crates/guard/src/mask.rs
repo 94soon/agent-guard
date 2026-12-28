@@ -285,8 +285,12 @@ fn host_word(path: &[Step<'_>], text: &str) -> Option<bool> {
 /// prints a value a second time without the name that gave it away.
 fn with_copies(text: &[u8], found: &[Found]) -> Result<Vec<Range<usize>>, Error> {
     let mut ranges = merge(found.iter().map(|item| item.start..item.end).collect());
-    let values = ranges.iter().map(|range| &text[range.clone()]);
-    let mut values: Vec<&[u8]> = values.filter(|value| is_distinct(value)).collect();
+    // Two rules can take another part of one value each.
+    let values = found.iter().map(|item| &text[item.start..item.end]);
+    let is_word = |value: &[u8]| value.len() >= 8 && value.iter().all(u8::is_ascii_alphabetic);
+    let mut values: Vec<&[u8]> = values
+        .filter(|value| is_distinct(value) || is_word(value))
+        .collect();
     values.sort_unstable();
     values.dedup();
     if values.is_empty() {
@@ -321,12 +325,24 @@ pub(crate) fn is_distinct(value: &[u8]) -> bool {
 
 /// Whether no letter, digit, `_` or `-` touches the range. A value of words,
 /// such as `my-service`, is otherwise part of a longer name. The letter of an
-/// escape like `\n` does not count.
+/// escape like `\n` does not count, nor an option such as `-p`, nor the `-` of a
+/// default as in `${NAME:-value}`.
 fn stands_alone(text: &[u8], range: &Range<usize>) -> bool {
     let in_name = |b: &u8| b.is_ascii_alphanumeric() || b"_-".contains(b);
     let before = &text[..range.start];
-    let escape = matches!(before, [.., b'\\', letter] if letter.is_ascii_alphabetic());
-    (escape || !before.last().is_some_and(in_name)) && !text.get(range.end).is_some_and(in_name)
+    let is_apart = match before {
+        [.., b':', b'-'] => true,
+        [.., b'\\', letter] | [.., b' ' | b'\t' | b'\n', b'-', letter] => {
+            letter.is_ascii_alphabetic() || !in_name(letter)
+        }
+        [name @ .., b'-'] => {
+            let is_part = |b: &u8| b.is_ascii_alphanumeric() || *b == b'_';
+            let start = name.iter().rposition(|b| !is_part(b));
+            start.is_some_and(|at| name[..=at].ends_with(b"${") && at + 1 < name.len())
+        }
+        _ => !before.last().is_some_and(in_name),
+    };
+    is_apart && !text.get(range.end).is_some_and(in_name)
 }
 
 /// Sorts the ranges and joins those that overlap.
@@ -428,6 +444,13 @@ mod tests {
             ("quiet-harbor", "quiet-harbor_x", "quiet-harbor_x"),
             ("quiet-harbor", "the-quiet-harbor", "the-quiet-harbor"),
             ("quiet-harbor", "nquiet-harbor", "nquiet-harbor"),
+            ("quiet-harbor", "-pquiet-harbor", "-p[REDACTED]"),
+            ("quiet-harbor", "x-pquiet-harbor", "x-pquiet-harbor"),
+            ("quiet-harbor", "${A:-quiet-harbor}", "${A:-[REDACTED]}"),
+            ("quiet-harbor", "${A_1-quiet-harbor}", "${A_1-[REDACTED]}"),
+            ("quietharbor", "got quietharbor.", "got [REDACTED]."),
+            ("quietharbor", "quietharbors", "quietharbors"),
+            ("quiet", "quiet", "quiet"),
             ("quiet-harbor-7", "x-quiet-harbor-7x", "x-[REDACTED]x"),
         ] {
             let text = format!("zone={value} {copies}");

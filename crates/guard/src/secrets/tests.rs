@@ -38,7 +38,7 @@ fn each_place_acts_on_its_own_findings() {
         ("assigned-value", true, false),
         ("generic-api-key", true, true),
         ("discord-client-secret", true, true),
-        ("generic-named-value", false, false),
+        ("generic-named-value", true, false),
         ("generic-joined-reference-id", true, true),
         ("generic-joined-idempotency-key", true, true),
     ] {
@@ -50,6 +50,64 @@ fn each_place_acts_on_its_own_findings() {
         assert_eq!(held(scanner.find_in_input(text, None)), blocks, "{rule}");
         let found = in_repository(&scanner, &made, "a.txt", &none);
         assert_eq!(found.iter().any(|found| found == rule), blocks, "{rule}");
+    }
+}
+
+#[test]
+fn a_value_that_is_not_right_behind_its_name_is_found() {
+    let scanner = Scanner::default();
+    let value = fake("assigned-value", seed());
+    let value = value.value();
+    let (letters, digits) = ("quietharborstone", "20480517311");
+    for text in [
+        // A line of a log or of a listing in front of the name.
+        "2026-01-02 03:04:05 password: VALUE",
+        "[worker] password: VALUE",
+        "ERROR: login failed, password: VALUE",
+        "50%\rpassword: VALUE",
+        "src/a.yml:14:  password: VALUE",
+        "    14\tpassword: VALUE",
+        "+  password: VALUE",
+        "| db | password: VALUE | 5432 |",
+        r#"{"text":"password: VALUE"}"#,
+        // A frame around the value, or a word in front of it.
+        "password: <VALUE>",
+        "password: trueVALUE입니다",
+        "password: ${NAME}VALUE",
+        "password=\"first line\nVALUE\"",
+        // A name that is quoted without a value.
+        "`password:` VALUE",
+        "Set `password:` to VALUE now",
+        "Set `password:` like this:\nVALUE",
+        "\"token:\" (from the mail) VALUE",
+    ] {
+        for value in [value, letters, digits] {
+            // Words alone are found only where nothing else can be the value.
+            let prose = ["`password:` to", "`password:` like", "from the mail"];
+            let is_prose = value == letters && prose.iter().any(|words| text.contains(words));
+            let text = text.replace("VALUE", value);
+            let found = scanner.find_in_output(text.as_bytes(), &[]).unwrap();
+            let at = text.find(value).unwrap();
+            let is_found = found
+                .iter()
+                .any(|item| item.start <= at && item.end >= at + value.len());
+            assert!(is_found || is_prose, "{text}");
+            assert!(is_prose || !scanner.find_in_prompt(text.as_bytes()).unwrap().is_empty());
+            let blocks = scanner.find_in_input(text.as_bytes(), None).unwrap();
+            let own = ["value-after-", "value-in-", "value-behind-"];
+            let is_own = |item: &Found| own.iter().any(|own| item.rule.starts_with(own));
+            assert!(!blocks.iter().any(is_own), "{text}");
+        }
+    }
+    for text in [
+        "the line `token:` is empty",
+        "`password:` in v1.2.3",
+        "`password:` of ABC-1234 and src/a1/b.rs",
+        "\"token:\" and \"password:\" are unset.",
+        "\"token:\" since 2026-01-02",
+    ] {
+        let found = scanner.find_in_output(text.as_bytes(), &[]).unwrap();
+        assert!(found.is_empty(), "{text}: {found:?}");
     }
 }
 
