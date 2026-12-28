@@ -313,6 +313,10 @@ impl Guard {
         world: &World<'_>,
     ) -> Result<Option<Change>, Block> {
         if let Some(edits) = tools::edits(tool, input) {
+            if !input.is_object() && !input.is_null() {
+                let why = format!("the input of {tool} has no fields, so nothing could read it");
+                return Err(Block::check_failed(why));
+            }
             let paths = || edits.iter().filter_map(|edit| edit.path.as_deref());
             if paths().any(|path| guard_config::holds(path.as_bytes(), world)) {
                 return Err(settings_block());

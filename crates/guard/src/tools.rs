@@ -50,7 +50,7 @@ fn patch_text(input: &Value) -> String {
     {
         Some(Value::String(text)) => text.clone(),
         Some(other) => other.to_string(),
-        None => input.as_str().unwrap_or_default().to_owned(),
+        None => String::new(),
     }
 }
 

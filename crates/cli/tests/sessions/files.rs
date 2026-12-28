@@ -82,8 +82,25 @@ fn a_secret_is_found_wherever_a_call_holds_it() {
         let clean = input.to_string().replace(&token, "a");
         assert_eq!(call(clean.parse().unwrap()).reason(), "", "{tool}");
     }
-    let call = json!({"tool_name": "apply_patch", "tool_input": patch});
-    assert_eq!(Session::of("codex", "calls").hook(PRE, call).code, 2);
+}
+
+#[test]
+fn an_edit_that_has_no_fields_blocks() {
+    let patch = "*** Begin Patch\n*** Add File: a\n+b\n*** End Patch\n";
+    let session = Session::of("codex", "no-fields");
+    for tool in ["apply_patch", "Write"] {
+        for input in [json!(patch), json!(["a", patch]), json!(3)] {
+            let call = json!({"tool_name": tool, "tool_input": input});
+            let answer = session.hook(PRE, call);
+            assert_eq!(answer.reason(), "check_failed", "{tool} {input}");
+        }
+        // The text can be the fields.
+        let fields = json!({"command": patch, "file_path": "a", "content": "b"});
+        for input in [json!(fields.to_string()), fields] {
+            let call = json!({"tool_name": tool, "tool_input": input});
+            assert_eq!(session.hook(PRE, call).reason(), "", "{tool} {input}");
+        }
+    }
 }
 
 #[test]
