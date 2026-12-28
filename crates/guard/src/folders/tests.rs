@@ -230,12 +230,18 @@ fn a_file_given_by_name_is_no_folder() {
 }
 
 #[test]
-fn the_names_that_ls_prints_are_of_one_folder() {
+fn names_from_ls_or_a_glob_are_of_one_folder() {
     let folder = folder_with(&["a.ts", "src/server.key"]);
-    let text = "ls -a | xargs cat";
-    assert_eq!(plan_in(&folder, text), Plan::Unchanged);
+    let [list, search] = ["ls -a | xargs cat", "rg KEY s*"];
+    assert_eq!(plan_in(&folder, list), Plan::Unchanged);
+    // The search itself leaves out what is deeper.
+    let left_out = rewritten(&folder, search);
+    assert!(left_out.contains("server.key"), "{left_out}");
     folder.write("server.key");
-    assert!(matches!(plan_in(&folder, text), Plan::Blocked(_)));
+    for text in [list, search] {
+        let plan = plan_in(&folder, text);
+        assert!(matches!(plan, Plan::Blocked(_)), "{text}: {plan:?}");
+    }
 }
 
 #[test]

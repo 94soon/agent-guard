@@ -167,3 +167,41 @@ fn without_keywords(mut said: &[u8]) -> &[u8] {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_text_is_cut_into_all_that_may_be_a_command() {
+        let cases: [(&str, &[&str]); 19] = [
+            (r#"a; b 'c; d' "e; f""#, &["a", r#"b 'c; d' "e; f""#]),
+            (r#"a "$(b; c) d"; e"#, &[r#"a "$_ d""#, "b", "c", "e"]),
+            (r#"a "`b; c` d"; e"#, &[r#"a "$_ d""#, "b", "c", "e"]),
+            (r"a '`b`; \'; c", &[r"a '`b`; \'", "c"]),
+            (r"a \'; b", &[r"a \'", "b"]),
+            (r#"a "\"; b"; c"#, &[r#"a "\"; b""#, "c"]),
+            ("a 'b' 'c;d'; e", &["a 'b' 'c;d'", "e"]),
+            ("a < 'x;y'\nb", &["a < 'x;y'", "b"]),
+            ("a # b; c\nd", &["a", "d"]),
+            ("a#b; c", &["a#b", "c"]),
+            ("a | b || c; d", &["a | b", "d", "| c"]),
+            ("find {} x; b", &["b", "find {} x"]),
+            ("a <(b; c); d", &["a <_", "b", "c", "d"]),
+            ("a (b; c); d", &["a", "b", "c", "d"]),
+            ("a $(b `c; d` e); f", &["a $_", "b $_ e", "c", "d", "f"]),
+            // Shells do not agree on these quotes, so they are also read as none.
+            ("a 'b;c", &["a 'b", "a 'b;c", "c"]),
+            ("a $'b;c'; d", &["a $'b", "a $'b;c'", "c'", "d"]),
+            (
+                "a ${b:-'c;d'}; e",
+                &["a ${b:-'c", "a ${b:-'c;d'}", "d'", "e"],
+            ),
+            ("a <<E 'x;y'\nb", &["a <<E 'x", "a <<E 'x;y'", "b", "y'"]),
+        ];
+        for (text, expected) in cases {
+            let parts = super::of(text.as_bytes());
+            let mut parts: Vec<_> = parts.iter().map(|p| String::from_utf8_lossy(p)).collect();
+            parts.sort();
+            assert_eq!(parts, expected, "{text}");
+        }
+    }
+}
