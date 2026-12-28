@@ -1,15 +1,17 @@
 //! Runs the commands that a user or a build server runs.
 
 use std::fs::{self, Permissions};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use std::process::Command;
+use std::io::Write;
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::path::Path;
+use std::process::{Command, Stdio};
 
 use secret_filter_fake::{fake, seed};
 
 #[path = "../src/tests.rs"]
 mod common;
 
-use common::{Folder, write_program};
+use common::{Folder, copy_program, write_program};
 
 /// The status and the two outputs of a command that runs in `folder`.
 fn run(folder: &Folder, args: &[&str], variables: &[(&str, &str)]) -> (i32, String, String) {
@@ -257,6 +259,40 @@ fn a_log_that_is_off_makes_no_folder() {
     assert_eq!(run(&folder, &["scan-path", "a"], &off).0, 0);
     assert_eq!(run(&folder, &["logs"], &off).0, 0);
     assert!(!folder.path().join("home/.local").exists());
+}
+
+#[test]
+fn a_new_session_makes_the_link_name_the_version_of_its_plugin() {
+    let folder = Folder::new("candidate");
+    fs::create_dir(folder.path().join("home")).unwrap();
+    let current = folder.path().join("current");
+    symlink("3.22.7", &current).unwrap();
+    for version in ["4.0.0-rc.1", "4.0.0-rc.2", "4.0.0"] {
+        let program = folder
+            .path()
+            .join(version)
+            .join("libexec/system/agent-guard");
+        fs::create_dir_all(program.parent().unwrap()).unwrap();
+        copy_program(Path::new(env!("CARGO_BIN_EXE_agent-guard")), &program);
+        let mut hook = Command::new(&program)
+            .args(["hook", "claude", "hook-session-start"])
+            .env_clear()
+            .env("HOME", folder.path().join("home"))
+            .env("PATH", "/usr/bin:/bin")
+            .current_dir(folder.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let input = r#"{"source": "startup"}"#;
+        hook.stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        hook.wait().unwrap();
+        assert_eq!(fs::read_link(&current).unwrap(), Path::new(version));
+    }
 }
 
 #[test]

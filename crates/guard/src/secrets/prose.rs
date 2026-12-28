@@ -20,6 +20,9 @@ static WORDS: LazyLock<Regex> = LazyLock::new(|| {
         )$",
     )
 });
+/// The end of a quoted value, or of its line.
+static ENDS: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r#"^(?:["'`)\]]|[ \t]*[.,;]?[ \t]*\r?(?:\n|$))"#));
 /// The first word of a sentence about a secret.
 static FIRST: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
@@ -64,7 +67,9 @@ pub fn says_no_value(text: &[u8], found: &Found) -> bool {
             && MORE_WORDS.is_match(after)
     };
     let mut near = after.split(|b| *b == b'\n').take(1 + LINES_BELOW);
-    (WORDS.is_match(value) || is_sentence()) && !near.any(|line| VALUE.is_match(line))
+    // Words behind an open path can be a password with blanks.
+    let is_alone = || WORDS.is_match(value) && ENDS.is_match(after);
+    (is_alone() || is_sentence()) && !near.any(|line| VALUE.is_match(line))
 }
 
 #[cfg(test)]
@@ -89,6 +94,7 @@ mod tests {
             "client secret: `PUT /v1/clients/{id}/secret` must store the new value",
             "secret: present",
             "API_TOKEN=_unknown_",
+            "API_TOKEN=your-token",
         ] {
             assert!(passes(text), "{text}");
             for more in [" VALUE", "\nVALUE", "\n\nVALUE"] {
@@ -100,6 +106,7 @@ mod tests {
             "password: AUTH-1234",
             "API_TOKEN=/quietharbor",
             "API_TOKEN=/run/quietharborstonebridge",
+            "API_TOKEN=/run/secrets/api_token quiet harbor stone",
             "client secret: must",
             "client secret: `PUT /v1/quietharborstonebridge`",
             "passphrase: correct horse battery staple",
