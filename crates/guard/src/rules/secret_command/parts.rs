@@ -7,13 +7,17 @@ use std::collections::HashSet;
 use cmdfacts::quote::join_lines;
 use cmdfacts::text::is_one_of;
 
+use super::Sort;
+
+const KEYWORDS: &str = "if then elif else while until do time coproc noglob nocorrect repeat !";
+
 /// Every part of `raw` that a shell may run as a command, each one once.
-pub fn of(raw: &[u8]) -> HashSet<Vec<u8>> {
+pub fn of(raw: &[u8], sort: Sort) -> HashSet<Vec<u8>> {
     let text = join_lines(raw);
-    let mut cutter = Cutter::new(true);
+    let mut cutter = Cutter::new(true, sort);
     if !cutter.cut(&text) {
         // It is not sure what the quotes hold, so they hold nothing back.
-        let mut plain = Cutter::new(false);
+        let mut plain = Cutter::new(false, sort);
         plain.cut(&text);
         cutter.parts.extend(plain.parts);
     }
@@ -27,12 +31,15 @@ struct Frame {
     close: u8,
     // Whether the text around goes on with the value of this one.
     is_value: bool,
+    // Whether it is the inside of `word(...)`, up to the first end of a command.
+    is_word: bool,
     quote: u8,
     braces: usize,
 }
 
 struct Cutter {
     reads_quotes: bool,
+    sort: Sort,
     parts: HashSet<Vec<u8>>,
     // What stands around the frame that is read now.
     around: Vec<Frame>,
@@ -40,9 +47,10 @@ struct Cutter {
 }
 
 impl Cutter {
-    fn new(reads_quotes: bool) -> Self {
+    fn new(reads_quotes: bool, sort: Sort) -> Self {
         Cutter {
             reads_quotes,
+            sort,
             parts: HashSet::new(),
             around: Vec::new(),
             now: Frame::default(),
@@ -88,8 +96,19 @@ impl Cutter {
                 }
                 (_, b'(') if before == b'$' => self.enter(b')', true),
                 (b'"', _) => self.now.said.push(c),
+                (_, b'(') if next == b')' && self.is_in_words() => {
+                    self.now.said.extend(b"()");
+                    at += 1;
+                    self.end();
+                }
+                (_, b'(') if !b"<>=".contains(&before) && self.is_in_words() => {
+                    self.enter(b')', true);
+                    self.now.is_word = true;
+                }
                 (_, b'(') => self.enter(b')', b"<>=".contains(&before)),
                 (_, b')') if self.now.close == b')' => self.leave(),
+                (_, b'|') if self.now.is_word => self.now.said.push(c),
+                (_, b'{') if next != b'}' && self.is_in_words() => self.now.said.push(c),
                 (_, b'{') if next == b'}' => {
                     self.now.said.extend(b"{}");
                     at += 1;
@@ -115,6 +134,19 @@ impl Cutter {
         }
         self.end();
         agree
+    }
+
+    // Whether a parenthesis or a brace here starts no command in any shell, as in
+    // `print(set(a))` and `now (set) it`. A text that a shell reads as a script
+    // can hold what only that shell knows.
+    fn is_in_words(&self) -> bool {
+        const OPEN: &str = "for foreach select case function always [[";
+        let said = self.now.said.trim_ascii();
+        let word = said.split(u8::is_ascii_whitespace).next();
+        self.sort == Sort::Guess
+            && word.is_some_and(|word| {
+                !word.is_empty() && !is_one_of(word, KEYWORDS) && !is_one_of(word, OPEN)
+            })
     }
 
     fn enter(&mut self, close: u8, is_value: bool) {
@@ -143,16 +175,16 @@ impl Cutter {
     // The end of a command.
     fn end(&mut self) {
         self.now.braces = 0;
+        let is_word = std::mem::take(&mut self.now.is_word);
         let said = std::mem::take(&mut self.now.said);
         let said = without_keywords(&said);
-        if !said.is_empty() {
+        if !said.is_empty() && !is_word {
             self.parts.insert(said.to_vec());
         }
     }
 }
 
 fn without_keywords(mut said: &[u8]) -> &[u8] {
-    const KEYWORDS: &str = "if then elif else while until do time coproc noglob nocorrect repeat !";
     loop {
         said = said.trim_ascii();
         let blank = |b: &u8| b.is_ascii_whitespace();
@@ -170,6 +202,8 @@ fn without_keywords(mut said: &[u8]) -> &[u8] {
 
 #[cfg(test)]
 mod tests {
+    use super::Sort;
+
     #[test]
     fn a_text_is_cut_into_all_that_may_be_a_command() {
         let cases: [(&str, &[&str]); 19] = [
@@ -198,10 +232,41 @@ mod tests {
             ("a <<E 'x;y'\nb", &["a <<E 'x", "a <<E 'x;y'", "b", "y'"]),
         ];
         for (text, expected) in cases {
-            let parts = super::of(text.as_bytes());
-            let mut parts: Vec<_> = parts.iter().map(|p| String::from_utf8_lossy(p)).collect();
-            parts.sort();
-            assert_eq!(parts, expected, "{text}");
+            assert_eq!(cut(text, Sort::Script), expected, "{text}");
         }
+    }
+
+    #[test]
+    fn a_parenthesis_behind_a_word_starts_no_command_in_a_guess() {
+        let cases: [(&str, &[&str]); 14] = [
+            ("print(set(a))", &["print_"]),
+            ("load(env)\nb", &["b", "load_"]),
+            ("a(b; c)", &["a_", "c"]),
+            ("a&set(b)", &["a", "set_"]),
+            ("^(export )?(a|set)? b", &["^_?_? b"]),
+            ("now (a) set", &["now _ set"]),
+            ("set()", &["set()"]),
+            ("f() { b; }", &["b", "f()"]),
+            ("export { a }", &["export { a"]),
+            // Here a command does start.
+            ("(a); if (b) c", &["a", "b", "c"]),
+            ("for f (a) b", &["a", "b", "for f"]),
+            ("if [[ -n x ]] { a }", &["[[ -n x ]]", "a"]),
+            ("a =(b) $(c)", &["a =_ $_", "b", "c"]),
+            ("find {} x; b", &["b", "find {} x"]),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(cut(text, Sort::Guess), expected, "{text}");
+        }
+    }
+
+    fn cut(text: &str, sort: Sort) -> Vec<String> {
+        let parts = super::of(text.as_bytes(), sort);
+        let mut parts: Vec<_> = parts
+            .into_iter()
+            .map(|part| String::from_utf8(part).unwrap())
+            .collect();
+        parts.sort();
+        parts
     }
 }

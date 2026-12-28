@@ -203,8 +203,8 @@ pub(crate) struct Names<'a> {
     globs: Option<Matcher>,
 }
 
-/// Whether a text holds it.
-type Look<'a> = Box<dyn FnMut(&[u8]) -> bool + 'a>;
+/// Whether a text holds it, and whether it is sure that a shell reads the text.
+type Look<'a> = Box<dyn FnMut(&[u8], bool) -> bool + 'a>;
 
 impl<'a> Names<'a> {
     pub fn new(lists: &'a Lists) -> Self {
@@ -217,13 +217,13 @@ impl<'a> Names<'a> {
     }
 
     pub fn of_settings(lists: &'a Lists) -> Self {
-        Names::of_text(lists, |text| {
+        Names::of_text(lists, |text, _| {
             let text = text.to_ascii_lowercase();
             SETTINGS.iter().any(|name| holds(&text, name))
         })
     }
 
-    pub fn of_text(lists: &'a Lists, look: impl FnMut(&[u8]) -> bool + 'a) -> Self {
+    pub fn of_text(lists: &'a Lists, look: impl FnMut(&[u8], bool) -> bool + 'a) -> Self {
         Names {
             other: Some(Box::new(look)),
             ..Names::new(lists)
@@ -239,12 +239,12 @@ impl<'a> Names<'a> {
     /// looked for. No protected name is.
     pub fn runs(&mut self, text: &[u8]) -> bool {
         let line = [text, b"\n"].concat();
-        self.other.as_mut().is_some_and(|look| look(&line))
+        self.other.as_mut().is_some_and(|look| look(&line, true))
     }
 
     pub fn literal(&mut self, text: &[u8]) -> bool {
         if let Some(look) = &mut self.other {
-            return look(text);
+            return look(text, false);
         }
         let lists = self.lists;
         let all = || Mode::Literal.matcher(lists);

@@ -166,6 +166,49 @@ fn unreadable_text_in_a_script_is_looked_through() {
     );
 }
 
+#[test]
+fn text_that_no_shell_can_run_names_no_leak() {
+    all(
+        &[
+            // A message.
+            "tool note add 3 --text \"now printenv HOME is refused\"",
+            "\"${TOOL:-tool}\" note add 3 --text \"done (see #7). now printenv HOME is refused\"",
+            "tool note add 3 --text \"the words (set) and (env) are fine\"",
+            "tool note add 3 --text \"see [it](a). the pattern 'set |' counts (once)\"",
+            "tool note add 3 --text \"it's the (old) set\"",
+            "git commit -m \"fix(x): now printenv HOME (a) is refused; set (x)\"",
+            "gh pr create --title x --body-file - <<'E'\nit's a (set)\nexport\n(env)\nE",
+            // A pattern.
+            "tool find '^(export )?(const|set) x'",
+            "rg -n '(export )?(set|env) |printenv' src",
+            // Code of another language.
+            "python3 -c \"import a\nprint(set(x['b'] for x in a.all()))\"",
+            "python3 - <<'E'\nnames = set()\nprint(names&set(x.lower() for x in y), \"it's\")\nE",
+            "cat > a.py <<'E'\nm = re.match(r'(async|export|set) x', y)\nE\npython3 a.py",
+            "cat > a.py <<'E'\nenv = {}\nload(env)\nf(a, env)\nE\npython3 a.py",
+            "cat > a.ts <<'E'\nexport { a } from './b';\nexport default (x) => { set(x) }\nE\nnode a.ts",
+        ],
+        None,
+    );
+    // A program that is not in the table may still give its text to a shell.
+    all(
+        &[
+            "tool x 'ls; env | sort'",
+            "tool x 'ls *(.); env | sort'",
+            "tool x 'for f (a b) env | sort'",
+            "tool x 'echo a ); (env | sort)'",
+            "tool x 'f() { env | sort; }; ls *(.)'",
+            "tool x 'docker exec c printenv HOME'",
+            "tool x \"sh -c 'ls *(.); env'\"",
+            "cat > a.sh <<'E'\nls *(.); env | sort\nE\nzsh a.sh",
+            // It is a script here, and only its shell knows what it means.
+            "fish -c 'echo (env)'",
+            "echo 'ls *(.) (env)' | zsh",
+        ],
+        Some(Leak::Environment),
+    );
+}
+
 // Whether a part of the text stays unread.
 fn is_read(text: &str) -> bool {
     let world = World {

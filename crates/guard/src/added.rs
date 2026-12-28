@@ -256,7 +256,7 @@ impl Rule {
             On::Command { words, args } => {
                 let is_run = |calls: &[Call]| calls.iter().any(|call| call.fits(words, args));
                 // Text that a shell may run, as in `python3 -c`.
-                let in_text = |text: &[u8]| {
+                let in_text = |text: &[u8], _: bool| {
                     text.iter().any(u8::is_ascii_whitespace)
                         && names(&words[0], text)
                         && is_run(&Call::all(&Reading::new(
