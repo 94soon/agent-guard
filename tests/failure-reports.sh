@@ -1,5 +1,5 @@
 #!/bin/sh
-# Which failed runs become an issue, a comment or nothing, and when an issue
+# Which failed runs open an issue, extend it or change nothing, and when it
 # closes (.github/scripts/report-failures.sh), from recorded GitHub answers.
 # shellcheck disable=SC2016 # backticks are text of the reports
 set -eu
@@ -27,7 +27,7 @@ case "$path" in
   actions/workflows/release.yml/runs) file=${9#event=} ;;
   check-runs/*) path=${path#check-runs/} file=annotations-${path%%/*} ;;
   issues/*comments) file=comments ;;
-  issues | pulls) file=$path ;;
+  issues) file=issues ;;
 esac
 cat "$ANSWERS/$file.json"
 GH
@@ -44,7 +44,6 @@ github() {
   done
   printf '%s\n' "${2:-[]}" > "$ANSWERS/issues.json"
   printf '%s\n' "${3:-[]}" > "$ANSWERS/comments.json"
-  echo '[{"number":1053,"head":{"ref":"work","repo":{"full_name":"94soon/agent-guard"}}}]' > "$ANSWERS/pulls.json"
 }
 # report WRITES DESCRIPTION: runs the reporter and compares its writes.
 call() { (cd "$CASE/main" && PATH="$CASE/bin:$PATH" bash "$ROOT/.github/scripts/report-failures.sh"); }
@@ -65,7 +64,6 @@ opens() { printf 'POST issues -f title=%s 검사 실패 -F body=@text.md --silen
 ADDS='POST issues/1059/comments -F body=@text.md --silent'
 CLOSES="$ADDS
 PATCH issues/1059 -f state=closed --silent"
-TELLS='POST issues/1053/comments -F body=@text.md --silent'
 HELPER='Warm gitleaks helper 검사 실패'
 NATIVE='Native platform artifacts 검사 실패'
 
@@ -98,20 +96,14 @@ github "$(only 0)" "$(written '' 'Deleted check 검사 실패')"
 report "$CLOSES" 'an issue of a check that main has no more is closed'
 says 'main에서 없어졌습니다'
 
-# 3. A run that somebody started for a pull request is told there, once.
-work='.head_branch = "work"'
-github "$(only 52127257364) | $work"
-report "$TELLS" 'a failure on the branch of a pull request opens no issue'
-says '`Packaged performance evidence`'
-told='<!-- agent-guard-ci-run:52127257364/1 -->
-<!-- agent-guard-ci-check:Performance evidence -->'
-github "$(only 52127257364) | $work" '[]' "$(written "$told")"
-report '' 'the pull request hears of a failure once'
-github "$(only 52127257364,52148569940) | $work" '[]' "$(written "$told")"
-report 'PATCH issues/comments/7 -F body=@text.md --silent' 'the comment says that the check passes again'
-says '다시 통과했습니다: https://github.com/94soon/agent-guard/actions/runs/52148569940/attempts/1'
-github "$(only 52127257364,52148569940) | $work"
-report '' 'a failure that a pass followed needs no comment'
+# 3. A failed run on another branch, started in any way, changes no issue.
+for start in workflow_dispatch push pull_request; do
+  work="$(only 52127257364) | .head_branch = \"work\" | .event = \"$start\""
+  github "$work"
+  report '' "a failure on another branch ($start) opens no issue"
+  github "$work" "$(written '' 'Performance evidence 검사 실패')"
+  report '' "a failure on another branch ($start) adds nothing to an open issue"
+done
 
 # 4. Pushes to main and releases of any branch count. A time limit is a
 # failure although GitHub calls the run cancelled.
@@ -145,9 +137,9 @@ quoted=$(jq -n --arg evil "$evil" '$evil')
 printf 'name: %s\n' "$evil" > "$CASE/main/.github/workflows/evil.yml"
 github "$(only 52423929645) | .name = $quoted"
 report "$(opens "$evil")" 'the name of a check stays text'
-github "$(only 52127257364) | .name = $quoted | .head_branch = $quoted"
-echo '[{"number":1053,"head":{"repo":{"full_name":"94soon/agent-guard"}}}]' | jq ".[0].head.ref = $quoted" > "$ANSWERS/pulls.json"
-report "$TELLS" 'the name of a branch stays text'
+github "$(only 52179559540) | .head_branch = $quoted"
+report "$(opens 'release candidate')" 'the name of a branch stays text'
+says "touch pwned ;touch pwned\`"
 [ -z "$(find "$CASE" -name pwned)" ] || fail 'text of a run was executed'
 rm "$ANSWERS/push.json"
 if call > /dev/null 2>&1; then fail 'a failed read fails the job'; fi

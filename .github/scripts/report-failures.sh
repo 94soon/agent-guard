@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
 # Reports failed runs of the last seven days (failure-reports.yml).
 #
-# - Runs on main, release and release candidate runs of any branch, and failures
-#   of the checks that a release starts on its branch: one open issue per
-#   workflow. It opens when the newest result is a failure, gets a comment for
-#   each later failure and closes when the workflow passes again on main or is
-#   gone from main.
-# - Runs that somebody started on another branch: one comment per workflow on
-#   the open pull request, whose own list shows only its pull_request runs.
+# Counted are runs on main, release and release candidate runs of any branch,
+# and failures of the checks that a release starts on its branch. Each workflow
+# has one open issue: it opens when the newest result is a failure, gets a
+# comment for each later failure and closes when the workflow passes again on
+# main or is gone from main. Any other run on a branch changes no issue.
 #
 # There is no list of workflows to keep: the names come from the checkout. A
 # line in each report names its run and attempt, so the next call skips it.
@@ -61,12 +59,11 @@ describe() {
     | select(.conclusion | IN("success", "failure", "timed_out", "startup_failure", "cancelled"))
     | (.path | IN(".github/workflows/release.yml", ".github/workflows/release-candidate.yml")) as $publishes
     | (.head_branch // "" | test("^(release/|v[0-9])")) as $released
-    | select($publishes or ($released | not) or .conclusion != "success")
+    | select($publishes or .head_branch == "main" or ($released and .conclusion != "success"))
     | {id, name, conclusion, event, head_branch, head_sha, run_started_at, attempt: .run_attempt,
-       key: "\(.id)/\(.run_attempt)", url: "\(.html_url)/attempts/\(.run_attempt)",
-       branch: (if $publishes or $released then "main" else .head_branch end)})
+       key: "\(.id)/\(.run_attempt)", url: "\(.html_url)/attempts/\(.run_attempt)"})
   | sort_by(.run_started_at) | reverse' > runs.json
-jq 'group_by([.branch, .name]) | map({branch: .[0].branch, name: .[0].name, runs: .})' runs.json > checks.json
+jq 'group_by(.name) | map({name: .[0].name, runs: .})' runs.json > checks.json
 
 get issues -f state=open | jq '.[] | select(.pull_request == null and .user.login == "github-actions[bot]")
   | {title, number}' > open.json
@@ -76,7 +73,7 @@ get issues -f state=open | jq '.[] | select(.pull_request == null and .user.logi
     | select(startswith("<!-- agent-guard-ci-run:")) | ltrimstr("<!-- agent-guard-ci-run:") | rtrimstr(" -->")' > reported.json
 
 for i in $(jq --slurpfile names names.json 'to_entries[]
-    | select(.value.branch == "main" and (.value.name | IN($names[]))).key' checks.json); do
+    | select(.value.name | IN($names[])).key' checks.json); do
   title="$(jq -r ".[$i].name" checks.json) 검사 실패"
   number=$(jq -rs --arg title "$title" 'map(select(.title == $title).number) | max // empty' open.json)
   # The runs since the last pass or the last reported failure, for an open
@@ -108,30 +105,4 @@ for number in $(jq --slurpfile names names.json 'select(.title | endswith(" 검�
     | select(.title | rtrimstr(" 검사 실패") | IN($names[]) | not).number' open.json); do
   echo '이 검사는 main에서 없어졌습니다. 다시 통과할 수 없어 이슈를 닫습니다.' > text.md
   close "$number"
-done
-
-get pulls -f state=open | jq '.[] | {branch: .head.ref, repo: .head.repo.full_name, number}' > pulls.json
-for i in $(jq --arg repo "$REPO" --slurpfile pulls pulls.json 'to_entries[]
-    | select(.value.branch | IN($pulls[] | select(.repo == $repo).branch)).key' checks.json); do
-  number=$(jq --slurpfile pulls pulls.json ".[$i].branch"' as $branch | [$pulls[] | select(.branch == $branch).number] | max' checks.json)
-  marker="<!-- agent-guard-ci-check:$(jq -r ".[$i].name" checks.json) -->"
-  get "issues/$number/comments" | jq -s --arg marker "$marker" 'add // [] | map(select(.user.login == "github-actions[bot]"
-    and (.body | split("\n") | index($marker)))) | last // {}' > comment.json
-  for key in $(jq -r ".[$i].runs[].key" checks.json); do
-    if jq -e --arg key "$key" '.body // "" | contains("agent-guard-ci-run:\($key) ")' comment.json > /dev/null; then break; fi
-    if jq -e --arg key "$key" '.[] | select(.key == $key).conclusion == "success"' runs.json > /dev/null; then
-      jq -e .id comment.json > /dev/null || break
-      jq -r --arg key "$key" '.[] | select(.key == $key) | "이 브랜치에서 다시 통과했습니다: \(.url)", "", "<!-- agent-guard-ci-run:\(.key) -->"' runs.json > text.md
-    else
-      describe "$key"
-    fi
-    [ -s text.md ] || continue
-    printf '%s\n' "$marker" >> text.md
-    if id=$(jq -e .id comment.json); then
-      gh api --method PATCH "repos/$REPO/issues/comments/$id" -F body=@text.md --silent
-    else
-      comment "$number"
-    fi
-    break
-  done
 done
