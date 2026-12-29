@@ -818,6 +818,8 @@ mod tests {
             (format!("a{}", ".split()".repeat(30_000)), "run(c)"),
             (format!("{}a", "'%s' % ".repeat(20_000)), "run(c)"),
             (r"\'".repeat(50_000), "run(d)"),
+            ("{a, ".repeat(50) + &"}[0]".repeat(50), "run(c)"),
+            ("{a: b, c = ".repeat(50) + &"][0]".repeat(50), "run(c[0])"),
         ] {
             let code = format!("from subprocess import run\nc = {list}\n{run}");
             assert!(!of(code.as_bytes(), Language::Python).is_empty());

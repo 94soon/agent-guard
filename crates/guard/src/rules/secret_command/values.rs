@@ -167,6 +167,18 @@ impl Value {
             Value::Text(_) | Value::Unknown => Vec::new(),
         }
     }
+
+    // How many values are in it.
+    fn size(&self) -> usize {
+        1 + match self {
+            Value::List(all) | Value::Dict(all) | Value::Join(all) | Value::Any(all) => {
+                all.iter().map(Value::size).sum()
+            }
+            Value::Item(one) | Value::Split(one) | Value::Line(one) => one.size(),
+            Value::Each(one, _) => one.size(),
+            Value::Name(_) | Value::Text(_) | Value::Unknown => 0,
+        }
+    }
 }
 
 /// What the code gives to a variable in one place.
@@ -1583,10 +1595,14 @@ impl<'a> Reader<'a> {
             if rest.starts_with(b"[") {
                 self.at += 1;
                 self.args(true);
-                if matches!(value, Value::Name(_) | Value::Dict(_)) {
-                    let item = Value::Item(Box::new(value.clone()));
-                    value = Value::Any(vec![value, item]);
-                }
+                // `{{{}[0]}[0]}[0]` would be twice as long with each index.
+                value = match value {
+                    Value::Dict(_) if value.size() > A_FEW => Value::Item(Box::new(value)),
+                    Value::Name(_) | Value::Dict(_) => {
+                        Value::Any(vec![value.clone(), Value::Item(Box::new(value))])
+                    }
+                    value => value,
+                };
                 continue;
             }
             let Some(mark) = mark else { return value };
