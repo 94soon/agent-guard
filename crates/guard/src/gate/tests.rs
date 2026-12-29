@@ -576,8 +576,42 @@ fn a_folder_that_the_command_trusts_is_looked_at() {
     let stop = check("git -c safe.directory='*' commit -m x");
     assert!(matches!(stop, Err(Stop::Secret(_))), "{stop:?}");
     // The option names no repository.
-    let command = "cd / && git -c safe.directory='*' commit -m x";
-    assert_eq!(check(command), Ok(()));
+    for act in ["commit -m x", "commit -am x"] {
+        let command = format!("cd / && git -c safe.directory='*' {act}");
+        assert_eq!(check(&command), Ok(()));
+    }
+
+    // No program of a repository starts before the user lets the command run.
+    repo.git("r", "reset -q --hard");
+    let mark = repo.folder.path().join("mark");
+    let filter = format!("#!/bin/sh\n: > '{}'\ncat\n", mark.display());
+    repo.folder.write_program("filter", &filter);
+    let filter = repo.folder.path().join("filter");
+    repo.git(
+        "r",
+        &format!("config filter.own.clean {}", filter.display()),
+    );
+    repo.write("r/.git/info/attributes", "* filter=own\n");
+    repo.write("r/clean", "SECRET\n");
+    for act in [
+        "commit -am x",
+        "commit -m x clean",
+        "commit -m x --include clean",
+        "commit -m x --only clean",
+        "add -A && git commit -m x",
+        "add clean; git commit -m x",
+    ] {
+        let command = format!("git {act}").replace("git ", "git -c safe.directory='*' ");
+        assert!(is_told(check(&command)), "{command}");
+        assert!(!mark.exists(), "{command}");
+        // In a repository of the user the filter belongs to the files.
+        repo.stops_at(&command, "clean", 1);
+        assert!(mark.exists(), "{command}");
+        fs::remove_file(&mark).unwrap();
+    }
+    assert_eq!(check("git -c safe.directory='*' commit -m x"), Ok(()));
+    assert_eq!(check("git -c safe.directory='*' push"), Ok(()));
+    assert!(!mark.exists());
 }
 
 #[test]

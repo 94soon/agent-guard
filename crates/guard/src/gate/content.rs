@@ -156,9 +156,26 @@ impl Git {
         self.diff(&["--cached".into()])
     }
 
-    /// Asks for the lines that the files that git knows add to the index.
+    /// Asks for the lines that the files that git knows add to the index. To read
+    /// these files, git may start a filter that the repository names. So it does not
+    /// do that where only the command trusts the repository, which the user may
+    /// still refuse.
     pub fn changed(&self, specs: &[OsString]) -> Result<Asked, Error> {
-        self.diff(&[&["--".into()], specs].concat())
+        let mut own = self.clone();
+        own.options.retain(names_repository);
+        if own.options != self.options {
+            let opens = |git: &Git| Ok::<_, Error>(git.ask(&["rev-parse", "--git-dir"])?.is_some());
+            if !opens(&own)? && opens(self)? {
+                return Err(format!(
+                    "git trusts the repository in {} only because of the safe.directory in this \
+                     command, and to read its changed files git could start programs that it \
+                     names. Stage the files with `git add` as a call of its own, then commit \
+                     without `-a` and without paths",
+                    self.folder.display()
+                ));
+            }
+        }
+        own.diff(&[&["--".into()], specs].concat())
     }
 
     /// Asks for the names of the files that git does not know, with those it
@@ -469,8 +486,8 @@ impl Repository {
         let git = &repository.git;
         let args = ["rev-parse", "--show-toplevel", "--git-path", "MERGE_HEAD"];
         let mut answer = git.ask(&args)?;
-        let is_named = |option: &OsString| option.as_bytes().starts_with(b"--");
-        let seems_there = || git.options.iter().any(is_named) || top_of(&git.folder).is_some();
+        let seems_there =
+            || git.options.iter().any(names_repository) || top_of(&git.folder).is_some();
         // A git that fails for a moment also says that there is none.
         for _ in 0..MORE_TRIES {
             if answer.is_some() || !seems_there() {
@@ -738,6 +755,11 @@ pub fn source(refspec: &[u8]) -> Option<&[u8]> {
     let refspec = refspec.strip_prefix(b"+").unwrap_or(refspec);
     let source = refspec.split(|b| *b == b':').next()?;
     (!source.is_empty() && source[0] != b'^').then_some(source)
+}
+
+// The others are `-c` and the `safe.directory` behind it.
+fn names_repository(option: &OsString) -> bool {
+    option.as_bytes().starts_with(b"--")
 }
 
 /// The form of a diff, whatever the settings of the user say.
