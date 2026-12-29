@@ -63,6 +63,10 @@ Code's own check of itself.
 
    The output has to show `[REDACTED]` in place of the random value.
 
+   In Codex, judge the second probe by what you got, not by the screen. The screen
+   shows the random value also when masking works, and the call counts as blocked or
+   failed. Tell the user that this is expected.
+
    In Codex, a command that another tool wraps, such as `functions.exec`, may not
    reach the hooks. Probe the route that the session uses, and report one that
    skips the hooks as not protected.

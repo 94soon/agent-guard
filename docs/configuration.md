@@ -200,6 +200,7 @@ if the hook has the variable and the output holds the value as a whole:
 | --- | --- |
 | Claude Code: the output of a failed call | No hook can change it. The agent is told the name of the variable, or else of the rule, and that the key has to be changed |
 | Codex: what a command prints while it still runs, and the result of a failed MCP call | Codex starts no hook for them |
+| Codex: the output on the screen, and the session files that Codex keeps in `CODEX_HOME` (`~/.codex`) | A hook changes only what the model gets. Both hold the original output, also after the session |
 | A value that a command sets or fetches itself, or that comes from a container or another computer | The hook does not have it |
 | Claude Code: a variable from `CLAUDE_ENV_FILE`, or one that only a startup file of the shell sets when you did not start Claude Code from a terminal | Commands get it and hooks do not |
 | Codex: a variable from `shell_environment_policy.set`, or one that only `.zshrc` sets when you did not start Codex from a terminal | Commands get it and hooks do not |
