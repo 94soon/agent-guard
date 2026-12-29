@@ -457,14 +457,15 @@ fn a_git_that_fails_for_a_moment_hides_no_secret() {
     );
     let tools = session.tools("rev-parse", &act);
     assert_eq!(session.look_with(&tools, &[]), ["clean:jwt:1"]);
-    let none = in_changes(
-        Path::new("/"),
-        PATH,
-        &session.scanner,
-        &Memory::default(),
-        &[],
-    );
-    assert_eq!(none, Ok(None));
+    let look = |folder: &Path, tools: &[u8]| {
+        in_changes(folder, tools, &session.scanner, &Memory::default(), &[])
+    };
+    assert_eq!(look(Path::new("/"), PATH), Ok(None));
+    // One that never finds the repository is no clean answer.
+    let tools = session.tools("rev-parse", "[ real ] && exit 128");
+    let why = look(&session.folder.join("sub"), &tools).unwrap_err();
+    assert!(why.contains("git finds no repository in"), "{why}");
+    assert_eq!(look(Path::new("/"), &tools), Ok(None));
 }
 
 #[test]

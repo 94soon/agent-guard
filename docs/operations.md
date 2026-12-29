@@ -93,6 +93,7 @@ Start with `agent-guard doctor`. It names what is wrong and how to repair it.
 | `reason=protected_file` on a file that is not secret | Commit the file as it is, so that the [exception for committed files](configuration.md#committed-files) applies, or let the user open it |
 | `reason=unreadable` | Agent Guard cannot tell what the command opens, for example because a program name comes out of a variable. Write the name out, or use the tool that the message names |
 | A blocked `git commit` or `git push` whose folder is not known | Run it as its own call, as `git -C <absolute path>` with the arguments written out. Create a new repository in one call and commit in the next |
+| `git finds no repository in …` | There is a `.git`, or the command names a repository, and git still finds none, so the changes were not checked. Run `git status` in that folder: git may not trust its owner, or the `.git` is broken or left over |
 | `more than … bytes are new in this repository` | Name large generated files in `.gitignore`, or raise `AGENT_GUARD_SCAN_INPUT_MAX_BYTES` |
 | The output of a search is withheld | Another hook changed the search and dropped the names to leave out. Let that hook keep the input that it gets |
 | A probe prints its raw value | The host did not start the hook. Check that the plugin is on and, in Codex, that its hooks are trusted. Then start a new session |

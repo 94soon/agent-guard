@@ -433,7 +433,9 @@ const MORE_TRIES: usize = 3;
 const BETWEEN_TRIES: Duration = Duration::from_millis(30);
 
 impl Repository {
-    /// The repository around the folder of `git`, or None where there is none.
+    /// The repository around the folder of `git`, or None where there is none. One
+    /// that seems to be there and that git does not find is an error: nothing in
+    /// it was looked at.
     pub fn open(git: Git) -> Result<Option<Self>, Error> {
         let mut repository = Repository {
             top: git.folder.clone(),
@@ -443,10 +445,10 @@ impl Repository {
         let git = &repository.git;
         let args = ["rev-parse", "--show-toplevel", "--git-path", "MERGE_HEAD"];
         let mut answer = git.ask(&args)?;
-        // A git that fails for a moment also says that there is none, and then
-        // nothing would be looked at.
+        let seems_there = || !git.options.is_empty() || top_of(&git.folder).is_some();
+        // A git that fails for a moment also says that there is none.
         for _ in 0..MORE_TRIES {
-            if answer.is_some() || top_of(&git.folder).is_none() {
+            if answer.is_some() || !seems_there() {
                 break;
             }
             thread::sleep(BETWEEN_TRIES);
@@ -455,6 +457,13 @@ impl Repository {
         let Some(answer) = answer else {
             // One without files can still push.
             let is_bare = git.ask(&["rev-parse", "--git-dir"])?.is_some();
+            if !is_bare && seems_there() {
+                return Err(format!(
+                    "git finds no repository in {}, although one seems to be there. \
+                     `git status` in that folder may tell why",
+                    git.folder.display()
+                ));
+            }
             return Ok(is_bare.then_some(repository));
         };
         // A folder may have a line break in its name, the path of git may not.

@@ -337,6 +337,42 @@ fn a_secret_in_a_changed_file_is_told_after_the_call_and_at_the_end() {
 }
 
 #[test]
+fn a_repository_that_git_does_not_find_is_told() {
+    for host in HOSTS {
+        let session = Session::new("lost", host);
+        let answers = || {
+            let mut call = bash("make");
+            call["tool_response"] = json!({"stdout": "x"});
+            [
+                session.hook("hook-post-tool", call),
+                session.hook("hook-stop", json!({})),
+                session.hook("hook-pre-tool", bash("git commit -m x")),
+                session.hook("hook-pre-tool", bash("git push")),
+            ]
+        };
+        let git = session.repository().join(".git");
+        fs::remove_dir_all(&git).unwrap();
+        assert_eq!(answers().map(|answer| answer.code), [0; 4]);
+
+        fs::create_dir(git).unwrap();
+        let [after, stop, commit, push] = answers();
+        let why = "git finds no repository in";
+        for answer in [after, commit, push] {
+            assert_eq!(answer.code, 2);
+            assert!(answer.stderr.contains("reason=check_failed"));
+            assert!(answer.stderr.contains(why), "{}", answer.stderr);
+        }
+        // The end of a turn does not wait for a check that fails.
+        assert_eq!(stop.code, 0);
+        assert!(stop.stderr.contains(why), "{}", stop.stderr);
+        assert_eq!(stop.stderr.lines().count(), 1);
+        if host == "claude" {
+            assert_eq!(stop.stdout["systemMessage"], stop.stderr.trim_end());
+        }
+    }
+}
+
+#[test]
 fn what_a_check_remembers_tells_nothing_and_hides_no_secret() {
     let token = token();
     for host in HOSTS {
