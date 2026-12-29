@@ -110,6 +110,7 @@ impl Run {
                 outcome: answer.outcome,
                 rule: answer.rule,
                 added: &answer.added,
+                only_variables: answer.only_variables,
                 exit_code: answer.code,
                 start: self.start,
             });

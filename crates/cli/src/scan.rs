@@ -70,6 +70,7 @@ pub fn run(command: &'static str, paths: &[&Path]) -> Option<ExitCode> {
             outcome,
             rule,
             added: &[],
+            only_variables: false,
             exit_code: code,
             start,
         });

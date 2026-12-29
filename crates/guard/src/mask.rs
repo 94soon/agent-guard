@@ -1,11 +1,12 @@
 //! Takes the secrets out of what a tool printed.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
+use std::ffi::OsString;
 use std::ops::Range;
 
 use aho_corasick::{AhoCorasick, AhoCorasickKind};
 use regex::Regex;
-use secret_filter::Found;
+use secret_filter::{Found, Origin, secret_values};
 use serde_json::{Map, Value};
 
 use crate::secrets::{Error, Scanner};
@@ -14,11 +15,84 @@ use crate::tools::is_figma_key;
 /// What stands in the place of a secret.
 pub const MASK: &str = "[REDACTED]";
 
+/// Values that are secret wherever they stand in an output.
+///
+/// It has no `Debug`, so that no message can hold them.
+#[derive(Default)]
+pub struct KnownValues {
+    /// The names of the variables that have the first of the values, in the same
+    /// order.
+    variables: Vec<String>,
+    values: Vec<String>,
+}
+
+impl KnownValues {
+    /// The values of the variables whose names mean a secret. Short and common
+    /// values, paths and plain addresses are left out, because an output has them
+    /// for other reasons too.
+    pub fn of_variables(variables: impl IntoIterator<Item = (OsString, OsString)>) -> Self {
+        let text = |text: OsString| text.to_string_lossy().into_owned();
+        let all: Vec<(String, String)> = variables
+            .into_iter()
+            .map(|(name, value)| (text(name), text(value)))
+            .collect();
+        let secrets = secret_values(all.iter().map(|(name, value)| (&**name, &**value)));
+        let (variables, values) = secrets
+            .iter()
+            .map(|secret| (secret.name.to_owned(), secret.value.to_owned()))
+            .unzip();
+        KnownValues { variables, values }
+    }
+
+    /// Tells what gave each secret away.
+    fn sources(&self, found: &[Found]) -> Sources {
+        let mut variables = BTreeSet::new();
+        let mut places = Vec::new();
+        for item in found {
+            let names = item.literals.iter().filter_map(|i| self.variables.get(*i));
+            for name in names {
+                variables.insert(name);
+                places.push(item.start..item.end);
+            }
+        }
+        // A rule often finds the value of a variable too.
+        let places = merge(places);
+        let is_apart = |item: &&Found| {
+            let next = places.partition_point(|place| place.end <= item.start);
+            places.get(next).is_none_or(|place| item.end <= place.start)
+        };
+        let rules: BTreeSet<&str> = found
+            .iter()
+            .filter(is_apart)
+            .map(|item| match item.origin {
+                Origin::Literal => "env-file-value",
+                _ => &*item.rule,
+            })
+            .collect();
+        // Also what a rule found at the same place counts here.
+        let is_variable = |item: &Found| {
+            let mut literals = item.literals.iter();
+            literals.len() > 0 && literals.all(|i| *i < self.variables.len())
+        };
+        Sources {
+            only_variables: !found.is_empty() && found.iter().all(is_variable),
+            variables: variables.into_iter().cloned().collect(),
+            rules: rules.into_iter().map(str::to_owned).collect(),
+        }
+    }
+}
+
+/// Adds values that belong to no variable.
+impl Extend<String> for KnownValues {
+    fn extend<T: IntoIterator<Item = String>>(&mut self, values: T) {
+        self.values.extend(values);
+    }
+}
+
 /// What the search for secrets in an output knows about its call.
 #[derive(Default)]
 pub struct Known<'a> {
-    /// Values that are secret wherever they stand.
-    pub values: &'a [&'a str],
+    pub values: KnownValues,
     /// The paths that the model gave to the tool. The host compares them.
     pub paths: &'a [&'a str],
     /// The tool belongs to Figma, where the key of a file opens nothing.
@@ -35,24 +109,46 @@ pub enum Outcome {
     Refusable,
 }
 
+/// What gave the secrets in an output away. It holds names and no value.
+#[derive(Debug, PartialEq)]
+pub struct Sources {
+    /// The variables whose values stand in the output.
+    pub variables: Vec<String>,
+    /// The rules that found something else than these values. The rule
+    /// `env-file-value` stands for a value of a `.env` file.
+    pub rules: Vec<String>,
+    /// Whether nothing in the output would be masked without the values of
+    /// variables.
+    pub only_variables: bool,
+}
+
 impl Scanner {
     /// The text without its secrets, or `None` if it holds none.
-    pub fn mask_text(&self, text: &[u8], values: &[&str]) -> Result<Option<Vec<u8>>, Error> {
-        let ranges = with_copies(text, &self.find_in_output(text, values)?)?;
-        Ok((!ranges.is_empty()).then(|| replace(text, 0, &ranges)))
+    pub fn mask_text(
+        &self,
+        text: &[u8],
+        known: &KnownValues,
+    ) -> Result<Option<(Vec<u8>, Sources)>, Error> {
+        let found = self.find_in_output(text, &known.values)?;
+        let ranges = with_copies(text, &found, known)?;
+        Ok((!ranges.is_empty()).then(|| (replace(text, 0, &ranges), known.sources(&found))))
     }
 
     /// Masks the secrets in the strings of a result.
     ///
     /// The names of fields stay, because two of them could become the same one,
     /// and so do the bytes of images.
-    pub fn mask_result(&self, result: &mut Value, known: &Known<'_>) -> Result<Outcome, Error> {
+    pub fn mask_result(
+        &self,
+        result: &mut Value,
+        known: &Known<'_>,
+    ) -> Result<(Outcome, Sources), Error> {
         let mut leaves = Vec::new();
         collect(result, &mut Vec::new(), &[], known, &mut leaves);
         // One search over all strings also finds a key that is cut into lines.
         let texts: Vec<&str> = leaves.iter().map(|leaf| leaf.text.as_str()).collect();
         let joined = texts.join("\n");
-        let mut found = self.find_in_output(joined.as_bytes(), known.values)?;
+        let mut found = self.find_in_output(joined.as_bytes(), &known.values.values)?;
         if known.is_figma {
             let field = Regex::new(r#""(?:fileKey|file_key)"\s*:\s*"[A-Za-z0-9]{22}""#).unwrap();
             let fields: Vec<_> = field
@@ -64,10 +160,10 @@ impl Scanner {
                 !around.any(|field| field.contains(&item.start) && item.end <= field.end)
             });
         }
-        let ranges = with_copies(joined.as_bytes(), &found)?;
+        let ranges = with_copies(joined.as_bytes(), &found, &known.values)?;
 
         let mut start = 0;
-        Ok(change(leaves, |text| {
+        let outcome = change(leaves, |text| {
             let offset = start;
             start += text.len() + 1;
             // A NUL can cut a secret in two.
@@ -77,7 +173,10 @@ impl Scanner {
             let masked = replace(text.as_bytes(), offset, &ranges);
             // A range that ends inside of a character leaves a part of it.
             String::from_utf8(masked).unwrap_or_else(|_| MASK.to_owned())
-        }))
+        });
+        let mut sources = known.values.sources(&found);
+        sources.only_variables &= !joined.contains('\0');
+        Ok((outcome, sources))
     }
 }
 
@@ -283,9 +382,20 @@ fn host_word(path: &[Step<'_>], text: &str) -> Option<bool> {
 }
 
 /// Adds every other place where one of the found values stands. A command often
-/// prints a value a second time without the name that gave it away.
-fn with_copies(text: &[u8], found: &[Found]) -> Result<Vec<Range<usize>>, Error> {
+/// prints a value a second time without the name that gave it away. The places of
+/// the `known` values are all there already.
+fn with_copies(
+    text: &[u8],
+    found: &[Found],
+    known: &KnownValues,
+) -> Result<Vec<Range<usize>>, Error> {
     let mut ranges = merge(found.iter().map(|item| item.start..item.end).collect());
+    let is_known = |item: &Found| {
+        let value = &text[item.start..item.end];
+        let mut literals = item.literals.iter();
+        literals.any(|i| known.values[*i].as_bytes() == value)
+    };
+    let found: Vec<&Found> = found.iter().filter(|item| !is_known(item)).collect();
     // Two rules can take another part of one value each.
     let values = found.iter().map(|item| &text[item.start..item.end]);
     let is_word = |value: &[u8]| value.iter().all(u8::is_ascii_alphabetic);
@@ -414,7 +524,7 @@ mod tests {
 
     fn mask(result: &Value, known: &Known<'_>) -> (Outcome, Value) {
         let mut result = result.clone();
-        let outcome = Scanner::default().mask_result(&mut result, known).unwrap();
+        let (outcome, _) = Scanner::default().mask_result(&mut result, known).unwrap();
         (outcome, result)
     }
 
@@ -444,25 +554,108 @@ mod tests {
         let text = fake("generic-api-key", seed());
         let value = text.value();
         let both = format!("{}\nagain {value}.", text.text);
-        let masked = Scanner::default().mask_text(both.as_bytes(), &[]).unwrap();
-        let masked = String::from_utf8(masked.unwrap()).unwrap();
+        let nothing = KnownValues::default();
+        let masked = Scanner::default().mask_text(both.as_bytes(), &nothing);
+        let masked = masked.unwrap();
+        let masked = String::from_utf8(masked.unwrap().0).unwrap();
         assert!(!masked.contains(value), "seed {}", seed());
         assert!(masked.ends_with("again [REDACTED]."), "seed {}", seed());
     }
 
     #[test]
     fn a_known_value_goes_from_an_output_without_any_rule() {
-        let known = Known {
-            values: &["quiet-harbor-7"],
-            ..Known::default()
-        };
+        let mut known = Known::default();
+        known.values.extend(["quiet-harbor-7".to_owned()]);
         let result = json!("seed quiet-harbor-7 quiet-harbor");
         let (_, masked) = mask(&result, &known);
         assert_eq!(masked, "seed [REDACTED] quiet-harbor");
     }
 
     #[test]
+    fn the_value_of_a_variable_goes_in_any_shape_and_beside_any_text() {
+        for shape in ["strong-password", "word", "passphrase", "hex-key", "uuid"] {
+            let value = fake(shape, seed());
+            let value = value.value();
+            for name in ["DB_PASSWORD", "STRIPE_KEY", "AWS_CREDENTIALS"] {
+                let known = Known {
+                    values: KnownValues::of_variables([(name.into(), value.into())]),
+                    ..Known::default()
+                };
+                let result = json!([
+                    value,
+                    format!("x{value}y"),
+                    format!("error: token: {value}")
+                ]);
+                let (_, masked) = mask(&result, &known);
+                let shows = masked.to_string().contains(value);
+                assert!(!shows, "{shape} {name}, seed {}", seed());
+            }
+        }
+    }
+
+    #[test]
+    fn a_value_inside_of_another_one_and_one_of_two_lines_go_as_a_whole() {
+        let login = fake("url-login", seed());
+        let block = fake("assigned-block", seed());
+        assert_eq!(block.text.trim().lines().count(), 2);
+        let known = Known {
+            values: KnownValues::of_variables([
+                ("LOGIN_PASSWORD".into(), login.value().into()),
+                ("ADDRESS_SECRET".into(), login.text.as_str().into()),
+                ("BLOCK_SECRET".into(), block.text.as_str().into()),
+            ]),
+            ..Known::default()
+        };
+        let result = json!([login.text, login.value(), block.text.trim()]);
+        let (_, masked) = mask(&result, &known);
+        assert!(masked == json!([MASK, MASK, MASK]), "seed {}", seed());
+    }
+
+    #[test]
+    fn the_sources_name_each_variable_and_the_rules_that_found_more() {
+        let [word, other] = [0, 1].map(|i| fake("word", seed() + i).value().to_owned());
+        let token = fake("github-pat", seed()).value().to_owned();
+        let variables = [
+            ("OTHER_TOKEN", &word),
+            ("APP_TOKEN", &word),
+            ("GITHUB_TOKEN", &token),
+        ];
+        let variables = variables.map(|(name, value)| (name.into(), value.into()));
+        let mut known = Known {
+            values: KnownValues::of_variables(variables),
+            ..Known::default()
+        };
+        known.values.extend([other.clone()]);
+        for (text, names, rules, only_variables) in [
+            ("nothing", &[][..], &[][..], false),
+            (&word, &["APP_TOKEN", "OTHER_TOKEN"], &[], true),
+            (
+                &format!("{word} a\0b"),
+                &["APP_TOKEN", "OTHER_TOKEN"],
+                &[],
+                false,
+            ),
+            // A rule finds this one too.
+            (&token, &["GITHUB_TOKEN"], &[], false),
+            (&other, &[], &["env-file-value"], false),
+            (
+                &format!("{word} {other}"),
+                &["APP_TOKEN", "OTHER_TOKEN"],
+                &["env-file-value"],
+                false,
+            ),
+        ] {
+            let found = Scanner::default().mask_result(&mut json!(text), &known);
+            let (_, sources) = found.unwrap();
+            assert_eq!(sources.variables, names, "seed {}", seed());
+            assert_eq!(sources.rules, rules, "seed {}", seed());
+            assert_eq!(sources.only_variables, only_variables, "{names:?}");
+        }
+    }
+
+    #[test]
     fn a_value_of_words_goes_only_where_it_is_no_part_of_a_name() {
+        let nothing = KnownValues::default();
         let mut scanner = Scanner::default();
         let rule = "version = 1\n[[rules]]\nid = \"zone\"\nregex = 'zone=([a-z0-9-]+)'\n";
         scanner.add_rules("secrets.toml".into(), rule).unwrap();
@@ -488,7 +681,8 @@ mod tests {
             ("quiet-harbor-7", "x-quiet-harbor-7x", "x-[REDACTED]x"),
         ] {
             let text = format!("zone={value} {copies}");
-            let masked = scanner.mask_text(text.as_bytes(), &[]).unwrap().unwrap();
+            let masked = scanner.mask_text(text.as_bytes(), &nothing).unwrap();
+            let (masked, _) = masked.unwrap();
             let expected = format!("zone=[REDACTED] {expected}");
             assert_eq!(String::from_utf8(masked).unwrap(), expected);
         }
@@ -499,7 +693,8 @@ mod tests {
             ("b=\"quiet harbor red sun\"", "b=\"[REDACTED] sun\""),
         ] {
             let text = format!("zone=quiet harbor red sun\n{copies}");
-            let masked = scanner.mask_text(text.as_bytes(), &[]).unwrap().unwrap();
+            let masked = scanner.mask_text(text.as_bytes(), &nothing).unwrap();
+            let (masked, _) = masked.unwrap();
             let expected = format!("zone=[REDACTED] harbor red sun\n{expected}");
             assert_eq!(String::from_utf8(masked).unwrap(), expected);
         }

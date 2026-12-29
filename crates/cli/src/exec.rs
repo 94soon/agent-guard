@@ -12,7 +12,8 @@ use std::path::Path;
 use std::process::{Command, ExitCode, ExitStatus, Stdio};
 use std::time::SystemTime;
 
-use guard::{Host, mask, names_secret};
+use guard::mask::{self, KnownValues, Sources};
+use guard::{Host, names_secret};
 
 use crate::event::Event;
 use crate::hook;
@@ -79,8 +80,8 @@ pub fn run(args: &[OsString]) -> Option<ExitCode> {
         .as_ref()
         .is_ok_and(|s| s.is_off(settings::LOG_MODE));
     let masker = settings.and_then(|settings| Masker::new(Path::new(&home), &settings, command));
-    let (error_text, of_errors) = shown(&masker, output.stderr);
-    let (text, of_text) = shown(&masker, output.stdout);
+    let (error_text, of_errors, other_in_errors) = shown(&masker, output.stderr);
+    let (text, of_text, other_in_text) = shown(&masker, output.stdout);
     // Nobody reads the rest once a pipe is closed.
     _ = err.lock().write_all(&error_text);
     _ = out
@@ -96,13 +97,15 @@ pub fn run(args: &[OsString]) -> Option<ExitCode> {
 
     let code = code(output.status);
     if logs {
+        let outcome = of_errors.max(of_text);
         // The log is no part of the check.
         _ = State::of_user().record(&Record {
             host: "cli",
             command: "exec",
-            outcome: of_errors.max(of_text),
+            outcome,
             rule: None,
             added: &[],
+            only_variables: outcome == Outcome::Masked && !other_in_errors && !other_in_text,
             exit_code: code,
             start,
         });
@@ -125,21 +128,23 @@ fn code(status: ExitStatus) -> u8 {
     code.and_then(|code| code.try_into().ok()).unwrap_or(1)
 }
 
-/// What of an output may be shown.
-fn shown(masker: &Result<Masker, String>, text: Vec<u8>) -> (Vec<u8>, Outcome) {
+/// What of an output may be shown, and whether something else than the values of
+/// variables was masked in it.
+fn shown(masker: &Result<Masker, String>, text: Vec<u8>) -> (Vec<u8>, Outcome, bool) {
     if text.is_empty() {
-        return (text, Outcome::Pass);
+        return (text, Outcome::Pass, false);
     }
     let masked = masker.as_ref().map_err(String::clone);
     match masked.and_then(|masker| masker.mask(&text)) {
-        Ok(None) => (text, Outcome::Pass),
-        Ok(Some(masked)) => (masked, Outcome::Masked),
+        Ok(None) => (text, Outcome::Pass, false),
+        Ok(Some((masked, sources))) => (masked, Outcome::Masked, !sources.only_variables),
         Err(why) => {
             eprintln!(
                 "agent-guard: masked the whole output, because the check of it did not finish: \
                  {why}"
             );
-            (format!("{}\n", mask::MASK).into_bytes(), Outcome::Degraded)
+            let nothing = format!("{}\n", mask::MASK).into_bytes();
+            (nothing, Outcome::Degraded, true)
         }
     }
 }
@@ -152,8 +157,7 @@ fn target(fd: BorrowedFd) -> Option<Metadata> {
 
 struct Masker {
     guard: guard::Guard,
-    /// Values that are secret wherever they stand.
-    known: Vec<String>,
+    known: KnownValues,
 }
 
 impl Masker {
@@ -168,9 +172,8 @@ impl Masker {
         Ok(Masker { guard, known })
     }
 
-    fn mask(&self, text: &[u8]) -> Result<Option<Vec<u8>>, String> {
-        let known: Vec<&str> = self.known.iter().map(String::as_str).collect();
-        let masked = self.guard.scanner.mask_text(text, &known);
+    fn mask(&self, text: &[u8]) -> Result<Option<(Vec<u8>, Sources)>, String> {
+        let masked = self.guard.scanner.mask_text(text, &self.known);
         masked.map_err(|e| e.to_string())
     }
 }

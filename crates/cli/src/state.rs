@@ -71,6 +71,9 @@ pub struct Record<'a> {
     pub rule: Option<&'static str>,
     /// The added rules that fit.
     pub added: &'a [String],
+    /// Whether only the values of variables were found in the output. It tells how
+    /// often this alone masks one.
+    pub only_variables: bool,
     pub exit_code: u8,
     pub start: SystemTime,
 }
@@ -146,6 +149,9 @@ impl State {
         finished["rule"] = record.rule.into();
         if !record.added.is_empty() {
             finished["added"] = record.added.into();
+        }
+        if record.only_variables {
+            finished["only_variables"] = true.into();
         }
         finished["duration_ms"] = (took.as_millis() as u64).into();
         let started = line(start, "started", "pending", Value::Null);
@@ -344,6 +350,7 @@ mod tests {
             outcome,
             rule: Some("protected_file"),
             added: &[],
+            only_variables: false,
             exit_code: 2,
             start,
         }

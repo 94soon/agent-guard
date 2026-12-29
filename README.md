@@ -26,11 +26,23 @@ computer.
 - **Before a tool runs**, it blocks a call that opens a protected file, prints or
   sends a secret, or writes one.
 - **After a tool ran**, it masks secret values in the output, before the model reads
-  them.
+  them. The value of a variable such as `API_TOKEN` is masked also where it stands
+  alone, with [some exceptions](docs/configuration.md#values-of-secret-variables).
 - **Before a commit or push**, it looks for secret values in what would go to Git.
 
 It is one layer of protection. Keep GitHub Secret Scanning, Push Protection, review
 and good handling of credentials. Agent Guard is no vault, DLP system or EDR.
+
+**It reduces accidental leaks and does not prevent them all.** The hosts do not let a
+hook mask everything:
+
+| Host | What the model still sees |
+| --- | --- |
+| Claude Code | The output of a call that failed. Agent Guard then names the variable or the rule and says to change the key |
+| Codex | What a command prints while it still runs, and the result of an MCP call that failed |
+
+[Output masking coverage](docs/integrations.md#output-masking-coverage) has the whole
+list, also of the values that are not found.
 
 ![Agent Guard in Claude Code: the agent's Bash `cat` and Read of a .env holding a private key are blocked, and the user's own `! cat .env` prints the key as [REDACTED] (shell integration enabled)](docs/demo.gif)
 

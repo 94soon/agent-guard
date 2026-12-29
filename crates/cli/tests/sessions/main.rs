@@ -13,6 +13,7 @@ mod settings;
 mod setup;
 mod starts;
 mod unfinished;
+mod variables;
 
 use std::ffi::OsStr;
 use std::fs;

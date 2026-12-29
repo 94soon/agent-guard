@@ -266,7 +266,7 @@ fn an_allow_comment_counts_in_the_repository_alone() {
 #[test]
 fn known_values_are_found_in_output() {
     let scanner = Scanner::default();
-    let found = scanner.find_in_output(b"a plain-word b plain-word", &["plain-word"]);
+    let found = scanner.find_in_output(b"a plain-word b plain-word", &["plain-word".to_owned()]);
     let places: Vec<_> = found.unwrap().iter().map(|f| (f.start, f.end)).collect();
     assert_eq!(places, [(2, 12), (15, 25)]);
 }
@@ -362,6 +362,20 @@ fn a_large_text_is_searched_to_its_end() {
     };
     assert_eq!((&*found.rule, found.line), ("jwt", lines + 1));
     assert_eq!((found.start, found.end), (lines * 16, text.len()));
+}
+
+#[test]
+fn a_known_value_over_the_end_of_a_piece_is_found() {
+    let value = fake("word", seed()).value().to_owned();
+    let start = PIECE_BYTES - value.len() / 2;
+    let mut text = vec![b' '; MAX_INPUT_BYTES + 1];
+    text[start..start + value.len()].copy_from_slice(value.as_bytes());
+    assert_eq!(pieces(&text)[0].end, PIECE_BYTES);
+    let found = Scanner::default().find_in_output(&text, &[value]).unwrap();
+    assert!(!found.is_empty(), "seed {}", seed());
+    for item in found {
+        assert_eq!((item.start, item.end), (start, start + 9));
+    }
 }
 
 #[test]

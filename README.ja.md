@@ -1,4 +1,4 @@
-<!-- translated-from: README.md; source-blob: 7faef1680d5796febb8aa4281bb5c7c538facd53 -->
+<!-- translated-from: README.md; source-blob: 8fbdca3e8422a5199ba94f042bd170075a739617 -->
 
 <p align="center">
   <a href="https://github.com/94soon/agent-guard/releases"><img src="docs/assets/icon.png" alt="Agent Guard icon" width="128" height="128"></a>
@@ -26,10 +26,19 @@
 Agent Guardは、Claude Code、Codex、Git hook、GitHub Actions、ターミナルで使えます。背後にサービスを持たない一つのプログラムで、何もコンピューターの外に送りません。
 
 - **ツールの実行前に**、保護対象ファイルを開く、秘密の値を出力する、送る、ファイルに書くといった呼び出しをブロックします。
-- **ツールの実行後に**、モデルが読む前に出力の秘密の値をマスクします。
+- **ツールの実行後に**、モデルが読む前に出力の秘密の値をマスクします。`API_TOKEN` のような変数の値は、単独で出力されてもマスクしますが、[いくつかの例外](docs/configuration.md#values-of-secret-variables)（英語）があります。
 - **コミットやpushの前に**、Gitに入る内容から秘密の値を探します。
 
 複数の保護手段の一つとして使ってください。GitHub Secret Scanning、Push Protection、レビュー、適切な認証情報の管理は引き続き必要です。Agent Guardは秘密情報の保管庫、DLP、EDRではありません。
+
+**うっかりした漏えいを減らすツールで、すべてを防ぐことはできません。** ホストがフックに任せないため、マスクできない出力があります。
+
+| ホスト | モデルにそのまま見えるもの |
+| --- | --- |
+| Claude Code | 失敗した呼び出しの出力。このときAgent Guardは変数かルールの名前を伝え、キーを変えるように言います |
+| Codex | コマンドの実行中に表示された出力と、失敗したMCP呼び出しの結果 |
+
+見つけられない値も含めた全体の一覧は[出力のマスクの範囲](docs/integrations.md#output-masking-coverage)（英語）にあります。
 
 ![Claude CodeでのAgent Guard: エージェントがBashの`cat`やReadで秘密鍵を含む.envを読むとブロックされ、shell integration有効時にユーザーが直接実行した`! cat .env`では鍵が[REDACTED]になります](docs/demo.gif)
 
