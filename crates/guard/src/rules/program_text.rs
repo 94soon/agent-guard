@@ -1,6 +1,6 @@
 //! What in program text names no file, although it reads like a protected name:
-//! a member of an object (`row.key`, `process.env.PORT`), and in a program that
-//! opens nothing also a regular expression, or a file ending that it compares.
+//! a member of an object (`row.key`), and in a program that opens nothing also a
+//! regular expression, or a file ending that it compares.
 
 use std::borrow::Cow;
 use std::cell::LazyCell;
@@ -11,7 +11,6 @@ use cmdfacts::text::{holds, is_name_byte, is_one_of, name_len};
 use crate::lists::{Lists, is_exempt};
 use crate::rules::code_text::Language;
 use crate::rules::js_code::Code;
-use crate::rules::secret_command::names_secret;
 
 /// The words with which a program can open a file, start another one or run a
 /// text, as parts of its names.
@@ -175,7 +174,7 @@ fn rewrite(text: &[u8], literals: &[Range<usize>], plain: impl Fn(&[u8]) -> Vec<
 }
 
 // Adds the code in this part of a text without its members. The object with all
-// variables keeps its name, but where one of them is asked for.
+// variables keeps its name: `env_reads` says where one of them is asked for.
 fn members(text: &[u8], code: Range<usize>, out: &mut Vec<u8>) {
     let mut at = code.start;
     while at < code.end {
@@ -185,7 +184,7 @@ fn members(text: &[u8], code: Range<usize>, out: &mut Vec<u8>) {
         let is_member = len > 0
             && at > code.start
             && (is_name_byte(text[at - 1]) || b")]".contains(&text[at - 1]));
-        let (name, behind) = rest.split_at(len);
+        let name = &rest[..len];
         // `const { env } = process; env.API_KEY`
         let is_of_env = text[code.start..at]
             .strip_suffix(b"env")
@@ -194,11 +193,7 @@ fn members(text: &[u8], code: Range<usize>, out: &mut Vec<u8>) {
                     .last()
                     .is_some_and(|b| is_name_byte(*b) || b"$.".contains(b))
             });
-        let is_kept = match is_of_env {
-            true => names_secret(name) || gets_secret(&text[at..]),
-            false if name == b"env" => gets_secret(behind) || !asks_one(behind),
-            false => is_one_of(name, "environ ENV") && !asks_one(behind),
-        };
+        let is_kept = is_of_env || is_one_of(name, "env environ ENV");
         if is_member && !is_kept {
             at += 1 + len;
             continue;
@@ -207,29 +202,6 @@ fn members(text: &[u8], code: Range<usize>, out: &mut Vec<u8>) {
         out.push(if b"*?[]".contains(&c) { b' ' } else { c });
         at += 1;
     }
-}
-
-// `.get("API_KEY")`
-fn gets_secret(behind: &[u8]) -> bool {
-    let asked = behind.strip_prefix(b".get(").and_then(|rest| rest.get(1..));
-    asked.is_some_and(|asked| names_secret(&asked[..name_len(asked)]))
-}
-
-// Whether what stands behind the object with all variables takes one of them.
-fn asks_one(behind: &[u8]) -> bool {
-    let (rest, close): (_, &[u8]) = match behind {
-        [b'.', rest @ ..] => (rest, b""),
-        [b'[', b'\'', rest @ ..] => (rest, b"']"),
-        [b'[', b'"', rest @ ..] => (rest, b"\"]"),
-        _ => return false,
-    };
-    let (name, behind) = rest.split_at(name_len(rest));
-    let is_call = behind[close.len().min(behind.len())..].starts_with(b"(");
-    !name.is_empty()
-        && behind.starts_with(close)
-        && !is_one_of(name, WHOLE)
-        && !names_secret(name)
-        && (!is_call || is_one_of(name, "get has set delete"))
 }
 
 // Where the strings and the regular expressions of a program stand, with their
@@ -326,22 +298,12 @@ mod tests {
         for (text, language, left) in [
             ("f(x.key, 'a.key')", Python, "f(x, 'a.key')"),
             ("d['a']['b'].c()", Python, "d 'a'  'b' ()"),
-            ("process.env.PORT", Js, "process"),
-            ("process.env['PORT']", Js, "process 'PORT' "),
-            ("process.env.API_KEY", Js, "process.env"),
-            ("f(env.PORT, env.API_KEY)", Js, "f(env, env.API_KEY)"),
-            (
-                "env.get('A') + env.get('API_KEY')",
-                Js,
-                "env('A') + env.get('API_KEY')",
-            ),
-            ("Deno.env.get('API_KEY')", Js, "Deno.env('API_KEY')"),
-            ("process.env[k]", Js, "process.env k "),
-            ("Deno.env.get('A')", Js, "Deno('A')"),
-            ("Deno.env.toObject()", Js, "Deno.env()"),
+            ("process.env.PORT", Js, "process.env"),
+            ("process.env[k]()", Js, "process.env k ()"),
+            ("f(env.PORT, o.PORT)", Js, "f(env.PORT, o)"),
+            ("env.get('A')", Js, "env.get('A')"),
+            ("Deno.env.get('A')", Js, "Deno.env('A')"),
             ("f(process.env)", Js, "f(process.env)"),
-            ("process.env.keys()", Js, "process.env()"),
-            ("Deno.env['toObject']()", Js, "Deno.env 'toObject' ()"),
             ("f(/['/]/, b.key)", Js, "f(/['/]/, b)"),
         ] {
             let found = without_members(text.as_bytes(), language).unwrap();

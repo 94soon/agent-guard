@@ -5,6 +5,7 @@ pub(crate) mod code_text;
 mod env_reads;
 pub mod guard_config;
 mod js_code;
+mod known_js;
 mod program_text;
 pub mod protected_file;
 pub mod secret_command;

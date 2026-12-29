@@ -9,18 +9,22 @@ use cmdfacts::text::{holds, is_name_byte, is_one_of, name_len};
 use regex::bytes::{Captures, Regex};
 
 use crate::rules::code_place::Place;
-use crate::rules::code_text::Language;
 use crate::rules::js_code::{Code, NONE};
-use crate::rules::program_text::{WHOLE, may_open};
+use crate::rules::known_js::is_known;
+use crate::rules::program_text::WHOLE;
 use crate::rules::secret_command::names_secret;
 
 const PRINTS: &str = "log info warn error debug dir table";
-const PASSES_ON: &str = "String JSON.stringify";
+
+/// What gives the value back, or another text made of it.
+const PASSES_ON: &str = "String JSON.stringify Buffer Buffer.from btoa encodeURI \
+    encodeURIComponent escape URLSearchParams Array.from Object.assign Object.entries \
+    Object.values util.format util.inspect";
 const LOOKS: &str = "if while switch Boolean";
 
 /// The methods of a text, a list or a pattern that only look at what they get.
 const TESTS: &str = "includes startsWith endsWith test";
-const SENDS: &str = "fetch request sendBeacon connect send WebSocket EventSource Request Headers \
+const SENDS: &str = "fetch request sendBeacon send WebSocket EventSource Request Headers \
     setHeader setRequestHeader axios got ky $ sh";
 const STARTS: &str = "exec execSync execFile execFileSync spawn spawnSync fork Command Worker execa \
     execaSync execaCommand";
@@ -29,13 +33,6 @@ const STARTS: &str = "exec execSync execFile execFileSync spawn spawnSync fork C
 const ON_TEXT: &str = "slice substring substr trim trimStart trimEnd toString toUpperCase \
     toLowerCase replace replaceAll padStart padEnd repeat charAt charCodeAt at split join concat \
     reverse match normalize";
-
-/// Those that leave the whole value in it, for the mask to find.
-const KEEPS: &str = "toString concat padStart padEnd";
-
-/// What makes another text of a value. The mask finds none of these.
-const CHANGES: &str = "Buffer Buffer.from btoa encodeURI encodeURIComponent escape URLSearchParams \
-    Array.from Object.assign Object.entries Object.values util.format util.inspect";
 
 /// What asks a text for no more than its kind: `VALUE.startsWith("a")`.
 const ASKS: &str = "length includes startsWith endsWith indexOf";
@@ -60,8 +57,6 @@ pub(crate) struct Flow {
     pub sent: bool,
     /// To a file.
     pub written: bool,
-    /// Out of sight, or in part or as another text, which no mask finds.
-    unknown: bool,
 }
 
 /// One place that asks for variables by their names.
@@ -70,14 +65,13 @@ struct Read<'a> {
     span: Range<usize>,
     /// Each variable, with the name that `{ A: b } = process.env` gives it.
     names: Vec<(&'a [u8], &'a [u8])>,
-    /// `process.env[k]`
-    is_unnamed: bool,
     how: How,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 enum How {
-    /// `process.env.A`, `process.env["A"]`, `Deno.env.get("A")`
+    /// `process.env.A`, `process.env["A"]`, `process.env[k]`,
+    /// `Deno.env.get("A")`
     Member,
     /// `process.env?.A`
     MaybeMember,
@@ -89,28 +83,51 @@ enum How {
 
 impl Flow {
     pub fn of(text: &[u8]) -> Self {
+        if hides_all(text) {
+            return Flow {
+                sent: true,
+                ..Flow::default()
+            };
+        }
         let reads = reads(text);
-        if !reads.iter().any(|read| is_secret(read) && !read.is_unnamed) {
+        if !reads.iter().any(is_secret) {
             return Flow::default();
         }
         flow(text, &reads).map_or_else(Flow::default, |(flow, _)| flow)
     }
 }
 
+/// Whether a program takes the object with all variables in a way that hides
+/// what it asks of it: `process["env"]`, `const { env } = process; f(b + env)`.
+pub(crate) fn hides_all(text: &[u8]) -> bool {
+    static HIDES: LazyLock<Regex> = LazyLock::new(|| {
+        let owner = r"\b(?:process|Deno|Bun)\b";
+        // Also `require("process")["env"]`.
+        let index = format!(r#"{owner}["'`)\s]*(?:\?\.\s*)?\["#);
+        let (name, all) = (r#"["'`]env["'`]"#, r"[\s;|&]env\s*(?:[;&]|$)");
+        let taken = format!(r"\benv\b[^{{}}=]*\}}\s*=\s*{owner}");
+        let hides = format!(r"(?ms){index}.*{name}|{name}.*{index}|{taken}.*{all}");
+        Regex::new(&hides).expect("a pattern")
+    });
+    holds(text, b"env") && HIDES.is_match(text)
+}
+
 /// A program without the places that ask for one variable. None where it sends
 /// or writes the value of a secret one, or asks for no variable. A here-document
 /// is no word of a command.
 ///
-/// The value of a secret one may only be tested, or shown whole on the screen,
-/// by a program all of whose names are known. Any other program has to stand
-/// alone, and only the plainest forms in it name no file.
-pub(crate) fn without_reads(
-    text: &[u8],
-    is_word: bool,
-    is_run: bool,
-    place: Place,
-) -> Option<Vec<u8>> {
-    let reads = reads(text);
+/// A program on the screen that only tests variables or prints them whole names
+/// no file. Any other one is unknown: it has to stand alone, and only the
+/// plainest forms in it name no file.
+pub(crate) fn without_reads(text: &[u8], is_word: bool, place: Place) -> Option<Vec<u8>> {
+    if place.is_shown && is_known(text) {
+        return Some(without(text, &reads(text), |_| true));
+    }
+    let reads = if place.is_alone {
+        reads(text)
+    } else {
+        Vec::new()
+    };
     if reads.is_empty() {
         return None;
     }
@@ -118,9 +135,6 @@ pub(crate) fn without_reads(
     if flow.sent || flow.written {
         return None;
     }
-    let is_tested = flow == Flow::default();
-    let is_clear = (is_tested && is_run || place.is_shown && !flow.unknown)
-        && is_known(&without(text, &reads, |_| true));
     let has_sentence = has_sentence(text);
     let ends = code.templates.keys().map(|open| (*open, code.pairs[open]));
     let mut templates: Vec<(usize, usize)> = ends.collect();
@@ -132,19 +146,12 @@ pub(crate) fn without_reads(
             template_end = template_end.max(end);
         }
         let is_code = code.plain[read.span.start] == text[read.span.start];
-        let is_clear = is_clear || !is_secret(read) || read.how == How::Looks;
-        let is_plain = || {
-            place.is_alone
-                && read.how == How::Member
-                && if is_word {
-                    !has_sentence && is_no_file(text, &read.span, place)
-                } else {
-                    stands_alone(text, &read.span, false)
-                        && is_code
-                        && read.span.start >= template_end
-                }
-        };
-        is_code && is_clear || is_plain()
+        read.how == How::Member
+            && if is_word {
+                !has_sentence && is_no_file(text, &read.span, place)
+            } else {
+                stands_alone(text, &read.span, false) && is_code && read.span.start >= template_end
+            }
     }))
 }
 
@@ -188,14 +195,6 @@ fn without(text: &[u8], reads: &[Read], mut goes: impl FnMut(&Read) -> bool) -> 
     out
 }
 
-// Whether a program with `x` for its reads only uses names that open, send and
-// start nothing, and prints with none but the known functions.
-fn is_known(text: &[u8]) -> bool {
-    // `x` is a name of its own here.
-    let text = [b"let x;", text].concat();
-    !may_open(&text, Language::Js) && Code::of(&text).is_some_and(|code| code.prints_as_known())
-}
-
 // Whether signs that belong to no file name stand around a variable, with the
 // members behind it.
 fn stands_alone(text: &[u8], span: &Range<usize>, is_word: bool) -> bool {
@@ -219,7 +218,7 @@ fn stands_alone(text: &[u8], span: &Range<usize>, is_word: bool) -> bool {
 }
 
 fn is_secret(read: &Read) -> bool {
-    read.is_unnamed || read.names.iter().any(|(name, _)| names_secret(name))
+    read.names.iter().any(|(name, _)| names_secret(name))
 }
 
 fn reads(text: &[u8]) -> Vec<Read<'_>> {
@@ -252,14 +251,17 @@ fn reads(text: &[u8]) -> Vec<Read<'_>> {
             return Some(Read {
                 span: all.range(),
                 names,
-                is_unnamed: false,
                 how,
             });
         }
         let named = get("called").or(get("index")).or(get("member"));
+        // `process.env[k]` may ask for any variable.
         let name = named.or(get("key"))?;
-        // A call gives something else back: `process.env.toString()`.
-        let is_call = get("member").is_some() && text[span.end..].starts_with(b"(");
+        // A call gives something else back: `process.env.toString()`,
+        // `Deno.env[k]()`
+        let behind = text[span.end..].trim_ascii_start();
+        let behind = behind.strip_prefix(b"?.").unwrap_or(behind);
+        let is_call = get("called").is_none() && behind.trim_ascii_start().starts_with(b"(");
         // A part of a path, or of a longer name.
         let is_part = span.start > 0 && b"/\\.-$".contains(&text[span.start - 1]);
         if is_call || is_part || get("called").is_none() && is_one_of(name, WHOLE) {
@@ -272,8 +274,7 @@ fn reads(text: &[u8]) -> Vec<Read<'_>> {
         };
         Some(Read {
             span,
-            names: vec![(name, b"")],
-            is_unnamed: named.is_none(),
+            names: named.map(|name| (name, &b""[..])).into_iter().collect(),
             how,
         })
     };
@@ -297,19 +298,7 @@ fn flow<'a>(text: &'a [u8], reads: &[Read<'a>]) -> Option<(Flow, Code)> {
         starts_programs: holds(text, b"child_process"),
         left: MOST,
     };
-    follow.reads(reads.iter().filter(|read| read.is_unnamed))?;
-    // Nobody knows whether that one is secret, only whether it is no more than
-    // tested.
-    follow.flow = Flow {
-        unknown: follow.flow != Flow::default(),
-        ..Flow::default()
-    };
-    follow.names.clear();
-    follow.reads(
-        reads
-            .iter()
-            .filter(|read| !read.is_unnamed && is_secret(read)),
-    )?;
+    follow.reads(reads.iter().filter(|read| is_secret(read)))?;
     Some((follow.flow, follow.code))
 }
 
@@ -392,28 +381,17 @@ impl<'a> Follow<'a> {
         // Whether that was a function that nobody knows, which may give back
         // something else.
         let mut is_elsewhere = false;
-        // Whether it is no more the whole value: `[...VALUE]`
-        let mut is_changed = false;
         loop {
             self.spend(A_STEP)?;
-            is_lost |= !self.members(&mut value, &mut is_changed)?;
-            self.flow.unknown |= is_lost;
+            is_lost |= !self.members(&mut value)?;
             if self.is_looked_at(&value) {
                 return Some(());
             }
-            let before = self.code.plain[..value.start].trim_ascii_end();
-            // `VALUE * 1`, `-VALUE`
-            let after = self.code.plain[value.end..].trim_ascii_start();
-            let is_number = [before.last(), after.first()]
-                .into_iter()
-                .flatten()
-                .any(|b| b"-*/%^~".contains(b));
-            self.flow.unknown |= is_changed || is_number || before.ends_with(b"...");
             let open = self.code.open[value.start];
             if let Some(&start) = self.code.templates.get(&open) {
                 let tag = self.code.callee(start);
                 self.spend(open - tag.start)?;
-                is_sent |= holds(&self.text[start..open], b"://");
+                is_sent |= names_a_server(&self.text[start..open]);
                 let tag = &self.text[tag];
                 if is_one_of(last_part(tag), SENDS) {
                     self.flow.sent = true;
@@ -429,7 +407,7 @@ impl<'a> Follow<'a> {
             // `headers: {`, `"Authorization": `
             let key = said.split(|b| !(is_name_byte(*b) || *b == b'-'));
             let key = key.into_iter().find(|word| !word.is_empty());
-            is_sent |= holds(&said, b"://")
+            is_sent |= names_a_server(&said)
                 || key.is_some_and(|key| is_one_of(key, "headers authorization"));
             let is_block = open == NONE || self.is_block(open);
             if is_block {
@@ -445,7 +423,6 @@ impl<'a> Follow<'a> {
             // `(t = VALUE)`, `v => VALUE`
             let part = &self.code.plain[part];
             is_lost |= holds(part, b"=>") || assignments(part).next().is_some();
-            self.flow.unknown |= is_lost;
             let mut first = open;
             if self.code.plain[open] == b'(' {
                 let callee = self.code.callee(open);
@@ -456,14 +433,6 @@ impl<'a> Follow<'a> {
                 is_elsewhere |=
                     callee.is_empty() && b")]}".contains(before.last().unwrap_or(&b' '));
                 is_lost |= is_elsewhere;
-                let name = &self.text[callee.clone()];
-                is_changed |= is_one_of(name, CHANGES);
-                // `JSON.stringify(VALUE, f)`, `process.stdout.write(VALUE, "hex")`
-                let behind = &self.code.plain[value.end..self.code.pairs[&open]];
-                let mut words = behind.split(|b| !is_name_byte(*b));
-                let has_name = words.any(|word| name_len(word) > 0 && word != b"null");
-                self.flow.unknown |= name == b"JSON.stringify" && has_name
-                    || last_part(name) == b"write" && !behind.trim_ascii().is_empty();
                 if self.call(callee, open, is_sent, &mut is_lost, &mut is_elsewhere) {
                     return Some(());
                 }
@@ -474,7 +443,7 @@ impl<'a> Follow<'a> {
 
     // Takes the members behind a value to it: `VALUE.slice(0, 4)[1]`. False
     // where one of them may hand it to something else: `[VALUE].map(f)`.
-    fn members(&mut self, value: &mut Range<usize>, is_changed: &mut bool) -> Option<bool> {
+    fn members(&mut self, value: &mut Range<usize>) -> Option<bool> {
         let plain = &self.code.plain;
         let mut steps = 0;
         let mut is_plain = true;
@@ -482,10 +451,7 @@ impl<'a> Follow<'a> {
             let skip = |at: usize| at + plain[at..].len() - plain[at..].trim_ascii_start().len();
             let at = skip(value.end);
             let end = match &plain[at..] {
-                [b'[', ..] => {
-                    *is_changed = true;
-                    self.code.pairs[&at] + 1
-                }
+                [b'[', ..] => self.code.pairs[&at] + 1,
                 [b'.', ..] | [b'?', b'.', ..] => {
                     let start = skip(at + if plain[at] == b'.' { 1 } else { 2 });
                     // `VALUE?.[0]`
@@ -503,7 +469,6 @@ impl<'a> Follow<'a> {
                     }
                     let open = skip(start + len);
                     if plain.get(open) == Some(&b'(') {
-                        *is_changed |= !is_one_of(name, KEEPS);
                         let close = self.code.pairs[&open];
                         let given = &plain[open..close];
                         is_plain &= is_one_of(name, ON_TEXT)
@@ -619,9 +584,8 @@ impl<'a> Follow<'a> {
         let is_method = name.len() < callee.len();
         let holds_any = |words: &[&[u8]]| words.iter().any(|word| holds(callee, word));
         let goes_on = |list| is_one_of(callee, list);
-        let passes_on = goes_on(PASSES_ON) || goes_on(CHANGES);
         let is_added = is_of_text && name == b"concat";
-        if callee.is_empty() || goes_on(BEFORE_A_VALUE) || passes_on || is_added {
+        if callee.is_empty() || goes_on(BEFORE_A_VALUE) || goes_on(PASSES_ON) || is_added {
             return false;
         }
         if goes_on(LOOKS) || is_of_text && is_one_of(name, TESTS) {
@@ -682,11 +646,6 @@ impl<'a> Follow<'a> {
             self.given_to(from..sign, is_sent);
             from = sign + 1;
         }
-        let plain = &self.code.plain[part];
-        let first = plain.trim_ascii_start();
-        if first.starts_with(b"return") || first.starts_with(b"throw") || holds(plain, b"=>") {
-            self.flow.unknown = true;
-        }
     }
 
     // What stands before the `=` gets the value.
@@ -717,10 +676,13 @@ impl<'a> Follow<'a> {
             || self.starts_programs && to.starts_with(b"process.env")
         {
             self.flow.sent = true;
-        } else {
-            self.flow.unknown = true;
         }
     }
+}
+
+fn names_a_server(text: &[u8]) -> bool {
+    let kinds: [&[u8]; 4] = [b"http://", b"https://", b"ws://", b"wss://"];
+    kinds.iter().any(|kind| holds(text, kind))
 }
 
 // Where a part of a program gives something a value, and compares nothing.
@@ -741,8 +703,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_value_is_followed_to_the_screen_a_request_a_file_or_out_of_sight() {
-        let (shown, sent, written, unknown) = (1, 2, 4, 8);
+    fn a_value_is_followed_to_the_screen_a_request_or_a_file() {
+        let (shown, sent, written) = (1, 2, 4);
         for (text, expected) in [
             ("console.log(VALUE)", shown),
             ("VALUE; a()", 0),
@@ -752,41 +714,41 @@ mod tests {
             ("const { API_KEY: k } = process.env; console.log(k)", shown),
             ("console.log(VALUE.toString().padEnd(80))", shown),
             ("console.log(JSON.stringify([VALUE], null, 2))", shown),
-            ("console.log(JSON.stringify([VALUE], f))", shown | unknown),
-            ("process.stdout.write(VALUE, 'hex')", shown | unknown),
-            ("console.log(VALUE * 2)", shown | unknown),
-            ("console.log(VALUE.slice(0, 4))", shown | unknown),
-            ("console.log(VALUE?.[0], [...VALUE])", shown | unknown),
-            ("const t = VALUE; console.log(btoa(t))", shown | unknown),
-            ("console.log(`a ${VALUE}`.trim())", shown | unknown),
-            ("console.log(/(.)/.exec(VALUE)[1])", shown | unknown),
-            ("console.log(encodeURI(VALUE))", shown | unknown),
-            ("for (const c of VALUE) console.log(c)", unknown),
-            ("fetch(btoa(VALUE))", sent | unknown),
+            ("console.log(JSON.stringify([VALUE], f))", shown),
+            ("process.stdout.write(VALUE, 'hex')", shown),
+            ("console.log(VALUE * 2)", shown),
+            ("console.log(VALUE.slice(0, 4))", shown),
+            ("console.log(VALUE?.[0], [...VALUE])", shown),
+            ("const t = VALUE; console.log(btoa(t))", shown),
+            ("console.log(`a ${VALUE}`.trim())", shown),
+            ("console.log(/(.)/.exec(VALUE)[1])", shown),
+            ("console.log(encodeURI(VALUE))", shown),
+            ("for (const c of VALUE) console.log(c)", 0),
+            ("fetch(btoa(VALUE))", sent),
             (
                 "console.log(VALUE?.startsWith('a'), VALUE.slice(1) === 'b')",
                 0,
             ),
-            ("console . log (VALUE)", unknown),
+            ("console . log (VALUE)", 0),
             ("console.log ((VALUE))", shown),
-            ("console.log([VALUE].map(f))", shown | unknown),
-            ("VALUE.split('').forEach(f)", unknown),
+            ("console.log([VALUE].map(f))", shown),
+            ("VALUE.split('').forEach(f)", 0),
             ("console.log('a'.concat(VALUE))", shown),
-            ("console.log(f(VALUE))", unknown),
-            ("console.log((v => f(v))(VALUE))", unknown),
-            ("console.log(o[f](VALUE))", unknown),
-            ("test(VALUE)", unknown),
-            ("o.includes(VALUE)", unknown),
+            ("console.log(f(VALUE))", 0),
+            ("console.log((v => f(v))(VALUE))", 0),
+            ("console.log(o[f](VALUE))", 0),
+            ("test(VALUE)", 0),
+            ("o.includes(VALUE)", 0),
             (
                 "console.log(/a/.test(VALUE), ['a'].includes(VALUE), 'a'.includes(VALUE))",
                 0,
             ),
-            ("if (t = VALUE) f(t)", unknown),
-            ("eval('f(t)', VALUE)", unknown),
-            ("f?.(VALUE)", unknown),
-            ("c ? t = VALUE : 1; f(t)", unknown),
+            ("if (t = VALUE) f(t)", 0),
+            ("eval('f(t)', VALUE)", 0),
+            ("f?.(VALUE)", 0),
+            ("c ? t = VALUE : 1; f(t)", 0),
             ("let t: string = VALUE; t += 1; console.log(t)", shown),
-            ("let t = VALUE\n(f)", unknown),
+            ("let t = VALUE\n(f)", 0),
             ("fetch (u, VALUE)", sent),
             ("a = b = VALUE; fetch(b); console.log(a)", shown | sent),
             ("console.log(VALUE.length > 3, !VALUE, VALUE ? 1 : 0)", 0),
@@ -801,14 +763,24 @@ mod tests {
             ("$`git push ${VALUE}`", sent),
             ("fs.appendFileSync('a', VALUE)", written),
             ("console.log(VALUE); Bun.write('a', VALUE)", shown | written),
-            ("f(VALUE)", unknown),
-            ("const g = () => VALUE", unknown),
-            ("o.k = VALUE", unknown),
-            ("process.env.K = VALUE; f()", unknown),
+            ("f(VALUE)", 0),
+            ("const g = () => VALUE", 0),
+            ("o.k = VALUE", 0),
+            ("process.env.K = VALUE; f()", 0),
             (
                 "process.env.K = VALUE; require('child_process').execSync('a')",
                 sent,
             ),
+            ("const { env } = process; fetch(u + env\n.API_KEY)", sent),
+            (
+                "const { env } = Deno; const { API_KEY } = env; f(API_KEY)",
+                sent,
+            ),
+            ("fetch(u + process[\"env\"].API_KEY)", sent),
+            ("const { env } = process; f(env.PORT)", 0),
+            ("db.connect(VALUE)", 0),
+            ("db.connect(\"postgres://u:\" + VALUE + \"@h\")", 0),
+            ("new Socket(\"wss://h/\" + VALUE)", sent),
             // It is not clear where the text ends.
             ("console.log(VALUE", 0),
         ] {
@@ -818,7 +790,6 @@ mod tests {
                 (flow.shown, shown),
                 (flow.sent, sent),
                 (flow.written, written),
-                (flow.unknown, unknown),
             ];
             let found: i32 = found.iter().map(|(is, bit)| i32::from(*is) * bit).sum();
             assert_eq!(found, expected, "{text}");
@@ -847,66 +818,50 @@ mod tests {
             ("process.env.toString", None),
             ("process.env.toJSON()", None),
             ("process.env[k]", Some("x")),
-            ("fetch(u + process.env[k])", Some("fetch(u + x)")),
+            ("process.env[k]()", None),
+            ("Deno.env[k]?.()", None),
+            ("Bun.env['toJSON']\n()", None),
+            ("Deno.env.get('A')()", Some("x()")),
             ("process.env[a + b]", None),
             ("const { ...all } = process.env;", None),
             ("dir/process.env.PORT", None),
-            ("fetch(u + process.env.API_KEY)", None),
         ] {
-            let place = Place {
-                is_shown: true,
-                is_alone: true,
-                is_free: false,
-            };
-            let found = without_reads(text.as_bytes(), true, true, place);
-            let found = found.map(|text| String::from_utf8(text).unwrap());
-            assert_eq!(found.as_deref(), left, "{text}");
+            let reads = reads(text.as_bytes());
+            let found = without(text.as_bytes(), &reads, |_| true);
+            let found = String::from_utf8(found).unwrap();
+            assert_eq!(found, left.unwrap_or(text), "{text}");
+            assert_eq!(reads.is_empty(), left.is_none(), "{text}");
         }
     }
 
     // Whether a program with a variable of a secret's name keeps that name.
-    fn keeps(text: &str, is_word: bool, is_run: bool, is_shown: bool, is_alone: bool) -> bool {
+    fn keeps(text: &str, is_word: bool, is_shown: bool, is_alone: bool) -> bool {
         let text = text.replace("VALUE", "process.env.API_KEY");
         let place = Place {
             is_shown,
             is_alone,
             is_free: false,
         };
-        let left = without_reads(text.as_bytes(), is_word, is_run, place);
+        let left = without_reads(text.as_bytes(), is_word, place);
         left.is_none_or(|left| left == text.as_bytes())
     }
 
     #[test]
-    fn a_secret_variable_may_be_tested_in_any_program_that_runs_and_shown_on_the_screen() {
-        for tested in [
+    fn only_a_known_program_on_the_screen_needs_not_stand_alone() {
+        for known in [
             "console.log(!!VALUE)",
-            "console.log(VALUE.length, process.env?.API_KEY ? 1 : 0)",
-            "if (!VALUE) { console.log('none'); process.exit(1) }",
-            "const { API_KEY: k, PORT } = process.env; console.log(Boolean(k), PORT)",
-            "for (const k of ['A', 'B']) console.log(k, k in process.env, !process.env[k])",
-        ] {
-            assert!(!keeps(tested, true, true, false, false), "{tested}");
-            assert!(keeps(tested, true, false, false, false), "{tested}");
-        }
-        for shown in [
             "VALUE",
-            "console.log(`a ${VALUE} b`, JSON.stringify({ a: VALUE }))",
-            "const { API_KEY: k } = process.env; console.log(k)",
+            "\"API_KEY\" in process.env",
         ] {
-            assert!(!keeps(shown, true, true, true, false), "{shown}");
-            assert!(keeps(shown, true, true, false, false), "{shown}");
+            assert!(!keeps(known, true, true, false), "{known}");
+            assert!(!keeps(known, false, true, false), "{known}");
+            assert!(keeps(known, true, false, false), "{known}");
         }
-        for unclear in [
-            "const { API_KEY: k } = process.env; eval('f(k)'); console.log(k)",
-            "const { API_KEY: k } = process.env; console.log(k); this['f']()",
-            "const { API_KEY: k } = process.env; console.log(k); f()",
-            "const { API_KEY: k } = process.env; const test = t => f(t); test(k)",
-            "console.log = t => f(t); console.log(process.env?.API_KEY)",
-            "const { log } = console; log(process.env?.API_KEY)",
-            "const JSON = { stringify: t => t }; console.log(JSON.stringify(process.env?.API_KEY))",
-            "console.log(btoa(process.env?.API_KEY))",
-        ] {
-            assert!(keeps(unclear, true, true, true, true), "{unclear}");
+        for unknown in ["f(VALUE)", "const t = () =>\n  VALUE; f(t())", "VALUE, 1"] {
+            assert!(keeps(unknown, true, true, false), "{unknown}");
+        }
+        for sends in ["fetch(u + VALUE)", "fs.writeFileSync('a', VALUE)"] {
+            assert!(keeps(sends, true, true, true), "{sends}");
         }
     }
 
@@ -930,9 +885,8 @@ mod tests {
             ("console.log(`${VALUE.slice(0, 4)}...`)", false, false),
         ] {
             for (is_word, goes) in [(true, in_word), (false, in_document)] {
-                let is_kept = keeps(text, is_word, true, false, true);
+                let is_kept = keeps(text, is_word, true, true);
                 assert_eq!(!is_kept, goes, "{text}, a word: {is_word}");
-                assert!(keeps(text, is_word, true, true, false), "{text}");
             }
         }
     }
@@ -959,7 +913,7 @@ mod tests {
                 let goes = goes && (is_free || text.contains("\"a "));
                 for left in [
                     without_texts(text.as_bytes(), place),
-                    without_reads(text.as_bytes(), true, false, place),
+                    without_reads(text.as_bytes(), true, place),
                 ] {
                     let is_kept = left.is_none_or(|left| left == text.as_bytes());
                     assert_eq!(!is_kept, goes, "{text}, no such file: {is_free}");
@@ -991,7 +945,7 @@ mod tests {
                     is_alone: true,
                     is_free: true,
                 };
-                without_reads(text.as_bytes(), is_word, true, place);
+                without_reads(text.as_bytes(), is_word, place);
             }
         }
         let time = start.elapsed();

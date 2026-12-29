@@ -140,6 +140,11 @@ fn is_interpreter(name: &[u8]) -> bool {
     Language::of_program(name).is_some() && !name.starts_with(b"ipython")
 }
 
+/// Whether the name of a file says that it holds code of another language.
+pub(crate) fn is_code_file(name: &[u8]) -> bool {
+    Language::of_file(name).is_some()
+}
+
 /// Whether a text names a program that could run a file for its name.
 pub(crate) fn names_interpreter(text: &[u8]) -> bool {
     Language::named_in(text).is_some()
@@ -160,7 +165,11 @@ pub(crate) struct Code {
 
 /// The texts of a command that are code, each by its word.
 #[derive(Default)]
-pub(crate) struct Codes(HashMap<*const Word, Code>);
+pub(crate) struct Codes {
+    words: HashMap<*const Word, Code>,
+    /// Whether the command may also run a file of code that it writes.
+    pub runs_files: bool,
+}
 
 impl Codes {
     pub fn of(script: &Script, text: &[u8]) -> Self {
@@ -195,11 +204,14 @@ impl Codes {
                 break;
             }
         }
-        Codes(finder.words)
+        Codes {
+            words: finder.words,
+            runs_files: finder.runs_files,
+        }
     }
 
     pub fn get(&self, word: &Word) -> Option<Code> {
-        self.0.get(&std::ptr::from_ref(word)).copied()
+        self.words.get(&std::ptr::from_ref(word)).copied()
     }
 }
 
@@ -222,6 +234,7 @@ struct Finder<'a> {
     arguments: Option<Code>,
     /// What reads the output of the functions of the text.
     functions: Option<Code>,
+    runs_files: bool,
     grew: bool,
 }
 
@@ -369,6 +382,10 @@ impl<'a> Finder<'a> {
     }
 
     fn command(&mut self, command: &'a Command, text: &'a [u8], out: Option<Code>) {
+        // Any other program may run one, as `pytest` and `make` do.
+        const RUN_NONE: &str = "cat tee echo printf cp mv ls cd mkdir chmod git";
+        self.runs_files |= !matches!(&command.name, Fact::Known(name)
+            if name.is_empty() || is_one_of(name, RUN_NONE));
         for word in words_of(command).filter(|w| assigns(w, text)) {
             let raw = &text[word.span.clone()];
             let code = self.variables.get(&raw[..name_len(raw)]).copied();

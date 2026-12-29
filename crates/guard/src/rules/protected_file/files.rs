@@ -14,6 +14,7 @@ use cmdfacts::{
 };
 
 use super::guess::{self, Guess, Guesses, is_plain};
+use crate::rules::code_text::is_code_file;
 
 /// Where text may come from. More than one of these can hold.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -30,6 +31,8 @@ impl Source {
     pub const ANY: Source = Source(4);
     /// A file that `sed -i` changes.
     pub const EDITED: Source = Source(8);
+    /// A file whose name says that its text is code of another language.
+    const CODE: Source = Source(16);
 
     pub fn has(self, other: Source) -> bool {
         self.0 & other.0 != 0
@@ -43,8 +46,16 @@ impl Source {
         Source(self.0 | other.0)
     }
 
+    fn only(self, other: Source) -> Source {
+        Source(self.0 & other.0)
+    }
+
+    fn without(self, other: Source) -> Source {
+        Source(self.0 & !other.0)
+    }
+
     fn of_files(self) -> Source {
-        Source(self.0 & (Source::NAMED.0 | Source::ANY.0))
+        self.only(Source::NAMED.and(Source::ANY))
     }
 }
 
@@ -197,6 +208,14 @@ impl Files {
         self.parts.get(next).copied().unwrap_or_default()
     }
 
+    /// Whether a shell, or what takes names from a file, may read one of the
+    /// written files that hold code of another language.
+    pub(super) fn takes_names_from_code(&self) -> bool {
+        let mut held = self.held.values().chain([&self.held_anywhere]);
+        let names = self.rest(0).names;
+        names.has(Source::CODE) || names.has(Source::ANY) && held.any(|from| from.has(Source::CODE))
+    }
+
     /// Text of another file in one that runs, runs. `is_quiet` says whether
     /// nothing runs the file of a copy, given what comes with and after it, and
     /// what only comes after it.
@@ -303,9 +322,11 @@ impl Files {
 
     // Also when it can be a file that got text of another one: a copy.
     fn fits(&self, guess: &Guess, name: Option<&[u8]>) -> bool {
+        let is_copy = |from: Source| from.without(Source::CODE) != Source::NONE;
+        let mut copies = self.held.iter().filter(|(_, from)| is_copy(**from));
         guess.fits(name)
-            || self.held_anywhere != Source::NONE && guess.fits(None)
-            || self.held.keys().any(|held| guess.fits(Some(held)))
+            || is_copy(self.held_anywhere) && guess.fits(None)
+            || copies.any(|(held, _)| guess.fits(Some(held)))
     }
 
     // What a word can name. A loop's `$f` is what the loop goes through.
@@ -456,9 +477,6 @@ impl Files {
 
     // `from` goes into the files that these nodes write.
     fn copies(&mut self, nodes: &[Node], text: &[u8], from: Source) {
-        if from == Source::NONE {
-            return;
-        }
         let by_git = names_git(nodes);
         for node in nodes {
             match &node.kind {
@@ -475,18 +493,21 @@ impl Files {
 
     fn copy(&mut self, word: &Word, text: &[u8], from: Source, by_git: bool) {
         let path = literal(word).map(|p| p[word.from.min(p.len())..].to_vec());
-        match &path {
+        let name = match &path {
             Some(path) if path.starts_with(b"/dev/") => return,
-            Some(path) => {
-                let name = basename(path).to_ascii_lowercase();
-                self.held.entry(name).or_default().add(from);
-            }
-            None => {
-                if let Some(name) = last_part(word, text) {
-                    self.held.entry(name).or_default().add(from);
-                }
-                self.held_anywhere.add(from)
-            }
+            Some(path) => Some(basename(path).to_ascii_lowercase()),
+            None => last_part(word, text),
+        };
+        let is_code = name.as_ref().is_some_and(|name| is_code_file(name));
+        let from = from.and(if is_code { Source::CODE } else { Source::NONE });
+        if from == Source::NONE {
+            return;
+        }
+        if let Some(name) = name {
+            self.held.entry(name).or_default().add(from);
+        }
+        if path.is_none() {
+            self.held_anywhere.add(from);
         }
         let from = from.of_files();
         if from != Source::NONE {
@@ -870,7 +891,7 @@ impl Files {
             }
         }
         // The copy of a copy. That a file was edited says nothing of another one.
-        self.held_anywhere.add(Source(held.0 & !Source::EDITED.0));
+        self.held_anywhere.add(held.without(Source::EDITED));
     }
 
     // Follows the words of a command, and says what it may print.
@@ -919,7 +940,7 @@ impl Files {
         }
         for list in lists_of_files(command, name) {
             let names = self.holds(list);
-            self.name(Source(names.0 & Source::EDITED.0));
+            self.name(names.only(Source::EDITED.and(Source::CODE)));
         }
         self.give(b"_", words);
         if name == b"exec" {
@@ -931,8 +952,20 @@ impl Files {
         if by_xargs || is_shell && !has_script {
             // These open no file that they get the name of.
             let is_shut = is_one_of(name, "echo printf ls stat rm mkdir touch basename dirname");
-            let kept = if is_shut { !Source::EDITED.0 } else { !0 };
-            self.name(Source(stdin.0 & kept));
+            let lists = Source::EDITED.and(Source::CODE);
+            self.name(if is_shut { stdin.without(lists) } else { stdin });
+        }
+        // `sh a.js`, `. ./a.js`, `./a.js`
+        let runs_words = is_shell && !has_script || is_one_of(name, "source .");
+        for word in words_of(command) {
+            let names = match literal(word) {
+                Some(path) if runs_words || word.role == Role::Name && path.contains(&b'/') => {
+                    self.holds(path)
+                }
+                None if runs_words => all(self.held.values().copied()),
+                _ => continue,
+            };
+            self.name(names.only(Source::CODE));
         }
         match name {
             b"$" => {

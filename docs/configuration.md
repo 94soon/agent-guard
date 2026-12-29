@@ -187,9 +187,10 @@ value or writing it into a file is blocked, and so is printing the whole
 environment: `curl` with the value, `echo "$API_TOKEN" > a.txt`, `printenv`. This is
 not a list of all ways.
 
-In a program given to `node`, `deno` or `bun`, testing the variable passes, and so
-does showing its whole value on the screen: `console.log(process.env.API_TOKEN)`.
-`fetch` with the value, `writeFileSync` with it and `console.log(process.env)` are
+In a program given to `node`, `deno` or `bun`, a simple test of the variable passes,
+and so does showing its whole value on the screen: `!!process.env.API_TOKEN`,
+`console.log(process.env.API_TOKEN)`. A program that does more with the variable may
+be blocked. `fetch` with the value, `writeFileSync` with it and `console.log(process.env)` are
 blocked. Programs of other languages have their own, simpler rules, and the answers
 for them can differ.
 

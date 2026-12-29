@@ -175,32 +175,6 @@ impl Code {
             })
     }
 
-    /// Whether the program only calls the functions of `console` and writes to
-    /// its output, and gives neither them nor what makes text another meaning.
-    pub fn prints_as_known(&self) -> bool {
-        let names = self.names();
-        let own = self.own(&names);
-        let is_kept = |word| !own.contains(word);
-        let known: [&[u8]; 4] = [b"console", b"String", b"JSON", b"Boolean"];
-        known.into_iter().all(is_kept)
-            && names.iter().all(|name| {
-                let (word, after) = (&self.plain[name.clone()], self.after(name));
-                let called = after
-                    .strip_prefix(b".")
-                    .unwrap_or_default()
-                    .trim_ascii_start();
-                let len = called.iter().take_while(|b| is_part(**b)).count();
-                let (method, behind) = called.split_at(len);
-                let is_call = behind.trim_ascii_start().starts_with(b"(");
-                match word {
-                    b"console" => is_call,
-                    b"String" | b"JSON" | b"Boolean" => is_call || after.starts_with(b"("),
-                    b"stdout" | b"stderr" => is_call && method == b"write" || method == b"fd",
-                    _ => true,
-                }
-            })
-    }
-
     // Whether each string that is an index says the name of the member as it is:
     // `a["b"]`, and no `a["b" + "c"]` or `a["\x62"]`.
     fn has_plain_indexes(&self, text: &[u8]) -> bool {

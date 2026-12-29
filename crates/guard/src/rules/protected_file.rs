@@ -36,7 +36,7 @@ use crate::names::{Names, unquoted};
 use crate::reading::Reading;
 use crate::rules::code_place::Places;
 use crate::rules::code_text::{Codes, Language, names_interpreter};
-use crate::rules::env_reads::{without_reads, without_texts};
+use crate::rules::env_reads::{hides_all, without_reads, without_texts};
 use crate::rules::program_text::{
     if_it_opens_nothing, without_calls, without_env_calls, without_members,
 };
@@ -1511,27 +1511,27 @@ impl Judge<'_> {
         let code = self.codes.get(word).filter(|code| code.is_known);
         let code = code.filter(|_| !self.uses.renames);
         let language = code.map(|code| code.language);
-        let is_run = code.is_some_and(|code| code.is_run);
-        let mut place = self.places.get(word);
-        // Behind a function, a name may run something else: `f() { node -e CODE; }`.
-        place.is_shown &= language.is_some();
+        let place = self.places.get(word);
         // Only the text of a here-document ends with a line.
         let is_word = !text[..word.span.end].ends_with(b"\n");
+        let said = self.codes.get(word).map(|code| code.language);
+        let is_js = said == Some(Language::Js) && self.names.are_protected();
         values.iter().find_map(|value| {
-            let held = if value.globs.is_empty() {
+            let held = if is_js && hides_all(&value.bytes) {
+                true
+            } else if value.globs.is_empty() {
                 !self.is_exempt(&value.bytes[word.from..])
                     && self.names.held(&value.bytes)
                     && (!self.names.are_protected() || {
                         let text = &value.bytes;
-                        let said = self.codes.get(word).map(|code| code.language);
                         let left = match said {
-                            Some(Language::Js) if language.is_some() || place.is_alone => {
-                                without_reads(text, is_word, is_run, place)
-                            }
+                            Some(Language::Js) => without_reads(text, is_word, place),
                             Some(_) if is_word => without_texts(text, place),
                             _ => None,
                         };
                         let text = left.map_or(Cow::Borrowed(text), Cow::Owned);
+                        // What takes names from a file finds any word of it.
+                        let language = language.filter(|_| !self.files().takes_names_from_code());
                         let left = language.and_then(|known| without_members(&text, known));
                         let left =
                             left.unwrap_or_else(|| self.without_calls(&without_env_calls(&text)));

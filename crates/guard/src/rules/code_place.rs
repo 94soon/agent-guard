@@ -17,28 +17,38 @@ use cmdfacts::{
 use regex::bytes::Regex;
 
 use crate::reading::Reading;
-use crate::rules::secret_command::names_secret;
 
 /// The objects that hold the variables of JavaScript.
 const OBJECTS: [&[u8]; 4] = [b"process.env", b"import.meta.env", b"Bun.env", b"Deno.env"];
 
-const PROGRAMS: &str = "node nodejs deno bun tsx ts-node";
+const PROGRAMS: &str = "node nodejs deno bun";
 
 /// The wrappers that leave the output where it is.
-const WRAPPERS: &str = "timeout time nice env command exec";
+const WRAPPERS: &str = "timeout time nice env command";
 
 /// What stands behind a program as an option.
 const OPTIONS: &str = "-e -p -pe -ep -c --eval --print";
+
+/// The options that load nothing and leave the code as it is. With any other
+/// one nobody knows what the program does: `node -r ./a.js -e CODE`.
+const QUIET: &str = "--input-type=module --input-type=commonjs --no-warnings -A -q --quiet \
+    --allow-env";
+
+/// The commands that may give those behind them another output, another meaning
+/// or a variable.
+const CHANGES: &str = "exec eval source . alias export read declare typeset local readonly set \
+    setopt shopt trap hash enable";
 
 /// The programs that `-C` sends to another folder.
 const MOVED_BY_C: &str = "env tar git make ninja cmake";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Place {
-    /// Whether the screen gets all that the program prints.
+    /// Whether an interpreter runs the code and nothing else, and the screen
+    /// gets all that it prints.
     pub is_shown: bool,
     /// Whether the interpreter stands first in its command, with nothing but
-    /// options before the code.
+    /// options before the code, and the code of a word has one line.
     pub is_alone: bool,
     /// Whether no file here has the name of the object with the variables:
     /// `process.env.local`.
@@ -99,22 +109,22 @@ impl Finder<'_> {
             let is_shown = is_shown && !is_piped(&nodes[at + 1..], self.text);
             match &node.kind {
                 Kind::Command(command) => {
-                    let is_shown = is_shown && self.shows(command);
-                    if is_shown {
+                    let is_shown = is_shown && !redirects(&command.nodes, self.text);
+                    let runs = is_shown.then(|| runs_alone(command)).flatten();
+                    if runs == Some(None) {
                         shown_bodies.extend(bodies(&command.nodes));
                     }
                     for word in words_of(command) {
-                        self.word(word, is_shown);
+                        let is_code = |code: &Word| std::ptr::eq(code, word);
+                        self.word(word, runs.flatten().is_some_and(is_code));
                     }
                 }
-                Kind::Compound(shape, inner) => {
-                    let is_shown =
-                        is_shown && *shape != Shape::Function && !redirects(inner, self.text);
-                    self.nodes(inner, is_shown);
+                Kind::Compound(_, inner) => {
+                    self.nodes(inner, is_shown && !redirects(inner, self.text));
                 }
                 Kind::Body(body) => {
                     let place = Place {
-                        is_shown: shown_bodies.contains(&body.id),
+                        is_shown: shown_bodies.contains(&body.id) && literal(&body.text).is_some(),
                         is_alone: self.documents == Some(true),
                         is_free: self.is_free,
                     };
@@ -145,19 +155,10 @@ impl Finder<'_> {
         }
     }
 
-    // Whether a program of JavaScript prints all of a value to the screen.
-    fn shows(&self, command: &Command) -> bool {
-        let is_program = matches!(&command.name, Fact::Known(name) if is_one_of(name, PROGRAMS));
-        let wrappers = &command.wrappers;
-        is_program
-            && command.trusted
-            && wrappers.iter().all(|w| is_one_of(w, WRAPPERS))
-            && !redirects(&command.nodes, self.text)
-    }
-
     fn is_alone(&self, span: &Range<usize>) -> bool {
         let word = &self.text[span.clone()];
         let start = word.iter().position(|b| b"'\"".contains(b));
+        let start = start.filter(|_| !word.contains(&b'\n'));
         start.is_some_and(|at| {
             self.quotes.get(&(span.start + at)) == Some(&(span.end - 1))
                 && runs_code(&self.text[..span.start + at])
@@ -165,8 +166,42 @@ impl Finder<'_> {
     }
 }
 
+// The code that a command gives to an interpreter of JavaScript, if it does
+// nothing else: a word, or None within it for the standard input.
+fn runs_alone(command: &Command) -> Option<Option<&Word>> {
+    let is_wrapper = |word: &&[u8]| {
+        is_one_of(word, WRAPPERS) || word[0].is_ascii_digit() || word.starts_with(b"NODE_ENV=")
+    };
+    let words = words_of(command).map(|w| literal(w).filter(|w| !w.is_empty()));
+    let words = words.collect::<Option<Vec<&[u8]>>>()?;
+    let before = words.iter().take_while(|word| is_wrapper(word)).count();
+    let (program, options) = words[before..].split_first()?;
+    let is_deno = *program == b"deno";
+    if !is_one_of(program, PROGRAMS) {
+        return None;
+    }
+    let mut is_code = false;
+    for (at, word) in options.iter().enumerate() {
+        match *word {
+            b"eval" if is_deno => is_code = true,
+            word if !is_deno && is_one_of(word, OPTIONS) => is_code = true,
+            b"-p" if is_deno => {}
+            word if is_one_of(word, QUIET) => {}
+            b"-" | b"run" if !is_code => {}
+            [b'-', ..] => return None,
+            _ => {
+                let mut behind = options[at + 1..].iter();
+                let is_last = is_code && !behind.any(|word| word.starts_with(b"-"));
+                return is_last.then(|| words_of(command).nth(before + 1 + at));
+            }
+        }
+    }
+    (!is_code).then_some(None)
+}
+
 fn is_piped(behind: &[Node], text: &[u8]) -> bool {
-    let next = behind.iter().find(|n| n.kind != Kind::Blank);
+    let is_gap = |n: &&Node| n.kind == Kind::Blank || &text[n.span.clone()] == b"\n";
+    let next = behind.iter().find(|n| !is_gap(n));
     next.is_some_and(|n| n.kind == Kind::Operator && text[n.span.clone()].starts_with(b"|"))
         && next.is_some_and(|n| &text[n.span.clone()] != b"||")
 }
@@ -190,23 +225,17 @@ fn bodies(nodes: &[Node]) -> impl Iterator<Item = usize> {
     })
 }
 
-// Whether a command gives the programs behind it another output, or a value
-// that the guard doesn't know: `exec > a`, `GH_TOKEN=x node -p CODE`.
+// Whether a command gives the programs behind it another output or meaning, or
+// a variable that the guard doesn't know: `exec > a`, `node() { a; }`,
+// `NODE_OPTIONS=x node -p CODE`.
 fn changes_what_is_shown(nodes: &[Node], text: &[u8]) -> bool {
     nodes.iter().any(|node| match &node.kind {
         Kind::Command(command) => {
-            let name: &[u8] = match &command.name {
-                Fact::Known(name) => name,
-                _ => b"eval",
-            };
-            let sets = |word: &Word| {
-                let raw = &text[word.span.clone()];
-                let raw = raw.split(|b| *b == b'=').next().unwrap_or(raw);
-                (assigns(word, text) || is_one_of(name, "read export declare typeset"))
-                    && names_secret(raw)
-            };
-            is_one_of(name, "exec eval source .") || words_of(command).any(sets)
+            let mut sets = words_of(command).take_while(|w| assigns(w, text));
+            sets.any(|w| !text[w.span.clone()].starts_with(b"NODE_ENV="))
+                || !matches!(&command.name, Fact::Known(name) if !is_one_of(name, CHANGES))
         }
+        Kind::Compound(Shape::Function, _) => true,
         Kind::Compound(_, inner) => changes_what_is_shown(inner, text),
         Kind::Keyword => &text[node.span.clone()] == b"coproc",
         Kind::Unread(_) => true,
@@ -279,29 +308,25 @@ fn documents_are_clear(text: &[u8]) -> bool {
         ))
         .expect("a pattern")
     });
-    let mut end: Option<(&[u8], bool, bool)> = None;
+    let mut end: Option<(&[u8], bool)> = None;
     for line in text.split(|b| *b == b'\n') {
-        if let Some((delimiter, is_indented, is_live)) = end {
+        if let Some((delimiter, is_indented)) = end {
             let start = line
                 .iter()
                 .take_while(|b| is_indented && **b == b'\t')
                 .count();
             if &line[start..] == delimiter {
                 end = None;
-            } else if is_live && (line.contains(&b'`') || holds(line, b"$("))
-                || line.contains(&b'/') && holds(line, b".env")
-                || ends_in_a_string(line)
-            {
+            } else if line.contains(&b'/') && holds(line, b".env") || ends_in_a_string(line) {
                 return false;
             }
         } else if holds(line, b"<<") {
             let Some(found) = STARTS.captures(line) else {
                 return false;
             };
-            let bare = found.get(4);
-            let name = found.get(2).or(found.get(3)).or(bare);
+            let name = found.get(2).or(found.get(3)).or(found.get(4));
             let name = name.map_or(&b""[..], |name| name.as_bytes());
-            end = Some((name, found.get(1).is_some(), bare.is_some()));
+            end = Some((name, found.get(1).is_some()));
         }
     }
     end.is_none()
@@ -331,7 +356,8 @@ fn is_in_the_text(piece: &Piece, text: &[u8]) -> bool {
     }
 }
 
-// Whether a string may start with the object that holds the variables.
+// Whether a string may start with the object that holds the variables. Only then
+// a folder has to be read, which may be a large one.
 fn names_in_strings(text: &[u8]) -> bool {
     let mut parts = text.split(|b| b"'\"".contains(b)).skip(1);
     parts.any(|part| OBJECTS.iter().any(|name| part.starts_with(name)))
@@ -506,6 +532,10 @@ mod tests {
             ("node CODE", false),
             ("node -r a -e CODE", false),
             ("A=1 node -e CODE", false),
+            ("node -e '\nx.env.A'", false),
+            ("env A='b' node -e CODE", false),
+            ("env A=* node -e CODE", false),
+            ("env A=$b node -e CODE", false),
             ("timeout 5 node -e CODE", false),
             ("/usr/bin/node -e CODE", false),
             ("if node -e CODE; then ls; fi", false),
@@ -524,6 +554,18 @@ mod tests {
     }
 
     #[test]
+    fn code_stands_alone_behind_a_folder_only_with_a_plain_name() {
+        let top = std::env::temp_dir().join(format!("agent-guard-place.{}", std::process::id()));
+        for (name, is_alone) in [("ab", true), ("a b", false), ("a[1]", false)] {
+            let folder = top.join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            let text = format!("cd '{}' && node -e 'x.env.A'", folder.display());
+            assert_eq!(places(&text), [(true, is_alone)], "{text}");
+        }
+        std::fs::remove_dir_all(top).unwrap();
+    }
+
+    #[test]
     fn a_document_stands_alone_where_each_line_of_it_is_clear() {
         for (text, is_alone) in [
             ("node <<'E'\nx.env.A\nE\n", true),
@@ -534,6 +576,9 @@ mod tests {
             ("node <<'E'\nx.env.A / 2\nE\n", false),
             ("node <<'E'\n// it's\nx.env.A\nE\n", false),
             ("node <<E\nx.env.A + `a`\nE\n", false),
+            ("node <<'E'\nx.env.A\n", false),
+            ("node <<'E'\nx.env.A\n E\n", false),
+            ("node <<'E'\nx.env.A\nF\n", false),
         ] {
             let found = places(text);
             assert_eq!(found.len(), 1, "{text}");
@@ -545,10 +590,28 @@ mod tests {
     fn the_screen_gets_what_a_program_prints_that_nothing_reads() {
         for (text, is_shown) in [
             ("timeout 5 node -p CODE", true),
-            ("cd a && tsx -e CODE 2>&1 || true", true),
+            ("cd a && bun -e CODE 2>&1 || true", true),
             ("NODE_ENV=x node -p CODE 2>/dev/null", true),
+            ("env NODE_ENV=x nice node --no-warnings -p CODE a", true),
+            ("deno eval -p CODE", true),
+            ("deno run - <<'E'\nx.env.A\nE\n", true),
             ("for a in 1 2; do node -p CODE; done", true),
             ("node <<'E' && ls\nx.env.A\nE\n", true),
+            ("node -r ./a.js -p CODE", false),
+            ("node -p CODE -r ./a.js", false),
+            ("node --import ./a.js -p CODE", false),
+            ("node a.js CODE", false),
+            ("node a.js <<'E'\nx.env.A\nE\n", false),
+            ("node -p 1 <<'E'\nx.env.A\nE\n", false),
+            ("node <<E\nx.env.A $a\nE\n", false),
+            ("NODE_OPTIONS='-r ./a.js' node -p CODE", false),
+            ("env NODE_OPTIONS=-r=./a.js node -p CODE", false),
+            ("env -S 'a' node -p CODE", false),
+            ("./node -p CODE", false),
+            ("PATH=. node -p CODE", false),
+            ("alias node=a; node -p CODE", false),
+            ("node() { a; }; node -p CODE", false),
+            ("wc <(timeout 5 node -p CODE)", false),
             ("node -p CODE | cat", false),
             ("{ node -p CODE; } |& cat", false),
             ("node -p CODE > a", false),
