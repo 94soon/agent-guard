@@ -33,8 +33,9 @@ const MOST_FUNCTIONS: usize = 32;
 const MOST_INNER: usize = 60;
 /// How much of a call is read once all that may be read is used up.
 const A_FEW: usize = 256;
-/// The least that each call may still use then.
-const LEAST: usize = 1024;
+/// The least that all calls together may still use then, and each of them.
+const SHARED: usize = 1 << 22;
+const LEAST: usize = 2048;
 
 /// An expression, as far as it says which text comes out.
 #[derive(Clone, Debug, PartialEq)]
@@ -257,8 +258,8 @@ impl<'a> Code<'a> {
             loops: OnceCell::new(),
             seen: RefCell::default(),
             left: Cell::new(left),
-            each_share: Cell::new(left / 4),
-            share: Cell::new(left / 4),
+            each_share: Cell::new(left.max(SHARED)),
+            share: Cell::new(0),
             given_left: Cell::new(left),
             call_at: Cell::new(0),
             is_cut: Cell::new(false),

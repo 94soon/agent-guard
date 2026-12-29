@@ -1059,6 +1059,12 @@ mod tests {
                 }
             }
         }
+        // A long loop behind many calls.
+        let many = format!("files = [{}]\nfor f in files:\n", names(100))
+            + &"  run(f'b {f} {f}')\n".repeat(120);
+        let last = format!("for x in [{}'z']: run(['a', x])", names(200));
+        let code = format!("from subprocess import run\n{many}{last}");
+        assert!(said(&of(code.as_bytes(), Language::Python)).contains(&"a z"));
         assert!(start.elapsed().as_secs() < 60);
     }
 
