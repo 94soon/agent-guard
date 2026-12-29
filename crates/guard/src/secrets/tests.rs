@@ -373,6 +373,32 @@ fn a_value_after_a_name_without_one_is_found_in_a_sentence() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+#[test]
+fn a_passphrase_is_found_after_a_name_without_a_value_and_a_sentence_is_not() {
+    let scanner = Scanner::default();
+    let passphrase = fake("passphrase", seed());
+    for text in [
+        "`API_KEY=` VALUE",
+        "`API_KEY=` VALUE\r\n- `DB_PASSWORD=`\r\n",
+        "`API_KEY=`\n- VALUE",
+        "API_KEY= (empty) VALUE",
+        "API_KEY=\"${API_KEY:-}\" VALUE",
+        "API_KEY=\"<값을 넣으세요>\" VALUE",
+    ] {
+        assert!(finds_value(&scanner, text, passphrase.value()), "{text}");
+        for sentence in [
+            "read from the settings file",
+            "comes with every new release",
+            "ends the list",
+        ] {
+            let text = text.replace("VALUE", sentence);
+            let found = rules(scanner.find_in_output(text.as_bytes(), &[]));
+            assert!(found.is_empty(), "{text}: {found:?}");
+        }
+    }
+}
+
+// Whether output hides the whole value in the place of VALUE, and a prompt stops.
 fn finds_value(scanner: &Scanner, text: &str, value: &str) -> bool {
     let text = text.replace("VALUE", value);
     let at = text.find(value).unwrap();
