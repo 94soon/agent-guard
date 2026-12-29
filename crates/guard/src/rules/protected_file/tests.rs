@@ -5,7 +5,10 @@ use crate::{Guard, Host};
 
 fn hit(text: &str) -> Option<Hit> {
     let world = World {
-        is_set: &|name| name == b"TOKEN_FILE",
+        variable: &|name| match name {
+            b"TOKEN_FILE" | b"A_TOOL" => Some(b"cat".to_vec()),
+            _ => None,
+        },
         ..world_in(Path::new("/usr"))
     };
     check(&Reading::new(text.as_bytes(), &world, &Lists::default()))
@@ -16,7 +19,7 @@ fn world_in(folder: &Path) -> World<'_> {
         home: b"/h",
         cwd: folder.as_os_str().as_bytes(),
         path: b"/usr/bin:/bin",
-        is_set: &|_| false,
+        variable: &|_| None,
     }
 }
 
@@ -122,6 +125,7 @@ fn text_blocks_where_it_can_become_a_file_or_a_command() {
             "sed 'w bin/grep' a; grep '\\.env' a",
             "export x=.env; x=$(echo .env); ./tool",
             "TOKEN_FILE=$(echo .env); ./tool",
+            "\"${A_TOOL:-orca}\" bot reply --text 'see .env'",
             "echo .env; cat $_",
             "xargs grep .env < list",
             "sh -c 'cat .env'",

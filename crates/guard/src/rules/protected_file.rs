@@ -499,7 +499,7 @@ impl Judge<'_> {
         }
         // The shell runs what stands in the prompt of `set -x`, and a program
         // sees the variables that were exported before.
-        let is_set = self.world.is_set;
+        let is_set = |name: &[u8]| self.world.is_set(name);
         let used = |opened: &HashSet<Vec<u8>>, names: &[Vec<u8>]| {
             let mut names = names.iter();
             names.any(|name| opened.contains(name) || name == b"PS4" || is_set(name))
@@ -831,7 +831,7 @@ impl Judge<'_> {
         let is_given = |name: Option<&[u8]>| {
             files.may_name(self.at, name)
                 || (rest.programs || rest.git || rest.fetches)
-                    && files.is_in_environment(name, self.world.is_set)
+                    && files.is_in_environment(name, &|name| self.world.is_set(name))
         };
         // A hook that was there before may run it, as it may any script. What git
         // itself prints is no script of its own hooks.
@@ -1048,7 +1048,15 @@ impl Judge<'_> {
                 self.text(word, text, &Out::Shell);
             }
             Role::Name if !alone && literal(word).is_none() => self.text(word, text, &Out::Shell),
-            Role::Program(language) if !several && !opens_files(language, word) => {
+            // The scripts of perl are one program.
+            Role::Program(language)
+                if !several
+                    && !words_of(command).any(|w| {
+                        (language == "perl" || w.span == word.span)
+                            && w.role == word.role
+                            && opens_files(language, w)
+                    }) =>
+            {
                 self.text(word, text, out);
             }
             Role::Read => {

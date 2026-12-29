@@ -104,4 +104,4 @@ gh	pr create,issue create,pr comment,issue comment,pr edit,issue edit,pr review	
 gh	run view,run list,run watch,pr view,pr list,pr checks,pr status,pr diff,issue view,issue list,issue status,release view,release list,repo view,repo list,cache list,workflow list,workflow view,search code,search commits,search issues,search prs,search repos,auth status	--web --watch --exit-status --interval --job -j --name-only --head -H --base -B --author -A --label -l --assignee -a --commit -c --created --event -e --user -u --fail-fast	-	name	unknown	-
 gh	api	-f -F -H --field --raw-field --header --hostname --cache --preview	-	moves	unknown	-
 
-orca	orchestration send,orchestration ask,orchestration reply,orchestration task-create,orchestration task-update,agent send,bot reply,worktree set,linear save-issue,linear comment,linear create	-	-	text	unknown	-
+orca	orchestration send,orchestration ask,orchestration reply,orchestration task-create,orchestration task-update,agent send,bot reply,bot item add,bot item comment,worktree set,linear save-issue,linear comment,linear create	-	-	text	unknown	-

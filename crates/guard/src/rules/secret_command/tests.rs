@@ -9,7 +9,7 @@ fn leak(command: &str) -> Option<Leak> {
         home: b"/h",
         cwd: b"/w",
         path: b"/usr/bin:/bin",
-        is_set: &|_| false,
+        variable: &|_| None,
     };
     check(&Reading::new(command.as_bytes(), &world, &Lists::default()))
 }
@@ -228,7 +228,7 @@ fn is_read(text: &str) -> bool {
         home: b"/h",
         cwd: b"/w",
         path: b"/usr/bin:/bin",
-        is_set: &|_| false,
+        variable: &|_| None,
     };
     let script = world.read(text.as_bytes());
     matches!(script.nodes.last(), Some(node) if matches!(node.kind, Kind::Unread(_)))

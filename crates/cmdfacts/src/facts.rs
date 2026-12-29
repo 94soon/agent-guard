@@ -33,8 +33,8 @@ pub struct World<'a> {
     pub home: &'a [u8],
     pub cwd: &'a [u8],
     pub path: &'a [u8],
-    /// Whether the environment holds a variable.
-    pub is_set: &'a dyn Fn(&[u8]) -> bool,
+    /// What the environment gives a variable.
+    pub variable: &'a dyn Fn(&[u8]) -> Option<Vec<u8>>,
     /// Whether the caller asks in which folder a file of this name lies. Only a
     /// command that holds such a name is followed into the folders it names.
     pub is_placed: &'a dyn Fn(&[u8]) -> bool,
@@ -42,6 +42,10 @@ pub struct World<'a> {
 }
 
 impl World<'_> {
+    fn is_set(&self, name: &[u8]) -> bool {
+        (self.variable)(name).is_some()
+    }
+
     /// Whether no entry of PATH depends on the working directory.
     fn path_is_absolute(&self) -> bool {
         self.path
@@ -59,7 +63,7 @@ pub(crate) fn add(script: &mut Script, text: &[u8], around: &World<'_>) {
     let plain = quote::dequote(text);
     let misread: Rc<[&str]> = READ_BY
         .iter()
-        .filter(|(_, name)| (around.is_set)(name.as_bytes()) || holds(&plain, name.as_bytes()))
+        .filter(|(_, name)| around.is_set(name.as_bytes()) || holds(&plain, name.as_bytes()))
         .map(|(names, _)| *names)
         .collect();
     let mut state = State {
@@ -71,7 +75,8 @@ pub(crate) fn add(script: &mut Script, text: &[u8], around: &World<'_>) {
         made: Rc::default(),
         functions: Rc::default(),
         functions_move: Rc::default(),
-        cdpath: (around.is_set)(b"CDPATH") || holds(&plain, b"CDPATH"),
+        whole: text.into(),
+        cdpath: around.is_set(b"CDPATH") || holds(&plain, b"CDPATH"),
         moves: names_cd(&plain),
         git_is_led: holds(&plain, b"GIT_")
             || [
@@ -80,7 +85,7 @@ pub(crate) fn add(script: &mut Script, text: &[u8], around: &World<'_>) {
                 b"GIT_CEILING_DIRECTORIES",
             ]
             .into_iter()
-            .any(around.is_set),
+            .any(|name| around.is_set(name)),
         anywhere: Rc::new(Cell::new(holds(&plain, b"chpwd"))),
         physical: false,
         trusted: !script
@@ -144,6 +149,8 @@ type Readers = HashMap<usize, (Option<Role>, Rc<Cwd>, bool)>;
 #[derive(Clone)]
 struct State<'a> {
     around: &'a World<'a>,
+    // The text of the whole command.
+    whole: Rc<[u8]>,
     // Variables this command gave a value, none for one it may have changed.
     // Any other is known at run time.
     vars: HashMap<Vec<u8>, Vec<Value>>,
@@ -538,6 +545,9 @@ impl State<'_> {
         let mut appends = false;
         // One pass for each program: a wrapper hands over to the next one.
         while at < words.len() {
+            if let Some(name) = self.default_name(words[at], text) {
+                words[at].value = Fact::Known(vec![plain(name)]);
+            }
             let name = words[at].value.clone();
             words[at].role = Role::Name;
             let full = match name {
@@ -674,6 +684,33 @@ impl State<'_> {
         self.fills = around;
         self.physical = physical;
         self.effects(command, text);
+    }
+
+    // The program that `${A_B:-name}` starts, where the environment gives A_B no
+    // other value and the command only asks for it in this way. The shells
+    // themselves set none with such a name.
+    fn default_name(&self, word: &Word, text: &[u8]) -> Option<Vec<u8>> {
+        let mut pieces = word.pieces.iter().filter(|p| p.part != Part::Mark);
+        let (Some(piece), None) = (pieces.next(), pieces.next()) else {
+            return None;
+        };
+        let raw = text[piece.span.clone()].strip_prefix(b"${")?;
+        let (variable, rest) = raw.split_at(name_len(raw));
+        let name = rest.strip_prefix(b":-")?.strip_suffix(b"}")?;
+        let is_plain = |b: &u8| b.is_ascii_alphanumeric() || b"_-".contains(b);
+        let of_shell = [&b"BASH_"[..], b"ZSH_", b"COMP_"];
+        if name.is_empty()
+            || !name.iter().all(is_plain)
+            || !variable.iter().skip(1).any(|b| *b == b'_')
+            || of_shell.iter().any(|start| variable.starts_with(start))
+        {
+            return None;
+        }
+        let asked = [b"${", variable, b":-"].concat();
+        let count = |part: &[u8]| memchr::memmem::find_iter(&self.whole, part).count();
+        let value = (self.around.variable)(variable).unwrap_or_default();
+        ((value.is_empty() || value == name) && count(variable) == count(&asked))
+            .then(|| name.to_vec())
     }
 
     // Where a program with these arguments may work, if that can be another
@@ -872,7 +909,12 @@ impl State<'_> {
                     if let (Role::Program(language), Some(program)) = (word.role, literal(word)) {
                         if language != "sh" && roles::can_open(language, program) {
                             let apart = |b: &u8| b"/ \t\n;\"'>".contains(b);
-                            let names = program.split(apart).map(<[u8]>::to_ascii_lowercase);
+                            let is_glob = |name: &[u8]| name.iter().any(|b| b"*?".contains(b));
+                            let is_said = language == "sed" && roles::sed_only_writes(program);
+                            let names = program
+                                .split(apart)
+                                .filter(|name| !is_said || !is_glob(name))
+                                .map(<[u8]>::to_ascii_lowercase);
                             self.written.borrow_mut().extend(names);
                         }
                     }

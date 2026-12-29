@@ -231,7 +231,7 @@ mod tests {
                 home: home.as_os_str().as_bytes(),
                 cwd: work.as_os_str().as_bytes(),
                 path: b"/usr/bin:/bin",
-                is_set: &|_| false,
+                variable: &|_| None,
             };
             for (path, held) in cases {
                 assert_eq!(holds(path.as_bytes(), &world), *held, "{path}");
@@ -245,7 +245,7 @@ mod tests {
             home: b"/h",
             cwd: b"/w",
             path: b"/usr/bin:/bin",
-            is_set: &|_| false,
+            variable: &|_| None,
         };
         let lists = Lists::default();
         for (blocked, rows) in [
@@ -369,7 +369,7 @@ mod tests {
                 home: home.as_os_str().as_bytes(),
                 cwd: home.as_os_str().as_bytes(),
                 path: b"/usr/bin:/bin",
-                is_set: &|_| false,
+                variable: &|_| None,
             };
             let reading = Reading::new(command.as_bytes(), &world, &lists);
             assert_eq!(check(&reading), blocked, "{command}");

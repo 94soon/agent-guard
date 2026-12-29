@@ -200,6 +200,14 @@ impl Row {
         listed(self.place, ' ', &[option, b"="].concat())
     }
 
+    // Alone or behind other letters.
+    fn takes_empty(&self, option: &[u8]) -> bool {
+        let [b'-', .., letter] = option else {
+            return false;
+        };
+        !option.starts_with(b"--") && listed(self.place, ' ', &[b'-', *letter, b'/', b'0'])
+    }
+
     fn takes_two(&self, option: &[u8]) -> bool {
         listed(self.place, ' ', &[option, b"/2"].concat())
     }
@@ -337,7 +345,7 @@ pub fn assign(name: &[u8], args: &[Arg<'_>]) -> Vec<(Role, usize)> {
             }
             return roles;
         }
-        for len in [2, 1] {
+        for len in [3, 2, 1] {
             let sub: Option<Vec<&[u8]>> = words[out.len()..].iter().take(len).copied().collect();
             let sub = sub.filter(|sub| sub.len() == len).unwrap_or_default();
             let found: Vec<&Row> = all
@@ -399,7 +407,14 @@ pub fn assign(name: &[u8], args: &[Arg<'_>]) -> Vec<(Role, usize)> {
             continue;
         }
         match option(&under, word) {
-            Opt::Flag => out.push((Role::Option, 0)),
+            Opt::Flag => {
+                out.push((Role::Option, 0));
+                if words.get(out.len()) == Some(&Some(b""))
+                    && under.iter().any(|r| r.takes_empty(word))
+                {
+                    out.push((Role::Value, 0));
+                }
+            }
             Opt::Value(at, row) => {
                 given.push(row);
                 let role = row.role.unwrap_or(Role::Unknown);
@@ -518,39 +533,45 @@ pub(crate) fn stdin(name: &[u8], args: &[Arg<'_>]) -> Option<Role> {
 }
 
 /// Whether a program in this language could open a file, as far as its text
-/// shows. Only jq filters, Go templates and the plain forms of sed and awk are
-/// known not to.
+/// shows. Only jq filters, Go templates and the plain forms of sed, awk and perl
+/// are known not to.
 pub fn can_open(language: &str, text: &[u8]) -> bool {
-    let holds_any = |words: &[&str]| words.iter().any(|w| holds(text, w.as_bytes()));
+    let holds_any = |text: &[u8], words: &[&str]| words.iter().any(|w| holds(text, w.as_bytes()));
     match language {
-        "jq" => holds_any(&["import", "include"]),
+        "jq" => holds_any(text, &["import", "include"]),
         "template" => false,
         "awk" => {
-            holds_any(&[
-                "getline", "system", "ARGV", "ARGC", "SYMTAB", "FUNCTAB", "ENVIRON", "FILENAME",
-                "close", "|", "@", "`",
-            ]) || holds(text, b"print") && text.contains(&b'>')
+            let code = awk_without_expressions(text);
+            let text = code.as_deref().unwrap_or(text);
+            holds_any(
+                text,
+                &[
+                    "getline", "system", "ARGV", "ARGC", "SYMTAB", "FUNCTAB", "ENVIRON",
+                    "FILENAME", "close", "|", "@", "`",
+                ],
+            ) || holds(text, b"print") && text.contains(&b'>')
         }
         "sed" => !sed_only_edits(text),
+        "perl" => !perl_only_replaces(text),
         _ => true,
     }
 }
 
-// A script of addresses, `s` and `y` without the flags that write or run, and
-// the commands that print, delete or move lines.
-fn sed_only_edits(script: &[u8]) -> bool {
-    let mut at = 0;
-    // The rest of a section that `end` closes, a backslash escaping it.
-    let section = |mut at: usize, end: u8| loop {
+// The end of a section that `end` closes, a backslash escaping it.
+fn section(script: &[u8], mut at: usize, end: u8) -> Option<usize> {
+    loop {
         match script.get(at)? {
             b'\\' => at += 2,
             b if *b == end => return Some(at + 1),
             _ => at += 1,
         }
-    };
-    // The same for a regular expression. The seds disagree about a separator and
-    // about a backslash before the end of a bracket.
-    let expression = |mut at: usize, end: u8| loop {
+    }
+}
+
+// The same for a regular expression. The programs disagree about a separator
+// and about a backslash before the end of a bracket.
+fn expression(script: &[u8], mut at: usize, end: u8) -> Option<usize> {
+    loop {
         match script.get(at)? {
             b'\\' => at += 2,
             b if *b == end => return Some(at + 1),
@@ -564,33 +585,147 @@ fn sed_only_edits(script: &[u8]) -> bool {
             }
             _ => at += 1,
         }
+    }
+}
+
+// An awk program without its regular expressions, and without the `||` between
+// them. None where a `/` may divide, or awks differ about its end.
+fn awk_without_expressions(program: &[u8]) -> Option<Vec<u8>> {
+    if holds(program, b"\\\n") {
+        return None;
+    }
+    let mut out = Vec::new();
+    // What stands before, where a line starts in the end.
+    let (mut at, mut before) = (0, b'\n');
+    while let Some(&c) = program.get(at) {
+        let rest = &program[at..];
+        let end = match c {
+            b'"' => section(program, at + 1, b'"')?,
+            b'/' if b"(,{};\n!~&|?:=".contains(&before) => expression(program, at + 1, b'/')?,
+            b'#' => at + rest.iter().position(|b| *b == b'\n').unwrap_or(rest.len()),
+            b'|' if rest.starts_with(b"||") => at + 2,
+            _ => at + 1,
+        };
+        let part = &program[at..end];
+        if part.len() > 1 && part.contains(&b'\n') {
+            return None;
+        }
+        if part != b"||" && (c != b'/' || part.len() == 1) {
+            out.extend(part);
+        }
+        if !b" \t#".contains(&c) {
+            before = c;
+        }
+        at = end;
+    }
+    Some(out)
+}
+
+// A script of `s` statements alone, in which perl finds no code: no block in a
+// pattern, no variable but `$1` in a replacement, and no flag `e`.
+fn perl_only_replaces(script: &[u8]) -> bool {
+    let is_code = |code: &[u8]| holds(script, code);
+    if script.iter().any(|b| b"`\n".contains(b))
+        || [&b"?{"[..], b"?p{", b"*{", b"\\c"].into_iter().any(is_code)
+    {
+        return false;
+    }
+    let byte = |at: usize| script.get(at).copied().unwrap_or(b'\n');
+    let mut at = 0;
+    loop {
+        while byte(at) == b' ' {
+            at += 1;
+        }
+        if at >= script.len() {
+            return true;
+        }
+        let end = byte(at + 1);
+        if byte(at) != b's' || !b"/|#,!%".contains(&end) {
+            return false;
+        }
+        at += 2;
+        while byte(at) != end {
+            let next = byte(at + 1);
+            match byte(at) {
+                b'\n' => return false,
+                b'\\' => at += 1,
+                b'$' if next != end && !b")|".contains(&next) => return false,
+                b'@' if next.is_ascii_alphanumeric()
+                    || b"_:'{$\n".contains(&next)
+                    || !next.is_ascii() =>
+                {
+                    return false;
+                }
+                _ => {}
+            }
+            at += 1;
+        }
+        at += 1;
+        while byte(at) != end {
+            // Also `\1`, which perl reads as `$1`.
+            let is_group = matches!(byte(at + 1), b'1'..=b'9');
+            match byte(at) {
+                b'\n' | b'@' => return false,
+                b'$' if !is_group => return false,
+                b'$' | b'\\' if is_group && b"[{:-0123456789".contains(&byte(at + 2)) => {
+                    return false;
+                }
+                b'\\' => at += 1,
+                _ => {}
+            }
+            at += 1;
+        }
+        at += 1;
+        while b"gimsx".contains(&byte(at)) {
+            at += 1;
+        }
+        while byte(at) == b' ' {
+            at += 1;
+        }
+        match byte(at) {
+            b';' => at += 1,
+            _ => return at >= script.len(),
+        }
+    }
+}
+
+// A script of addresses, `s` and `y` without the flags that write or run, and
+// the commands that print, delete or move lines.
+fn sed_only_edits(script: &[u8]) -> bool {
+    behind_sed_edits(script).is_empty()
+}
+
+/// Whether a sed script writes one file, whose name it holds as it is, and does
+/// nothing else than edit lines.
+pub(crate) fn sed_only_writes(script: &[u8]) -> bool {
+    let last = behind_sed_edits(script);
+    last.starts_with(b"w ") && !last.contains(&b'\n')
+}
+
+// The script from its first other command on.
+fn behind_sed_edits(script: &[u8]) -> &[u8] {
+    let mut at = 0;
+    let substitution = |c: u8, at: usize| {
+        let end = *script.get(at).filter(|b| b.is_ascii_punctuation())?;
+        let first = match c {
+            b's' => expression(script, at + 1, end),
+            _ => section(script, at + 1, end),
+        };
+        let mut after = section(script, first?, end)?;
+        while script
+            .get(after)
+            .is_some_and(|b| b.is_ascii_digit() || b"gpIiM".contains(b))
+        {
+            after += 1;
+        }
+        let ends = matches!(script.get(after), None | Some(b';' | b'\n' | b' ' | b'}'));
+        ends.then_some(after)
     };
     while let Some(&c) = script.get(at) {
-        at += 1;
+        let next = at + 1;
         let after = match c {
-            b's' | b'y' => {
-                let Some(&end) = script.get(at).filter(|b| b.is_ascii_punctuation()) else {
-                    return false;
-                };
-                let first = match c {
-                    b's' => expression(at + 1, end),
-                    _ => section(at + 1, end),
-                };
-                let Some(mut after) = first.and_then(|at| section(at, end)) else {
-                    return false;
-                };
-                while script
-                    .get(after)
-                    .is_some_and(|b| b.is_ascii_digit() || b"gpIiM".contains(b))
-                {
-                    after += 1;
-                }
-                if !matches!(script.get(after), None | Some(b';' | b'\n' | b' ' | b'}')) {
-                    return false;
-                }
-                Some(after)
-            }
-            b'/' => expression(at, b'/'),
+            b's' | b'y' => substitution(c, next),
+            b'/' => expression(script, next, b'/'),
             b'0'..=b'9'
             | b'$'
             | b','
@@ -614,15 +749,15 @@ fn sed_only_edits(script: &[u8]) -> bool {
             | b'x'
             | b'D'
             | b'P'
-            | b'=' => Some(at),
+            | b'=' => Some(next),
             _ => None,
         };
         match after {
             Some(after) => at = after,
-            None => return false,
+            None => break,
         }
     }
-    true
+    &script[at..]
 }
 
 #[cfg(test)]
@@ -778,6 +913,76 @@ mod tests {
             "s/[a/b/",
         ] {
             assert!(!sed_only_edits(script.as_bytes()), "{script}");
+        }
+    }
+
+    #[test]
+    fn an_empty_word_behind_an_option_of_sed_is_its_value() {
+        use Role::*;
+        let word = Arg::Known;
+        let given = [word(b"-Ei"), word(b""), word(b"s/a/b/"), word(b"f")];
+        let roles: Vec<Role> = assign(b"sed", &given).into_iter().map(|r| r.0).collect();
+        assert_eq!(roles, [Option, Value, Program("sed"), Read]);
+        let given = [word(b"-E"), word(b""), word(b"f")];
+        let roles: Vec<Role> = assign(b"sed", &given).into_iter().map(|r| r.0).collect();
+        assert_eq!(roles, [Option, Program("sed"), Read]);
+    }
+
+    #[test]
+    fn what_a_regular_expression_holds_is_no_code_of_awk() {
+        for program in [
+            "/a|b/ {print NR\": \"$0}",
+            "/a/ || /[|b]*/ {print $1}",
+            "$1 ~ /^<a>/ {print}",
+            "{ print $1 / 2 }",
+            "# it's /\n/a|b/",
+        ] {
+            assert!(!can_open("awk", program.as_bytes()), "{program}");
+        }
+        for program in [
+            "/a/ {print | \"sh\"}",
+            "/a/ {print > \"x\"}",
+            "{ x = 4 / 2; system(\"/x\") }",
+            "/[/]/ {system(\"x\")}/",
+            "$1 / getline / 2",
+            "{ print \"/\" | \"/x\" }",
+            "/a\\\n/ {getline}",
+        ] {
+            assert!(can_open("awk", program.as_bytes()), "{program}");
+        }
+    }
+
+    #[test]
+    fn only_perl_that_replaces_text_opens_no_file() {
+        for script in [
+            "s/a/b/",
+            "s/\\e\\[[0-9;?]*[ -\\/]*[@-~]//g; s/\\r/\\n/g",
+            "s#^(a)$#x$1 #gi;",
+            "s/(a|b$)|c/\\1.d/",
+        ] {
+            assert!(perl_only_replaces(script.as_bytes()), "{script}");
+        }
+        for script in [
+            "print",
+            "s/a/b/e",
+            "s/a/b/; print",
+            "s/a/b/ if x",
+            "s/a/`x`/",
+            "s/a/$x/",
+            "s/a/$1[0]/",
+            "s/a/\\1{x}/",
+            "s/a/@{[x]}/",
+            "s/@{[x]}/b/",
+            "s/$x/b/",
+            "s/(?{x})/b/",
+            "s/(*{x})/b/",
+            "s/a\\c/b/x/",
+            "s{a}{b}",
+            "s/a/b",
+            "s/a",
+            "s/a/b/\nx",
+        ] {
+            assert!(!perl_only_replaces(script.as_bytes()), "{script}");
         }
     }
 }

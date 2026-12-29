@@ -14,15 +14,15 @@ fn folder_with(files: &[&str]) -> Folder {
 }
 
 fn plan_in(folder: &Folder, text: &str) -> Plan {
-    plan_with(folder, text, &|_| false)
+    plan_with(folder, text, "")
 }
 
-fn plan_with(folder: &Folder, text: &str, is_set: &dyn Fn(&[u8]) -> bool) -> Plan {
+fn plan_with(folder: &Folder, text: &str, set: &str) -> Plan {
     let world = World {
         home: b"/h",
         cwd: folder.path().as_os_str().as_bytes(),
         path: PATH,
-        is_set,
+        variable: &|name| (name == set.as_bytes()).then(|| b"1".to_vec()),
     };
     plan(&Reading::new(text.as_bytes(), &world, &Lists::default()))
 }
@@ -304,7 +304,7 @@ fn a_search_without_a_sure_place_blocks_where_a_protected_file_is() {
         assert!(matches!(plan, Plan::Blocked(_)), "{text}: {plan:?}");
         assert_eq!(plan_in(&without, text), Plan::Unchanged, "{text}");
     }
-    let plan = plan_with(&with, "rg x", &|name| name == b"RIPGREP_CONFIG_PATH");
+    let plan = plan_with(&with, "rg x", "RIPGREP_CONFIG_PATH");
     assert!(matches!(plan, Plan::Blocked(_)));
     // The exclusions of the lister hold for what it lists. Git lists nothing
     // here: there is no repository.
@@ -354,9 +354,7 @@ fn a_git_search_somewhere_else_is_not_told_from_what_is_here() {
         let plan = plan_in(&folder, text);
         assert!(matches!(plan, Plan::Blocked(_)), "{text}: {plan:?}");
     }
-    let plan = plan_with(&folder, "git grep --untracked x", &|name| {
-        name == b"GIT_DIR"
-    });
+    let plan = plan_with(&folder, "git grep --untracked x", "GIT_DIR");
     assert!(matches!(plan, Plan::Blocked(_)), "{plan:?}");
     // The file may be in the commit alone.
     let clean = Folder::new("folders-commits");
@@ -365,7 +363,7 @@ fn a_git_search_somewhere_else_is_not_told_from_what_is_here() {
         home: b"/h",
         cwd: clean.path().as_os_str().as_bytes(),
         path: PATH,
-        is_set: &|_| false,
+        variable: &|_| None,
     };
     let mut lists = Lists::default();
     for (allows, text, changes) in [
@@ -449,7 +447,7 @@ fn a_list_of_files_for_a_reader_counts_by_the_setting() {
         home: b"/h",
         cwd: folder.path().as_os_str().as_bytes(),
         path: PATH,
-        is_set: &|_| false,
+        variable: &|_| None,
     };
     let counts = |text: &str, also_unnamed| {
         let mut lists = Lists::default();

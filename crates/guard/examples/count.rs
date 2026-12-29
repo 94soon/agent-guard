@@ -60,7 +60,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 home: &home,
                 cwd: cwd.as_bytes(),
                 path: &path,
-                is_set: &|_| false,
+                variable: &|_| None,
             };
             let verdict = guard.check_command(command, &world);
             changed += usize::from(matches!(verdict, Ok(Some(_))));

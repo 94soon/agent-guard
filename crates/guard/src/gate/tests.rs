@@ -81,7 +81,7 @@ impl Repo {
             home: home.as_os_str().as_bytes(),
             cwd: cwd.as_os_str().as_bytes(),
             path,
-            is_set: &|_| false,
+            variable: &|_| None,
         };
         let lists = Lists::default();
         let reading = Reading::new(command.as_bytes(), &world, &lists);
@@ -713,7 +713,7 @@ fn a_commit_that_cannot_be_looked_through_blocks() {
         home: b"/h",
         cwd: b"/",
         path: b"/nonexistent",
-        is_set: &|_| false,
+        variable: &|_| None,
     };
     let reading = Reading::new(b"git commit -m x", &world, &lists);
     let stop = check(&reading, &Scanner::default());

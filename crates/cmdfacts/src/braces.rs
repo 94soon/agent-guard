@@ -5,6 +5,9 @@
 type Byte = (u8, bool);
 type Alternatives = (usize, usize, Vec<Vec<Byte>>);
 
+/// The glob that stands for a long range of numbers: `{1..100}`.
+pub(crate) const ANY_NUMBER: &[u8] = b"[-0-9]*";
+
 /// Why a text has no expansion here.
 #[derive(Debug, PartialEq)]
 pub enum Failure {
@@ -66,7 +69,8 @@ fn sequence(inner: &[Byte]) -> Scan<Option<Vec<Vec<Byte>>>> {
     let step = number(step)?.unsigned_abs().max(1);
     let count = lo.abs_diff(hi) / step;
     if count >= 64 {
-        return Ok(Some(vec![vec![(b'*', true)]]));
+        let any = ANY_NUMBER.iter().map(|b| (*b, true)).collect();
+        return Ok(Some(vec![any]));
     }
     let mut terms = Vec::new();
     for i in 0..=count {
@@ -355,7 +359,7 @@ mod tests {
 
     #[test]
     fn too_many_words_are_a_failure() {
-        assert_eq!(expand(b"cat {1..99999}"), Ok(b"cat *".to_vec()));
+        assert_eq!(expand(b"cat {1..99999}"), Ok(b"cat [-0-9]*".to_vec()));
         let many = "{a,b}".repeat(13);
         assert_eq!(expand(many.as_bytes()), Err(Failure::TooLarge));
         assert_eq!(expand("$(".repeat(200).as_bytes()), Err(Failure::Scan));

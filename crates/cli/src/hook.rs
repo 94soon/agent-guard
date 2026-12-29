@@ -1,6 +1,6 @@
 //! Answers the hooks of Claude Code and Codex.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
@@ -120,7 +120,7 @@ impl Hook {
             home: self.home.as_os_str().as_bytes(),
             cwd: self.input.folder.as_os_str().as_bytes(),
             path: &self.path,
-            is_set: &|name| std::env::var_os(OsStr::from_bytes(name)).is_some(),
+            variable: &|name| std::env::var_os(OsStr::from_bytes(name)).map(OsString::into_vec),
         }
     }
 

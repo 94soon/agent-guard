@@ -186,7 +186,7 @@ mod tests {
             home: b"/home",
             cwd: work.as_os_str().as_bytes(),
             path: PROGRAMS,
-            is_set: &|_| false,
+            variable: &|_| None,
         };
         let guard = |repository: &str, value: &str| {
             let hash = sha256::hex(value.as_bytes());

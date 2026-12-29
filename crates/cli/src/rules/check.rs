@@ -2,6 +2,7 @@
 //! after they were changed. It works also while a file blocks every call.
 
 use std::env;
+use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -163,7 +164,9 @@ impl Check {
             home: home.as_os_str().as_encoded_bytes(),
             cwd: folder.as_os_str().as_encoded_bytes(),
             path: &variable("PATH"),
-            is_set: &|name| env::var_os(String::from_utf8_lossy(name).as_ref()).is_some(),
+            variable: &|name| {
+                env::var_os(String::from_utf8_lossy(name).as_ref()).map(OsString::into_vec)
+            },
         };
         println!("{command}");
         if let Err(block) = self.guard.check_command(command, &world) {
