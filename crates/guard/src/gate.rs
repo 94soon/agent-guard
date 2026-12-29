@@ -76,6 +76,7 @@ pub fn check(reading: &Reading<'_>, scanner: &Scanner) -> Result<(), Stop> {
         calls: Vec::new(),
         turns_off: false,
         leads_elsewhere: false,
+        drops_git_dir: false,
         moved: Moved::default(),
         others_ran: false,
         aliases: 0,
@@ -233,11 +234,13 @@ struct Call {
     is_guess: bool,
     /// The options that name the repository.
     options: Vec<OsString>,
+    /// It runs without the `GIT_DIR` of the session.
+    drops_git_dir: bool,
 }
 
 /// The repository, if any, around each folder that git was asked about with these
-/// options.
-type Opened = HashMap<(PathBuf, Vec<OsString>), Option<Repository>>;
+/// options, and with or without `GIT_DIR`.
+type Opened = HashMap<(PathBuf, Vec<OsString>, bool), Option<Repository>>;
 
 struct Gate<'a> {
     /// The world of the whole command.
@@ -247,6 +250,8 @@ struct Gate<'a> {
     turns_off: bool,
     /// A variable leads git to another repository.
     leads_elsewhere: bool,
+    /// What is read now runs without the `GIT_DIR` of the session.
+    drops_git_dir: bool,
     /// What the commands before may have given a branch.
     moved: Moved,
     /// One of them may have made a repository.
@@ -343,6 +348,7 @@ impl Gate<'_> {
             is_remote: false,
             is_guess: true,
             options,
+            drops_git_dir: self.drops_git_dir,
         });
     }
 
@@ -359,7 +365,13 @@ impl Gate<'_> {
         let sets = at.is_some()
             || matches!(&command.name, Fact::Known(name)
                 if name.is_empty() || is_one_of(name, "export declare typeset"));
-        for word in words[..at.unwrap_or(words.len())].iter().filter(|_| sets) {
+        let had_git_dir_out = self.drops_git_dir;
+        let before = &words[..at.unwrap_or(words.len())];
+        for (i, word) in before.iter().enumerate().filter(|_| sets) {
+            if at.is_some() && command.trusted && takes_out_git_dir(&before[..i], word) {
+                self.drops_git_dir = true;
+                continue;
+            }
             let raw = literal(word).unwrap_or(&text[word.span.clone()]);
             if assigns(word, text) || literal(word).is_some() {
                 self.turns_off |= options::assignment_skips_checks(raw);
@@ -395,7 +407,9 @@ impl Gate<'_> {
             self.is_guess = was_guess;
             return Ok(());
         };
-        self.git(command, git_args(&words, at), is_remote, may_be_new, world)
+        let judged = self.git(command, git_args(&words, at), is_remote, may_be_new, world);
+        self.drops_git_dir = had_git_dir_out;
+        judged
     }
 
     // One use of git with these words.
@@ -448,6 +462,7 @@ impl Gate<'_> {
             is_remote,
             is_guess: self.is_guess,
             options: globals.repository,
+            drops_git_dir: self.drops_git_dir,
         });
         Ok(())
     }
@@ -489,7 +504,8 @@ impl Gate<'_> {
             .iter()
             .filter(|folder| folder.is_dir())
         {
-            let git = Git::new(world.path, folder, &globals.repository)?;
+            let mut git = Git::new(world.path, folder, &globals.repository)?;
+            git.drops_git_dir = self.drops_git_dir;
             let given = globals
                 .aliases
                 .iter()
@@ -543,7 +559,8 @@ impl Gate<'_> {
         };
         for folder in folders {
             let mut asked = Asked::default();
-            let repository = match opened.entry((folder.clone(), call.options.clone())) {
+            let key = (folder.clone(), call.options.clone(), call.drops_git_dir);
+            let repository = match opened.entry(key) {
                 Entry::Occupied(known) => {
                     let known = known.into_mut();
                     if let Some(repository) = known {
@@ -552,7 +569,8 @@ impl Gate<'_> {
                     known
                 }
                 Entry::Vacant(new) if folder.is_dir() => {
-                    let git = Git::new(self.home.path, folder, &call.options)?;
+                    let mut git = Git::new(self.home.path, folder, &call.options)?;
+                    git.drops_git_dir = call.drops_git_dir;
                     asked = Asked::about(&call.act, &git)?;
                     let mut sent = None;
                     // Git answers both at once.
@@ -732,6 +750,22 @@ fn git_at(command: &Command, words: &[&Word]) -> Option<usize> {
             matches!(next, b"commit" | b"push").then_some(at)
         }
     }
+}
+
+// `env -u GIT_DIR`, whose last word stands behind the words `before`.
+fn takes_out_git_dir(before: &[&Word], last: &Word) -> bool {
+    let program = before.iter().rfind(|w| w.role == Role::Name);
+    program
+        .and_then(|w| literal(w))
+        .is_some_and(|name| basename(name) == b"env")
+        && match literal(last) {
+            Some(b"-uGIT_DIR" | b"--unset=GIT_DIR") => true,
+            Some(b"GIT_DIR") => before
+                .last()
+                .and_then(|w| literal(w))
+                .is_some_and(|w| is_one_of(w, "-u --unset")),
+            _ => false,
+        }
 }
 
 // `git`, `=git` in zsh, and the programs of its own subcommands.

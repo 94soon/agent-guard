@@ -211,8 +211,11 @@ fn redirects(nodes: &[Node], text: &[u8]) -> bool {
     nodes.iter().any(|node| match &node.kind {
         Kind::Redirect(redirect) if text[redirect.op.clone()].contains(&b'>') => {
             let to = literal(&redirect.target).unwrap_or_default();
-            let is_number = !to.is_empty() && to.iter().all(u8::is_ascii_digit);
-            !is_one_of(to, "/dev/null /dev/stdout /dev/stderr /dev/tty") && !is_number
+            // `2>&1`, where `2> 1` writes a file of that name.
+            let is_descriptor = text[redirect.op.clone()].ends_with(b">&")
+                && !to.is_empty()
+                && to.iter().all(u8::is_ascii_digit);
+            !is_one_of(to, "/dev/null /dev/stdout /dev/stderr /dev/tty") && !is_descriptor
         }
         _ => false,
     })
@@ -616,6 +619,20 @@ mod tests {
             ("{ node -p CODE; } |& cat", false),
             ("node -p CODE > a", false),
             ("(node -p CODE) > a", false),
+            ("node -p CODE >&2", true),
+            ("node -p CODE 2>& 1", true),
+            ("node -p CODE 2> 1", false),
+            ("node -p CODE 2>> 1", false),
+            ("node -p CODE 2>| 2", false),
+            ("node -p CODE &> 1", false),
+            ("node -p CODE 2> '1'", false),
+            ("{ node -p CODE; } 2> 20261230", false),
+            ("node <<'E' 2> 1\nx.env.A\nE\n", false),
+            ("node --require=./a.js -p CODE", false),
+            ("node --import=./a.mjs -p CODE", false),
+            ("node --env-file=a.txt -p CODE", false),
+            ("bun --preload=./a.ts -p CODE", false),
+            ("NODE_OPTIONS='-r ./a.js'; node -p CODE", false),
             ("exec > a; node -p CODE", false),
             ("coproc node -p CODE", false),
             ("API_TOKEN=x node -p CODE", false),

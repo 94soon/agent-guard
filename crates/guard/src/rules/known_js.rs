@@ -64,6 +64,7 @@ pub(crate) fn is_known(text: &[u8]) -> bool {
         text,
         at: 0,
         names: HashMap::new(),
+        set: Vec::new(),
         depth: 0,
     };
     program.statements().is_some() && program.at == text.len()
@@ -74,6 +75,8 @@ struct Program<'a> {
     at: usize,
     /// What the names that the program sets stand for.
     names: HashMap<&'a [u8], Gives>,
+    /// The names that the open blocks and those around them set, in order.
+    set: Vec<&'a [u8]>,
     depth: usize,
 }
 
@@ -182,12 +185,23 @@ impl<'a> Program<'a> {
     }
 
     fn branch(&mut self) -> Option<()> {
+        let outer = self.set.len();
         if self.takes(b"{") {
             self.statements()?;
-            return self.needs(b"}");
+            self.needs(b"}")?;
+        } else {
+            self.statement()?;
         }
-        // A name that is only set there is an error.
-        self.statement()
+        // Behind the block its names mean something else, or nothing.
+        for name in self.set.split_off(outer) {
+            self.names.remove(name);
+        }
+        Some(())
+    }
+
+    fn set(&mut self, name: &'a [u8], gives: Gives) {
+        self.names.insert(name, gives);
+        self.set.push(name);
     }
 
     // `const a = V`, `const { A, B: b } = process.env`
@@ -197,7 +211,7 @@ impl<'a> Program<'a> {
             self.needs(b"=")?;
             let gives = self.shown()?;
             let gives = if gives == Value { Value } else { Plain };
-            self.names.insert(name, gives);
+            self.set(name, gives);
             return Some(());
         }
         loop {
@@ -212,7 +226,7 @@ impl<'a> Program<'a> {
             } else {
                 return None;
             };
-            self.names.insert(name, Value);
+            self.set(name, Value);
             if !self.takes(b",") {
                 break;
             }
@@ -487,6 +501,7 @@ mod tests {
             "const { GH_TOKEN, API_KEY: k } = process.env; console.log(!!GH_TOKEN, k ? 1 : 0)",
             "console.log(!!Deno.env.get(\"GH_TOKEN\"), Deno.env.has(\"GH_TOKEN\"))",
             "console.log(Boolean(Bun.env.GH_TOKEN))",
+            "const a = 1; if (V) { const b = V; console.log(a, !!b) }\nconsole.log(a)",
         ] {
             let text = text.replace('V', "process.env.GH_TOKEN");
             let text = text.replace('W', "process.env.API_KEY");
@@ -547,6 +562,20 @@ mod tests {
             "const { A } = Deno.env",
             "const { toString } = process.env",
             "const console = V",
+            "const t = V; t < \"m\"",
+            "const t = V; t === \"guess\"",
+            "const t = V; process.exit(t)",
+            "const t = V; \"a\" + t",
+            "const { GH_TOKEN: t } = process.env; \"a\" + t",
+            "(V ? V : \"a\") < \"m\"",
+            "process.exit(V ? V : 1)",
+            "\"a\" + (V ? V : \"b\")",
+            "console.log(`%c`, V)",
+            "`\\x41 ${V}`",
+            "`a\n${V}`",
+            "if (0) { const globalThis = 1 }\nconsole.log(!!V, globalThis)",
+            "if (0) { const a = 1 } else { a }",
+            "if (0) var a = 1\na",
             "const a = 1, b = V",
             "let a; a = V",
             "const a = V; const a = 1",

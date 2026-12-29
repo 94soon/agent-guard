@@ -699,6 +699,40 @@ fn the_checks_of_the_repository_stay_on() {
 }
 
 #[test]
+fn a_git_without_git_dir_uses_the_repository_it_stands_in() {
+    let repo = Repo::new();
+    let commands = [
+        "env -u GIT_DIR git commit -m x",
+        "env -u FOO -u GIT_DIR git commit -m x",
+        "env --unset=GIT_DIR git commit -m x",
+        "env -u GIT_DIR git -c alias.ci=commit ci -m x",
+        "timeout 5 env -u GIT_DIR git commit -m x",
+    ];
+    for command in commands {
+        repo.passes(command);
+    }
+    repo.passes("env -u GIT_DIR git push");
+    for command in [
+        "env GIT_DIR=x git push",
+        "env -u GIT_DIR GIT_DIR=x git push",
+        "GIT_DIR=\"$X\" git push",
+        "GIT_DIR= git push",
+        "export GIT_DIR=x; env -u GIT_DIR git push",
+        "env -u GIT_DIR true; GIT_DIR=x git push",
+        "env -u GIT_DIR GIT_WORK_TREE=x git push",
+        "env() { command env GIT_DIR=x \"$@\"; }; env -u GIT_DIR git push",
+    ] {
+        let stop = repo.check(command);
+        assert!(matches!(stop, Err(Stop::Unknown(_))), "{command}: {stop:?}");
+    }
+    repo.write("r/sub/a", "SECRET\n");
+    repo.git("r", "add .");
+    for command in commands {
+        repo.stops_at(command, "sub/a", 1);
+    }
+}
+
+#[test]
 fn a_commit_that_cannot_be_looked_through_blocks() {
     let repo = Repo::new();
     for command in [

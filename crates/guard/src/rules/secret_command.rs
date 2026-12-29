@@ -442,7 +442,10 @@ fn of_command(command: &Command, sort: Sort, after: &[Node], text: &[u8]) -> Opt
         _ => &unknown,
     };
     let args: Vec<&Word> = output::after_name(command).collect();
-    if lists_environment(name, &args, text) && !is_plain_lookup(name, &args, after, text) {
+    if lists_environment(name, &args, text)
+        && !is_plain_lookup(name, &args, after, text)
+        && !(command.trusted && lists_only_its_words(name, &args, text))
+    {
         return Some(Leak::Environment);
     }
     if name == b"eval" && args.iter().any(|w| builds_a_name(w, text)) {
@@ -676,6 +679,16 @@ fn lists_environment(name: &[u8], args: &[&Word], text: &[u8]) -> bool {
         b"local" => has(b'n'),
         _ => false,
     }
+}
+
+// `env -i A=b`: it empties the environment, and prints what stands behind that.
+fn lists_only_its_words(name: &[u8], args: &[&Word], text: &[u8]) -> bool {
+    let empties =
+        |w: &&Word| literal(w).is_some_and(|w| text::is_one_of(w, "-i --ignore-environment"));
+    name == b"env"
+        && args
+            .split_first()
+            .is_some_and(|(first, rest)| empties(first) && rest.iter().all(|w| assigns(w, text)))
 }
 
 // `printenv CLAUDE_JOB_DIR`, or `env | grep '^CLAUDE_JOB_DIR='`.

@@ -145,6 +145,13 @@ pub(crate) fn is_code_file(name: &[u8]) -> bool {
     Language::of_file(name).is_some()
 }
 
+/// Whether a program reads nothing but code, and the name of a file says of no
+/// other language than its own.
+pub(crate) fn runs_file_of(program: &[u8], file: &[u8]) -> bool {
+    let own = Language::of_program(program).filter(|_| is_interpreter(program));
+    own.is_some() && Language::of_file(file).is_none_or(|language| Some(language) == own)
+}
+
 /// Whether a text names a program that could run a file for its name.
 pub(crate) fn names_interpreter(text: &[u8]) -> bool {
     Language::named_in(text).is_some()

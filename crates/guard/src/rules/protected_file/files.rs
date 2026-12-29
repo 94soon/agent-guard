@@ -208,12 +208,23 @@ impl Files {
         self.parts.get(next).copied().unwrap_or_default()
     }
 
-    /// Whether a shell, or what takes names from a file, may read one of the
-    /// written files that hold code of another language.
-    pub(super) fn takes_names_from_code(&self) -> bool {
+    /// Whether the command writes a file that holds code of another language.
+    pub(super) fn hold_code(&self) -> bool {
         let mut held = self.held.values().chain([&self.held_anywhere]);
+        held.any(|from| from.has(Source::CODE))
+    }
+
+    /// Whether the shell makes words of what such a file holds, and a command
+    /// takes them for names: `cat $(cat a.js)`.
+    pub(super) fn takes_names_from_code(&self) -> bool {
         let names = self.rest(0).names;
-        names.has(Source::CODE) || names.has(Source::ANY) && held.any(|from| from.has(Source::CODE))
+        names.has(Source::CODE) || names.has(Source::ANY) && self.hold_code()
+    }
+
+    /// The last parts of the paths that the command writes, in lower case, or
+    /// None if one of them is not in the text.
+    pub(super) fn written(&self) -> Option<&HashSet<Vec<u8>>> {
+        (!self.written_anywhere).then_some(&self.written)
     }
 
     /// Text of another file in one that runs, runs. `is_quiet` says whether
@@ -940,7 +951,7 @@ impl Files {
         }
         for list in lists_of_files(command, name) {
             let names = self.holds(list);
-            self.name(names.only(Source::EDITED.and(Source::CODE)));
+            self.name(names.only(Source::EDITED));
         }
         self.give(b"_", words);
         if name == b"exec" {
@@ -952,20 +963,12 @@ impl Files {
         if by_xargs || is_shell && !has_script {
             // These open no file that they get the name of.
             let is_shut = is_one_of(name, "echo printf ls stat rm mkdir touch basename dirname");
-            let lists = Source::EDITED.and(Source::CODE);
-            self.name(if is_shut { stdin.without(lists) } else { stdin });
-        }
-        // `sh a.js`, `. ./a.js`, `./a.js`
-        let runs_words = is_shell && !has_script || is_one_of(name, "source .");
-        for word in words_of(command) {
-            let names = match literal(word) {
-                Some(path) if runs_words || word.role == Role::Name && path.contains(&b'/') => {
-                    self.holds(path)
-                }
-                None if runs_words => all(self.held.values().copied()),
-                _ => continue,
+            let names = if is_shut {
+                stdin.without(Source::EDITED)
+            } else {
+                stdin
             };
-            self.name(names.only(Source::CODE));
+            self.name(names);
         }
         match name {
             b"$" => {

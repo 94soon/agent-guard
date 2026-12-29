@@ -76,6 +76,8 @@ pub struct Git {
     /// The options that name the repository, from the command.
     options: Vec<OsString>,
     folder: PathBuf,
+    /// The command takes `GIT_DIR` out of the environment.
+    pub drops_git_dir: bool,
 }
 
 impl Git {
@@ -85,6 +87,7 @@ impl Git {
             program: repository::program(programs, "git").ok_or("there is no git in PATH")?,
             options: options.to_vec(),
             folder: folder.to_owned(),
+            drops_git_dir: false,
         })
     }
 
@@ -136,6 +139,9 @@ impl Git {
             .args(&self.options)
             .stdin(Stdio::null())
             .stderr(Stdio::null());
+        if self.drops_git_dir {
+            git.env_remove("GIT_DIR");
+        }
         git
     }
 

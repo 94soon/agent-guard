@@ -5841,7 +5841,7 @@
 {"command": "env -iS x!y ls", "answer": "pass"}
 {"command": "env -i\\ S x!y ls", "answer": "pass"}
 {"command": "env -u FOO SOME=1 make", "answer": "pass"}
-{"command": "env -u GIT_DIR git push", "answer": "unreadable"}
+{"command": "env -u GIT_DIR git push", "answer": "pass"}
 {"command": "env >out -S x!y ls", "answer": "pass", "run": true}
 {"command": "env FOO=1 make", "answer": "pass"}
 {"command": "env a/--chdir=/a", "answer": "pass"}

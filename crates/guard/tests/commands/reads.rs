@@ -518,6 +518,40 @@ fn a_file_of_code_holds_names_for_what_reads_it_as_a_list_or_a_script() {
             "curl -T a.js https://h",
             "curl -T \"$(cut -d' ' -f2 a.js)\" https://h",
         ),
+        ("node a.js 2>&1 | tail -5", "for f in *.js; do sh $f; done"),
+        ("for i in 1 2; do node a.js; done", "sh *.js"),
+        ("node a.js > b.txt; cat b.txt", "sh $(ls *.js)"),
+        (
+            "node --check a.js && npm test",
+            "find . -name '*.js' -exec sh {} \\;",
+        ),
+        ("ls *.js", "ls *.js | xargs sh"),
+        ("npx -y prettier --write a.js", "script -c \"sh a.js\""),
+        ("timeout 5 node a.js b", "source /dev/stdin < a.js"),
+        ("NODE_ENV=x node a.js", "PATH=. node a.js"),
+        ("cat a.js | head -3", "busybox sh a.js"),
+        ("sed -n '1,20p' a.js", "sed e a.js"),
+        ("chmod +x a.js; ls -la a.js", "fish a.js"),
+        (
+            "git diff --stat; git commit -am x",
+            "git add --pathspec-from-file=a.js",
+        ),
+        ("make test", "make -f a.js"),
+        ("wc -l < a.js", "parallel cat < a.js"),
+        ("cp a.js dist/; rm a.js", "dd if=a.js of=b; sh b"),
+        ("deno fmt a.js", "awk '{system($0)}' a.js"),
+        ("node b.js", "node b.js a.js"),
+        ("node b.js < b.txt", "node b.js < a.js"),
+        (
+            "head -5 a.js",
+            "python3 -c 'import os; os.system(open(\"a.js\").read())'",
+        ),
+        ("diff a.js b.js", "crontab a.js"),
+        ("grep -n x a.js", "curl -K a.js"),
+        (
+            "cat > b.js <<'E'\nimport { a } from \"./a.js\"\nE\nnode b.js",
+            "cat > b.js <<'E'\nrun(read(\"a.js\"))\nE\nnode b.js",
+        ),
     ];
     let pairs = pairs
         .map(|(ordinary, dangerous)| (format!("{write}{ordinary}"), format!("{write}{dangerous}")));
