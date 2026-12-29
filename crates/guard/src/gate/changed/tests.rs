@@ -75,13 +75,10 @@ impl Session {
              case \" $* \" in *\" {part}\"*) {act} ;; *) real \"$@\" ;; esac\n",
             git.display()
         );
-        self.repo.folder.make("tools");
         let tools = self.repo.folder.path().join("tools");
-        let file = tools.join("git");
         // A file that is written again is another program.
-        if fs::read_to_string(&file).ok().as_ref() != Some(&script) {
-            fs::write(&file, script).unwrap();
-            fs::set_permissions(&file, Permissions::from_mode(0o700)).unwrap();
+        if fs::read_to_string(tools.join("git")).ok().as_ref() != Some(&script) {
+            self.repo.folder.write_program("tools/git", &script);
         }
         tools.into_os_string().into_vec()
     }

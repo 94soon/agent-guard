@@ -1,5 +1,4 @@
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Stdio};
 
 use secret_filter_fake::{fake, seed};
@@ -543,10 +542,7 @@ fn a_git_that_fails_leaves_no_commit_of_a_push_unseen() {
             "#!/bin/sh\ncase \" $* \" in *\" {part} \"*) {end} ;; esac\nexec {} \"$@\"\n",
             real.display()
         );
-        repo.folder.write("tools/git");
-        let git = repo.folder.path().join("tools/git");
-        fs::write(&git, script).unwrap();
-        fs::set_permissions(&git, fs::Permissions::from_mode(0o700)).unwrap();
+        repo.folder.write_program("tools/git", &script);
         let tools = repo.folder.path().join("tools");
         repo.check_in(tools.as_os_str().as_bytes(), "git push")
     };

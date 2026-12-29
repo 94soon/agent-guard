@@ -3,6 +3,7 @@
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A folder of its own for one test, removed with the value.
@@ -25,6 +26,20 @@ impl Folder {
     pub fn write(&self, name: &str) {
         self.above(name);
         fs::write(self.0.join(name), "").unwrap();
+    }
+
+    /// Puts a program where a test can start it. Another process writes the file:
+    /// Linux starts no program that is open for writing, and a child that another
+    /// test starts in that moment would keep it open.
+    #[allow(dead_code, reason = "not every test starts a program of its own")]
+    pub fn write_program(&self, name: &str, text: &str) {
+        let (draft, program) = (self.0.join("draft"), self.0.join(name));
+        self.above(name);
+        fs::write(&draft, text).unwrap();
+        let mut install = Command::new("install");
+        let done = install.args(["-m", "755"]).args([&draft, &program]);
+        assert!(done.status().unwrap().success(), "{name}");
+        fs::remove_file(draft).unwrap();
     }
 
     pub fn link(&self, target: &str, name: &str) {
