@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Reports failed runs of the last seven days (failure-reports.yml).
 #
-# - Runs on main, and release and release candidate runs of any branch: one
-#   open issue per workflow. It opens when the newest result is a failure, gets
-#   a comment for each later failure and closes when the workflow passes again
-#   or is gone from main.
+# - Runs on main, release and release candidate runs of any branch, and failures
+#   of the checks that a release starts on its branch: one open issue per
+#   workflow. It opens when the newest result is a failure, gets a comment for
+#   each later failure and closes when the workflow passes again on main or is
+#   gone from main.
 # - Runs that somebody started on another branch: one comment per workflow on
 #   the open pull request, whose own list shows only its pull_request runs.
 #
@@ -58,10 +59,12 @@ describe() {
   get actions/workflows/release.yml/runs -f event=pull_request -f created=">=$since"
 } | jq -s 'map(.workflow_runs[] | select(.status == "completed")
     | select(.conclusion | IN("success", "failure", "timed_out", "startup_failure", "cancelled"))
+    | (.path | IN(".github/workflows/release.yml", ".github/workflows/release-candidate.yml")) as $publishes
+    | (.head_branch // "" | test("^(release/|v[0-9])")) as $released
+    | select($publishes or ($released | not) or .conclusion != "success")
     | {id, name, conclusion, event, head_branch, head_sha, run_started_at, attempt: .run_attempt,
        key: "\(.id)/\(.run_attempt)", url: "\(.html_url)/attempts/\(.run_attempt)",
-       branch: (if .path | IN(".github/workflows/release.yml", ".github/workflows/release-candidate.yml")
-         then "main" else .head_branch end)})
+       branch: (if $publishes or $released then "main" else .head_branch end)})
   | sort_by(.run_started_at) | reverse' > runs.json
 jq 'group_by([.branch, .name]) | map({branch: .[0].branch, name: .[0].name, runs: .})' runs.json > checks.json
 

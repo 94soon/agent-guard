@@ -733,10 +733,10 @@ still fail closed.
 workflow on main ended. A check that fails on main, on a schedule, or in a
 release or release candidate of any branch keeps one open issue; later failures
 are comments on it, and it closes with the address of the run once the check
-passes again. A run started by hand on a pull request's branch is reported in
-one comment on that pull request instead. A run that ended at its time limit
-counts as a failure, a replaced or hand-cancelled one does not. The reports
-name only the check, its jobs and the run: read the run for the reason.
+passes again on main. A run started by hand on a pull request's branch is
+reported in one comment on that pull request instead. A run that ended at its
+time limit counts as a failure, a replaced or hand-cancelled one does not. The
+reports name only the check, its jobs and the run: read the run for the reason.
 
 ## Test partitions
 

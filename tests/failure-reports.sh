@@ -44,7 +44,7 @@ github() {
   done
   printf '%s\n' "${2:-[]}" > "$ANSWERS/issues.json"
   printf '%s\n' "${3:-[]}" > "$ANSWERS/comments.json"
-  echo '[{"number":1053,"head":{"ref":"release/v3.23.0","repo":{"full_name":"94soon/agent-guard"}}}]' > "$ANSWERS/pulls.json"
+  echo '[{"number":1053,"head":{"ref":"work","repo":{"full_name":"94soon/agent-guard"}}}]' > "$ANSWERS/pulls.json"
 }
 # report WRITES DESCRIPTION: runs the reporter and compares its writes.
 call() { (cd "$CASE/main" && PATH="$CASE/bin:$PATH" bash "$ROOT/.github/scripts/report-failures.sh"); }
@@ -99,17 +99,18 @@ report "$CLOSES" 'an issue of a check that main has no more is closed'
 says 'main에서 없어졌습니다'
 
 # 3. A run that somebody started for a pull request is told there, once.
-github "$(only 52127257364)"
+work='.head_branch = "work"'
+github "$(only 52127257364) | $work"
 report "$TELLS" 'a failure on the branch of a pull request opens no issue'
 says '`Packaged performance evidence`'
 told='<!-- agent-guard-ci-run:52127257364/1 -->
 <!-- agent-guard-ci-check:Performance evidence -->'
-github "$(only 52127257364)" '[]' "$(written "$told")"
+github "$(only 52127257364) | $work" '[]' "$(written "$told")"
 report '' 'the pull request hears of a failure once'
-github "$(only 52127257364,52148569940)" '[]' "$(written "$told")"
+github "$(only 52127257364,52148569940) | $work" '[]' "$(written "$told")"
 report 'PATCH issues/comments/7 -F body=@text.md --silent' 'the comment says that the check passes again'
 says '다시 통과했습니다: https://github.com/94soon/agent-guard/actions/runs/52148569940/attempts/1'
-github "$(only 52127257364,52148569940)"
+github "$(only 52127257364,52148569940) | $work"
 report '' 'a failure that a pass followed needs no comment'
 
 # 4. Pushes to main and releases of any branch count. A time limit is a
@@ -118,6 +119,10 @@ github "$(only 52423929645) | .event = \"push\""
 report "$(opens 'Warm gitleaks helper')" 'a failure of a push to main opens an issue'
 github "$(only 50630139434)"
 report "$(opens release)" 'a failed publication opens an issue'
+github "$(only 52127257364)"
+report "$(opens 'Performance evidence')" 'a failed check of a release branch opens an issue'
+github "$(only 52148569940)" "$(written '' 'Performance evidence 검사 실패')"
+report '' 'a pass on a release branch leaves the issue open'
 github "$(only 52179559540)"
 report "$(opens 'release candidate')" 'a failed release candidate of a branch opens an issue'
 github "$(only 51296178517)"
