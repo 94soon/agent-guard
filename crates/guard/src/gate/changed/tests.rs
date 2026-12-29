@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::fs::{File, Permissions};
 use std::os::unix::fs::PermissionsExt;
+use std::time::{Duration, UNIX_EPOCH};
 
 use super::*;
 use crate::gate::tests::Repo;
@@ -217,6 +218,40 @@ fn a_secret_that_git_brings_back_is_found() {
     assert_eq!(session.look(), [""; 0]);
     session.git("reset -q --soft main");
     assert_eq!(session.look(), ["clean:jwt:2"]);
+}
+
+#[test]
+fn a_file_that_looks_as_it_was_staged_does_not_stand_for_what_is_staged() {
+    let mut session = Session::new();
+    session.git("worktree add -q ../tree");
+    for name in ["r", "tree"] {
+        session.folder = session.repo.folder.path().join(name);
+        let file = session.folder.join("sub/a");
+        let old = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let put = |text: &str| {
+            session.repo.write(&format!("{name}/sub/a"), text);
+            let file = File::options().write(true).open(&file).unwrap();
+            file.set_modified(old).unwrap();
+        };
+        session
+            .repo
+            .write(&format!("{name}/much"), &"a\n".repeat(LITTLE_BYTES));
+        assert_eq!(session.look(), [""; 0]);
+        assert_eq!(session.look(), [""; 0]);
+        put("SECRET\n");
+        session.repo.git(name, "add sub/a");
+        put(&("w".repeat(session.repo.secret.len()) + "\n"));
+        // Without a memory git still shows the wrong text here.
+        let program = std::env::current_exe().unwrap();
+        let memory = Memory::new(b"key", &program, &session.kept.borrow()).unwrap();
+        let found = in_changes(&session.folder, PATH, &session.scanner, &memory, &[]);
+        assert_eq!(found.unwrap().unwrap().len(), 1, "{name}");
+        if let Some(kept) = memory.to_keep() {
+            session.kept.replace(kept);
+        }
+        session.repo.write(&format!("{name}/sub/a"), "other\n");
+        assert_eq!(session.look(), ["sub/a:jwt:1"]);
+    }
 }
 
 #[test]
@@ -465,6 +500,11 @@ fn a_git_that_fails_for_a_moment_hides_no_secret() {
     let tools = session.tools("rev-parse", "[ real ] && exit 128");
     let why = look(&session.folder.join("sub"), &tools).unwrap_err();
     assert!(why.contains("git finds no repository in"), "{why}");
+    // Without its top, the names of the new files lead nowhere.
+    session.write("sub/new", "SECRET\n");
+    let tools = session.tools("rev-parse --show-toplevel", "[ real ] && exit 128");
+    let why = look(&session.folder.join("sub"), &tools).unwrap_err();
+    assert!(why.contains("does not tell where"), "{why}");
     assert_eq!(look(Path::new("/"), &tools), Ok(None));
 }
 

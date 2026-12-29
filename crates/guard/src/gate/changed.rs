@@ -161,7 +161,7 @@ impl Look<'_> {
         }
         // A file that moved is compared with the one that is gone, so git gets
         // no names here.
-        let (secrets, listed) = self.patch(git.list_with_patch(&["--cached".into()])?)?;
+        let (secrets, listed) = self.patch(git.staged_alone(&self.repository.place)?)?;
         for (line, _) in listed.iter().filter(|(_, is_clean)| *is_clean) {
             self.memory.keep(key(line));
         }

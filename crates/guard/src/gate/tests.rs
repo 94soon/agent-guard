@@ -557,6 +557,30 @@ fn a_git_that_fails_leaves_no_commit_of_a_push_unseen() {
 }
 
 #[test]
+fn a_folder_that_the_command_trusts_is_looked_at() {
+    let repo = Repo::new();
+    let real = crate::repository::program(PATH, "git").unwrap();
+    // As git is with a folder of another user.
+    let script = format!(
+        "#!/bin/sh\ncase \" $* \" in *\" -c safe.directory=\"*) exec {} \"$@\" ;; esac\nexit 128\n",
+        real.display()
+    );
+    repo.folder.write_program("tools/git", &script);
+    let tools = repo.folder.path().join("tools");
+    let check = |command: &str| repo.check_in(tools.as_os_str().as_bytes(), command);
+    let is_told = |stop| matches!(stop, Err(Stop::Failed(why)) if why.contains("safe.directory"));
+    assert!(is_told(check("git commit -m x")));
+    assert_eq!(check("git -c safe.directory='*' commit -m x"), Ok(()));
+    repo.write("r/clean", "SECRET\n");
+    repo.git("r", "add clean");
+    let stop = check("git -c safe.directory='*' commit -m x");
+    assert!(matches!(stop, Err(Stop::Secret(_))), "{stop:?}");
+    // The option names no repository.
+    let command = "cd / && git -c safe.directory='*' commit -m x";
+    assert_eq!(check(command), Ok(()));
+}
+
+#[test]
 fn an_alias_is_what_it_stands_for() {
     let repo = Repo::new();
     repo.write("r/sub/a", "SECRET\n");

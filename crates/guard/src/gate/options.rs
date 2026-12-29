@@ -43,7 +43,7 @@ pub enum Files {
 pub struct Globals {
     /// The values of `-C`.
     pub folders: Vec<OsString>,
-    /// The options that name the repository.
+    /// The options that name the repository, and those that make git trust it.
     pub repository: Vec<OsString>,
     /// The aliases that `-c` makes.
     pub aliases: Vec<(String, String)>,
@@ -104,6 +104,11 @@ pub fn globals(args: &[Arg]) -> (Globals, Option<(&Arg, &[Arg])>) {
                 globals.turns_off |= skips_checks(&setting);
                 let setting = String::from_utf8_lossy(&setting);
                 if let Some((key, value)) = setting.split_once('=') {
+                    // Without it, git finds no repository where the command does.
+                    if name == b"-c" && key.eq_ignore_ascii_case("safe.directory") {
+                        let options = ["-c".into(), setting.as_ref().into()];
+                        globals.repository.extend(options);
+                    }
                     let is_alias = key
                         .get(..6)
                         .is_some_and(|k| k.eq_ignore_ascii_case("alias."));
@@ -604,6 +609,8 @@ mod tests {
         assert_eq!(sub.unwrap().0.as_deref(), Some(&b"ci"[..]));
         let of = |text: &str| super::globals(&self::args(text)).0;
         assert!(of("-C ? commit").is_unsure);
+        let trusted = of("-c a=b -c Safe.Directory=/x commit").repository;
+        assert_eq!(trusted, ["-c", "Safe.Directory=/x"]);
         let args = self::args("--attr-source HEAD commit");
         assert_eq!(super::globals(&args).1, Some((&args[2], &args[3..])));
         for (text, leads) in [

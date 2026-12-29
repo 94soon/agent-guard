@@ -213,6 +213,27 @@ impl Git {
         self.diff(&[&["--raw".into(), "--no-abbrev".into()], args].concat())
     }
 
+    /// Asks for the same of what the index adds to the last commit, and only of what
+    /// is staged. From the files of the user, git takes a file that looks as it was
+    /// staged for the staged content, also where another program put other text
+    /// into it. `place` is the folder where git keeps the index, and none of these
+    /// files is there.
+    pub fn staged_alone(&self, place: &Path) -> Result<Asked, Error> {
+        let mut git = self.command();
+        for option in ["--git-dir=", "--work-tree="] {
+            git.arg(OsString::from_vec(
+                [option.as_bytes(), place.as_os_str().as_bytes()].concat(),
+            ));
+        }
+        git.args(["diff", "--raw", "--no-abbrev"])
+            .args(DIFF_OPTIONS)
+            // A file with the order would be looked for in the wrong folder.
+            .args(["-O/dev/null", "--cached"])
+            .current_dir(place)
+            .env("PWD", place);
+        Asked::start(git)
+    }
+
     /// Asks for all settings.
     pub fn settings(&self) -> Result<Asked, Error> {
         self.start(&["config", "-z", "--list"])
@@ -424,6 +445,8 @@ impl Asked {
 pub struct Repository {
     pub git: Git,
     pub top: PathBuf,
+    /// Where git keeps the index.
+    pub place: PathBuf,
     /// The other parents of the commit that ends a merge.
     pub merged: Vec<OsString>,
 }
@@ -439,13 +462,15 @@ impl Repository {
     pub fn open(git: Git) -> Result<Option<Self>, Error> {
         let mut repository = Repository {
             top: git.folder.clone(),
+            place: git.folder.clone(),
             merged: Vec::new(),
             git,
         };
         let git = &repository.git;
         let args = ["rev-parse", "--show-toplevel", "--git-path", "MERGE_HEAD"];
         let mut answer = git.ask(&args)?;
-        let seems_there = || !git.options.is_empty() || top_of(&git.folder).is_some();
+        let is_named = |option: &OsString| option.as_bytes().starts_with(b"--");
+        let seems_there = || git.options.iter().any(is_named) || top_of(&git.folder).is_some();
         // A git that fails for a moment also says that there is none.
         for _ in 0..MORE_TRIES {
             if answer.is_some() || !seems_there() {
@@ -455,16 +480,23 @@ impl Repository {
             answer = git.ask(&args)?;
         }
         let Some(answer) = answer else {
-            // One without files can still push.
-            let is_bare = git.ask(&["rev-parse", "--git-dir"])?.is_some();
-            if !is_bare && seems_there() {
-                return Err(format!(
-                    "git finds no repository in {}, although one seems to be there. \
-                     `git status` in that folder may tell why",
+            let has_files = git.ask(&["rev-parse", "--is-inside-work-tree"])?;
+            return match has_files.as_deref().map(<[u8]>::trim_ascii) {
+                // One without files can still push.
+                Some(b"false") => Ok(Some(repository)),
+                Some(_) => Err(format!(
+                    "git does not tell where the repository around {} begins",
                     git.folder.display()
-                ));
-            }
-            return Ok(is_bare.then_some(repository));
+                )),
+                None if seems_there() => Err(format!(
+                    "git finds no repository in {}, although one seems to be there. \
+                     `git status` in that folder may tell why. If git has to trust the folder \
+                     first, run `git config --global --add safe.directory` with its path as a \
+                     call of its own, before the commit or push",
+                    git.folder.display()
+                )),
+                None => Ok(None),
+            };
         };
         // A folder may have a line break in its name, the path of git may not.
         let answer = answer.strip_suffix(b"\n").unwrap_or(&answer);
@@ -472,6 +504,7 @@ impl Repository {
         let (top, merge) = answer.split_at(cut.ok_or("git named no folder")?);
         let merge = git.folder.join(OsStr::from_bytes(&merge[1..]));
         repository.top = PathBuf::from(OsStr::from_bytes(top));
+        repository.place = merge.parent().ok_or("git named no folder")?.to_owned();
         match fs::read(merge) {
             Ok(heads) => {
                 let heads = heads.split(|b| *b == b'\n').filter(|head| !head.is_empty());
