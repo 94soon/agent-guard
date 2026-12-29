@@ -619,7 +619,7 @@ fn commit_block(stop: Stop) -> Block {
             )
         }
         Stop::ChecksOff => Block::new(
-            Reason::SecretValue,
+            Reason::ChecksOff,
             "this command turns off the checks that the repository has for a commit or a push, \
              such as with `--no-verify`.\n\
              Run it without that. If a check fails, fix what it reports.",
@@ -743,6 +743,11 @@ mod tests {
             let text = Block::new(reason, "why").to_string();
             assert!(text.starts_with(&first), "{text}");
         }
+        let first = commit_block(Stop::ChecksOff).to_string();
+        assert!(
+            first.contains("reason=checks_off; retry=after-fix\n"),
+            "{first}"
+        );
         let block = commit_block(Stop::Failed("x".to_owned()));
         assert_eq!(block.reason, Reason::CheckFailed);
         assert!(block.text.contains("in a terminal of their own"));

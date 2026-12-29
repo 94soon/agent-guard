@@ -18,7 +18,8 @@ agent-guard: blocked; reason=protected_file; retry=no
 | --- | --- | --- |
 | `protected_file` | The call opens a protected file, or sends it out | `no` |
 | `secret_command` | The command prints or sends a secret without naming a file, such as `env` or a read from a password manager | `no` |
-| `secret_value` | The text of the call holds a secret value | `after-fix` |
+| `secret_value` | The text of the call, a changed file, or what a commit or push records holds a secret value | `after-fix` |
+| `checks_off` | The command turns off the checks that the repository has for a commit or a push | `after-fix` |
 | `unreadable` | The command cannot be read far enough to tell what it opens | `other-tool` |
 | `check_failed` | The check did not finish | `no`, or `same-call` when the time ran out |
 | `guard_config` | The call changes the settings or the rules of Agent Guard | `no` |
