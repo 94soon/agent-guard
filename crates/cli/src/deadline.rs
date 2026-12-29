@@ -77,7 +77,7 @@ impl Run {
 
     /// Answers for a check that does not finish.
     pub fn give_up(&self, why: &str) -> ! {
-        for id in guard::running::ids() {
+        for id in guard::running::finish() {
             // Nothing waits for it any longer.
             unsafe { libc::kill(id as i32, libc::SIGKILL) };
         }
