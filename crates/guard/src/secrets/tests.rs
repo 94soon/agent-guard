@@ -507,6 +507,26 @@ fn a_value_that_looks_like_code_or_a_path_is_found() {
     );
 }
 
+#[test]
+fn random_letters_in_a_route_are_found_and_joined_words_are_not() {
+    let scanner = Scanner::default();
+    let route = "client secret: /v1/VALUE/rotate";
+    let hard = regex::Regex::new("(?i)[b-df-hj-np-tv-xz]{5}").unwrap();
+    for (letters, is_hard) in [("[a-z]{5,}[A-Z]", false), ("[a-z]{3,}[A-Z][a-z]{3,}", true)] {
+        let letters = regex::Regex::new(letters).unwrap();
+        let made = (seed()..).map(|seed| fake("assigned-value", seed));
+        let mut found =
+            made.filter_map(|made| Some(letters.find(made.value())?.as_str().to_owned()));
+        let value = found.find(|value| hard.is_match(value) == is_hard).unwrap();
+        assert!(finds_value(&scanner, route, &value), "{letters}");
+    }
+    for route in ["/v1/userTokens/rotate", "/v2/https/clientSecrets"] {
+        let text = format!("client secret: {route}");
+        let found = scanner.find_in_prompt(text.as_bytes()).unwrap();
+        assert!(found.is_empty(), "{route}");
+    }
+}
+
 // Such letters are a name in code elsewhere.
 #[test]
 fn letters_behind_a_note_are_found() {

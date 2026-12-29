@@ -90,8 +90,12 @@ static VALUE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// Capital and small letters mixed as in no word, and as in no two joined ones.
-static MIXED: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"[a-z][A-Z]{2}|[A-Z]{2}[a-z]|[A-Z][a-z][A-Z]"));
+static MIXED: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(r"[a-z][A-Z]{2}|[A-Z]{2}[a-z]|[A-Z][a-z][A-Z]|[a-z][A-Z](?:[^A-Za-z]|$)")
+});
+/// Joined words, and letters that nobody can say.
+static JOINED: LazyLock<Regex> = LazyLock::new(|| pattern("[a-z][A-Z]"));
+static UNSPOKEN: LazyLock<Regex> = LazyLock::new(|| pattern("(?i)[b-df-hj-np-tv-xz]{5}"));
 
 fn pattern(text: &str) -> Regex {
     Regex::new(text).expect("the pattern can be read")
@@ -159,9 +163,11 @@ pub fn says_no_value(text: &[u8], found: &Found, values: &mut Values) -> bool {
             || TICKET.is_match(&text[line..found.end])
     };
     // With a number, a path in quotes or of random letters can be the value.
+    let is_random = |part| MIXED.is_match(part) || JOINED.is_match(part) && UNSPOKEN.is_match(part);
     let can_be_value = value.iter().any(u8::is_ascii_digit)
         && !value.ends_with(b"/id_ed25519")
-        && (matches!(before.last(), Some(b'"' | b'\'')) || MIXED.is_match(value));
+        && (matches!(before.last(), Some(b'"' | b'\''))
+            || value.split(|b| *b == b'/').any(is_random));
     // Words behind an open path can be a password with blanks.
     let is_alone = || {
         let is_file = ROOT.is_match(value) || !ASSIGNS.is_match(before);
