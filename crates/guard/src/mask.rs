@@ -2,9 +2,10 @@
 
 use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsString;
+use std::iter;
 use std::ops::Range;
 
-use aho_corasick::{AhoCorasick, AhoCorasickKind};
+use aho_corasick::{AhoCorasick, AhoCorasickKind, PatternID};
 use regex::Regex;
 use secret_filter::{Found, Origin, secret_values};
 use serde_json::{Map, Value};
@@ -434,12 +435,18 @@ fn with_copies(
     }
     // Not a DFA, the default for few values: for a long value that repeats
     // itself, the time to build one grows with the square of the length.
+    //
+    // The library moves the state at the end of each value to the front. If most
+    // states are one, as for `item1`, `item12` and so on, that grows with the square
+    // of their number, unless as many others come first.
+    let others = vec![0; values.len()];
     let search = AhoCorasick::builder()
         .kind(Some(AhoCorasickKind::ContiguousNFA))
-        .build(&values)
+        .build(iter::once(&others[..]).chain(values))
         .map_err(Error::new)?;
     let copies = search
         .find_overlapping_iter(text)
+        .filter(|copy| copy.pattern() != PatternID::ZERO)
         .map(|copy| copy.range())
         .filter(|range| {
             let is_rare = range.len() >= 6 && text[range.clone()].iter().any(u8::is_ascii_digit);
@@ -521,6 +528,35 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    // Many values that begin with another one are the slow case of the search.
+    #[test]
+    fn the_time_for_many_different_values_grows_with_their_number() {
+        let scanner = Scanner::default();
+        let known = KnownValues::default();
+        let time = |count: usize| {
+            let words: Vec<String> = (0..count).map(|n| format!("item{n}")).collect();
+            let text = format!("password: must be set, {}", words.join(" "));
+            let run = || {
+                let start = std::time::Instant::now();
+                let masked = scanner.mask_text(text.as_bytes(), &known).unwrap();
+                let (masked, _) = masked.expect("the words look like values");
+                assert!(!String::from_utf8_lossy(&masked).contains("item"));
+                start.elapsed()
+            };
+            (0..3).map(|_| run()).min().unwrap()
+        };
+        let (few, many) = (time(8_000), time(64_000));
+        assert!(many < few * 24, "{few:?} and {many:?}");
+    }
+
+    #[test]
+    fn a_nul_beside_a_value_stays() {
+        let text = b"password: must be item12 \0 b";
+        let masked = Scanner::default().mask_text(text, &KnownValues::default());
+        let (masked, _) = masked.unwrap().expect("the word looks like a value");
+        assert!(masked.ends_with(b" \0 b"));
+    }
 
     fn mask(result: &Value, known: &Known<'_>) -> (Outcome, Value) {
         let mut result = result.clone();

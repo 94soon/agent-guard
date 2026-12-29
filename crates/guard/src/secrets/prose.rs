@@ -38,6 +38,8 @@ static FIRST: LazyLock<Regex> = LazyLock::new(|| {
         )$",
     )
 });
+/// A name in quotes, as in JSON.
+static QUOTED: LazyLock<Regex> = LazyLock::new(|| pattern(r#"["'`][ \t]*:[ \t]*$"#));
 static MORE_WORDS: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"^[ \t]+\p{L}+[ \t]+(?:\p{L}|[0-9]{1,4}[ \t])"));
 /// `setClientSecret: PROJ-42` and a sentence in a script that puts no space there.
@@ -116,13 +118,14 @@ pub struct Values {
 }
 
 impl Values {
-    /// The words that stand in the line of the last name, behind it.
+    /// The words that stand behind the last name, if a sentence about it goes on there.
     pub fn take_beside(&mut self) -> Vec<Range<usize>> {
         std::mem::take(&mut self.beside)
     }
 
     /// Whether one stands behind `at` in its line, or in the `LINES_BELOW` next ones.
-    fn are_behind(&mut self, text: &[u8], mut at: usize) -> bool {
+    /// `takes` keeps those of its line for `take_beside`.
+    fn are_behind(&mut self, text: &[u8], mut at: usize, takes: bool) -> bool {
         for below in 0..=LINES_BELOW {
             let before = self.read.range(..=at).next_back();
             let known = before.map(|(_, line)| *line).filter(|(end, _)| at <= *end);
@@ -134,7 +137,7 @@ impl Values {
                 (end, last)
             });
             if last.is_some_and(|last| last >= at) {
-                if below == 0 && self.taken < end {
+                if takes && below == 0 && self.taken < end {
                     self.beside = words(&without_times(&text[at..end]), at);
                     self.taken = end;
                 }
@@ -191,13 +194,11 @@ pub fn says_no_value(text: &[u8], found: &Found, values: &mut Values) -> bool {
         return true;
     }
     let says = SAYS.is_match(value) && STATUS.is_match(before);
-    let is_sentence = || {
-        FIRST.is_match(value)
-            && before.trim_ascii_end().ends_with(b":")
-            && MORE_WORDS.is_match(after)
-            || says && SENTENCE.is_match(after)
-            || TICKET.is_match(&text[line..found.end])
-    };
+    let goes_on = FIRST.is_match(value)
+        && before.trim_ascii_end().ends_with(b":")
+        && MORE_WORDS.is_match(after);
+    let is_sentence =
+        || goes_on || says && SENTENCE.is_match(after) || TICKET.is_match(&text[line..found.end]);
     // With a number, a path in quotes or of random letters can be the value.
     let is_random = |part| MIXED.is_match(part) || JOINED.is_match(part) && UNSPOKEN.is_match(part);
     let can_be_value = value.iter().any(u8::is_ascii_digit)
@@ -209,7 +210,8 @@ pub fn says_no_value(text: &[u8], found: &Found, values: &mut Values) -> bool {
         let is_file = ROOT.is_match(value) || !ASSIGNS.is_match(before);
         (WORDS.is_match(value) && is_file && !can_be_value || says) && ENDS.is_match(after)
     };
-    (is_alone() || is_sentence()) && !values.are_behind(text, found.end)
+    let takes = goes_on && value != b"cannot" && !QUOTED.is_match(before);
+    (is_alone() || is_sentence()) && !values.are_behind(text, found.end, takes)
 }
 
 /// Whether a value is a parameter of the function that `before` begins, or a member

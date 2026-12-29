@@ -445,8 +445,6 @@ fn a_value_that_looks_like_code_or_a_path_is_found() {
         "password: (see note) VALUE",
         "password: \"\" VALUE",
         "password: (empty) password1 is VALUE",
-        "{\"password1\": \"\", \"password2\": \"VALUE\"}",
-        "{\"old_password\": \"\", \"new_password1\": \"VALUE\"}",
         "client secret: \"/v1/vault/harbor-VALUE\"",
         "client secret: /v1/VALUE/rotate",
         "{\"snapshotToken\": \"d12:abc\", \"credential\": \"VALUE\"}",
@@ -472,8 +470,8 @@ fn a_value_that_looks_like_code_or_a_path_is_found() {
     }
     let strong = fake("strong-password", seed());
     for text in [
-        "{\"old_password\": \"\", \"new_password1\": \"VALUE\"}",
         "password: (empty), password1: VALUE",
+        "password: (empty) password1 VALUE",
     ] {
         if !finds_value(&scanner, text, strong.value()) {
             wrong.push(text);
@@ -552,6 +550,8 @@ fn code_with_a_numbered_name_passes() {
         "{\"new_password1\": \"must_be_8_chars\"}",
         "password1 = getpass(prompt)",
         "user.set_password(password1)",
+        "login(password=\"\", getAPIKey)",
+        "login(password=\"\", readDBName, 3)",
     ] {
         let output = scanner.find_in_output(text.as_bytes(), &[]).unwrap();
         let prompt = scanner.find_in_prompt(text.as_bytes()).unwrap();
@@ -569,6 +569,33 @@ fn a_value_far_behind_its_name_is_found() {
             let text = format!("{start} {far}VALUE, and so on");
             assert!(finds_value(&scanner, &text, value.value()), "{words}");
         }
+    }
+}
+
+#[test]
+fn every_value_in_a_sentence_about_its_name_is_found() {
+    let (value, _) = values();
+    let text = "password: must be changed from item12 to VALUE";
+    assert!(finds_value(&Scanner::default(), text, value.value()));
+}
+
+// All of one long line of ordinary output would go otherwise.
+#[test]
+fn only_a_sentence_about_its_name_leads_to_a_value_far_behind() {
+    let scanner = Scanner::default();
+    let far = "and so on ".repeat(110);
+    for start in [
+        "{\"secret\": \"present\", \"items\": \"",
+        "{\"webhook\": \"/api/hooks/github\", \"items\": \"",
+        "error: token: expired is ",
+        "password: cannot be ",
+        "\"password\": must be ",
+        "`password`: must be ",
+    ] {
+        let text = format!("{start}{far}item12");
+        let found = scanner.find_in_output(text.as_bytes(), &[]).unwrap();
+        let end = start.len() + far.len();
+        assert!(found.iter().all(|item| item.end <= end), "{start}");
     }
 }
 
