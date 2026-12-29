@@ -6,7 +6,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use cmdfacts::text::{holds, is_one_of, name_len};
 use cmdfacts::{Fact, Word};
 
-use super::content::{Moved, Push};
+use super::content::{ALL_REFS, Moved, Push, source};
 
 /// A word as git gets it, or None where only the running shell knows it.
 pub type Arg = Option<Vec<u8>>;
@@ -311,7 +311,9 @@ fn push(args: &[Arg], is_filled: bool) -> (Act, bool) {
     let operands = walk(args, &known, |name, value| match name {
         b"--all" | b"--branches" | b"--mirror" => {
             push.any_branch = true;
-            push.tags |= name == b"--mirror";
+            if name == b"--mirror" {
+                push.patterns.push(OsString::from_vec(ALL_REFS.to_vec()));
+            }
         }
         b"--tags" | b"--follow-tags" => push.tags = true,
         b"-d" | b"--delete" => deletes = true,
@@ -330,13 +332,13 @@ fn push(args: &[Arg], is_filled: bool) -> (Act, bool) {
         push.any_branch |= refspecs
             .iter()
             .any(|refspec| refspec.contains(&b'*') || refspec == b":");
-        let source = |refspec: &Vec<u8>| {
-            let refspec = refspec.strip_prefix(b"+").unwrap_or(refspec);
-            let source = refspec.split(|b| *b == b':').next().unwrap_or_default();
-            let is_one = !source.is_empty() && !source.contains(&b'*') && source[0] != b'^';
-            is_one.then(|| OsString::from_vec(source.to_vec()))
-        };
-        push.sources = Some(refspecs.iter().filter_map(source).collect());
+        let (patterns, sources): (Vec<_>, _) = refspecs
+            .iter()
+            .filter_map(|refspec| source(refspec))
+            .map(|source| OsString::from_vec(source.to_vec()))
+            .partition(|source| source.as_bytes().contains(&b'*'));
+        push.patterns.extend(patterns);
+        push.sources = Some(sources);
     }
     (Act::Push(push), turns_off)
 }
@@ -508,6 +510,20 @@ mod tests {
 
     #[test]
     fn the_commits_of_a_push_are_read_from_its_words() {
+        for (text, patterns) in [
+            ("push --mirror", "refs/*"),
+            ("push --mir", "refs/*"),
+            (
+                "push origin +refs/heads/*:refs/x/* refs/y/* a ^refs/y/b",
+                "refs/heads/* refs/y/*",
+            ),
+        ] {
+            let Act::Push(push) = act_of(text).0 else {
+                panic!("{text}");
+            };
+            assert_eq!(push.patterns.join(OsStr::new(" ")), patterns, "{text}");
+            assert!(push.any_branch, "{text}");
+        }
         for (text, remote, sources, any_branch, tags) in [
             ("push", None, None, false, false),
             ("push -u origin", Some("origin"), None, false, false),
@@ -535,17 +551,8 @@ mod tests {
                 false,
             ),
             ("push origin ?", Some("origin"), None, true, false),
-            ("push --mirror", None, None, true, true),
-            ("push --mir", None, None, true, true),
             ("push --ta origin", Some("origin"), None, false, true),
             ("push --rep up", Some("up"), None, false, false),
-            (
-                "push origin refs/heads/*:refs/heads/*",
-                Some("origin"),
-                Some(""),
-                true,
-                false,
-            ),
         ] {
             let push = Push {
                 remote: remote.map(str::to_owned),

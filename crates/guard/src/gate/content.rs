@@ -33,6 +33,8 @@ pub struct Push {
     pub remote: Option<String>,
     /// The commits to push. None for those git chooses.
     pub sources: Option<Vec<OsString>>,
+    /// Those that name the refs to push with a `*`.
+    pub patterns: Vec<OsString>,
     /// Any local branch may be pushed.
     pub any_branch: bool,
     pub tags: bool,
@@ -191,15 +193,16 @@ impl Git {
         let settings = r"^(push\.default|remote\..*\.(push|mirror))$";
         let settings = ["config", "-z", "--get-regexp", settings];
         let settings = self.start(&settings)?;
-        let sources = push.sources.iter().flatten().chain(&push.moved.to);
-        let sources = sources.map(|source| {
+        let commit = |source: &OsStr| {
             let mut git = self.command();
             git.args(["rev-parse", "--verify", "--quiet", "--end-of-options"]);
             git.arg(OsString::from_vec(
                 [source.as_bytes(), b"^{commit}"].concat(),
             ));
-            Ok((source, Asked::start(git)?))
-        });
+            Asked::start(git)
+        };
+        let sources = push.sources.iter().flatten().chain(&push.moved.to);
+        let sources = sources.map(|source| Ok((source, commit(source)?)));
         let sources: Vec<_> = sources.collect::<Result<_, Error>>()?;
         let known = self.known_to(push)?;
         let mut revisions: Vec<OsString> = Vec::new();
@@ -214,7 +217,17 @@ impl Git {
             }
         }
         let settings = settings.answer()?.unwrap_or_default();
-        any_branch |= push.sources.is_none() && push_more_than_head(&settings);
+        let mut patterns = push.patterns.clone();
+        if push.sources.is_none() {
+            any_branch |= push_more_than_head(&settings);
+            for source in pushed_by(&settings) {
+                if source.contains(&b'*') {
+                    patterns.push(OsString::from_vec(source.to_vec()));
+                } else if let Some(id) = commit(OsStr::from_bytes(source))?.answer()? {
+                    revisions.push(OsString::from_vec(id.trim_ascii().to_vec()));
+                }
+            }
+        }
         if head.answer()?.is_some() && (from_head || any_branch) {
             revisions.push("HEAD".into());
         }
@@ -223,6 +236,13 @@ impl Git {
         }
         if push.tags {
             revisions.push("--tags".into());
+        }
+        for pattern in patterns {
+            // Git does not send this one by a pattern.
+            revisions.push("--exclude=refs/stash".into());
+            revisions.push(OsString::from_vec(
+                [b"--glob=", pattern.as_bytes()].concat(),
+            ));
         }
         Ok(Sent { revisions, known })
     }
@@ -509,6 +529,32 @@ fn push_more_than_head(settings: &[u8]) -> bool {
     ];
     let mut entries = settings.split(|b| *b == 0).filter(|e| !e.is_empty());
     entries.any(|entry| !safe.contains(&entry))
+}
+
+// The refs that these settings name for `git push` alone.
+fn pushed_by(settings: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let entries = settings.split(|b| *b == 0);
+    entries.filter_map(|entry| {
+        // One without a value is on, as in `[remote "origin"] mirror`.
+        let cut = entry.iter().position(|b| *b == b'\n');
+        let (name, value) = entry.split_at(cut.unwrap_or(entry.len()));
+        if name.ends_with(b".mirror") {
+            return (!is_one_of(value.trim_ascii(), "0 false no off")).then_some(ALL_REFS);
+        }
+        let refspec = value.trim_ascii();
+        source(refspec).filter(|_| name.starts_with(b"remote."))
+    })
+}
+
+/// What `git push --mirror` sends.
+pub const ALL_REFS: &[u8] = b"refs/*";
+
+/// What a refspec such as `+FROM:TO` sends. `:TO` deletes, and `^FROM` is not
+/// sent.
+pub fn source(refspec: &[u8]) -> Option<&[u8]> {
+    let refspec = refspec.strip_prefix(b"+").unwrap_or(refspec);
+    let source = refspec.split(|b| *b == b':').next()?;
+    (!source.is_empty() && source[0] != b'^').then_some(source)
 }
 
 /// The form of a diff, whatever the settings of the user say.
