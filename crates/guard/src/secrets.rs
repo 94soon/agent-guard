@@ -403,7 +403,18 @@ fn find(filter: &Filter, text: &[u8], options: &FindOptions<'_>) -> Result<Vec<F
         let found = filter.find(text, options);
         let mut found = found.map_err(|error| Error(error.to_string()))?;
         let mut values = prose::Values::default();
-        found.retain(|item| !prose::says_no_value(text, item, &mut values));
+        let mut beside = Vec::new();
+        found.retain(|item| {
+            let says_no_value = prose::says_no_value(text, item, &mut values);
+            // The name can belong to a value further on in its line.
+            beside.extend(values.take_beside().into_iter().map(|word| Found {
+                start: word.start,
+                end: word.end,
+                ..item.clone()
+            }));
+            !says_no_value
+        });
+        found.extend(beside);
         Ok(found)
     };
     if text.len() <= MAX_INPUT_BYTES {

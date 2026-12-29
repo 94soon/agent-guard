@@ -565,9 +565,10 @@ fn a_value_far_behind_its_name_is_found() {
     let (value, _) = values();
     for words in [10, 110, 300, 10_000] {
         let far = "and so on ".repeat(words);
-        let text = format!("password: must be {far}{}", value.value());
-        let found = scanner.find_in_prompt(text.as_bytes()).unwrap();
-        assert!(!found.is_empty(), "{words}");
+        for start in ["password: must be", "password: PROJ-42 is about"] {
+            let text = format!("{start} {far}VALUE, and so on");
+            assert!(finds_value(&scanner, &text, value.value()), "{words}");
+        }
     }
 }
 
@@ -575,17 +576,23 @@ fn a_value_far_behind_its_name_is_found() {
 #[test]
 fn the_time_of_a_long_line_grows_with_its_length() {
     let scanner = Scanner::default();
-    let time = |names: usize| {
-        let text = "password: must be changed, and so on. ".repeat(names);
-        let run = || {
-            let start = std::time::Instant::now();
-            assert!(scanner.find_in_prompt(text.as_bytes()).unwrap().is_empty());
-            start.elapsed()
+    for (part, is_found) in [
+        ("password: must be changed, and so on. ", false),
+        ("password: must be changed to utf8 or so. ", true),
+    ] {
+        let time = |names: usize| {
+            let text = part.repeat(names);
+            let run = || {
+                let start = std::time::Instant::now();
+                let found = scanner.find_in_output(text.as_bytes(), &[]).unwrap();
+                assert_eq!(!found.is_empty(), is_found);
+                start.elapsed()
+            };
+            (0..3).map(|_| run()).min().unwrap()
         };
-        (0..3).map(|_| run()).min().unwrap()
-    };
-    let (short, long) = (time(1_500), time(12_000));
-    assert!(long < short * 24, "{short:?} and {long:?}");
+        let (short, long) = (time(1_500), time(12_000));
+        assert!(long < short * 24, "{part}: {short:?} and {long:?}");
+    }
 }
 
 // Whether output hides the whole value in the place of VALUE, and a prompt stops.

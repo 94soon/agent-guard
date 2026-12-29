@@ -1,6 +1,8 @@
 //! Tells words that say something about a secret from its value.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use regex::bytes::{Captures, Regex};
@@ -107,23 +109,35 @@ fn pattern(text: &str) -> Regex {
 pub struct Values {
     /// By the place where the reading started: the end of the line, and the last word.
     read: BTreeMap<usize, (usize, Option<usize>)>,
+    /// The words in the line of a name that was found, each once.
+    beside: Vec<Range<usize>>,
+    /// Up to where the words are in `beside`.
+    taken: usize,
 }
 
 impl Values {
+    /// The words that stand in the line of the last name, behind it.
+    pub fn take_beside(&mut self) -> Vec<Range<usize>> {
+        std::mem::take(&mut self.beside)
+    }
+
     /// Whether one stands behind `at` in its line, or in the `LINES_BELOW` next ones.
     fn are_behind(&mut self, text: &[u8], mut at: usize) -> bool {
-        for _ in 0..=LINES_BELOW {
+        for below in 0..=LINES_BELOW {
             let before = self.read.range(..=at).next_back();
             let known = before.map(|(_, line)| *line).filter(|(end, _)| at <= *end);
             let (end, last) = known.unwrap_or_else(|| {
                 let end = memchr::memchr(b'\n', &text[at..]).map_or(text.len(), |n| at + n);
-                let blank = |time: &Captures<'_>| vec![b' '; time[0].len()];
-                let line = TIME.replace_all(&text[at..end], blank);
+                let line = without_times(&text[at..end]);
                 let last = VALUE.find_iter(&line).last().map(|word| at + word.start());
                 self.read.insert(at, (end, last));
                 (end, last)
             });
             if last.is_some_and(|last| last >= at) {
+                if below == 0 && self.taken < end {
+                    self.beside = words(&without_times(&text[at..end]), at);
+                    self.taken = end;
+                }
                 return true;
             }
             if end == text.len() {
@@ -133,6 +147,28 @@ impl Values {
         }
         false
     }
+}
+
+fn without_times(line: &[u8]) -> Cow<'_, [u8]> {
+    TIME.replace_all(line, |time: &Captures<'_>| vec![b' '; time[0].len()])
+}
+
+/// The whole words of a line that look like a value. The line begins at `start`.
+fn words(line: &[u8], start: usize) -> Vec<Range<usize>> {
+    let is_end = |b: &u8| b.is_ascii_whitespace() || b"\"'`,;|&<>(){}[]\\".contains(b);
+    let mut words: Vec<Range<usize>> = Vec::new();
+    let mut done = 0;
+    for value in VALUE.find_iter(line) {
+        if value.start() < done {
+            continue;
+        }
+        let first = line[done..value.start()].iter().rposition(is_end);
+        let first = first.map_or(done, |at| done + at + 1);
+        let last = line[value.end()..].iter().position(is_end);
+        done = last.map_or(line.len(), |at| value.end() + at);
+        words.push(start + first..start + done);
+    }
+    words
 }
 
 /// Whether what stands behind a secret name is a sentence, a path or a commit id.
