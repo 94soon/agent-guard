@@ -294,6 +294,68 @@ fn a_push_is_judged_by_every_commit_the_remote_does_not_have() {
 }
 
 #[test]
+fn every_message_of_a_push_is_read_to_its_end() {
+    for ends in [["\n", "\n"], ["", ""], ["", "\n"], ["\n", ""]] {
+        let repo = Repo::new();
+        repo.commit(&format!("two\n\nSECRET{}", ends[0]));
+        for later in 0..6 {
+            repo.stops_at("git push", "", 3);
+            repo.write("r/clean", &format!("{later}\n"));
+            repo.git("r", "add clean");
+            repo.commit(&format!("later{}", ends[later % 2]));
+        }
+        // The lines that a commit takes away are no part of its message.
+        let repo = Repo::new();
+        repo.write("r/clean", "SECRET\n");
+        repo.git("r", "commit -qam two");
+        repo.git("r", "push -q");
+        repo.write("r/clean", "a\n");
+        repo.git("r", "add clean");
+        repo.commit(&format!("three{}", ends[0]));
+        repo.passes("git push");
+        repo.commit(&format!("four{}", ends[1]));
+        repo.passes("git push");
+    }
+    // Whatever git shows messages in.
+    let repo = Repo::new();
+    repo.git("r", "config i18n.logOutputEncoding UTF-16");
+    repo.commit("two SECRET");
+    repo.stops_at("git push", "", 1);
+}
+
+#[test]
+fn a_push_by_a_pattern_is_judged_by_the_refs_it_names() {
+    let repo = Repo::new();
+    repo.write("r/clean", "SECRET\n");
+    repo.git("r", "stash -q");
+    // Git sends no stash.
+    repo.passes("git push origin 'refs/*'");
+    repo.write("r/clean", "SECRET\n");
+    repo.git("r", "commit -qam two");
+    repo.git("r", "update-ref refs/x/one HEAD");
+    repo.git("r", "reset -q --hard origin/main");
+    repo.passes("git push");
+    repo.passes("git push origin 'refs/y/*'");
+    repo.passes("git push origin 'refs/heads/*:refs/x/*'");
+    for command in [
+        "git push origin 'refs/x/*'",
+        "git push origin '+refs/x/*:refs/heads/*'",
+        "git push origin main 'refs/x/o*'",
+        "git push origin 'refs/*'",
+        "git push --mirror origin",
+    ] {
+        repo.stops_at(command, "clean", 1);
+    }
+    // The settings say what `git push` alone sends.
+    for setting in ["push refs/x/*:refs/x/*", "push refs/x/one", "mirror true"] {
+        repo.git("r", &format!("config remote.origin.{setting}"));
+        repo.stops_at("git push", "clean", 1);
+        let (name, _) = setting.split_once(' ').unwrap();
+        repo.git("r", &format!("config --unset remote.origin.{name}"));
+    }
+}
+
+#[test]
 fn commits_are_read_as_git_sends_them() {
     let repo = Repo::new();
     let id = |name: &str| {
