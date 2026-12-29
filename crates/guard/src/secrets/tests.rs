@@ -201,6 +201,129 @@ rules = [
 ]
 ";
 
+// Each text passes as it is. The second one has a value close by, which is found.
+const ORDINARY: [(&str, &str); 25] = [
+    (
+        "API_KEY=your-api-key-here",
+        "API_KEY=your-api-key-here VALUE",
+    ),
+    ("token: your-token-here", "token: your-VALUE-here"),
+    (
+        "const handler = (req, same) => ({ token: same });",
+        "const handler = (req, same) => ({ token: \"VALUE\" });",
+    ),
+    (
+        "const f = same => ({ password: same.value });",
+        "const f = same => ({ password: VALUE });",
+    ),
+    (
+        "((same) => ({ password: same, migratingPassword: same }))(",
+        "((same) => ({ password: same, migratingPassword: VALUE }))(",
+    ),
+    (
+        "client: { token_endpoint_auth_method: \"client_secret_post\" },\nstyle: { text: \"#fff\" },",
+        "client: { token_endpoint_auth_method: \"client_secret_post\", client: \"VALUE\" },",
+    ),
+    (
+        "keyPrefix: \"user:token:\",\nuserPrefix: \"user:\",",
+        "keyPrefix: \"user:token:\",\npassword: \"VALUE\",",
+    ),
+    (
+        "def ask(self, prompt=\"Password: \"):\n    p = getpass(prompt=prompt)\n    raise Error(\"aborted\")",
+        "def ask(self, password=\"\nVALUE\n\"):",
+    ),
+    (
+        "{\"usable_password\": \"false\", \"password1\": \"\"},",
+        "{\"usable_password\": \"VALUE\", \"password1\": \"\"},",
+    ),
+    (
+        "\"password\": \"\",\n\"email\": \"test@example.com\",",
+        "\"password\": \"\", VALUE\n\"email\": \"test@example.com\",",
+    ),
+    (
+        "{\"snapshotToken\": \"v:10\"}",
+        "{\"snapshotToken\": \"VALUE\"}",
+    ),
+    (
+        "API_TOKEN=../secrets/api_token_2",
+        "API_TOKEN=../secrets/VALUE",
+    ),
+    (
+        "private_key: ~/.ssh/id_ed25519",
+        "private_key: ~/.ssh/VALUE",
+    ),
+    (
+        "API_TOKEN=/run/secrets/api_token\nAPI_KEY=your-api-key",
+        "API_TOKEN=/run/secrets/api_token\nAPI_KEY=VALUE",
+    ),
+    (
+        "access token: when expired the client asks again",
+        "access token: when expired the client sends VALUE",
+    ),
+    (
+        "error: password: authentication is disabled",
+        "error: password: VALUE is disabled",
+    ),
+    (
+        "error: password: does not match the policy",
+        "error: password: VALUE does not match",
+    ),
+    (
+        "setClientSecret: ABC-123 adds 2 checks in v1.2.3",
+        "setClientSecret: ABC-123 adds VALUE in v1.2.3",
+    ),
+    (
+        "setClientSecret: PROJ-42の受け入れ条件に従う。",
+        "setClientSecret: PROJ-42の受け入れ条件に従う。 VALUE",
+    ),
+    (
+        "client secret: `/v1/providers/rotation`",
+        "client secret: `/v1/providers/VALUE`",
+    ),
+    ("clientSecret: OKTA_CLIENT_SECRET,", "clientSecret: VALUE,"),
+    (
+        "const token = await createToken(db);",
+        "const token = VALUE;",
+    ),
+    (
+        "existingSecret: egress-credentials",
+        "existingSecret: VALUE",
+    ),
+    ("+  password: password,", "+  password: VALUE,"),
+    (
+        "'@octokit/auth-token': 4.0.0",
+        "'@octokit/auth-token': VALUE",
+    ),
+];
+
+#[test]
+fn ordinary_text_passes_and_a_value_close_to_it_does_not() {
+    let scanner = Scanner::default();
+    let (value, _) = values();
+    let mut wrong = Vec::new();
+    for (text, with_value) in ORDINARY {
+        if !scanner
+            .find_in_output(text.as_bytes(), &[])
+            .unwrap()
+            .is_empty()
+        {
+            wrong.push(text);
+        }
+        if !finds_value(&scanner, with_value, value.value()) {
+            wrong.push(with_value);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+fn finds_value(scanner: &Scanner, text: &str, value: &str) -> bool {
+    let text = text.replace("VALUE", value);
+    let at = text.find(value).unwrap();
+    let found = scanner.find_in_output(text.as_bytes(), &[]).unwrap();
+    let is_found = |item: &Found| item.start <= at && item.end >= at + value.len();
+    found.iter().any(is_found) && !scanner.find_in_prompt(text.as_bytes()).unwrap().is_empty()
+}
+
 #[test]
 fn a_rule_file_adds_to_each_place_by_the_class_of_a_rule() {
     let mut scanner = Scanner::default();

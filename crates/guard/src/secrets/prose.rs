@@ -13,7 +13,7 @@ const LINES_BELOW: usize = 2;
 static WORDS: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
         r"(?x)^(?:
-            (?:~|\.{1,2})?(?:/\.?[A-Za-z]{1,15}(?:[._-][A-Za-z]{1,15}){0,4}){2,8}
+            (?:~|\.{1,2})?(?:/(?:v[0-9]{1,2}|id_ed25519|\.?[A-Za-z]{1,15}(?:[._-](?:[A-Za-z]{1,15}|[0-9]{1,2})){0,4})){2,8}
             | (?:GET|PUT|POST|PATCH|DELETE|HEAD)\x20
               (?:/(?:v[0-9]{1,2}|\{[A-Za-z_]{1,15}\}|:?[A-Za-z]{1,15}(?:[_-][A-Za-z]{1,15}){0,4})){2,8}
             | _?(?:present|unknown)_?
@@ -27,12 +27,26 @@ static ENDS: LazyLock<Regex> =
 static FIRST: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
         r"(?x)^(?:
-            must|should|shall|may|can|cannot|will|is|was|has|needs
+            must|should|shall|may|might|can|cannot|will|would|is|was|has|needs|when
             | [A-Z0-9]{1,5}[A-Z]-[0-9]{1,6}[^\x00-\x7F]{0,4}
         )$",
     )
 });
-static MORE_WORDS: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[ \t]+\p{L}+[ \t]+\p{L}+"));
+static MORE_WORDS: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"^[ \t]+\p{L}+[ \t]+(?:\p{L}|[0-9]{1,4}[ \t])"));
+/// `setClientSecret: PROJ-42` and a sentence in a script that puts no space there.
+static TICKET: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(r"[a-z0-9]Secret`?[ \t]*:[ \t]*[A-Z0-9]{1,9}[A-Z]-[0-9]{1,6}[^\x00-\x7F]{5,}$")
+});
+/// The words after a status that no passphrase has.
+static SENTENCE: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r"^[ \t]+(?:[a-z]{1,15}[ \t]+){0,6}(?:is|are|was|be|not|the|of|to|in|on|or|an?|by|for|has)[ \t\r\n]",
+    )
+});
+/// The parameters of an arrow function that gives an object back.
+static PARAMETERS: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"(?:\(([^()]*)\)|([\w$]+))[ \t]*=>[ \t]*\([ \t]*\{[^(){}]*$"));
 /// The start of a file. Behind `=`, other words between slashes can be a value.
 static ROOT: LazyLock<Regex> = LazyLock::new(|| {
     pattern(r"^(?:[^/]|/(?:run|etc|var|home|Users|opt|srv|tmp|mnt|secrets|usr)/)")
@@ -54,8 +68,11 @@ static SAYS: LazyLock<Regex> = LazyLock::new(|| {
         )$",
     )
 });
+/// What looks like a value for `VALUE`: a time, or the number of a version.
 static TIME: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.,][0-9]+)?Z?")
+    pattern(
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.,][0-9]+)?Z?|\bv[0-9]{1,3}(?:\.[0-9]{1,3}){1,3}\b",
+    )
 });
 static COMMIT: LazyLock<Regex> = LazyLock::new(|| pattern(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})\.$"));
 static NAMES_COMMIT: LazyLock<Regex> = LazyLock::new(|| {
@@ -87,20 +104,36 @@ pub fn says_no_value(text: &[u8], found: &Found) -> bool {
         return false;
     }
     let after = &text[found.end..];
+    if found.rule == "generic-named-value" && is_parameter(before, value) {
+        return true;
+    }
+    let says = SAYS.is_match(value) && STATUS.is_match(before);
     let is_sentence = || {
         FIRST.is_match(value)
             && before.trim_ascii_end().ends_with(b":")
             && MORE_WORDS.is_match(after)
+            || says && SENTENCE.is_match(after)
+            || TICKET.is_match(&text[line..found.end])
     };
     let mut near = after.split(|b| *b == b'\n').take(1 + LINES_BELOW);
     // Words behind an open path can be a password with blanks.
     let is_alone = || {
         let is_file = ROOT.is_match(value) || !ASSIGNS.is_match(before);
-        (WORDS.is_match(value) && is_file || SAYS.is_match(value) && STATUS.is_match(before))
-            && ENDS.is_match(after)
+        (WORDS.is_match(value) && is_file || says) && ENDS.is_match(after)
     };
     let looks_secret = |line: &[u8]| VALUE.is_match(&TIME.replace_all(line, &b""[..]));
     (is_alone() || is_sentence()) && !near.any(looks_secret)
+}
+
+/// Whether a value is a parameter of the function that `before` begins, or a member
+/// of one. `secret-filter` cannot tell, because its patterns compare no two words.
+fn is_parameter(before: &[u8], value: &[u8]) -> bool {
+    let name = value.split(|b| *b == b'.').next();
+    PARAMETERS.captures(before).is_some_and(|found| {
+        let parameters = found.get(1).or(found.get(2)).expect("one of them matches");
+        let mut parameters = parameters.as_bytes().split(|b| *b == b',');
+        parameters.any(|parameter| Some(parameter.trim_ascii()) == name)
+    })
 }
 
 #[cfg(test)]
