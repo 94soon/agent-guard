@@ -2,6 +2,7 @@
 
 pub(crate) mod code_text;
 pub mod guard_config;
+mod program_text;
 pub mod protected_file;
 pub mod secret_command;
 mod shell_text;

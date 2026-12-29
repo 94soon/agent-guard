@@ -157,6 +157,17 @@ impl Lists {
         })
     }
 
+    /// Whether a name is only the ending of protected ones: `.p8`, and not `.env`.
+    pub(crate) fn is_only_ending(&self, name: &[u8]) -> bool {
+        let name = self.folded(name);
+        let mut fitting = self
+            .names()
+            .filter(|entry| self.fits(entry, &name))
+            .peekable();
+        let is_ending = |entry: &str| entry.strip_prefix('*').map(str::as_bytes) == Some(&*name);
+        fitting.peek().is_some() && fitting.all(is_ending)
+    }
+
     /// Whether a file of this name is protected in some folder only.
     pub(crate) fn needs_folder(&self, path: &[u8]) -> bool {
         let name = self.folded(basename(path));
