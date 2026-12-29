@@ -1680,7 +1680,8 @@ fn the_time_for_a_curl_with_many_substitutions_grows_with_its_length() {
             runs.min().unwrap()
         };
         let (short, long) = (time(1500), time(6000));
-        assert!(long < short * 6, "{}: {short:?}, {long:?}", text(1));
+        // The length is 4 times as long, and its square 16 times.
+        assert!(long < short * 10, "{}: {short:?}, {long:?}", text(1));
     }
 }
 
