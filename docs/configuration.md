@@ -384,8 +384,9 @@ rules and the duration. It has no command, no path, no prompt and no output.
 
 The folder `checked-files` there makes the check of changed files fast where much
 is changed: it keeps a hash of each changed file that held no secret value, for a
-week. No text, path or value can be read from it, and an agent may not write to
-it. You can delete it at any time; the next check then looks at everything again.
+week. No text, path or value can be read from it. You can delete it at any time;
+the next check then looks at everything again. An agent may neither write to it nor
+delete it.
 
 ```sh
 agent-guard logs
