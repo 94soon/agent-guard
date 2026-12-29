@@ -419,7 +419,7 @@ impl Repository {
             // `-c` shows for a merge what none of its parents has.
             let options = ["-c", "log.showRoot=true", "log", "-c", option];
             let more = ["--no-show-signature", "--no-notes", "--no-decorate"];
-            let format = ["--format=%x00%n%B%x00"];
+            let format = ["--encoding=UTF-8", "--format=%x00%n%B%x00"];
             ask(
                 &[&options[..], &more, &format, &DIFF_OPTIONS].concat(),
                 commits,
@@ -553,7 +553,9 @@ fn read_patch(mut from: impl BufRead, each: Each<'_>) -> Result<(), Error> {
     while from.read_until(b'\n', &mut line).map_err(failed)? > 0 {
         let bare = line.strip_suffix(b"\n").unwrap_or(&line);
         match &mut place {
-            In::Message if bare == b"\0" => {
+            // A message need not end with a line break.
+            In::Message if bare.ends_with(b"\0") => {
+                file.text.extend_from_slice(&bare[..bare.len() - 1]);
                 done(&mut file)?;
                 place = In::Header;
             }
@@ -680,5 +682,20 @@ index 1,2..3
                 ("f".to_owned(), "of the merge\n".to_owned(), vec![4]),
             ]
         );
+    }
+
+    #[test]
+    fn a_message_ends_with_or_without_a_line_break() {
+        let diff = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n";
+        let messages = ["one\n", "two", "", "three\n\nfour", "\n", "five"];
+        let (mut patch, mut expected) = (String::new(), Vec::new());
+        for message in messages {
+            patch += &format!("\0\n{message}\0\n\n{diff}");
+            if !message.is_empty() {
+                expected.push((String::new(), message.to_owned(), vec![]));
+            }
+            expected.push(("x".to_owned(), "new\n".to_owned(), vec![1]));
+        }
+        assert_eq!(read(&patch), expected);
     }
 }

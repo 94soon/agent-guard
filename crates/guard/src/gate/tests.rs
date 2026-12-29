@@ -54,6 +54,13 @@ impl Repo {
         fs::write(self.folder.path().join(name), text).unwrap();
     }
 
+    // Commits what is staged with exactly this message.
+    fn commit(&self, message: &str) {
+        self.write("message", message);
+        let args = "commit -q --allow-empty --allow-empty-message --cleanup=verbatim -F ../message";
+        self.git("r", args);
+    }
+
     fn check(&self, command: &str) -> Result<(), Stop> {
         self.check_with(&Scanner::default(), command)
     }
@@ -346,12 +353,18 @@ fn a_merge_is_judged_by_what_no_parent_has() {
 // Pushes many commits, and tells the lines that each file of each one adds.
 fn long_history(repo: &Repo) -> Vec<(String, String)> {
     let mut added = Vec::new();
+    let mut ends = ["\n", "", "", "none"].iter().cycle();
     let mut commit = |name: &str, line: &str| {
         repo.write(&format!("r/{name}"), &format!("{line}\n"));
         repo.git("r", "add -A");
-        repo.git("r", &format!("commit -q -m say-{line}"));
         added.push((name.to_owned(), format!("{line}\n")));
-        added.push((String::new(), format!("say-{line}")));
+        match ends.next() {
+            Some(&"none") => repo.commit(""),
+            end => {
+                repo.commit(&format!("say-{line}{}", end.unwrap()));
+                added.push((String::new(), format!("say-{line}")));
+            }
+        }
     };
     for n in 0..30 {
         commit("clean", &format!("change-{n}"));
