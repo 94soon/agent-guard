@@ -1,4 +1,4 @@
-<!-- translated-from: docs/verification.md; source-blob: ff965a425925a8c17434175b819b061e0d6b5150 -->
+<!-- translated-from: docs/verification.md; source-blob: fd0de689d18eef27a35283c1c9267e227f889e26 -->
 
 <a id="verification"></a>
 
@@ -41,7 +41,7 @@
 
    エージェントには、ランダムな値の代わりに `[REDACTED]` が見えるはずです。
 
-スキル `/agent-guard:setup-agent-guard`（Codexでは `$agent-guard:setup-agent-guard`）が、この手順を実行します。
+スキル `/agent-guard:doctor`（Codexでは `$agent-guard:doctor`）が、この手順を実行します。コマンド `agent-guard doctor` より多くのことをし、smoke testと二つのプローブも今のセッションで実行します。`/doctor` だけだとClaude Codeが自分自身を点検するので、名前は全部入力してください。
 
 Claude CodeのCode Modeでは、スクリプトに二つ目のコマンドの出力を返させてください。その結果もマスクされるはずです。Codexで `functions.exec` のようにコマンドを包むツールを使う場合は、そのツールでも試してください。
 

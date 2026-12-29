@@ -1,4 +1,4 @@
-<!-- translated-from: docs/verification.md; source-blob: ff965a425925a8c17434175b819b061e0d6b5150 -->
+<!-- translated-from: docs/verification.md; source-blob: fd0de689d18eef27a35283c1c9267e227f889e26 -->
 
 <a id="verification"></a>
 
@@ -41,7 +41,7 @@
 
    에이전트에게는 무작위 값 대신 `[REDACTED]`가 보여야 합니다.
 
-`/agent-guard:setup-agent-guard` 스킬(Codex에서는 `$agent-guard:setup-agent-guard`)이 이 순서를 대신해 줍니다.
+`/agent-guard:doctor` 스킬(Codex에서는 `$agent-guard:doctor`)이 이 순서를 대신해 줍니다. `agent-guard doctor` 명령보다 하는 일이 많아서, smoke test와 두 시험 명령도 지금 세션에서 실행합니다. `/doctor`만 입력하면 Claude Code가 자기 자신을 점검하므로 이름을 모두 입력하세요.
 
 Claude Code의 Code Mode에서는 스크립트가 둘째 명령의 출력을 돌려주게 하세요. 그 결과도 가려져야 합니다. Codex에서 `functions.exec`처럼 명령을 감싸는 도구를 쓴다면 그 도구로도 시험하세요.
 

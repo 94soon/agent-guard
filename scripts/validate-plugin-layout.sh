@@ -81,7 +81,7 @@ front() {
 }
 # Codex starts a skill of a plugin only by its full name.
 codex_prompt() { grep -Fq "\$agent-guard:$2" "$1" && grep -Fxq '  allow_implicit_invocation: false' "$1"; }
-for skill in setup-agent-guard setup-shell; do
+for skill in doctor setup-shell; do
   check "only the user starts the Claude skill $skill" \
     front "$P/skills/$skill/SKILL.md" "name: $skill" 'description: *' 'disable-model-invocation: true'
   check "the Codex skill $skill has its front matter" \

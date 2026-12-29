@@ -1,4 +1,4 @@
-<!-- translated-from: README.md; source-blob: 8a429121eb4dc23e769bab91977bd27494c5c4bd -->
+<!-- translated-from: README.md; source-blob: 7faef1680d5796febb8aa4281bb5c7c538facd53 -->
 
 <p align="center">
   <a href="https://github.com/94soon/agent-guard/releases"><img src="docs/assets/icon.png" alt="Agent Guard icon" width="128" height="128"></a>
@@ -47,15 +47,17 @@ codex plugin marketplace add 94soon/agent-guard@vX.Y.Z
 codex plugin add agent-guard@agent-guard
 ```
 
-新しいセッションを始め、セットアップスキルでhookが動くことを確認します。
+新しいセッションを始め、スキル `doctor` でhookが動くことを確認します。
 
 ```text
 # Claude Code
-/agent-guard:setup-agent-guard
+/agent-guard:doctor
 
 # Codex
-$agent-guard:setup-agent-guard
+$agent-guard:doctor
 ```
+
+名前は全部入力してください。`/doctor` だけだと、Claude Codeが自分自身を点検します。コマンド `agent-guard doctor` は設定とルールを確認し、スキルはそれに加えてsmoke testと二つのプローブを今のセッションで実行します。
 
 ターミナルでリポジトリを検査するには、[スタンドアロン版](docs/installation.ja.md#standalone-installation)を使います。
 

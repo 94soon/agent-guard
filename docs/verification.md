@@ -37,8 +37,10 @@ They read no real file and print no real secret.
 
    The agent has to see `[REDACTED]` in place of the random value.
 
-The skill `/agent-guard:setup-agent-guard`, in Codex
-`$agent-guard:setup-agent-guard`, runs these steps for you.
+The skill `/agent-guard:doctor`, in Codex `$agent-guard:doctor`, runs these steps for
+you. It is more than the command `agent-guard doctor`: it also runs the smoke test
+and both probes in the live session. Type the whole name, because `/doctor` alone is
+Claude Code's own check of itself.
 
 In Claude Code's Code Mode, let the script return the output of the second command.
 The result has to be masked too. In Codex, also probe a tool that wraps your

@@ -10,18 +10,19 @@ replacement for GitHub Secret Scanning and Push Protection.
 
 ## Setup
 
-After installing the plugin, run the host setup skill:
+After installing the plugin, run the skill `doctor`:
 
 ```text
 # Claude Code
-/agent-guard:setup-agent-guard
+/agent-guard:doctor
 
 # Codex
-$agent-guard:setup-agent-guard
+$agent-guard:doctor
 ```
 
-It runs `doctor` and `smoke-test`, and then two harmless probes that show whether
-the host starts the hooks in this session. The
+Type the whole name: `/doctor` alone is Claude Code's own check of itself. The skill
+does more than the command `agent-guard doctor`: it also runs `smoke-test`, and then
+two harmless probes that show whether the host starts the hooks in this session. The
 [verification guide](https://github.com/94soon/agent-guard/blob/main/docs/verification.md)
 has more. Agent Guard needs no other program than `git`.
 

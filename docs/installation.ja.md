@@ -1,4 +1,4 @@
-<!-- translated-from: docs/installation.md; source-blob: e6b52addce4862f100d26d86096436e2a16f28da -->
+<!-- translated-from: docs/installation.md; source-blob: 6956f9084220ac9f607af084cf2e883c513175f2 -->
 
 <a id="installing-agent-guard"></a>
 
@@ -107,6 +107,7 @@ agent-guard version
 | コンテナの保護、`AGENT_GUARD_SESSION_ROLE` | なくなりました | [`command` のルール](configuration.md#rules-for-calls)（英語）か、ホストの権限設定を使ってください |
 | `AGENT_GUARD_KEY_NAME_REDACT`、`AGENT_GUARD_WRITE_SECRET_MODE` | なくなりました | 設定を消してください |
 | `agent-guard plugin install`、`update`、`uninstall` | なくなりました | ホストのプラグインコマンドを使ってください |
+| スキル `/agent-guard:setup-agent-guard`（Codexでは `$agent-guard:setup-agent-guard`） | `/agent-guard:doctor`（Codexでは `$agent-guard:doctor`） | 新しい名前を使ってください。`/doctor` だけだと、Claude Codeが自分自身を点検します |
 | `AGENT_GUARD_DENY_BASH_PATTERNS` のファイルは組み込みのパターンに代わるものでした | 組み込みの検査に加わります | 自分で書いたパターンだけを残してください |
 | マスクした表示の `[MASKED]` | `[REDACTED]` | 古い印を探すスクリプトを直してください |
 | シェル連携 | そのまま動き、新しい版があります | `doctor` が知らせたら `agent-guard setup-shell` を一度実行してください |

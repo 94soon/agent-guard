@@ -1,4 +1,4 @@
-<!-- translated-from: docs/installation.md; source-blob: e6b52addce4862f100d26d86096436e2a16f28da -->
+<!-- translated-from: docs/installation.md; source-blob: 6956f9084220ac9f607af084cf2e883c513175f2 -->
 
 <a id="installing-agent-guard"></a>
 
@@ -107,6 +107,7 @@ agent-guard version
 | 컨테이너 보호, `AGENT_GUARD_SESSION_ROLE` | 없어졌습니다 | [`command` 규칙](configuration.md#rules-for-calls)(영어)이나 호스트의 권한 설정을 쓰세요 |
 | `AGENT_GUARD_KEY_NAME_REDACT`, `AGENT_GUARD_WRITE_SECRET_MODE` | 없어졌습니다 | 설정을 지우세요 |
 | `agent-guard plugin install`, `update`, `uninstall` | 없어졌습니다 | 호스트의 플러그인 명령을 쓰세요 |
+| `/agent-guard:setup-agent-guard` 스킬(Codex에서는 `$agent-guard:setup-agent-guard`) | `/agent-guard:doctor`(Codex에서는 `$agent-guard:doctor`) | 새 이름을 쓰세요. `/doctor`만 입력하면 Claude Code가 자기 자신을 점검합니다 |
 | `AGENT_GUARD_DENY_BASH_PATTERNS`의 파일이 내장 패턴을 대신했습니다 | 내장 검사에 더해집니다 | 직접 쓴 패턴만 남기세요 |
 | 가린 보기의 `[MASKED]` | `[REDACTED]` | 옛 표시를 찾는 스크립트를 고치세요 |
 | 셸 연동 | 그대로 작동하며 새 버전이 있습니다 | `doctor`가 알리면 `agent-guard setup-shell`을 한 번 실행하세요 |

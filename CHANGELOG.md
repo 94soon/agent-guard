@@ -9,6 +9,7 @@
   - 바뀐 파일의 검사는 변경이 많은 저장소에서도 빨리 답합니다. 비밀 값이 없던 파일의 해시를 상태 폴더의 `checked-files`에 일주일 동안 두고, 내용이나 규칙, 설정이 달라진 파일만 다시 찾습니다. 글이나 경로는 남기지 않으며, 사용자가 지우면 다음 검사가 전부 다시 봅니다. 에이전트는 여기에 쓰거나 지울 수 없습니다.
   - 설정이 15개로 줄었습니다. 없어진 설정은 세션을 시작할 때 이름을 알려 주고 무시합니다.
   - `AGENT_GUARD_DENY_BASH_PATTERNS`의 파일은 내장 검사를 대신하지 않고 더해집니다. 가린 보기의 표시는 `[MASKED]`에서 `[REDACTED]`로 바뀌었습니다.
+  - 설정을 돕던 플러그인 스킬의 이름이 `doctor`로 바뀌었습니다. Claude Code에서는 `/agent-guard:doctor`, Codex에서는 `$agent-guard:doctor`로 부릅니다. 하는 일은 같고, 옛 이름은 없어졌습니다.
   - 없앤 동작(Removed): `setup --install`, `setup --install-gitleaks-helper`, `checksum`, `agent-guard plugin …`, 컨테이너 보호, 이름 가리기(`KEY_NAME_REDACT`), 쓰기 제안(`WRITE_SECRET_MODE`), 정책 묶음의 `read` 예외와 `value_shape` 예외.
 
 ## v3.23.0 - 2026-12-27

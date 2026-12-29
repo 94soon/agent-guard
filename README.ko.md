@@ -1,4 +1,4 @@
-<!-- translated-from: README.md; source-blob: 8a429121eb4dc23e769bab91977bd27494c5c4bd -->
+<!-- translated-from: README.md; source-blob: 7faef1680d5796febb8aa4281bb5c7c538facd53 -->
 
 <p align="center">
   <a href="https://github.com/94soon/agent-guard/releases"><img src="docs/assets/icon.png" alt="Agent Guard icon" width="128" height="128"></a>
@@ -47,15 +47,17 @@ codex plugin marketplace add 94soon/agent-guard@vX.Y.Z
 codex plugin add agent-guard@agent-guard
 ```
 
-새 세션을 시작하고, 설정 스킬로 훅이 도는지 확인합니다.
+새 세션을 시작하고, `doctor` 스킬로 훅이 도는지 확인합니다.
 
 ```text
 # Claude Code
-/agent-guard:setup-agent-guard
+/agent-guard:doctor
 
 # Codex
-$agent-guard:setup-agent-guard
+$agent-guard:doctor
 ```
+
+이름을 모두 입력하세요. `/doctor`만 입력하면 Claude Code가 자기 자신을 점검합니다. `agent-guard doctor` 명령은 설정과 규칙을 확인하고, 스킬은 여기에 더해 smoke test와 시험 명령 두 개를 지금 세션에서 실행합니다.
 
 터미널에서 저장소를 검사하려면 [독립 설치](docs/installation.ko.md#standalone-installation)를 쓰세요.
 

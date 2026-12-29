@@ -89,10 +89,10 @@ brew install JeongJaeSoon/tap/agent-guard</pre>
 <section class="wrap section">
 <h2>After you install</h2>
 <div class="steps">
-<div><h3>Run the guided setup</h3><p>Restart your agent and enter the command below. It checks that the hooks run. There is nothing else to install besides <code>git</code>.</p><pre># Claude Code
-/agent-guard:setup-agent-guard
+<div><h3>Run the guided setup</h3><p>Restart your agent and enter the command below. It checks that the hooks run. There is nothing else to install besides <code>git</code>. Type the whole name: <code>/doctor</code> alone is Claude Code’s own check of itself.</p><pre># Claude Code
+/agent-guard:doctor
 # Codex
-$agent-guard:setup-agent-guard</pre></div>
+$agent-guard:doctor</pre></div>
 <div><h3>Check that it really blocks</h3><p>Ask your agent to run this harmless command. The file does not exist, and the command should be blocked before it runs.</p><pre>cat agent-guard-probe.pem</pre></div>
 </div>
 <div class="more">

@@ -110,6 +110,7 @@ to do besides starting a new session and, in Codex, trusting the hooks again.
 | The container guard, `AGENT_GUARD_SESSION_ROLE` | Removed | Use a [rule with `command`](configuration.md#rules-for-calls) or the permissions of the host |
 | `AGENT_GUARD_KEY_NAME_REDACT`, `AGENT_GUARD_WRITE_SECRET_MODE` | Removed | Remove the settings |
 | `agent-guard plugin install`, `update` and `uninstall` | Removed | Use the plugin commands of the host |
+| The skill `/agent-guard:setup-agent-guard`, in Codex `$agent-guard:setup-agent-guard` | `/agent-guard:doctor`, in Codex `$agent-guard:doctor` | Use the new name. `/doctor` alone is Claude Code's own check of itself |
 | The file in `AGENT_GUARD_DENY_BASH_PATTERNS` replaced the built-in patterns | It adds to the built-in checks | Keep only your own patterns in it |
 | `[MASKED]` in a masked view | `[REDACTED]` | Change scripts that look for the old mark |
 | The shell integration | Works on, with a new version | Run `agent-guard setup-shell` once when `doctor` says so |

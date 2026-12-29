@@ -22,9 +22,9 @@ OLD_REPO_PATH=$(printf '%s/%s' JeongJaeSoon agent-guard)
 PROMPT_MESSAGES='plugins/agent-guard/commands/verify.md|plugins/agent-guard/bin/agent-guard|there is no program
 plugins/agent-guard/commands/verify.md|crates/cli/src|scan-working-tree
 plugins/agent-guard/commands/verify.md|crates/cli/src|file:rule:line
-plugins/agent-guard/skills/setup-agent-guard/SKILL.md|crates/guard/src/block.rs|protected_file
-plugins/agent-guard/skills/setup-agent-guard/SKILL.md|crates/guard/src/block.rs|check_failed
-plugins/agent-guard/skills/setup-agent-guard/SKILL.md|crates/cli/src|smoke-test
+plugins/agent-guard/skills/doctor/SKILL.md|crates/guard/src/block.rs|protected_file
+plugins/agent-guard/skills/doctor/SKILL.md|crates/guard/src/block.rs|check_failed
+plugins/agent-guard/skills/doctor/SKILL.md|crates/cli/src|smoke-test
 plugins/agent-guard/skills/setup-shell/SKILL.md|crates/cli/src|--no-command-wrapping'
 
 CASE=$(mktemp -d "${TMPDIR:-/tmp}/ag-repo-rules.XXXXXX") || exit 1
@@ -294,7 +294,7 @@ layout_control 'a Claude setup-shell skill the model may start' 'only the user s
   drop_exact $P/skills/setup-shell/SKILL.md 'disable-model-invocation: true'
 layout_control 'a Codex setup-shell skill Codex may start' 'only the user starts the Codex skill setup-shell' \
   replace_text $P/codex-skills/setup-shell/agents/openai.yaml 'allow_implicit_invocation: false' 'allow_implicit_invocation: true'
-for skill in setup-agent-guard setup-shell; do
+for skill in doctor setup-shell; do
   layout_control "a Codex $skill prompt without the plugin name" "only the user starts the Codex skill $skill" \
     replace_text "$P/codex-skills/$skill/agents/openai.yaml" "\$agent-guard:$skill" "\$$skill"
 done

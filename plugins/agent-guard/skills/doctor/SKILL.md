@@ -1,13 +1,19 @@
 ---
-name: setup-agent-guard
-description: Check that Agent Guard works in this session. Use when Agent Guard says that a check did not finish or that its program is missing, when hooks fail or appear to be skipped, or when a user asks to set up or repair Agent Guard.
+name: doctor
+description: Check whether Agent Guard (agent-guard) works in this session, and set it up or repair it. Use for requests such as "check whether agent-guard works" and "set up agent-guard", when Agent Guard says that a check did not finish or that its program is missing, or when its hooks fail or appear to be skipped.
 disable-model-invocation: true
 ---
 
-# Set Up Agent Guard
+# Agent Guard Doctor
 
 Agent Guard needs no other program than `git`. This skill finds out whether its
-hooks run in this session, and what to do when they do not.
+hooks run in this session, and what to do when they do not. The command
+`agent-guard doctor` is only one step of it: the skill also runs the smoke test
+and the two probes in the live session.
+
+The user starts it with `/agent-guard:doctor` in Claude Code and
+`$agent-guard:doctor` in Codex. Never name it `/doctor` alone: that is Claude
+Code's own check of itself.
 
 ## Workflow
 

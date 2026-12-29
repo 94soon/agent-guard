@@ -46,15 +46,19 @@ codex plugin marketplace add 94soon/agent-guard@vX.Y.Z
 codex plugin add agent-guard@agent-guard
 ```
 
-Start a new session and let the setup skill check that the hooks run:
+Start a new session and let the skill `doctor` check that the hooks run:
 
 ```text
 # Claude Code
-/agent-guard:setup-agent-guard
+/agent-guard:doctor
 
 # Codex
-$agent-guard:setup-agent-guard
+$agent-guard:doctor
 ```
+
+Type the whole name: `/doctor` alone is Claude Code's own check of itself. The
+command `agent-guard doctor` checks the settings and the rules; the skill also runs
+the smoke test and two probes in the live session.
 
 To check a repository in a terminal, use a
 [standalone installation](docs/installation.md#standalone-installation):

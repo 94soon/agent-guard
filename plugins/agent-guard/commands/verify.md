@@ -28,6 +28,6 @@ It does not look at:
 - **Exit 3**: the check did not finish. This is neither clean nor a finding.
   Report the message as it is.
 - **Exit 2** with "there is no program": the installation is incomplete. Suggest
-  `/agent-guard:setup-agent-guard`.
+  `/agent-guard:doctor`.
 
 Keep the answer short.

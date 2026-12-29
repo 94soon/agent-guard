@@ -22,7 +22,7 @@ agent-guard logs export --output agent-guard-support.jsonl
 ```
 
 After an installation of the plugin alone, `agent-guard` is not on your `PATH`. Use
-the path that the setup skill names.
+the path that the skill `/agent-guard:doctor`, in Codex `$agent-guard:doctor`, names.
 
 ## Supported environments
 
