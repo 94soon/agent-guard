@@ -130,7 +130,7 @@ impl Scanner {
         known: &KnownValues,
     ) -> Result<Option<(Vec<u8>, Sources)>, Error> {
         let found = self.find_in_output(text, &known.values)?;
-        let ranges = with_copies(text, &found)?;
+        let ranges = with_copies(text, &found, known)?;
         Ok((!ranges.is_empty()).then(|| (replace(text, 0, &ranges), known.sources(&found))))
     }
 
@@ -160,7 +160,7 @@ impl Scanner {
                 !around.any(|field| field.contains(&item.start) && item.end <= field.end)
             });
         }
-        let ranges = with_copies(joined.as_bytes(), &found)?;
+        let ranges = with_copies(joined.as_bytes(), &found, &known.values)?;
 
         let mut start = 0;
         let outcome = change(leaves, |text| {
@@ -382,9 +382,20 @@ fn host_word(path: &[Step<'_>], text: &str) -> Option<bool> {
 }
 
 /// Adds every other place where one of the found values stands. A command often
-/// prints a value a second time without the name that gave it away.
-fn with_copies(text: &[u8], found: &[Found]) -> Result<Vec<Range<usize>>, Error> {
+/// prints a value a second time without the name that gave it away. The places of
+/// the `known` values are all there already.
+fn with_copies(
+    text: &[u8],
+    found: &[Found],
+    known: &KnownValues,
+) -> Result<Vec<Range<usize>>, Error> {
     let mut ranges = merge(found.iter().map(|item| item.start..item.end).collect());
+    let is_known = |item: &Found| {
+        let value = &text[item.start..item.end];
+        let mut literals = item.literals.iter();
+        literals.any(|i| known.values[*i].as_bytes() == value)
+    };
+    let found: Vec<&Found> = found.iter().filter(|item| !is_known(item)).collect();
     // Two rules can take another part of one value each.
     let values = found.iter().map(|item| &text[item.start..item.end]);
     let is_word = |value: &[u8]| value.iter().all(u8::is_ascii_alphabetic);
