@@ -1,0 +1,531 @@
+//! Where the code of a JavaScript program stands in a command: whether all that
+//! it prints is on the screen, and whether an interpreter that stands alone
+//! reads it.
+
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+use std::sync::LazyLock;
+
+use cmdfacts::text::{basename, holds, is_one_of};
+use cmdfacts::{
+    Command, Fact, Item, Kind, Node, Part, Piece, Quote, Shape, Word, assigns, literal, visit,
+    words_of,
+};
+use regex::bytes::Regex;
+
+use crate::reading::Reading;
+use crate::rules::secret_command::names_secret;
+use crate::world::World;
+
+const PROGRAMS: &str = "node nodejs deno bun tsx ts-node";
+
+/// The wrappers that leave the output where it is.
+const WRAPPERS: &str = "timeout time nice env command exec";
+
+/// What stands behind a program as an option.
+const OPTIONS: &str = "-e -p -pe -ep -c --eval --print";
+
+/// The programs that `-C` sends to another folder.
+const MOVED_BY_C: &str = "env tar git make ninja cmake";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Place {
+    /// Whether the screen gets all that the program prints.
+    pub is_shown: bool,
+    /// Whether the interpreter stands first in its command, with nothing but
+    /// options before the code.
+    pub is_alone: bool,
+}
+
+/// The words of a command itself. One that another shell reads, or whose output
+/// is a part of a command, has the place that is no place.
+#[derive(Default)]
+pub(crate) struct Places(HashMap<*const Word, Place>);
+
+struct Finder<'a> {
+    text: &'a [u8],
+    places: HashMap<*const Word, Place>,
+    /// Where the quotes start and end, read from the first byte on.
+    quotes: HashMap<usize, usize>,
+    /// Whether the here-documents may stand alone, and None without one.
+    documents: Option<bool>,
+}
+
+impl Places {
+    pub fn of(reading: &Reading<'_>) -> Self {
+        let (script, text) = (&reading.script, reading.text);
+        if !holds(text, b".env") || script.text.is_some() {
+            return Places::default();
+        }
+        let mut finder = Finder {
+            text,
+            places: HashMap::new(),
+            quotes: HashMap::new(),
+            documents: holds(text, b"<<").then(|| documents_are_clear(text)),
+        };
+        if !stays_in_a_folder(reading) {
+            finder.documents = Some(false);
+        } else if finder.documents.is_none() {
+            finder.quotes = quotes(text);
+        }
+        finder.nodes(&script.nodes, !changes_what_is_shown(&script.nodes, text));
+        Places(finder.places)
+    }
+
+    pub fn get(&self, word: &Word) -> Place {
+        let place = self.0.get(&std::ptr::from_ref(word));
+        place.copied().unwrap_or_default()
+    }
+}
+
+impl Finder<'_> {
+    fn nodes(&mut self, nodes: &[Node], is_shown: bool) {
+        // The body of each here-document that a program on the screen reads.
+        let mut shown_bodies = HashSet::new();
+        for (at, node) in nodes.iter().enumerate() {
+            let is_shown = is_shown && !is_piped(&nodes[at + 1..], self.text);
+            match &node.kind {
+                Kind::Command(command) => {
+                    let is_shown = is_shown && self.shows(command);
+                    if is_shown {
+                        shown_bodies.extend(bodies(&command.nodes));
+                    }
+                    for word in words_of(command) {
+                        self.word(word, is_shown);
+                    }
+                }
+                Kind::Compound(shape, inner) => {
+                    let is_shown =
+                        is_shown && *shape != Shape::Function && !redirects(inner, self.text);
+                    self.nodes(inner, is_shown);
+                }
+                Kind::Body(body) => {
+                    let place = Place {
+                        is_shown: shown_bodies.contains(&body.id),
+                        is_alone: self.documents == Some(true),
+                    };
+                    self.places.insert(&body.text, place);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn word(&mut self, word: &Word, is_shown: bool) {
+        let is_alone = self.documents.is_none() && self.is_alone(&word.span);
+        let place = Place { is_shown, is_alone };
+        if place != Place::default() {
+            self.places.insert(word, place);
+        }
+        // `diff <(node -p CODE) a`
+        for piece in &word.pieces {
+            if let Part::Code(script) = &piece.part {
+                if self.text[piece.span.clone()].starts_with(b"<(") && script.text.is_none() {
+                    self.nodes(&script.nodes, false);
+                }
+            }
+        }
+    }
+
+    // Whether a program of JavaScript prints all of a value to the screen.
+    fn shows(&self, command: &Command) -> bool {
+        let is_program = matches!(&command.name, Fact::Known(name) if is_one_of(name, PROGRAMS));
+        let wrappers = &command.wrappers;
+        is_program
+            && command.trusted
+            && wrappers.iter().all(|w| is_one_of(w, WRAPPERS))
+            && !redirects(&command.nodes, self.text)
+    }
+
+    fn is_alone(&self, span: &Range<usize>) -> bool {
+        let word = &self.text[span.clone()];
+        let start = word.iter().position(|b| b"'\"".contains(b));
+        start.is_some_and(|at| {
+            self.quotes.get(&(span.start + at)) == Some(&(span.end - 1))
+                && runs_code(&self.text[..span.start + at])
+        })
+    }
+}
+
+fn is_piped(behind: &[Node], text: &[u8]) -> bool {
+    let next = behind.iter().find(|n| n.kind != Kind::Blank);
+    next.is_some_and(|n| n.kind == Kind::Operator && text[n.span.clone()].starts_with(b"|"))
+        && next.is_some_and(|n| &text[n.span.clone()] != b"||")
+}
+
+// Whether one of these nodes sends the output to a file.
+fn redirects(nodes: &[Node], text: &[u8]) -> bool {
+    nodes.iter().any(|node| match &node.kind {
+        Kind::Redirect(redirect) if text[redirect.op.clone()].contains(&b'>') => {
+            let to = literal(&redirect.target).unwrap_or_default();
+            let is_number = !to.is_empty() && to.iter().all(u8::is_ascii_digit);
+            !is_one_of(to, "/dev/null /dev/stdout /dev/stderr /dev/tty") && !is_number
+        }
+        _ => false,
+    })
+}
+
+fn bodies(nodes: &[Node]) -> impl Iterator<Item = usize> {
+    nodes.iter().filter_map(|node| match &node.kind {
+        Kind::Redirect(redirect) => redirect.body,
+        _ => None,
+    })
+}
+
+// Whether a command gives the programs behind it another output, or a value
+// that the guard doesn't know: `exec > a`, `GH_TOKEN=x node -p CODE`.
+fn changes_what_is_shown(nodes: &[Node], text: &[u8]) -> bool {
+    nodes.iter().any(|node| match &node.kind {
+        Kind::Command(command) => {
+            let name: &[u8] = match &command.name {
+                Fact::Known(name) => name,
+                _ => b"eval",
+            };
+            let sets = |word: &Word| {
+                let raw = &text[word.span.clone()];
+                let raw = raw.split(|b| *b == b'=').next().unwrap_or(raw);
+                (assigns(word, text) || is_one_of(name, "read export declare typeset"))
+                    && names_secret(raw)
+            };
+            is_one_of(name, "exec eval source .") || words_of(command).any(sets)
+        }
+        Kind::Compound(_, inner) => changes_what_is_shown(inner, text),
+        Kind::Keyword => &text[node.span.clone()] == b"coproc",
+        Kind::Unread(_) => true,
+        _ => false,
+    })
+}
+
+// Whether the text before a quote starts a program and gives it code:
+// `env node -e `.
+fn runs_code(before: &[u8]) -> bool {
+    let from = before.iter().rposition(|b| b";|&\n(".contains(b));
+    let part = &before[from.map_or(0, |at| at + 1)..];
+    if part.iter().any(|b| b"'\"\\$`*?".contains(b)) {
+        return false;
+    }
+    let is_blank = |b: &u8| b" \t".contains(b);
+    let words: Vec<&[u8]> = part.split(is_blank).filter(|w| !w.is_empty()).collect();
+    let mut words = &words[..];
+    let Some(last) = words.last().copied() else {
+        return false;
+    };
+    while let [wrapper, rest @ ..] = words {
+        if !is_one_of(wrapper, "env command exec nohup") {
+            break;
+        }
+        let is_skipped = |word: &&[u8]| {
+            word.contains(&b'=') && !word.starts_with(b"-")
+                || *wrapper == b"env" && word.starts_with(b"-")
+        };
+        words = &rest[rest.iter().take_while(|w| is_skipped(w)).count()..];
+    }
+    let [program, options @ ..] = words else {
+        return false;
+    };
+    let is_eval = |word: &[u8]| *program == b"deno" && word == b"eval";
+    is_one_of(program, "node nodejs bun deno")
+        && !options.is_empty()
+        && (is_one_of(last, OPTIONS) || is_eval(last) && part.last().is_some_and(is_blank))
+        && options.iter().all(|w| w.starts_with(b"-") || is_eval(w))
+}
+
+// The first and the last byte of each quoted part.
+fn quotes(text: &[u8]) -> HashMap<usize, usize> {
+    let mut quotes = HashMap::new();
+    let mut start: Option<usize> = None;
+    let mut at = 0;
+    while let Some(&c) = text.get(at) {
+        match start {
+            _ if c == b'\\' && start.is_none_or(|start| text[start] == b'"') => at += 1,
+            None if b"'\"".contains(&c) => start = Some(at),
+            Some(from) if text[from] == c => {
+                quotes.insert(from, at);
+                start = None;
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    quotes
+}
+
+// Whether each here-document is the program of an interpreter alone on its
+// line, and each of its lines can be read by itself.
+fn documents_are_clear(text: &[u8]) -> bool {
+    static STARTS: LazyLock<Regex> = LazyLock::new(|| {
+        let option = r"-|-[A-Za-z][-A-Za-z0-9=]*";
+        let delimiter = r#"'([A-Za-z_]\w*)'|"([A-Za-z_]\w*)"|([A-Za-z_]\w*)"#;
+        Regex::new(&format!(
+            r"(?-u)^[ \t]*(?:(?:node|nodejs|python[0-9.]*)(?:[ \t]+(?:{option}))*|(?:bun|deno)(?:[ \t]+(?:{option}|run))*)[ \t]*<<(-)?[ \t]*(?:{delimiter})[ \t]*$"
+        ))
+        .expect("a pattern")
+    });
+    let mut end: Option<(&[u8], bool, bool)> = None;
+    for line in text.split(|b| *b == b'\n') {
+        if let Some((delimiter, is_indented, is_live)) = end {
+            let start = line
+                .iter()
+                .take_while(|b| is_indented && **b == b'\t')
+                .count();
+            if &line[start..] == delimiter {
+                end = None;
+            } else if is_live && (line.contains(&b'`') || holds(line, b"$("))
+                || line.contains(&b'/') && holds(line, b".env")
+                || ends_in_a_string(line)
+            {
+                return false;
+            }
+        } else if holds(line, b"<<") {
+            let Some(found) = STARTS.captures(line) else {
+                return false;
+            };
+            let bare = found.get(4);
+            let name = found.get(2).or(found.get(3)).or(bare);
+            let name = name.map_or(&b""[..], |name| name.as_bytes());
+            end = Some((name, found.get(1).is_some(), bare.is_some()));
+        }
+    }
+    end.is_none()
+}
+
+fn ends_in_a_string(line: &[u8]) -> bool {
+    let mut quote = None;
+    let mut at = 0;
+    while let Some(&c) = line.get(at) {
+        match quote {
+            Some(_) if c == b'\\' => at += 1,
+            Some(open) if open == c => quote = None,
+            None if b"'\"`".contains(&c) => quote = Some(c),
+            _ => {}
+        }
+        at += 1;
+    }
+    quote.is_some()
+}
+
+// Whether a part of a word says itself what it is, and no running shell.
+fn is_in_the_text(piece: &Piece, text: &[u8]) -> bool {
+    match piece.part {
+        Part::Code(_) => b"<>".contains(&text[piece.span.start]),
+        Part::Param(..) | Part::Arithmetic(_) | Part::Unsure => false,
+        _ => piece.quote != Quote::Ansi,
+    }
+}
+
+// Whether the whole command can be read, and stays where it is or goes to one
+// folder that is there.
+fn stays_in_a_folder(reading: &Reading<'_>) -> bool {
+    let mut is_known = true;
+    let mut targets: Vec<(Vec<u8>, bool)> = Vec::new();
+    visit(&reading.script, reading.text, &mut |item, text| {
+        let nodes = match item {
+            Item::Nodes(nodes) => nodes,
+            Item::Piece(piece) => {
+                is_known &= is_in_the_text(piece, text);
+                return;
+            }
+        };
+        let is_inner = !std::ptr::eq(text.as_ptr(), reading.text.as_ptr());
+        for node in nodes {
+            let Kind::Command(command) = &node.kind else {
+                continue;
+            };
+            let is_home = |w: &Word| w.pieces.iter().any(|p| p.part == Part::Tilde);
+            let words: Vec<&[u8]> = words_of(command)
+                .map(|w| literal(w).filter(|_| !is_home(w)).unwrap_or_default())
+                .collect();
+            let known = targets.len();
+            match goes_to(&words) {
+                Some(found) => targets.extend(found),
+                None => is_known = false,
+            }
+            is_known &= !(is_inner && targets.len() > known);
+        }
+    });
+    is_known
+        && match &targets[..] {
+            [] => true,
+            [(target, is_cd)] => is_folder(target, *is_cd, reading.world),
+            _ => false,
+        }
+}
+
+// The folders that these words lead to, each with whether `cd` does it. None
+// where that is not clear.
+fn goes_to(words: &[&[u8]]) -> Option<Vec<(Vec<u8>, bool)>> {
+    let mut found = Vec::new();
+    let mut owner: &[u8] = b"";
+    let mut words = words.iter().copied();
+    if matches!(words.clone().next(), Some(b"." | b"source")) {
+        return None;
+    }
+    while let Some(word) = words.next() {
+        let name = basename(word);
+        let option = word.splitn(2, |b| *b == b'=').next().unwrap_or(word);
+        let is_moved = |letter: u8| match letter {
+            b'C' => is_one_of(owner, MOVED_BY_C),
+            b'D' => owner == b"sudo",
+            _ => false,
+        };
+        match word {
+            _ if is_one_of(name, "cd pushd") => found.push((words.next()?.to_vec(), true)),
+            _ if is_one_of(name, "popd chroot") || option == b"-execdir" => return None,
+            _ if name == b"sudo" || is_one_of(name, MOVED_BY_C) => owner = name,
+            _ if is_one_of(option, "--chdir --directory") => {
+                let value = word.get(option.len() + 1..).or_else(|| words.next())?;
+                found.push((value.to_vec(), false));
+            }
+            [b'-', letter, value @ ..] if is_moved(*letter) => {
+                let value = Some(value).filter(|value| !value.is_empty());
+                found.push((value.or_else(|| words.next())?.to_vec(), false));
+            }
+            _ => {}
+        }
+    }
+    Some(found)
+}
+
+fn is_folder(target: &[u8], is_cd: bool, world: &World<'_>) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+
+    let is_plain = target.first().is_some_and(|b| !b"-+=~".contains(b))
+        && !target.iter().any(|b| b"*?[{<> \t\n".contains(b));
+    let is_direct = (target.starts_with(b"/") || target.starts_with(b"./"))
+        && !target.split(|b| *b == b'/').any(|part| part == b"..");
+    is_plain
+        && (is_direct || !is_cd)
+        && world
+            .folder()
+            .join(std::ffi::OsStr::from_bytes(target))
+            .is_dir()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lists::Lists;
+
+    fn places(text: &str) -> Vec<(bool, bool)> {
+        let nothing = |_: &[u8]| None;
+        let world = World {
+            home: b"/nowhere",
+            cwd: b"/",
+            path: b"/usr/bin:/bin",
+            variable: &nothing,
+        };
+        let lists = Lists::default();
+        let reading = Reading::new(text.as_bytes(), &world, &lists);
+        let places = Places::of(&reading);
+        let mut found = Vec::new();
+        visit(&reading.script, reading.text, &mut |item, around| {
+            let Item::Nodes(nodes) = item else { return };
+            for node in nodes {
+                let word = match &node.kind {
+                    Kind::Word(word) => word,
+                    Kind::Body(body) => &body.text,
+                    _ => continue,
+                };
+                if holds(&around[word.span.clone()], b".env") {
+                    let place = places.get(word);
+                    found.push((place.is_shown, place.is_alone));
+                }
+            }
+        });
+        found
+    }
+
+    #[test]
+    fn code_stands_alone_where_only_an_interpreter_and_its_options_are_before_it() {
+        for (text, is_alone) in [
+            ("node -e CODE", true),
+            ("node --input-type=module -p CODE a", true),
+            ("deno eval -p CODE | head", true),
+            ("env -i A=1 bun --print CODE > a", true),
+            ("true && nohup node -pe\"x.env.A\"", true),
+            ("cd /usr && node -e CODE", true),
+            ("make -C /usr; node -e CODE", true),
+            ("if true; then\nnode -e CODE\nfi", true),
+            ("diff <(node -e CODE) a", true),
+            ("node -e CODE; deno eval CODE", true),
+            ("cd usr && node -e CODE", false),
+            ("cd /nowhere && node -e CODE", false),
+            ("cd /usr && cd /bin && node -e CODE", false),
+            ("cd; node -e CODE", false),
+            ("popd; node -e CODE", false),
+            ("cd ~; node -e CODE", false),
+            ("node -e CODE; echo $?", false),
+            ("a=$(date); node -e CODE", false),
+            ("echo $'a'; node -e CODE", false),
+            ("tar -Ca -xf b; node -e CODE", false),
+            ("env --chdir=a ls; node -e CODE", false),
+            ("bash -c 'cd /usr'; node -e CODE", false),
+            (". ./a; node -e CODE", false),
+            ("node CODE", false),
+            ("node -r a -e CODE", false),
+            ("A=1 node -e CODE", false),
+            ("timeout 5 node -e CODE", false),
+            ("/usr/bin/node -e CODE", false),
+            ("if node -e CODE; then ls; fi", false),
+            ("a=$(node -e CODE)", false),
+            ("bash -c \"node -e 'x.env.A'\"", false),
+            ("node -e 'a' -e CODE", false),
+            ("# it's\nnode -e CODE", false),
+            ("echo $((1 << 2)); node -e CODE", false),
+        ] {
+            let found = places(&text.replace("CODE", "'x.env.A'"));
+            // The word around `<(` holds the text too, and has no place.
+            let any = found.iter().any(|(_, alone)| *alone);
+            assert_eq!(any, is_alone, "{text}: {found:?}");
+            assert!(!found.is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_document_stands_alone_where_each_line_of_it_is_clear() {
+        for (text, is_alone) in [
+            ("node <<'E'\nx.env.A\nE\n", true),
+            ("ls\nbun run - << E\nx.env.A\n'\\'' / 1\nE\nls\n", true),
+            ("node <<-\"E\"\n\tx.env.A\n\tE\n", true),
+            ("node <<'E' > a\nx.env.A\nE\n", false),
+            ("cat <<'E'\nx.env.A\nE\n", false),
+            ("node <<'E'\nx.env.A / 2\nE\n", false),
+            ("node <<'E'\n// it's\nx.env.A\nE\n", false),
+            ("node <<E\nx.env.A + `a`\nE\n", false),
+        ] {
+            let found = places(text);
+            assert_eq!(found.len(), 1, "{text}");
+            assert_eq!(found[0].1, is_alone, "{text}");
+        }
+    }
+
+    #[test]
+    fn the_screen_gets_what_a_program_prints_that_nothing_reads() {
+        for (text, is_shown) in [
+            ("timeout 5 node -p CODE", true),
+            ("cd a && tsx -e CODE 2>&1 || true", true),
+            ("NODE_ENV=x node -p CODE 2>/dev/null", true),
+            ("for a in 1 2; do node -p CODE; done", true),
+            ("node <<'E' && ls\nx.env.A\nE\n", true),
+            ("node -p CODE | cat", false),
+            ("{ node -p CODE; } |& cat", false),
+            ("node -p CODE > a", false),
+            ("(node -p CODE) > a", false),
+            ("exec > a; node -p CODE", false),
+            ("coproc node -p CODE", false),
+            ("API_TOKEN=x node -p CODE", false),
+            ("export API_TOKEN=x; node -p CODE", false),
+            ("read API_TOKEN; node -p CODE", false),
+            ("sudo node -p CODE", false),
+            ("docker exec a node -p CODE", false),
+            ("a=$(node -p CODE)", false),
+            ("node <<'E' > a\nx.env.A\nE\n", false),
+            ("cat > a.js <<'E'\nx.env.A\nE\nnode a.js", false),
+            ("f() { node -p CODE; }; f > a", false),
+        ] {
+            let found = places(&text.replace("CODE", "'x.env.A'"));
+            let all = found.iter().all(|(shown, _)| *shown == is_shown);
+            assert!(!found.is_empty() && all, "{text}: {found:?}");
+        }
+    }
+}

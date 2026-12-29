@@ -34,9 +34,12 @@ use crate::folders::git_is_led;
 use crate::lists::{is_exempt, normalize};
 use crate::names::{Names, unquoted};
 use crate::reading::Reading;
+use crate::rules::code_place::Places;
 use crate::rules::code_text::{Codes, Language, names_interpreter};
 use crate::rules::env_reads::without_reads;
-use crate::rules::program_text::{if_it_opens_nothing, without_calls, without_members};
+use crate::rules::program_text::{
+    if_it_opens_nothing, without_calls, without_env_calls, without_members,
+};
 use crate::rules::shell_text::{Scripts, is_shell, runs_words};
 use crate::world::{self, World};
 
@@ -75,6 +78,7 @@ pub(crate) fn judge<'a>(reading: &'a Reading<'_>, names: Names<'a>) -> Option<Hi
         names,
         interpreter: names_interpreter(&outside),
         codes: reading.codes(),
+        places: Places::of(reading),
         outside,
         bodies: HashMap::new(),
         hit: None,
@@ -463,6 +467,7 @@ struct Judge<'a> {
     outside: Vec<u8>,
     interpreter: bool,
     codes: Rc<Codes>,
+    places: Places,
     uses: Uses,
     // Where the text of each here-document goes.
     bodies: HashMap<usize, Out>,
@@ -1489,16 +1494,21 @@ impl Judge<'_> {
                 }
             }
             let globs = word.pieces.iter().any(|p| p.part == Part::Glob);
-            let decoded = quote::decode_ansi(&shown);
-            return (self.names.held(&shown)
-                || globs && self.names.globs(&shown)
+            let said = match self.names.are_protected() {
+                true => without_env_calls(&shown),
+                false => Cow::Borrowed(&shown[..]),
+            };
+            let decoded = quote::decode_ansi(&said);
+            return (self.names.held(&said)
+                || globs && self.names.globs(&said)
                 || self.names.held(&decoded))
             .then_some(shown);
         };
         let code = self.codes.get(word).filter(|code| code.is_known);
-        let language = code
-            .map(|code| code.language)
-            .filter(|_| !self.uses.renames);
+        let code = code.filter(|_| !self.uses.renames);
+        let language = code.map(|code| code.language);
+        let is_run = code.is_some_and(|code| code.is_run);
+        let place = self.places.get(word);
         // Only the text of a here-document ends with a line.
         let is_word = !text[..word.span.end].ends_with(b"\n");
         values.iter().find_map(|value| {
@@ -1508,10 +1518,11 @@ impl Judge<'_> {
                     && (!self.names.are_protected() || {
                         let text = &value.bytes;
                         let is_js = language == Some(Language::Js);
-                        let left = is_js.then(|| without_reads(text, is_word));
+                        let left = is_js.then(|| without_reads(text, is_word, is_run, place));
                         let text = left.flatten().map_or(Cow::Borrowed(text), Cow::Owned);
                         let left = language.and_then(|known| without_members(&text, known));
-                        let left = left.unwrap_or_else(|| self.without_calls(&text));
+                        let left =
+                            left.unwrap_or_else(|| self.without_calls(&without_env_calls(&text)));
                         self.names.held(&left)
                     })
             } else {

@@ -47,6 +47,8 @@ pub(crate) struct Code {
     pub pairs: HashMap<usize, usize>,
     /// Where the template of each `${` starts.
     pub templates: HashMap<usize, usize>,
+    /// Where each template ends.
+    pub template_ends: HashMap<usize, usize>,
 }
 
 impl Code {
@@ -57,6 +59,7 @@ impl Code {
             open: vec![NONE; text.len()],
             pairs: HashMap::new(),
             templates: HashMap::new(),
+            template_ends: HashMap::new(),
         };
         let mut stack: Vec<usize> = Vec::new();
         // The template whose text goes on here.
@@ -79,7 +82,9 @@ impl Code {
                         continue;
                     }
                     _ => {
-                        template = template.filter(|_| c != b'`');
+                        if c == b'`' {
+                            code.template_ends.insert(template.take()?, at + 1);
+                        }
                         1
                     }
                 },
@@ -88,9 +93,12 @@ impl Code {
                     1
                 }
                 b'\'' | b'"' => end_of_literal(text, at)? - at,
+                // The comments of a page: `<!-- a`
+                b'<' if rest.starts_with(b"<!--") => return None,
+                b'-' if rest.starts_with(b"-->") && starts_line(&code.plain[..at]) => return None,
                 b'/' if matches!(rest.get(1), Some(b'/' | b'*')) => {
                     let len = if rest[1] == b'/' {
-                        memchr::memchr(b'\n', rest)
+                        end_of_line(rest)
                     } else {
                         memchr::memmem::find(&rest[2..], b"*/").map(|len| len + 4)
                     };
@@ -142,24 +150,74 @@ impl Code {
 
     /// Whether every name of the program is its own one, or one that opens no
     /// file and starts nothing.
-    pub fn is_plain(&self) -> bool {
+    pub fn is_plain(&self, text: &[u8]) -> bool {
         let names = self.names();
         let own = self.own(&names);
-        names.iter().all(|name| {
-            let word = &self.plain[name.clone()];
-            let after = self.after(name);
-            let (is_member, is_key) = (self.is_member(name), after.starts_with(b":"));
-            if word == b"process" {
-                let of = after.strip_prefix(b".").unwrap_or_default();
-                let of = &of[..of.iter().take_while(|b| is_part(**b)).count()];
-                return !is_member && is_one_of(of, OF_PROCESS);
+        self.has_plain_indexes(text)
+            && names.iter().all(|name| {
+                let word = &self.plain[name.clone()];
+                let after = self.after(name);
+                let is_member = self.is_member(name);
+                // And no `a ? b : c`.
+                let starts = self.before(name).last().is_some_and(|b| b"{,".contains(b));
+                let is_key = starts && after.starts_with(b":");
+                if word == b"process" {
+                    let of = after.strip_prefix(b".").unwrap_or_default();
+                    let of = &of[..of.iter().take_while(|b| is_part(**b)).count()];
+                    return !is_member && is_one_of(of, OF_PROCESS);
+                }
+                !is_one_of(word, OPENING)
+                    && (is_member
+                        || is_key
+                        || is_one_of(word, KEYWORDS)
+                        || is_one_of(word, PLAIN)
+                        || own.contains(word))
+            })
+    }
+
+    /// Whether the program only calls the functions of `console` and writes to
+    /// its output, and gives neither them nor what makes text another meaning.
+    pub fn prints_as_known(&self) -> bool {
+        let names = self.names();
+        let own = self.own(&names);
+        let is_kept = |word| !own.contains(word);
+        let known: [&[u8]; 4] = [b"console", b"String", b"JSON", b"Boolean"];
+        known.into_iter().all(is_kept)
+            && names.iter().all(|name| {
+                let (word, after) = (&self.plain[name.clone()], self.after(name));
+                let called = after
+                    .strip_prefix(b".")
+                    .unwrap_or_default()
+                    .trim_ascii_start();
+                let len = called.iter().take_while(|b| is_part(**b)).count();
+                let (method, behind) = called.split_at(len);
+                let is_call = behind.trim_ascii_start().starts_with(b"(");
+                match word {
+                    b"console" => is_call,
+                    b"String" | b"JSON" | b"Boolean" => is_call || after.starts_with(b"("),
+                    b"stdout" | b"stderr" => is_call && method == b"write" || method == b"fd",
+                    _ => true,
+                }
+            })
+    }
+
+    // Whether each string that is an index says the name of the member as it is:
+    // `a["b"]`, and no `a["b" + "c"]` or `a["\x62"]`.
+    fn has_plain_indexes(&self, text: &[u8]) -> bool {
+        self.pairs.iter().all(|(&start, &end)| {
+            if start > end || self.plain[start] != b'[' {
+                return true;
             }
-            !is_one_of(word, OPENING)
-                && (is_member
-                    || is_key
-                    || is_one_of(word, KEYWORDS)
-                    || is_one_of(word, PLAIN)
-                    || own.contains(word))
+            let before = self.plain[..start].trim_ascii_end();
+            let is_index = before
+                .last()
+                .is_some_and(|b| is_part(*b) || b")]\"".contains(b))
+                && !declares(before, KEYWORDS);
+            let inner = &self.plain[start + 1..end];
+            !is_index
+                || !inner.contains(&TEXT)
+                || inner.trim_ascii().iter().all(|b| *b == TEXT)
+                    && !text[start..end].contains(&b'\\')
         })
     }
 
@@ -233,6 +291,23 @@ impl Code {
     }
 }
 
+// The length of a line of a program: also a carriage return ends it, and the
+// two signs of Unicode for a line and a paragraph.
+fn end_of_line(text: &[u8]) -> Option<usize> {
+    let is_end = |at: &usize| {
+        let rest = &text[*at..];
+        b"\n\r".contains(&rest[0])
+            || rest.starts_with("\u{2028}".as_bytes())
+            || rest.starts_with("\u{2029}".as_bytes())
+    };
+    (0..text.len()).find(is_end)
+}
+
+fn starts_line(before: &[u8]) -> bool {
+    let len = before.trim_ascii_end().len();
+    len == 0 || before[len..].iter().any(|b| b"\n\r".contains(b))
+}
+
 fn is_part(b: u8) -> bool {
     is_name_byte(b) || b == b'$' || !b.is_ascii()
 }
@@ -253,6 +328,10 @@ fn declares(before: &[u8], words: &str) -> bool {
 mod tests {
     use super::*;
 
+    fn is_plain(text: &str) -> bool {
+        Code::of(text.as_bytes()).is_some_and(|code| code.is_plain(text.as_bytes()))
+    }
+
     #[test]
     fn a_program_is_plain_where_it_only_uses_names_that_open_nothing() {
         for text in [
@@ -264,8 +343,9 @@ mod tests {
                 .replace("f = 1", "let f = 1")
                 .as_str(),
             "process.stdout.write(`${process.env.PORT} fs`)",
+            "let n = 3; while (n --> 0) console['log'](n ? 1 : 2, ['a' + 'b'], { a: 1, b: 2 })",
         ] {
-            assert!(Code::of(text.as_bytes()).unwrap().is_plain(), "{text}");
+            assert!(is_plain(text), "{text}");
         }
         for text in [
             "const { readFileSync } = fs",
@@ -280,8 +360,15 @@ mod tests {
             "load(1)",
             "((a = load) => a)()",
             "x => y",
+            "const g = 1 ? load : 0",
+            "// a\rload(1)",
+            "// a\u{2028}load(1)",
+            "<!-- load(1)",
+            "let a\n--> load(1)",
+            "console.log(console['l' + 'og'])",
+            "console['l\\x6fg'](1)",
         ] {
-            assert!(!Code::of(text.as_bytes()).unwrap().is_plain(), "{text}");
+            assert!(!is_plain(text), "{text}");
         }
     }
 }

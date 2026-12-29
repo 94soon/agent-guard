@@ -778,8 +778,11 @@ fn given<'a>(language: Language, words: &[&'a Word], text: &[u8], from_xargs: bo
     let mut has_code = false;
     while let Some(word) = words.next() {
         let said = said(word);
-        // `deno eval -p CODE`
-        let is_option = language == Js && is_one_of(&said, "-p --print");
+        // `deno eval -p CODE`, `node -p -e CODE`
+        let is_option = language == Js
+            && said.len() > 1
+            && said.starts_with(b"-")
+            && !said.iter().any(u8::is_ascii_whitespace);
         if !is_option && std::mem::take(&mut is_next) {
             given.code.push(word);
             has_code = true;

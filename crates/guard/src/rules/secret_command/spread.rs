@@ -40,10 +40,11 @@ pub fn check(reading: &Reading<'_>) -> Option<Leak> {
 /// place they may not go to. Nothing if it uses no such variable.
 pub fn of<'a>(reading: &Reading<'a>) -> Vec<Spread<'a>> {
     let mut names = variables(reading.text).map(|(name, _)| name);
-    if !reading.text.contains(&VALUE)
-        && !names.any(|name| is_secret(name, Leak::ToServer))
-        && !holds(reading.text, b".env")
-    {
+    let uses_one = reading.text.contains(&VALUE)
+        || names.any(|name| is_secret(name, Leak::ToServer))
+        || holds(reading.text, b".env")
+        || client_in(reading.text).is_some() && has_secret_word(reading.text);
+    if !uses_one {
         return Vec::new();
     }
     let spreads = [Leak::ToFile, Leak::ToServer].into_iter().map(|sink| {
@@ -111,6 +112,8 @@ pub struct Spread<'a> {
     // or wget anywhere.
     from_functions: bool,
     has_client: bool,
+    // Where the curl or wget stands whose words are read now.
+    client: Option<usize>,
     found: bool,
 }
 
@@ -130,6 +133,7 @@ impl<'a> Spread<'a> {
             codes: reading.codes(),
             from_functions: false,
             has_client: false,
+            client: None,
             found: false,
         }
     }
@@ -167,8 +171,13 @@ impl<'a> Spread<'a> {
         if script.text.is_none() {
             self.bodies.clone_from(&outer);
         }
+        let client = self.client;
+        if script.text.is_some() {
+            self.client = client.map(|_| 0);
+        }
         self.read_bodies(&script.nodes, text);
         let printed = self.nodes(&script.nodes, text, input);
+        self.client = client;
         self.bodies = outer;
         printed
     }
@@ -263,6 +272,22 @@ impl<'a> Spread<'a> {
     }
 
     fn command(&mut self, command: &Command, text: &[u8], input: bool) -> Printed {
+        let around = self.client;
+        let client = words_of(command).find_map(|w| match w.role {
+            Role::Name | Role::Unknown if is_client(w) => Some(w.span.start),
+            // `bash -c "curl -d $(CODE) x"`
+            Role::Program("sh") if w.script.is_none() => {
+                Some(w.span.start + client_in(&text[w.span.clone()])?)
+            }
+            _ => None,
+        });
+        self.client = client.or(around);
+        let printed = self.run(command, text, input);
+        self.client = around;
+        printed
+    }
+
+    fn run(&mut self, command: &Command, text: &[u8], input: bool) -> Printed {
         let stdin = self.stdin(&command.nodes, text, input);
         let args: Vec<&Word> = output::after_name(command).collect();
         let before = words_of(command).count() - args.len();
@@ -433,7 +458,9 @@ impl<'a> Spread<'a> {
         self.depth += 1;
         let inner = Reading::new(said, self.world, self.lists);
         let around = std::mem::replace(&mut self.codes, inner.codes());
+        let client = self.client.take();
         let printed = self.script(&inner.script, said, input);
+        self.client = client;
         self.codes = around;
         self.depth -= 1;
         printed
@@ -447,16 +474,36 @@ impl<'a> Spread<'a> {
     // Whether an interpreter runs the text of a word that shows a secret
     // variable. It may also send or write it by itself.
     fn shows(&mut self, word: &Word, text: &[u8]) -> bool {
-        let code = self.codes.get(word);
-        if !code.is_some_and(|code| code.is_run && code.language == Language::Js) {
+        let Some(code) = self.codes.get(word).filter(|code| code.is_run) else {
+            return false;
+        };
+        // `curl -d "$(python3 -c CODE)" x`, with the name on the line of the curl.
+        let on_line = self.client.and_then(|at| {
+            let line = text.get(at..word.span.end)?.split(|b| *b == b'\n').next()?;
+            line.get(word.span.start.checked_sub(at)?..)
+        });
+        if self.sink == Leak::ToServer && on_line.is_some_and(has_secret_word) {
+            return true;
+        }
+        if code.language != Language::Js {
             return false;
         }
-        let flow = Flow::of(&super::outline(word, text));
+        let said = super::outline(word, text);
+        let flow = Flow::of(&said);
+        let prints_last = prints_last(word, text);
+        // `run("curl https://a/" + process.env.API_KEY)`
+        let calls_client = || {
+            let mut lines = said.split(|b| *b == b'\n');
+            lines.any(|line| client_in(line).is_some_and(|at| has_secret_word(&line[at..])))
+        };
         self.found |= match self.sink {
             Leak::ToFile => flow.written,
-            _ => flow.sent,
+            _ => flow.sent || flow != Flow::default() && calls_client(),
         };
+        let prints = || prints_last || holds(&said, b"console.") || holds(&said, b"stdout");
         flow.shown
+            || flow.last && prints_last
+            || self.sink == Leak::ToServer && flow.returned && prints()
     }
 
     // Whether the shell puts the text of a variable here that the command set.
@@ -628,7 +675,17 @@ impl<'a> Spread<'a> {
                         || !rest.starts_with(b"+") && self.is_secret(name)
                         || self.in_arguments && is_argument()
                 }
-                Part::Code(script) => self.script(script, text, false).out,
+                Part::Code(script) => {
+                    let around = self.client;
+                    let is_on_line = |at: &usize| {
+                        let between = text.get(*at..piece.span.start);
+                        between.is_some_and(|between| !between.contains(&b'\n'))
+                    };
+                    self.client = around.filter(is_on_line);
+                    let printed = self.script(script, text, false);
+                    self.client = around;
+                    printed.out
+                }
                 Part::Array(nodes) => {
                     let words = nodes.iter().filter_map(|n| match &n.kind {
                         Kind::Word(word) => Some(word),
@@ -652,8 +709,27 @@ fn is_secret(name: &[u8], sink: Leak) -> bool {
     names_secret(name) || sink != Leak::ToFile && has_secret_word(name)
 }
 
+// Whether an option before some code prints what the code ends with: `node -p`.
+fn prints_last(word: &Word, text: &[u8]) -> bool {
+    let raw = &text[word.span.clone()];
+    let glued = raw.iter().position(|b| b"'\"".contains(b));
+    let before = match glued {
+        Some(at) if at > 0 => &raw[..at],
+        _ => text[..word.span.start].trim_ascii_end(),
+    };
+    let mut words = before.rsplit(u8::is_ascii_whitespace);
+    let option = words.next().unwrap_or_default();
+    is_one_of(option, "-p -pe -ep --print --print=") || words.next() == Some(b"-p")
+}
+
 fn is_client(word: &Word) -> bool {
     literal(word).is_some_and(|word| is_one_of(basename(word), "curl wget"))
+}
+
+// Where a text names curl or wget.
+fn client_in(text: &[u8]) -> Option<usize> {
+    let find = |name: &str| memchr::memmem::find(text, name.as_bytes());
+    [find("curl"), find("wget")].into_iter().flatten().min()
 }
 
 // Whether the shell may make the name of this program of a word.

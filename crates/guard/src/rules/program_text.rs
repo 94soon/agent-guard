@@ -2,6 +2,7 @@
 //! a member of an object (`row.key`, `process.env.PORT`), and in a program that
 //! opens nothing also a regular expression, or a file ending that it compares.
 
+use std::borrow::Cow;
 use std::cell::LazyCell;
 use std::ops::Range;
 
@@ -17,7 +18,7 @@ use crate::rules::secret_command::names_secret;
 const OPENING_PYTHON: &str = "import exec eval compile __ getattr globals locals vars modules \
     breakpoint open frame";
 const OPENING_JS: &str =
-    "require import binding module eval Function constructor global child Deno Bun";
+    "require import binding module eval Function constructor global child Deno Bun setEngine";
 
 /// The modules that only work on values.
 const PLAIN_MODULES: &str = "sys re json string math itertools collections functools textwrap \
@@ -27,6 +28,30 @@ const PLAIN_MODULES: &str = "sys re json string math itertools collections funct
 pub(crate) const WHOLE: &str = "toObject valueOf toString toLocaleString toJSON constructor __proto__ \
     __defineGetter__ __defineSetter__ __lookupGetter__ __lookupSetter__ entries keys values items \
     copy";
+
+/// What Ruby asks of `ENV`. On a disk that does not tell the cases apart
+/// `ENV.fetch` may be the name of a file too.
+const ASKED_OF_ENV: &str = "fetch to_h to_hash to_a each each_pair each_key each_value keys values \
+    values_at include? has_key? member? value? has_value? delete delete_if keep_if select filter \
+    reject map filter_map flat_map collect find find_all detect sort sort_by group_by partition \
+    count size length any? all? none? empty? store update replace merge! slice except clear dup \
+    clone inspect to_s assoc rassoc invert reduce inject sum min_by max_by first zip";
+
+/// Any text without the dot of `ENV.fetch`, where no path or string holds it.
+pub(crate) fn without_env_calls(text: &[u8]) -> Cow<'_, [u8]> {
+    let mut out = Cow::Borrowed(text);
+    for at in memchr::memmem::find_iter(text, b"ENV.") {
+        let before = text[..at].last();
+        let is_part = |b: &u8| is_name_byte(*b) || b"./-~$\\'\"`".contains(b);
+        let rest = &text[at + 4..];
+        let len = name_len(rest);
+        let len = len + usize::from(rest.get(len).is_some_and(|b| b"?!".contains(b)));
+        if !before.is_some_and(is_part) && is_one_of(&rest[..len], ASKED_OF_ENV) {
+            out.to_mut()[at + 3] = b' ';
+        }
+    }
+    out
+}
 
 /// A program without its members, or None where its quoting is not clear.
 pub(crate) fn without_members(text: &[u8], language: Language) -> Option<Vec<u8>> {
@@ -101,7 +126,7 @@ pub(crate) fn if_it_opens_nothing(
     Some(rewrite(text, &literals(text, language)?, plain))
 }
 
-fn may_open(text: &[u8], language: Language) -> bool {
+pub(crate) fn may_open(text: &[u8], language: Language) -> bool {
     let holds_any = |text: &[u8], words: &str| {
         let mut words = words.split_ascii_whitespace();
         words.any(|word| holds(text, word.as_bytes()))
@@ -111,7 +136,7 @@ fn may_open(text: &[u8], language: Language) -> bool {
             .split(|b| b";\n".contains(b))
             .any(|line| !imports_plain_modules(line) && holds_any(line, OPENING_PYTHON)),
         Language::Js => {
-            holds_any(text, OPENING_JS) || !Code::of(text).is_some_and(|code| code.is_plain())
+            holds_any(text, OPENING_JS) || !Code::of(text).is_some_and(|code| code.is_plain(text))
         }
         _ => true,
     }
@@ -161,7 +186,20 @@ fn members(text: &[u8], code: Range<usize>, out: &mut Vec<u8>) {
             && at > code.start
             && (is_name_byte(text[at - 1]) || b")]".contains(&text[at - 1]));
         let (name, behind) = rest.split_at(len);
-        if is_member && (!is_one_of(name, "env environ ENV") || asks_one(behind)) {
+        // `const { env } = process; env.API_KEY`
+        let is_of_env = text[code.start..at]
+            .strip_suffix(b"env")
+            .is_some_and(|before| {
+                !before
+                    .last()
+                    .is_some_and(|b| is_name_byte(*b) || b"$.".contains(b))
+            });
+        let is_kept = match is_of_env {
+            true => names_secret(name) || gets_secret(&text[at..]),
+            false if name == b"env" => gets_secret(behind) || !asks_one(behind),
+            false => is_one_of(name, "environ ENV") && !asks_one(behind),
+        };
+        if is_member && !is_kept {
             at += 1 + len;
             continue;
         }
@@ -171,13 +209,18 @@ fn members(text: &[u8], code: Range<usize>, out: &mut Vec<u8>) {
     }
 }
 
+// `.get("API_KEY")`
+fn gets_secret(behind: &[u8]) -> bool {
+    let asked = behind.strip_prefix(b".get(").and_then(|rest| rest.get(1..));
+    asked.is_some_and(|asked| names_secret(&asked[..name_len(asked)]))
+}
+
 // Whether what stands behind the object with all variables takes one of them.
 fn asks_one(behind: &[u8]) -> bool {
     let (rest, close): (_, &[u8]) = match behind {
         [b'.', rest @ ..] => (rest, b""),
         [b'[', b'\'', rest @ ..] => (rest, b"']"),
         [b'[', b'"', rest @ ..] => (rest, b"\"]"),
-        [b'[', rest @ ..] => (rest, b"]"),
         _ => return false,
     };
     let (name, behind) = rest.split_at(name_len(rest));
@@ -286,6 +329,14 @@ mod tests {
             ("process.env.PORT", Js, "process"),
             ("process.env['PORT']", Js, "process 'PORT' "),
             ("process.env.API_KEY", Js, "process.env"),
+            ("f(env.PORT, env.API_KEY)", Js, "f(env, env.API_KEY)"),
+            (
+                "env.get('A') + env.get('API_KEY')",
+                Js,
+                "env('A') + env.get('API_KEY')",
+            ),
+            ("Deno.env.get('API_KEY')", Js, "Deno.env('API_KEY')"),
+            ("process.env[k]", Js, "process.env k "),
             ("Deno.env.get('A')", Js, "Deno('A')"),
             ("Deno.env.toObject()", Js, "Deno.env()"),
             ("f(process.env)", Js, "f(process.env)"),
