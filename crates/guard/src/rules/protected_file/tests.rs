@@ -1541,7 +1541,9 @@ fn a_read_by_a_glob_counts_by_the_setting() {
     let blocks = |text: &str, also_unnamed| {
         let mut lists = Lists::default();
         lists.also_unnamed = also_unnamed;
-        check(&Reading::new(text.as_bytes(), &world, &lists)).is_some()
+        let hit = check(&Reading::new(text.as_bytes(), &world, &lists));
+        assert!(hit.iter().all(|hit| hit.advice == Some(Advice::Glob)));
+        hit.is_some()
     };
     for text in ["cat held/*", "cd held && head -n 1 *", "cat held/t*"] {
         assert!(!blocks(text, false), "{text}");

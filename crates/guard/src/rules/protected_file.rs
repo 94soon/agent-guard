@@ -54,6 +54,8 @@ pub enum Advice {
     CopyNew,
     /// A redirection onto the name.
     WriteTool,
+    /// A pattern that takes in more than the command means.
+    Glob,
 }
 
 /// The first protected name for which a command blocks.
@@ -499,7 +501,7 @@ impl Judge<'_> {
             self.hit = self.named_in_parts();
         }
         if let Some(text) = self.glob.take() {
-            self.found(&Out::Loose, text, None);
+            self.found(&Out::Loose, text, Some(Advice::Glob));
         }
         // The shell runs what stands in the prompt of `set -x`, and a program
         // sees the variables that were exported before.

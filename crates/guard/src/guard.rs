@@ -465,6 +465,12 @@ impl Guard {
                     self.host.writer()
                 )
             }
+            Some(Advice::Glob) => {
+                "\nA pattern in this command takes in such a file. Name the files that you mean, or \
+                 use a pattern that leaves it out, such as `*.md`. To search, name the folder: \
+                 `grep -rn TEXT .` runs without the protected files."
+                    .to_owned()
+            }
             None => String::new(),
         };
         block
