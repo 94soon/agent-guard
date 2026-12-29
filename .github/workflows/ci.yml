@@ -49,6 +49,8 @@ jobs:
       - name: Install zsh, for the tests of the shell integration
         if: runner.os == 'Linux'
         run: |
+          # Nothing here comes from this source, and it answers 403 now and then.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends zsh
       - run: rustup toolchain install 1.85.1 --profile minimal --component clippy,rustfmt
@@ -76,6 +78,8 @@ jobs:
         # The sandbox needs user namespaces.
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          # Nothing here comes from this source, and it answers 403 now and then.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends bubblewrap ripgrep silversearcher-ag strace tree zsh
       - name: Install the programs of the commands
