@@ -36,7 +36,13 @@ fn the_value_of_a_secret_variable_is_masked_where_nothing_else_stands() {
                 "tool_name": "mcp__docs__read", "tool_input": {},
                 "tool_response": [{"type": "text", "text": value}],
             });
-            let answers = [session.ran("cat a", &value), session.hook(POST, page)];
+            let mut errors = bash("cat a");
+            errors["tool_response"] = json!({"stdout": "a", "stderr": value});
+            let answers = [
+                session.ran("cat a", &value),
+                session.hook(POST, errors),
+                session.hook(POST, page),
+            ];
             answers.map(|answer| match &*answer.stdout {
                 "" => true,
                 shown => {
@@ -46,16 +52,16 @@ fn the_value_of_a_secret_variable_is_masked_where_nothing_else_stands() {
                 }
             })
         };
-        assert_eq!(shows(&Session::of(host, "no-variable")), [true; 2]);
+        assert_eq!(shows(&Session::of(host, "no-variable")), [true; 3]);
         let mut session = session(host, "variable", &value);
-        assert_eq!(shows(&session), [false; 2], "seed {}", seed());
+        assert_eq!(shows(&session), [false; 3], "seed {}", seed());
 
         // Only the settings of the user turn it off.
         let off = ("AGENT_GUARD_KNOWN_VALUE_REDACT", "off".to_owned());
         session.variables.push(off);
-        assert_eq!(shows(&session), [false; 2]);
+        assert_eq!(shows(&session), [false; 3]);
         session.set("settings", "AGENT_GUARD_KNOWN_VALUE_REDACT=off\n");
-        assert_eq!(shows(&session), [true; 2]);
+        assert_eq!(shows(&session), [true; 3]);
     }
 }
 
@@ -149,40 +155,48 @@ fn the_log_marks_what_only_a_variable_has_masked() {
 }
 
 #[test]
-fn a_short_or_common_value_and_a_path_stay() {
-    for value in ["zq8-xw", "disabled", "/srv/keys/deploy"] {
+fn a_short_or_common_value_and_what_looks_like_a_path_stay() {
+    // About one of a hundred random keys in Base64.
+    let mut keys = (seed()..).map(|seed| fake("private-key-start", seed).value().to_owned());
+    let key = keys
+        .find(|key| key.starts_with('/') && !key.contains(['+', '=']))
+        .unwrap();
+    for value in ["zq8-xw", "disabled", "/srv/keys/deploy", &key] {
         for host in ["claude", "codex"] {
             let answer = session(host, "ordinary", value).ran("cat a", value);
-            assert_eq!(answer.stdout, "", "{value}");
+            assert!(answer.stdout.is_empty(), "seed {}", seed());
         }
     }
 }
 
 #[test]
-fn a_variable_that_is_no_unicode_does_not_stop_the_check() {
+fn a_variable_that_is_no_unicode_is_masked_by_a_hook_and_stays_in_exec() {
+    const OTHER: &[u8] = b"\xff\xfe quiet \xc3";
     let value = value();
     let session = session("claude", "no-unicode", &value);
     let mut input = bash("cat a");
-    input["tool_response"] = json!({"stdout": value});
+    // A host puts the output into JSON, which has no other bytes.
+    input["tool_response"] = json!({"stdout": value, "stderr": String::from_utf8_lossy(OTHER)});
     session.write("input", input.to_string());
-    let output = session
-        .command(PROGRAM)
-        .args(["hook", "claude", POST])
-        .env(
-            "OTHER_TOKEN",
-            OsString::from_vec(b"\xff\xfe quiet \xc3".into()),
-        )
-        .env(OsString::from_vec(b"\xff".into()), "a")
-        .stdin(fs::File::open(session.path("input")).unwrap())
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let shown = String::from_utf8(output.stdout).unwrap();
-    assert!(
-        shown.contains(r#""stdout":"[REDACTED]""#),
-        "seed {}",
-        seed()
-    );
+    let run = |args: &[&str]| {
+        let mut command = session.command(PROGRAM);
+        command
+            .args(args)
+            .env("OTHER_TOKEN", OsString::from_vec(OTHER.into()))
+            .env(OsString::from_vec(b"\xff".into()), "a")
+            .stdin(fs::File::open(session.path("input")).unwrap());
+        let output = command.output().unwrap();
+        assert!(output.status.success(), "seed {}", seed());
+        output.stdout
+    };
+    let shown = String::from_utf8(run(&["hook", "claude", POST])).unwrap();
+    for field in ["stdout", "stderr"] {
+        let masked = format!(r#""{field}":"[REDACTED]""#);
+        assert!(shown.contains(&masked), "seed {}", seed());
+    }
+    let script = r#"printf %s "$EXAMPLE_TOKEN$OTHER_TOKEN""#;
+    let shown = run(&["exec", "sh", "-c", script]);
+    assert_eq!(shown, [b"[REDACTED]", OTHER].concat());
 }
 
 #[test]

@@ -365,6 +365,20 @@ fn a_large_text_is_searched_to_its_end() {
 }
 
 #[test]
+fn a_known_value_over_the_end_of_a_piece_is_found() {
+    let value = fake("word", seed()).value().to_owned();
+    let start = PIECE_BYTES - value.len() / 2;
+    let mut text = vec![b' '; MAX_INPUT_BYTES + 1];
+    text[start..start + value.len()].copy_from_slice(value.as_bytes());
+    assert_eq!(pieces(&text)[0].end, PIECE_BYTES);
+    let found = Scanner::default().find_in_output(&text, &[value]).unwrap();
+    assert!(!found.is_empty(), "seed {}", seed());
+    for item in found {
+        assert_eq!((item.start, item.end), (start, start + 9));
+    }
+}
+
+#[test]
 fn the_old_name_of_the_vendor_rule_covers_that_rule_alone() {
     let folder = Folder::new("ignore-vendor");
     let entry = "a.txt:agent-guard-vendor-token-shape:1";

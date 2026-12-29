@@ -594,6 +594,24 @@ mod tests {
     }
 
     #[test]
+    fn a_value_inside_of_another_one_and_one_of_two_lines_go_as_a_whole() {
+        let login = fake("url-login", seed());
+        let block = fake("assigned-block", seed());
+        assert_eq!(block.text.trim().lines().count(), 2);
+        let known = Known {
+            values: KnownValues::of_variables([
+                ("LOGIN_PASSWORD".into(), login.value().into()),
+                ("ADDRESS_SECRET".into(), login.text.as_str().into()),
+                ("BLOCK_SECRET".into(), block.text.as_str().into()),
+            ]),
+            ..Known::default()
+        };
+        let result = json!([login.text, login.value(), block.text.trim()]);
+        let (_, masked) = mask(&result, &known);
+        assert!(masked == json!([MASK, MASK, MASK]), "seed {}", seed());
+    }
+
+    #[test]
     fn the_sources_name_each_variable_and_the_rules_that_found_more() {
         let [word, other] = [0, 1].map(|i| fake("word", seed() + i).value().to_owned());
         let token = fake("github-pat", seed()).value().to_owned();
