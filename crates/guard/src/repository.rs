@@ -217,5 +217,17 @@ pub mod tests {
             None
         );
         assert_eq!(states(b"bin:.", folder.path(), &files), None);
+        // What another object stands for is not in the last commit.
+        let blob = |text: &str| {
+            fs::write(folder.path().join("text"), text).unwrap();
+            let mut git = Command::new(program(PATH, "git").unwrap());
+            git.args(["hash-object", "-w", "text"]);
+            let id = git.current_dir(folder.path()).output().unwrap().stdout;
+            String::from_utf8(id).unwrap().trim().to_owned()
+        };
+        let mut git = Command::new(program(PATH, "git").unwrap());
+        git.args(["replace", &blob(""), &blob("x")]);
+        assert!(git.current_dir(folder.path()).status().unwrap().success());
+        assert_eq!(states(PATH, folder.path(), &files), Some(expected.to_vec()));
     }
 }

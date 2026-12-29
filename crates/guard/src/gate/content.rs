@@ -115,6 +115,9 @@ impl Git {
             .env("PWD", &self.folder)
             .env("GIT_OPTIONAL_LOCKS", "0")
             .env("GIT_NO_LAZY_FETCH", "1")
+            // The objects as git sends and stores them.
+            .env("GIT_NO_REPLACE_OBJECTS", "1")
+            .env("GIT_GRAFT_FILE", "/dev/null")
             .env_remove("GIT_LITERAL_PATHSPECS")
             .args(["-c", "core.fsmonitor=false", "-c", "core.quotePath=false"])
             // A diff would write the index of the user again.

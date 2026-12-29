@@ -287,6 +287,44 @@ fn a_push_is_judged_by_every_commit_the_remote_does_not_have() {
 }
 
 #[test]
+fn commits_are_read_as_git_sends_them() {
+    let repo = Repo::new();
+    let id = |name: &str| {
+        let mut git = Command::new(crate::repository::program(PATH, "git").unwrap());
+        git.current_dir(repo.folder.path().join("r"));
+        let id = git.args(["rev-parse", name]).output().unwrap().stdout;
+        String::from_utf8(id).unwrap().trim().to_owned()
+    };
+    repo.write("r/clean", "a\nSECRET\n");
+    repo.git("r", "commit -qam two");
+    repo.git("r", "tag two");
+    repo.write("r/clean", "a\n");
+    repo.git("r", "commit -qam three");
+    repo.git("r", "commit -q --allow-empty -m four");
+    repo.git("r", "replace --graft HEAD~1 origin/main");
+    repo.stops_at("git push", "clean", 2);
+    repo.git("r", "replace -d HEAD~1");
+    repo.write(
+        "r/.git/info/grafts",
+        &[id("HEAD"), id("origin/main")].join(" "),
+    );
+    repo.stops_at("git push", "clean", 2);
+    fs::remove_file(repo.folder.path().join("r/.git/info/grafts")).unwrap();
+    // Neither the commit nor the file itself is what another one stands for.
+    for (one, other) in [("two", "origin/main"), ("two:clean", "HEAD:clean")] {
+        repo.git("r", &format!("replace {one} {other}"));
+        repo.stops_at("git push", "clean", 2);
+        repo.git("r", &format!("replace -d {one}"));
+    }
+    // The commit has HEAD itself as its parent.
+    repo.git("r", "replace HEAD two");
+    repo.passes("git commit -m x");
+    repo.write("r/clean", "a\nSECRET\n");
+    repo.git("r", "add clean");
+    repo.stops_at("git commit -m x", "clean", 2);
+}
+
+#[test]
 fn a_merge_is_judged_by_what_no_parent_has() {
     let repo = Repo::new();
     repo.git("r", "checkout -qb other");
