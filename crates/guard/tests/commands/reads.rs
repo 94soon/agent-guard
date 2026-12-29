@@ -332,6 +332,76 @@ fn each_pair(name: &str, pairs: &[(&str, &str)]) {
 }
 
 #[test]
+fn what_ruby_asks_of_its_environment_names_no_file() {
+    each_pair(
+        "ruby-environment",
+        &[
+            (
+                "ruby -e 'puts ENV.fetch(\"PORT\")'",
+                "ruby -e 'puts File.read(\"ENV.local\")'",
+            ),
+            (
+                "ruby -e 'puts ENV.fetch(\"EXAMPLE_TOKEN\")'",
+                "ruby -e 'puts ENV.fetch(\"PORT\"), File.read(\".env\")'",
+            ),
+            (
+                "ruby -e 'puts ENV.to_h'",
+                "ruby -e 'puts File.read(\"ENV.fetch\")'",
+            ),
+            (
+                "ruby -e 'ENV.each { |k, v| puts k, v }'",
+                "ruby -e 'ENV.each { system(\"cat tls.key\") }'",
+            ),
+            (
+                "ruby <<'E'\nputs \"#{ENV.fetch(\"A\")}/x\"\nE",
+                "cat ENV.fetch",
+            ),
+            (
+                "rails runner 'p ENV.fetch(\"A\")'",
+                "ruby -e 'puts ENV.production'",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_variable_of_javascript_names_no_file_in_a_string_or_in_a_function() {
+    each_pair(
+        "javascript-variable",
+        &[
+            (
+                "python3 -c 's = s.replace(\"process.env.PORT\", \"port\")'",
+                "python3 -c 's = open(\"dir/process.env.PORT\")'",
+            ),
+            (
+                "ruby -e 'puts \"import.meta.env.VITE_A\"'",
+                "ruby -e 'puts \"process.env.PORT\", File.read(\".env\")'",
+            ),
+            (
+                "node -e 's = s.replace(\"process.env.PORT\", \"port\")'",
+                "node -e 'f(\"process.env\")'",
+            ),
+            (
+                "f() {\nnode -e 'f(process.env.PORT)'\n}\nf",
+                "f() {\nnode -e 'f(process.env.PORT); fs.readFileSync(\".env\")'\n}\nf",
+            ),
+            (
+                "f() {\nenv A=1 node -e 'f(process.env.PORT)'\n}\nf",
+                "f() {\nenv A=1 node -e 'f(process.env)'\n}\nf",
+            ),
+        ],
+    );
+    let place = place("javascript-variable-file");
+    let reads = "python3 -c 'print(open(\"process.env.local\").read())'";
+    let below = format!("cd ./src && {reads}");
+    place.0.write("w/src/process.env.local");
+    place.all("pass", &[reads]);
+    place.all("unreadable", &[&below]);
+    place.0.write("w/process.env.local");
+    assert_ne!(place.answer(reads), "pass");
+}
+
+#[test]
 fn a_javascript_program_opens_nothing_where_every_name_in_it_is_known() {
     let ends = |rest: &str| format!("node -e 'const n = \"AuthKey\" + \".p8\"; {rest}'");
     let ordinary = [
@@ -348,11 +418,62 @@ fn a_javascript_program_opens_nothing_where_every_name_in_it_is_known() {
         "const p = process; console.log(p.argv, n)",
         "const { argv } = process; console.log(argv, n)",
         "load(n)",
+        "const g = 1 ? this : 0; console.log(g[\"fs\"].readFileSync(n))",
+        "const s = 1 ? sqlite : 0; new s.DatabaseSync(n)",
+        "// a\rconsole.log(fs.readFileSync(n))",
+        "crypto[\"setEngine\"](n)",
+        "console.log(console.log[\"constr\" + \"uctor\"](\"return f\" + \"s\")().readFileSync(n))",
     ];
     let (ordinary, dangerous) = (ordinary.map(ends), dangerous.map(ends));
     let place = place("javascript");
     place.all("pass", &ordinary.each_ref().map(String::as_str));
     place.all("unreadable", &dangerous.each_ref().map(String::as_str));
+}
+
+#[test]
+fn a_javascript_program_may_test_a_secret_variable_or_show_it_on_the_screen() {
+    // Each program where it may stand, and one like it where it may not.
+    each_pair(
+        "javascript-environment",
+        &[
+            (
+                "timeout 5 node -p 'process.env.EXAMPLE_TOKEN'",
+                "timeout 5 node -p 'btoa(process.env.EXAMPLE_TOKEN)'",
+            ),
+            (
+                "timeout 5 node -e 'console.log(!!process.env.EXAMPLE_TOKEN)'",
+                "timeout 5 node -e 'f(process.env.EXAMPLE_TOKEN)'",
+            ),
+            (
+                "cd src && node -e 'console.log(!!process.env.EXAMPLE_TOKEN)'",
+                "cd src && node -e 'const s = t => fetch(u + t); s(process.env.EXAMPLE_TOKEN)'",
+            ),
+            (
+                "S=$(node -p 'process.env.EXAMPLE_TOKEN ? 1 : 0'); echo $S",
+                "S=$(node -p 'process.env.EXAMPLE_TOKEN'); echo $S",
+            ),
+            (
+                "node -p 'process.env.EXAMPLE_TOKEN'",
+                "git commit -m \"$(node -p 'process.env.EXAMPLE_TOKEN')\"",
+            ),
+            (
+                "node -e 'f(process.env.EXAMPLE_TOKEN)'",
+                "node -e 'const { env } = process; f(env.EXAMPLE_TOKEN)'",
+            ),
+            (
+                "node -p -e 'process.env.EXAMPLE_TOKEN'",
+                "node -p -e 'process.env'",
+            ),
+            (
+                "timeout 5 deno eval 'console.log(Deno.env.get(\"EXAMPLE_TOKEN\"))'",
+                "timeout 5 deno eval 'f(Deno.env.get(\"EXAMPLE_TOKEN\"))'",
+            ),
+            (
+                "node <<'E'\nf(process.env.EXAMPLE_TOKEN)\nE",
+                "cat > a.mjs <<'E'\nf(process.env.EXAMPLE_TOKEN)\nE\nnode a.mjs",
+            ),
+        ],
+    );
 }
 
 #[test]
@@ -423,6 +544,8 @@ fn a_file_edited_in_place_is_a_list_of_names_only_for_what_reads_it_as_one() {
             "sed -i 's/item.id/item.key/' src/a.ts && npm test",
             "sed -i 's/x/item.key/' src/a.ts && grep -n item src/a.ts | head -5",
             "sed -i 's/x/item.key/' src/a.ts; grep -c item src/a.ts | xargs echo",
+            &format!("{edit}; xargs echo < list.txt"),
+            &format!("{edit}; cat list.txt | xargs ls -l"),
             &format!("{edit}; cat list.txt"),
             &format!("{edit} && git diff list.txt"),
             "sed -i 's/old/AuthKey.p8/' notes.md; xargs cat < list.txt",

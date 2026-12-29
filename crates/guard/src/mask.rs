@@ -531,31 +531,38 @@ mod tests {
 
     // Many values that begin with another one are the slow case of the search.
     #[test]
-    fn the_time_for_many_different_values_grows_with_their_number() {
+    fn many_different_values_take_no_longer_if_one_begins_with_another() {
         let scanner = Scanner::default();
         let known = KnownValues::default();
-        let time = |count: usize| {
-            let words: Vec<String> = (0..count).map(|n| format!("item{n}")).collect();
-            let text = format!("password: must be set, {}", words.join(" "));
-            let run = || {
+        let text = |word: fn(usize) -> String| {
+            let words: Vec<String> = (0..100_000).map(word).collect();
+            format!("password: must be set, {}", words.join(" "))
+        };
+        // No word begins with another one in the second text.
+        let texts = [
+            text(|n| format!("item{n}")),
+            text(|n| format!("item{n:05}")),
+        ];
+        let mut times = [std::time::Duration::MAX; 2];
+        for _ in 0..3 {
+            for (text, time) in texts.iter().zip(&mut times) {
                 let start = std::time::Instant::now();
                 let masked = scanner.mask_text(text.as_bytes(), &known).unwrap();
+                *time = start.elapsed().min(*time);
                 let (masked, _) = masked.expect("the words look like values");
                 assert!(!String::from_utf8_lossy(&masked).contains("item"));
-                start.elapsed()
-            };
-            (0..3).map(|_| run()).min().unwrap()
-        };
-        let (few, many) = (time(8_000), time(64_000));
-        assert!(many < few * 24, "{few:?} and {many:?}");
+            }
+        }
+        let [nested, apart] = times;
+        assert!(nested < apart * 6, "{nested:?} and {apart:?}");
     }
 
     #[test]
-    fn a_nul_beside_a_value_stays() {
-        let text = b"password: must be item12 \0 b";
+    fn nuls_beside_a_value_stay() {
+        let text = b"password: must be item12 \0\0\0\0 b";
         let masked = Scanner::default().mask_text(text, &KnownValues::default());
         let (masked, _) = masked.unwrap().expect("the word looks like a value");
-        assert!(masked.ends_with(b" \0 b"));
+        assert!(masked.ends_with(b" \0\0\0\0 b"));
     }
 
     fn mask(result: &Value, known: &Known<'_>) -> (Outcome, Value) {

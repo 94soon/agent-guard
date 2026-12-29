@@ -1,5 +1,6 @@
 //! Each rule answers for one reason to block.
 
+pub(crate) mod code_place;
 pub(crate) mod code_text;
 mod env_reads;
 pub mod guard_config;

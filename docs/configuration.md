@@ -182,11 +182,16 @@ environment variables, and masks them in the output of a tool or of
 `agent-guard exec`, whatever stands around them. It changes nothing about what is blocked before a command runs.
 
 A command that only shows such a variable passes, and its output is masked:
-`echo "$API_TOKEN"`. A command that visibly sends the value or writes it into a file
-is blocked, and so is one that prints the whole environment. The same holds for a
-program given to `node`, `deno` or `bun`: `console.log(process.env.API_TOKEN)`
-passes, and `fetch` with the value, `writeFileSync` with it or
-`console.log(process.env)` does not.
+`echo "$API_TOKEN"`. In the commands and shapes that Agent Guard knows, sending the
+value or writing it into a file is blocked, and so is printing the whole
+environment: `curl` with the value, `echo "$API_TOKEN" > a.txt`, `printenv`. This is
+not a list of all ways.
+
+In a program given to `node`, `deno` or `bun`, testing the variable passes, and so
+does showing its whole value on the screen: `console.log(process.env.API_TOKEN)`.
+`fetch` with the value, `writeFileSync` with it and `console.log(process.env)` are
+blocked. Programs of other languages have their own, simpler rules, and the answers
+for them can differ.
 
 A variable counts if its name ends in a word such as `PASSWORD`, `SECRET`, `TOKEN`,
 `CREDENTIAL`, `_KEY` or `_PASS`. An `S`, a number or an ending such as `_OLD` or
