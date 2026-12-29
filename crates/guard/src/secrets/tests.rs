@@ -73,8 +73,7 @@ fn an_update_of_the_rules_masks_no_fewer_kinds_of_values() {
 }
 
 // A random value with a digit in front of a letter, and one of small and capital
-// letters. Some random letters look like words, also with a number at their end, so
-// that second one is always the same.
+// letters, which is always the same.
 pub(super) fn values() -> (Fake, Fake) {
     let has_digit = |made: &Fake| {
         let digit = |c: char| c.is_ascii_digit();
@@ -474,22 +473,26 @@ fn a_value_that_looks_like_code_or_a_path_is_found() {
     let strong = fake("strong-password", seed());
     for text in [
         "{\"old_password\": \"\", \"new_password1\": \"VALUE\"}",
-        "password2=VALUE",
+        "password: (empty), password1: VALUE",
     ] {
         if !finds_value(&scanner, text, strong.value()) {
             wrong.push(text);
         }
     }
+    let route = "client secret: /v1/VALUE/rotate";
+    if !finds_value(&scanner, route, &mixed.value()[..12]) {
+        wrong.push(route);
+    }
     assert!(wrong.is_empty(), "{wrong:#?}");
-    // The number in a path is its value in quotes alone.
+    // A value with the form of a path, and the page or the file that a sentence names.
     for (text, is_found) in [
         ("client secret: \"/harbor-12/stone_3/river\"", true),
         ("{\"secret\": \"/harbor-12/stone_3/river\"}", true),
         ("client secret: \"/v1/harbor/stone\"", true),
         ("client secret: \"/vault/quiet-harbor-12\"", true),
-        ("client secret: /harbor-12/stone_3/river", false),
+        ("client secret: /docs/step-12", false),
         ("client secret: /v1/harbor/stone", false),
-        ("client secret: /vault/quiet-harbor-12", false),
+        ("client secret: /docs/chapter_3/rotate", false),
         ("client secret: \"/home/user/.ssh/id_ed25519\"", false),
     ] {
         let found = scanner.find_in_prompt(text.as_bytes()).unwrap();
@@ -504,23 +507,48 @@ fn a_value_that_looks_like_code_or_a_path_is_found() {
     );
 }
 
-// Each name in a long line would read all of it, and the time grew with its square.
 #[test]
-fn only_the_text_near_a_name_is_read() {
+fn code_with_a_numbered_name_passes() {
+    let scanner = Scanner::default();
+    for text in [
+        "{\"password1\": \"form.password1\"}",
+        "{\"new_password1\": \"must_be_8_chars\"}",
+        "password1 = getpass(prompt)",
+        "user.set_password(password1)",
+    ] {
+        let output = scanner.find_in_output(text.as_bytes(), &[]).unwrap();
+        let prompt = scanner.find_in_prompt(text.as_bytes()).unwrap();
+        assert!(output.is_empty() && prompt.is_empty(), "{text}");
+    }
+}
+
+#[test]
+fn a_value_far_behind_its_name_is_found() {
     let scanner = Scanner::default();
     let (value, _) = values();
-    let stops = |text: &str| !scanner.find_in_prompt(text.as_bytes()).unwrap().is_empty();
-    for (words, is_near) in [(10, true), (300, false)] {
+    for words in [10, 110, 300, 10_000] {
         let far = "and so on ".repeat(words);
-        assert_eq!(
-            stops(&format!("password: must be {far}{}", value.value())),
-            is_near
-        );
-        assert_eq!(
-            !stops(&format!("(harbor) => ({{ text: `{far}`, token: harbor }})")),
-            is_near
-        );
+        let text = format!("password: must be {far}{}", value.value());
+        let found = scanner.find_in_prompt(text.as_bytes()).unwrap();
+        assert!(!found.is_empty(), "{words}");
     }
+}
+
+// Each name in a long line would read all of it, and the time grew with its square.
+#[test]
+fn the_time_of_a_long_line_grows_with_its_length() {
+    let scanner = Scanner::default();
+    let time = |names: usize| {
+        let text = "password: must be changed, and so on. ".repeat(names);
+        let run = || {
+            let start = std::time::Instant::now();
+            assert!(scanner.find_in_prompt(text.as_bytes()).unwrap().is_empty());
+            start.elapsed()
+        };
+        (0..3).map(|_| run()).min().unwrap()
+    };
+    let (short, long) = (time(1_500), time(12_000));
+    assert!(long < short * 24, "{short:?} and {long:?}");
 }
 
 // Whether output hides the whole value in the place of VALUE, and a prompt stops.

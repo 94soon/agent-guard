@@ -402,7 +402,8 @@ fn find(filter: &Filter, text: &[u8], options: &FindOptions<'_>) -> Result<Vec<F
     let search = |text| {
         let found = filter.find(text, options);
         let mut found = found.map_err(|error| Error(error.to_string()))?;
-        found.retain(|item| !prose::says_no_value(text, item));
+        let mut values = prose::Values::default();
+        found.retain(|item| !prose::says_no_value(text, item, &mut values));
         Ok(found)
     };
     if text.len() <= MAX_INPUT_BYTES {

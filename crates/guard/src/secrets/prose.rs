@@ -1,15 +1,16 @@
 //! Tells words that say something about a secret from its value.
 
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
-use regex::bytes::Regex;
+use regex::bytes::{Captures, Regex};
 use secret_filter::{Class, Found, Origin};
 
 /// How many lines below a value may hold the real one.
 const LINES_BELOW: usize = 2;
-/// How much of the text before and behind a value is read. A long line can hold
-/// thousands of names, and each would read all of it.
-const NEAR_BYTES: usize = 1024;
+/// How much of the text beside a value is read to tell its place in a sentence. A
+/// long line can hold thousands of names, and each would read all of it.
+const PLACE_BYTES: usize = 1024;
 
 /// What can stand in the place of a value. Folders and names are made of words,
 /// because longer ones can be random letters.
@@ -88,17 +89,55 @@ static VALUE: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
+/// Capital and small letters mixed as in no word, and as in no two joined ones.
+static MIXED: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"[a-z][A-Z]{2}|[A-Z]{2}[a-z]|[A-Z][a-z][A-Z]"));
+
 fn pattern(text: &str) -> Regex {
     Regex::new(text).expect("the pattern can be read")
+}
+
+/// Where the words of a text are that look like a value. It reads each part of the
+/// text once, however many names stand in front of it.
+#[derive(Default)]
+pub struct Values {
+    /// By the place where the reading started: the end of the line, and the last word.
+    read: BTreeMap<usize, (usize, Option<usize>)>,
+}
+
+impl Values {
+    /// Whether one stands behind `at` in its line, or in the `LINES_BELOW` next ones.
+    fn are_behind(&mut self, text: &[u8], mut at: usize) -> bool {
+        for _ in 0..=LINES_BELOW {
+            let before = self.read.range(..=at).next_back();
+            let known = before.map(|(_, line)| *line).filter(|(end, _)| at <= *end);
+            let (end, last) = known.unwrap_or_else(|| {
+                let end = memchr::memchr(b'\n', &text[at..]).map_or(text.len(), |n| at + n);
+                let blank = |time: &Captures<'_>| vec![b' '; time[0].len()];
+                let line = TIME.replace_all(&text[at..end], blank);
+                let last = VALUE.find_iter(&line).last().map(|word| at + word.start());
+                self.read.insert(at, (end, last));
+                (end, last)
+            });
+            if last.is_some_and(|last| last >= at) {
+                return true;
+            }
+            if end == text.len() {
+                return false;
+            }
+            at = end + 1;
+        }
+        false
+    }
 }
 
 /// Whether what stands behind a secret name is a sentence, a path or a commit id.
 ///
 /// It is only that if nothing near it looks like a value, because the name can
 /// belong to that one.
-pub fn says_no_value(text: &[u8], found: &Found) -> bool {
+pub fn says_no_value(text: &[u8], found: &Found, values: &mut Values) -> bool {
     let value = &text[found.start..found.end];
-    let first = found.start.saturating_sub(NEAR_BYTES);
+    let first = found.start.saturating_sub(PLACE_BYTES);
     let line = memchr::memrchr(b'\n', &text[first..found.start]).map_or(first, |at| first + at + 1);
     let before = &text[line..found.start];
     if found.rule == "generic-api-key" && found.origin == Origin::Gitleaks {
@@ -107,7 +146,7 @@ pub fn says_no_value(text: &[u8], found: &Found) -> bool {
     if found.origin != Origin::SecretFilter || found.class == Class::Key {
         return false;
     }
-    let after = &text[found.end..text.len().min(found.end + NEAR_BYTES)];
+    let after = &text[found.end..text.len().min(found.end + PLACE_BYTES)];
     if found.rule == "generic-named-value" && is_parameter(before, value) {
         return true;
     }
@@ -119,18 +158,16 @@ pub fn says_no_value(text: &[u8], found: &Found) -> bool {
             || says && SENTENCE.is_match(after)
             || TICKET.is_match(&text[line..found.end])
     };
-    let mut near = after.split(|b| *b == b'\n').take(1 + LINES_BELOW);
-    // A path with a number is one in a sentence. In quotes it can be the value.
-    let is_quoted_number = matches!(before.last(), Some(b'"' | b'\''))
-        && value.iter().any(u8::is_ascii_digit)
-        && !value.ends_with(b"/id_ed25519");
+    // With a number, a path in quotes or of random letters can be the value.
+    let can_be_value = value.iter().any(u8::is_ascii_digit)
+        && !value.ends_with(b"/id_ed25519")
+        && (matches!(before.last(), Some(b'"' | b'\'')) || MIXED.is_match(value));
     // Words behind an open path can be a password with blanks.
     let is_alone = || {
         let is_file = ROOT.is_match(value) || !ASSIGNS.is_match(before);
-        (WORDS.is_match(value) && is_file && !is_quoted_number || says) && ENDS.is_match(after)
+        (WORDS.is_match(value) && is_file && !can_be_value || says) && ENDS.is_match(after)
     };
-    let looks_secret = |line: &[u8]| VALUE.is_match(&TIME.replace_all(line, &b""[..]));
-    (is_alone() || is_sentence()) && !near.any(looks_secret)
+    (is_alone() || is_sentence()) && !values.are_behind(text, found.end)
 }
 
 /// Whether a value is a parameter of the function that `before` begins, or a member
