@@ -177,15 +177,18 @@ and keep the built-in ones, use a [`secrets.toml`](#rules-for-secret-values).
 
 The rules find a value by its form or by the name in front of it. A password that is
 printed alone has neither. So Agent Guard also takes the values of its own
-environment variables, and masks them wherever they stand in the output of a tool or
-of `agent-guard exec`. It changes nothing about what is blocked before a command runs.
+environment variables, and masks them in the output of a tool or of
+`agent-guard exec`, whatever stands around them. It changes nothing about what is blocked before a command runs.
 
 A variable counts if its name ends in a word such as `PASSWORD`, `SECRET`, `TOKEN`,
 `CREDENTIAL`, `_KEY` or `_PASS`. An `S`, a number or an ending such as `_OLD` or
 `_PROD` can follow. These values are not masked, because ordinary text holds them too:
 
 - less than eight characters, or only one or two different ones;
-- a path, an address without a password, and a date of eight digits;
+- a path, which is every value that starts with `~/`, `./` or `../`, or that starts
+  with `/` and has no `+` or `=`. **A random key can look like that too, and is then
+  not masked**;
+- an address without a user name or password, and a date of eight digits;
 - a common word or default value, such as `disabled` or `changeme`;
 - the value that `HOME`, `USER`, `LOGNAME`, `HOSTNAME`, `SHELL` or `PWD` has too.
 
@@ -200,6 +203,7 @@ if the hook has the variable and the output holds the value as a whole:
 | Claude Code: a variable from `CLAUDE_ENV_FILE`, or one that only a startup file of the shell sets when you did not start Claude Code from a terminal | Commands get it and hooks do not |
 | Codex: a variable from `shell_environment_policy.set`, or one that only `.zshrc` sets when you did not start Codex from a terminal | Commands get it and hooks do not |
 | A value that is cut off, split over lines, spaced out, escaped or in another case | It is not the same text |
+| `agent-guard exec`: a value that is not valid UTF-8 | Values are compared as text, and the output still has the original bytes |
 
 The value stays in the memory of the check. Agent Guard writes it into no message, no
 file and no argument of another program. `AGENT_GUARD_KNOWN_VALUE_REDACT=off` in your

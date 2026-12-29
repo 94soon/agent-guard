@@ -26,7 +26,8 @@ computer.
 - **Before a tool runs**, it blocks a call that opens a protected file, prints or
   sends a secret, or writes one.
 - **After a tool ran**, it masks secret values in the output, before the model reads
-  them. The value of a variable such as `API_TOKEN` is masked wherever it stands.
+  them. The value of a variable such as `API_TOKEN` is masked also where it stands
+  alone, with [some exceptions](docs/configuration.md#values-of-secret-variables).
 - **Before a commit or push**, it looks for secret values in what would go to Git.
 
 It is one layer of protection. Keep GitHub Secret Scanning, Push Protection, review

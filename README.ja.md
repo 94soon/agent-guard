@@ -1,4 +1,4 @@
-<!-- translated-from: README.md; source-blob: ef550c96343001901e3f2298eb21cf29b3515f8b -->
+<!-- translated-from: README.md; source-blob: 8fbdca3e8422a5199ba94f042bd170075a739617 -->
 
 <p align="center">
   <a href="https://github.com/94soon/agent-guard/releases"><img src="docs/assets/icon.png" alt="Agent Guard icon" width="128" height="128"></a>
@@ -26,7 +26,7 @@
 Agent Guardは、Claude Code、Codex、Git hook、GitHub Actions、ターミナルで使えます。背後にサービスを持たない一つのプログラムで、何もコンピューターの外に送りません。
 
 - **ツールの実行前に**、保護対象ファイルを開く、秘密の値を出力する、送る、ファイルに書くといった呼び出しをブロックします。
-- **ツールの実行後に**、モデルが読む前に出力の秘密の値をマスクします。`API_TOKEN` のような変数の値は、出力のどこにあってもマスクします。
+- **ツールの実行後に**、モデルが読む前に出力の秘密の値をマスクします。`API_TOKEN` のような変数の値は、単独で出力されてもマスクしますが、[いくつかの例外](docs/configuration.md#values-of-secret-variables)（英語）があります。
 - **コミットやpushの前に**、Gitに入る内容から秘密の値を探します。
 
 複数の保護手段の一つとして使ってください。GitHub Secret Scanning、Push Protection、レビュー、適切な認証情報の管理は引き続き必要です。Agent Guardは秘密情報の保管庫、DLP、EDRではありません。

@@ -133,9 +133,9 @@ Masking has these limits:
   masked one does not fit the format of the tool, so Agent Guard keeps the format.
 - Only text is masked. The names of fields and the numbers in a result stay.
 - A value without a known shape or a telling name, such as `APP_SEED=…`, is not
-  found. The [values of secret variables](configuration.md#values-of-secret-variables)
-  are masked wherever they stand. With `AGENT_GUARD_DENY_READ_MODE=mask`, so are the
-  values of the `.env` files of the repository.
+  found. It is masked all the same if a secret variable has it, with the
+  [exceptions listed there](configuration.md#values-of-secret-variables), or with
+  `AGENT_GUARD_DENY_READ_MODE=mask` if a `.env` file of the repository has it.
 
 ## Hook time limits
 
