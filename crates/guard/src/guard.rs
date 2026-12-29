@@ -465,6 +465,12 @@ impl Guard {
                     self.host.writer()
                 )
             }
+            Some(Advice::Glob) => {
+                "\nA pattern in this command takes in such a file. Name the files that you mean, or \
+                 use a pattern that leaves it out, such as `*.md`. To search, name the folder: \
+                 `grep -rn TEXT .` runs without the protected files."
+                    .to_owned()
+            }
             None => String::new(),
         };
         block
@@ -619,7 +625,7 @@ fn commit_block(stop: Stop) -> Block {
             )
         }
         Stop::ChecksOff => Block::new(
-            Reason::SecretValue,
+            Reason::ChecksOff,
             "this command turns off the checks that the repository has for a commit or a push, \
              such as with `--no-verify`.\n\
              Run it without that. If a check fails, fix what it reports.",
@@ -673,7 +679,7 @@ mod tests {
         home: b"/h",
         cwd: b"/w",
         path: b"/usr/bin:/bin",
-        is_set: &|_| false,
+        variable: &|_| None,
     };
 
     #[test]
@@ -743,6 +749,11 @@ mod tests {
             let text = Block::new(reason, "why").to_string();
             assert!(text.starts_with(&first), "{text}");
         }
+        let first = commit_block(Stop::ChecksOff).to_string();
+        assert!(
+            first.contains("reason=checks_off; retry=after-fix\n"),
+            "{first}"
+        );
         let block = commit_block(Stop::Failed("x".to_owned()));
         assert_eq!(block.reason, Reason::CheckFailed);
         assert!(block.text.contains("in a terminal of their own"));

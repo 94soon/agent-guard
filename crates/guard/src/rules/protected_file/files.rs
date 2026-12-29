@@ -28,6 +28,8 @@ impl Source {
     pub const PROGRAM: Source = Source(2);
     /// Any file: a glob, a folder or the shell gives the name.
     pub const ANY: Source = Source(4);
+    /// A file that `sed -i` changes.
+    pub const EDITED: Source = Source(8);
 
     pub fn has(self, other: Source) -> bool {
         self.0 & other.0 != 0
@@ -721,6 +723,14 @@ impl Files {
             }
         }
         self.copies(&command.nodes, text, content);
+        if !written_in_place(command).is_empty() {
+            // `perl` may do anything with its words.
+            let files = words_of(command).filter(|w| matches!(w.role, Role::Read | Role::Unknown));
+            for path in files.filter_map(literal) {
+                let name = basename(path).to_ascii_lowercase();
+                self.held.entry(name).or_default().add(Source::EDITED);
+            }
+        }
         self.input = outer;
         printed
     }
@@ -859,8 +869,8 @@ impl Files {
                 }
             }
         }
-        // The copy of a copy.
-        self.held_anywhere.add(held);
+        // The copy of a copy. That a file was edited says nothing of another one.
+        self.held_anywhere.add(Source(held.0 & !Source::EDITED.0));
     }
 
     // Follows the words of a command, and says what it may print.
@@ -907,6 +917,10 @@ impl Files {
                 self.assign(word, text, from);
             }
         }
+        for list in lists_of_files(command, name) {
+            let names = self.holds(list);
+            self.name(Source(names.0 & Source::EDITED.0));
+        }
         self.give(b"_", words);
         if name == b"exec" {
             self.exec.add(stdin);
@@ -915,7 +929,10 @@ impl Files {
         let is_shell = is_one_of(name, "sh bash dash zsh ksh ash");
         // Names, or commands, from the standard input.
         if by_xargs || is_shell && !has_script {
-            self.name(stdin);
+            // These open no file that they get the name of.
+            let is_shut = is_one_of(name, "echo printf ls stat rm mkdir touch basename dirname");
+            let kept = if is_shut { !Source::EDITED.0 } else { !0 };
+            self.name(Source(stdin.0 & kept));
         }
         match name {
             b"$" => {
@@ -1094,6 +1111,53 @@ impl Files {
 // Whether a name goes on at this byte of a word.
 fn is_in_name(byte: &u8) -> bool {
     is_plain(&[*byte]) || b"*?".contains(byte)
+}
+
+/// The texts that `sed -i 's/a/TEXT/' FILE` puts into its files.
+pub(super) fn written_in_place(command: &Command) -> Vec<&[u8]> {
+    // `-i`, `-Ei.bak` and `-pi`, but not `-Mstrict`.
+    let is_in_place = |w: &Word| match literal(w) {
+        Some([b'-', b'-', name @ ..]) => name.starts_with(b"in-place"),
+        Some([b'-', letters @ ..]) => letters.split(|b| *b == b'i').next().is_some_and(|flags| {
+            flags.len() < letters.len() && flags.iter().all(|b| b"nErsuzpwla0".contains(b))
+        }),
+        _ => false,
+    };
+    let is_editor = matches!(&command.name, Fact::Known(name) if is_one_of(name, "sed gsed perl"));
+    if !is_editor || !words_of(command).any(is_in_place) {
+        return Vec::new();
+    }
+    let is_script = |w: &&Word| matches!(w.role, Role::Program("sed" | "perl"));
+    let scripts = words_of(command).filter(is_script);
+    let parts = scripts
+        .filter_map(literal)
+        .flat_map(|script| script.split(|b| b";\n".contains(b)));
+    let written = parts.filter_map(|part| {
+        let start = part.iter().take_while(|b| b"0123456789$, ".contains(b));
+        match &part[start.count()..] {
+            [b's', end, rest @ ..] => rest.split(|b| b == end).nth(1),
+            _ => None,
+        }
+    });
+    written.collect()
+}
+
+// The files from which a command takes the names of the files to open.
+fn lists_of_files<'c>(command: &'c Command, name: &[u8]) -> Vec<&'c [u8]> {
+    let mut options = vec![&b"--files-from"[..]];
+    if is_one_of(name, "tar bsdtar gtar") {
+        options.push(b"-T");
+    }
+    if name == b"xargs" || command.has_wrapper("xargs") {
+        options.extend([&b"-a"[..], b"--arg-file"]);
+    }
+    let words: Vec<_> = words_of(command).filter_map(literal).collect();
+    let behind = words.windows(2).filter(|w| options.contains(&w[0]));
+    let within = words.iter().filter_map(|word| {
+        let (option, value) = word.split_at(word.iter().position(|b| *b == b'=')?);
+        options.contains(&option).then_some(&value[1..])
+    });
+    behind.map(|w| w[1]).chain(within).collect()
 }
 
 /// Whether these nodes are a command of git, with nothing in front of it.

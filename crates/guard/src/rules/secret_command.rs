@@ -8,7 +8,7 @@ mod jq;
 mod parts;
 mod spread;
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, LazyCell, RefCell};
 use std::collections::HashMap;
 
 use cmdfacts::{Command, Fact, Item, Kind, Node, Part, Role, Word, assigns, output, visit};
@@ -477,6 +477,7 @@ fn of_command(command: &Command, sort: Sort, after: &[Node], text: &[u8]) -> Opt
         }
         words.push(value);
     }
+    let all: Vec<&[u8]> = words.iter().map(Vec::as_slice).collect();
     starts.into_iter().find_map(|at| {
         let name = match &words[at][..] {
             // `cp a build/env`: programs stand in a folder of their own.
@@ -484,7 +485,7 @@ fn of_command(command: &Command, sort: Sort, after: &[Node], text: &[u8]) -> Opt
             path => text::basename(path),
         };
         let name = name.to_vec();
-        let args: Vec<&[u8]> = words[at + 1..].iter().map(Vec::as_slice).collect();
+        let args = &all[at + 1..];
         // `env` is the name of a folder too: `docker exec x env`, `rm -r env`. A
         // message can say `now printenv HOME is blocked`.
         let is_run = || match sort {
@@ -505,10 +506,10 @@ fn of_command(command: &Command, sort: Sort, after: &[Node], text: &[u8]) -> Opt
         if is_named {
             return Some(Leak::Environment);
         }
-        if name == b"curl" && gives_password(&args) {
+        if name == b"curl" && gives_password(args) {
             return Some(Leak::Password);
         }
-        reads_store(&name, &args).then_some(Leak::Store)
+        reads_store(&name, args).then_some(Leak::Store)
     })
 }
 
@@ -837,11 +838,11 @@ fn reads_store(name: &[u8], args: &[&[u8]]) -> bool {
     {
         return true;
     }
-    let operands: Vec<&[u8]> = args
-        .iter()
-        .copied()
-        .filter(|arg| !arg.starts_with(b"-"))
-        .collect();
+    // Few names need them, and any word of a text may be one.
+    let operands = LazyCell::new(|| {
+        let operands = args.iter().copied().filter(|arg| !arg.starts_with(b"-"));
+        operands.collect::<Vec<&[u8]>>()
+    });
     let any = |parts: &[&str]| {
         args.iter()
             .any(|arg| parts.iter().any(|part| text::holds(arg, part.as_bytes())))

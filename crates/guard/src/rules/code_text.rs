@@ -92,12 +92,20 @@ impl Language {
     }
 
     // By the first line of a script: `#!/usr/bin/env python3`.
-    fn of_first_line(text: &[u8]) -> Option<Self> {
+    fn of_first_line(text: &[u8]) -> Option<Code> {
         let line = text.strip_prefix(b"#!")?;
         // The line of a `printf` ends with `\n` as it is written.
         let line = line.split(|b| b"\n\\'\"".contains(b)).next()?;
         let is_uv = || holds(line, b"uv run").then_some(Python);
-        Self::named_in(line).or_else(is_uv)
+        let language = Self::named_in(line).or_else(is_uv)?;
+        let mut words = line
+            .split(u8::is_ascii_whitespace)
+            .map(basename)
+            .filter(|word| !word.is_empty() && !is_one_of(word, "env -S"));
+        Some(Code {
+            is_known: words.next().is_some_and(is_interpreter),
+            ..in_file(language)
+        })
     }
 
     fn options(self) -> Options {
@@ -126,18 +134,28 @@ impl Language {
     }
 }
 
+// Whether a program of this name reads nothing but its language: `ipython` also
+// takes lines for a shell.
+fn is_interpreter(name: &[u8]) -> bool {
+    Language::of_program(name).is_some() && !name.starts_with(b"ipython")
+}
+
 /// Whether a text names a program that could run a file for its name.
 pub(crate) fn names_interpreter(text: &[u8]) -> bool {
     Language::named_in(text).is_some()
 }
 
 /// A text that is code.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Code {
     pub language: Language,
     /// Whether the command gives it to the interpreter. Else it stands in a
     /// file, and something has to run that first.
     pub is_run: bool,
+    /// Whether what reads it is that interpreter for sure. Else a word of the
+    /// command only has its name, which users, hosts and folders have too, or
+    /// it also takes lines for a shell, as `ipython` does.
+    pub is_known: bool,
 }
 
 /// The texts of a command that are code, each by its word.
@@ -194,7 +212,7 @@ struct Finder<'a> {
     bodies: HashMap<(*const u8, usize), &'a Body>,
     words: HashMap<*const Word, Code>,
     /// The names of the files and the variables whose text is code.
-    files: HashMap<Vec<u8>, Language>,
+    files: HashMap<Vec<u8>, Code>,
     variables: HashMap<Vec<u8>, Code>,
     /// An interpreter runs a file whose name only the shell knows.
     any_file: Option<Language>,
@@ -210,6 +228,7 @@ struct Finder<'a> {
 /// What an interpreter is given.
 struct Given<'a> {
     language: Language,
+    is_known: bool,
     code: Vec<&'a Word>,
     file: Option<&'a Word>,
     reads_input: bool,
@@ -224,7 +243,8 @@ impl<'a> Finder<'a> {
         });
         let words: Vec<&'a Word> = words.collect();
         // `A=(python3 -c CODE)`, or `A=(-c CODE); python3 "${A[@]}"`
-        let language = words.first().and_then(|w| match literal(w)? {
+        let first = words.first().filter(|w| w.role != Role::Name);
+        let language = first.and_then(|w| match literal(w)? {
             [b'-', ..] => self.any_file,
             word => Language::of_program(basename(word)),
         });
@@ -232,6 +252,7 @@ impl<'a> Finder<'a> {
             let code = Some(Code {
                 language,
                 is_run: true,
+                is_known: false,
             });
             let given = given(language, &words, text, false);
             given.code.iter().for_each(|w| self.mark(w, text, code));
@@ -255,8 +276,8 @@ impl<'a> Finder<'a> {
                 // The words of a loop and of an array.
                 Kind::Word(word) => self.mark(word, text, out),
                 Kind::Body(body) => {
-                    let language = Language::of_first_line(&text[body.text.span.clone()]);
-                    self.mark(&body.text, text, language.map(in_file));
+                    let code = Language::of_first_line(&text[body.text.span.clone()]);
+                    self.mark(&body.text, text, code);
                 }
                 _ => {}
             }
@@ -278,7 +299,7 @@ impl<'a> Finder<'a> {
                 if !command.trusted {
                     let mut names = output::after_name(command);
                     let named = names.find_map(|w| self.language_of(&file_name(w, text)));
-                    out = out.or(named.map(in_file));
+                    out = out.or(named);
                 }
             }
             let is_run = matches!(&node.kind, Kind::Command(command)
@@ -316,12 +337,8 @@ impl<'a> Finder<'a> {
             }
             _ => return None,
         };
-        let run = |language| Code {
-            language,
-            is_run: true,
-        };
         if let Some(given) = self.interpreter(command, text) {
-            return given.reads_input.then_some(run(given.language));
+            return given.reads_input.then_some(given.run());
         }
         // `ssh h 'cat > a.py; python3 a.py'`
         if let Some(code) = self.written_to(&command.nodes, text) {
@@ -344,7 +361,11 @@ impl<'a> Finder<'a> {
         }
         let scripts = scripts_of(command, text).into_iter().flatten();
         let mut named = scripts.filter_map(|w| Language::named_in(&text[w.span.clone()]));
-        named.next().map(run)
+        named.next().map(|language| Code {
+            language,
+            is_run: true,
+            is_known: false,
+        })
     }
 
     fn command(&mut self, command: &'a Command, text: &'a [u8], out: Option<Code>) {
@@ -356,10 +377,8 @@ impl<'a> Finder<'a> {
         let given = self.interpreter(command, text);
         let args = || output::after_name(command);
         if let Some(given) = given {
-            let code = Some(Code {
-                language: given.language,
-                is_run: true,
-            });
+            let run = given.run();
+            let code = Some(run);
             for word in given.code {
                 self.mark(word, text, code);
                 let said = &text[word.span.clone()];
@@ -381,7 +400,7 @@ impl<'a> Finder<'a> {
                 } else if name.contains(&b'$') || name == b"{}" {
                     self.run_any(given.language);
                 }
-                self.file(name, given.language);
+                self.file(name, run);
             }
             return;
         }
@@ -395,6 +414,7 @@ impl<'a> Finder<'a> {
                 self.passes_arguments(Code {
                     language,
                     is_run: true,
+                    is_known: false,
                 });
             }
         }
@@ -407,7 +427,7 @@ impl<'a> Finder<'a> {
             Language::of_first_line(raw?)
         };
         let prints = matches!(name, b"echo" | b"printf");
-        let named = || args().find_map(|w| is_first_line(&w)).map(in_file);
+        let named = || args().find_map(|w| is_first_line(&w));
         self.copies(command, name, text);
         let code = out.or_else(|| prints.then(named)?);
         if code.is_none() {
@@ -419,7 +439,7 @@ impl<'a> Finder<'a> {
                 _ if prints => self.mark(word, text, code),
                 Role::Read => {
                     if let Some(code) = code {
-                        self.file(file_name(word, text), code.language);
+                        self.file(file_name(word, text), code);
                     }
                 }
                 _ => {}
@@ -446,9 +466,9 @@ impl<'a> Finder<'a> {
         let Some((last, from)) = names.split_last() else {
             return;
         };
-        if let Some(language) = self.language_of(last) {
+        if let Some(code) = self.language_of(last) {
             for name in from {
-                self.file(name.clone(), language);
+                self.file(name.clone(), code);
             }
         }
     }
@@ -477,13 +497,19 @@ impl<'a> Finder<'a> {
         };
         let behind = words.skip_while(|w| !is_tee(w)).skip(1);
         let mut names = written(nodes, text).chain(behind);
-        names
-            .find_map(|w| self.language_of(&file_name(w, text)))
-            .map(in_file)
+        names.find_map(|w| self.language_of(&file_name(w, text)))
     }
 
-    fn language_of(&self, name: &[u8]) -> Option<Language> {
-        let named = || Language::of_file(name).or_else(|| self.files.get(name).copied());
+    // What reads the file of this name.
+    fn language_of(&self, name: &[u8]) -> Option<Code> {
+        let guess = |language| Code {
+            is_known: false,
+            ..in_file(language)
+        };
+        let named = || {
+            let given = self.files.get(name).copied();
+            Language::of_file(name).map(in_file).or(given)
+        };
         let is_loaded = |(code, _): &&(&[u8], Language)| {
             let quotes = [b"'", b"\""];
             !name.is_empty() && quotes.iter().any(|q| holds(code, &[name, &q[..]].concat()))
@@ -495,7 +521,7 @@ impl<'a> Finder<'a> {
                 .map(|(_, language)| *language)
         };
         let any = || self.any_file.filter(|_| !is_text_name(name));
-        named().or_else(loaded).or_else(any)
+        named().or_else(|| loaded().or_else(any).map(guess))
     }
 
     fn passes_arguments(&mut self, code: Code) {
@@ -508,10 +534,11 @@ impl<'a> Finder<'a> {
         self.any_file.get_or_insert(language);
     }
 
-    fn file(&mut self, name: Vec<u8>, language: Language) {
+    fn file(&mut self, name: Vec<u8>, code: Code) {
         // Its ending says more than the program: `python3 build.js`.
         if !name.is_empty() && !self.files.contains_key(&name) {
-            self.files.insert(name, language);
+            let is_run = false;
+            self.files.insert(name, Code { is_run, ..code });
             self.grew = true;
         }
     }
@@ -533,7 +560,7 @@ impl<'a> Finder<'a> {
                 b"<" => {
                     self.inside(&redirect.target.pieces, text, code);
                     if let Some(code) = code {
-                        self.file(file_name(&redirect.target, text), code.language);
+                        self.file(file_name(&redirect.target, text), code);
                     }
                 }
                 _ => {}
@@ -545,12 +572,12 @@ impl<'a> Finder<'a> {
     fn mark(&mut self, word: &'a Word, text: &'a [u8], code: Option<Code>) {
         let Some(code) = code else { return };
         let key = std::ptr::from_ref(word);
-        if self
-            .words
-            .get(&key)
-            .is_none_or(|k| code.is_run && !k.is_run)
-        {
-            self.words.insert(key, code);
+        let old = self.words.get(&key).copied();
+        let mut new = old.filter(|old| old.is_run || !code.is_run).unwrap_or(code);
+        // Each program that reads it has to be known.
+        new.is_known = code.is_known && old.is_none_or(|old| old.is_known);
+        if old != Some(new) {
+            self.words.insert(key, new);
             self.grew = true;
         }
         self.inside(&word.pieces, text, Some(code));
@@ -601,7 +628,10 @@ impl<'a> Finder<'a> {
         let mut unknown = None;
         if let Fact::Known(name) = &command.name {
             if let Some(language) = Language::of_program(name) {
-                return Some(given(language, &words, text, from_xargs));
+                return Some(Given {
+                    is_known: is_interpreter(name),
+                    ..given(language, &words, text, from_xargs)
+                });
             }
         } else {
             // `"$PYTHON" -c CODE`
@@ -626,7 +656,16 @@ impl<'a> Finder<'a> {
                     is_one.then(|| Language::named_in(&raw))?
                 }
             };
-            Some(given(language?, &words[at + 1..], text, from_xargs))
+            // `docker run python:3 python3 -c CODE`
+            let is_sure = |at: usize| {
+                let word = words.get(at).and_then(|w| literal(w));
+                word.is_some_and(|word| is_interpreter(basename(word)))
+                    && starts(command, &words[..at])
+            };
+            Some(Given {
+                is_known: is_sure(at) || is_sure(at + 1),
+                ..given(language?, &words[at + 1..], text, from_xargs)
+            })
         });
         // `p=python3; $p -c CODE`
         named.or_else(|| by_uv(command, &words)).or_else(|| {
@@ -634,6 +673,26 @@ impl<'a> Finder<'a> {
             Some(given(of_nodes(nodes, around)?, words, text, from_xargs))
         })
     }
+}
+
+// Whether a command starts the program behind these words of it for sure:
+// `docker exec -i c python3`, `uv run python`. An option may take that word.
+fn starts(command: &Command, words: &[&Word]) -> bool {
+    let Fact::Known(name) = &command.name else {
+        return false;
+    };
+    let words: Vec<_> = words.iter().map(|w| literal(w).unwrap_or(b"-")).collect();
+    let is_value = words
+        .last()
+        .is_some_and(|w| w.starts_with(b"-") && !is_one_of(w, "-- -y --yes"));
+    let has = |word: &[u8]| words.iter().any(|w| *w == word);
+    !is_value
+        && match &name[..] {
+            b"docker" | b"podman" | b"nerdctl" | b"kubectl" | b"oc" => has(b"exec") || has(b"run"),
+            b"uv" | b"poetry" | b"pipenv" | b"pdm" | b"rye" | b"hatch" => has(b"run"),
+            b"npx" | b"bunx" | b"pnpx" => true,
+            _ => false,
+        }
 }
 
 // `uv run -` and `uv run --script FILE` start python, which no word names.
@@ -660,6 +719,7 @@ fn by_uv<'a>(command: &Command, words: &[&'a Word]) -> Option<Given<'a>> {
     let reads_input = matches!(literal(first), Some(b"-" | b"/dev/stdin"));
     (is_script || reads_input).then(|| Given {
         language: Python,
+        is_known: true,
         code: Vec::new(),
         file: Some(first).filter(|_| !reads_input),
         reads_input,
@@ -676,6 +736,17 @@ fn in_file(language: Language) -> Code {
     Code {
         language,
         is_run: false,
+        is_known: true,
+    }
+}
+
+impl Given<'_> {
+    fn run(&self) -> Code {
+        Code {
+            language: self.language,
+            is_run: true,
+            is_known: self.is_known,
+        }
     }
 }
 
@@ -692,6 +763,7 @@ fn given<'a>(language: Language, words: &[&'a Word], text: &[u8], from_xargs: bo
     let options = language.options();
     let mut given = Given {
         language,
+        is_known: false,
         code: Vec::new(),
         file: None,
         reads_input: false,
@@ -706,7 +778,9 @@ fn given<'a>(language: Language, words: &[&'a Word], text: &[u8], from_xargs: bo
     let mut has_code = false;
     while let Some(word) = words.next() {
         let said = said(word);
-        if std::mem::take(&mut is_next) {
+        // `deno eval -p CODE`
+        let is_option = language == Js && is_one_of(&said, "-p --print");
+        if !is_option && std::mem::take(&mut is_next) {
             given.code.push(word);
             has_code = true;
             // `parallel python3 -c ::: CODE`

@@ -52,7 +52,7 @@ impl Place {
             home: &bytes(&self.0.path().join("h")),
             cwd: &bytes(&self.0.path().join("w")),
             path: PATH,
-            is_set: &|name| name == set.as_bytes(),
+            variable: &|name| (name == set.as_bytes()).then(|| b"1".to_vec()),
         };
         guard.check_command(command, &world)
     }

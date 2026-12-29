@@ -10,6 +10,7 @@ mod guess;
 #[cfg(test)]
 mod tests;
 
+use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
@@ -21,19 +22,21 @@ use cmdfacts::glob::meets;
 use cmdfacts::output::{self, Runs};
 use cmdfacts::text::{basename, find, is_name_byte, is_one_of, name_len};
 use cmdfacts::{
-    Body, Command, Cwd, Fact, Kind, Made, Node, Part, Piece, Quote, Role, Script, Shape, Value,
-    Word, assigns, braces, can_open, clean, enters, is_inert, is_listed, literal, names_in, quote,
-    walk, words_of,
+    Body, Command, Cwd, Fact, Item, Kind, Made, Node, Part, Piece, Quote, Role, Script, Shape,
+    Value, Word, assigns, braces, can_open, clean, enters, is_inert, is_listed, literal, names_in,
+    quote, visit, walk, words_of,
 };
 use indexmap::IndexSet;
 
 use self::dirs::Dirs;
-use self::files::{Copied, Files, Rest, Source, may_open, names_git};
+use self::files::{Copied, Files, Rest, Source, may_open, names_git, written_in_place};
 use crate::folders::git_is_led;
 use crate::lists::{is_exempt, normalize};
 use crate::names::{Names, unquoted};
 use crate::reading::Reading;
-use crate::rules::code_text::{Codes, names_interpreter};
+use crate::rules::code_text::{Codes, Language, names_interpreter};
+use crate::rules::env_reads::without_reads;
+use crate::rules::program_text::{if_it_opens_nothing, without_calls, without_members};
 use crate::rules::shell_text::{Scripts, is_shell, runs_words};
 use crate::world::{self, World};
 
@@ -53,6 +56,8 @@ pub enum Advice {
     CopyNew,
     /// A redirection onto the name.
     WriteTool,
+    /// A pattern that takes in more than the command means.
+    Glob,
 }
 
 /// The first protected name for which a command blocks.
@@ -167,6 +172,8 @@ struct Uses {
     fed_shell: bool,
     /// Something may run a word, a variable or a file as shell code.
     runs_text: bool,
+    /// A command may be another one than its name says.
+    renames: bool,
     /// How many commands `xargs` runs.
     by_xargs: usize,
     /// `$_` stands for the last word of the command before.
@@ -239,6 +246,7 @@ impl Uses {
 
     fn command(&mut self, command: &Command, text: &[u8]) {
         self.runs |= may_run(command, text);
+        self.renames |= !command.trusted;
         let redirects = || {
             let redirect = |n: &Node| matches!(n.kind, Kind::Redirect(_));
             command.nodes.iter().any(redirect)
@@ -495,11 +503,11 @@ impl Judge<'_> {
             self.hit = self.named_in_parts();
         }
         if let Some(text) = self.glob.take() {
-            self.found(&Out::Loose, text, None);
+            self.found(&Out::Loose, text, Some(Advice::Glob));
         }
         // The shell runs what stands in the prompt of `set -x`, and a program
         // sees the variables that were exported before.
-        let is_set = self.world.is_set;
+        let is_set = |name: &[u8]| self.world.is_set(name);
         let used = |opened: &HashSet<Vec<u8>>, names: &[Vec<u8>]| {
             let mut names = names.iter();
             names.any(|name| opened.contains(name) || name == b"PS4" || is_set(name))
@@ -831,7 +839,7 @@ impl Judge<'_> {
         let is_given = |name: Option<&[u8]>| {
             files.may_name(self.at, name)
                 || (rest.programs || rest.git || rest.fetches)
-                    && files.is_in_environment(name, self.world.is_set)
+                    && files.is_in_environment(name, &|name| self.world.is_set(name))
         };
         // A hook that was there before may run it, as it may any script. What git
         // itself prints is no script of its own hooks.
@@ -919,6 +927,13 @@ impl Judge<'_> {
                 self.names.is_script = false;
             }
         }
+        // `sed -i 's/a/NAME/' LIST; xargs cat < LIST`
+        for name in written_in_place(command) {
+            let is_name = !name.iter().any(u8::is_ascii_whitespace) && self.names.held(name);
+            if is_name && self.files().rest(self.at).names.has(Source::EDITED) {
+                self.found(&Out::Loose, name.to_vec(), None);
+            }
+        }
         // An operand xargs adds can be `-e`, or a file of the list.
         let xargs = command.has_wrapper("xargs");
         let last = words_of(command).last();
@@ -1001,8 +1016,12 @@ impl Judge<'_> {
             names.has(Source::PROGRAM) || names.has(Source::ANY)
         };
         let alone = command.name == Fact::Known(Vec::new());
+        // `deno eval CODE`, `node -pe CODE`
+        let is_js = matches!(&command.name, Fact::Known(name) if is_one_of(name, "node nodejs deno bun"))
+            && self.codes.get(word).is_some_and(|code| code.is_run);
         // It may be a file.
-        if matches!(word.role, Role::Unknown | Role::Option) && self.names.are_protected() {
+        if matches!(word.role, Role::Unknown | Role::Option) && !is_js && self.names.are_protected()
+        {
             if let Some(held) = self.names_file(word) {
                 self.found(&Out::Loose, held, None);
             }
@@ -1048,9 +1067,20 @@ impl Judge<'_> {
                 self.text(word, text, &Out::Shell);
             }
             Role::Name if !alone && literal(word).is_none() => self.text(word, text, &Out::Shell),
-            Role::Program(language) if !several && !opens_files(language, word) => {
+            // The scripts of perl are one program.
+            Role::Program(language)
+                if !several
+                    && !words_of(command).any(|w| {
+                        (language == "perl" || w.span == word.span)
+                            && w.role == word.role
+                            && opens_files(language, w)
+                    }) =>
+            {
                 self.text(word, text, out);
             }
+            Role::Program(_)
+                if !several && matches!(out, Out::Text) && self.names_nothing(word) => {}
+            Role::Unknown if self.is_only_given(word, command, text) => self.text(word, text, out),
             Role::Read => {
                 let read = printed_into(word, text, input);
                 // Of the rest, `sed -i` changes a file and `mv` removes one.
@@ -1087,6 +1117,41 @@ impl Judge<'_> {
             }
             _ => self.text(word, text, &Out::Loose),
         }
+    }
+
+    // Whether a word is an argument of a script here that runs none of them and
+    // writes no file: `sh -c 'echo "$1"' x WORD`. It may print them.
+    fn is_only_given(&self, word: &Word, command: &Command, text: &[u8]) -> bool {
+        let runs_no_word = |script: &Script| {
+            let mut uses = Uses::default();
+            uses.script(Some(script), text);
+            let mut writes = false;
+            visit(script, text, &mut |item, text| {
+                if let Item::Nodes(nodes) = item {
+                    writes |= written(nodes, text).next().is_some();
+                }
+            });
+            !uses.runs_text && uses.by_xargs == 0 && !writes
+        };
+        !self.names.are_protected()
+            && literal(word).is_some()
+            && matches!(&command.name, Fact::Known(name) if is_one_of(name, "sh bash dash zsh ksh ash"))
+            && words_of(command)
+                .take_while(|w| w.span != word.span)
+                .find_map(|w| w.script.as_ref())
+                .is_some_and(runs_no_word)
+    }
+
+    // Whether a program opens nothing, and holds no name of a protected file but
+    // as a pattern or an ending of names.
+    fn names_nothing(&mut self, word: &Word) -> bool {
+        let (Some(text), Some(code)) = (literal(word), self.codes.get(word)) else {
+            return false;
+        };
+        self.names.are_protected()
+            && code.is_known
+            && if_it_opens_nothing(&text[word.from..], code.language, self.names.lists)
+                .is_some_and(|text| !self.names.held(&text))
     }
 
     // Whether the last commit already shows what the command would.
@@ -1385,6 +1450,15 @@ impl Judge<'_> {
     }
 
     fn is_exempt(&self, name: &[u8]) -> bool {
+        // `:(glob)env.d.ts` of git
+        let is_magic = |b: &u8| b.is_ascii_lowercase() || *b == b',';
+        let name = match name.strip_prefix(b":(") {
+            Some(rest) => {
+                let len = rest.iter().take_while(|b| is_magic(b)).count();
+                rest[len..].strip_prefix(b")").unwrap_or(name)
+            }
+            None => name,
+        };
         let path = normalize(name, self.world.home);
         is_exempt(&path) && !self.names.lists.protects(&path)
     }
@@ -1421,14 +1495,40 @@ impl Judge<'_> {
                 || self.names.held(&decoded))
             .then_some(shown);
         };
+        let code = self.codes.get(word).filter(|code| code.is_known);
+        let language = code
+            .map(|code| code.language)
+            .filter(|_| !self.uses.renames);
+        // Only the text of a here-document ends with a line.
+        let is_word = !text[..word.span.end].ends_with(b"\n");
         values.iter().find_map(|value| {
             let held = if value.globs.is_empty() {
-                !self.is_exempt(&value.bytes[word.from..]) && self.names.held(&value.bytes)
+                !self.is_exempt(&value.bytes[word.from..])
+                    && self.names.held(&value.bytes)
+                    && (!self.names.are_protected() || {
+                        let text = &value.bytes;
+                        let is_js = language == Some(Language::Js);
+                        let left = is_js.then(|| without_reads(text, is_word));
+                        let text = left.flatten().map_or(Cow::Borrowed(text), Cow::Owned);
+                        let left = language.and_then(|known| without_members(&text, known));
+                        let left = left.unwrap_or_else(|| self.without_calls(&text));
+                        self.names.held(&left)
+                    })
             } else {
                 self.names.globs(&live(value))
             };
             held.then(|| value.bytes.clone())
         })
+    }
+
+    fn without_calls(&self, text: &[u8]) -> Vec<u8> {
+        let now = &self.dirs.now;
+        let is_file = |name: &[u8]| {
+            let name = OsStr::from_bytes(name);
+            let mut dirs = now.dirs.iter().map(|dir| Path::new(OsStr::from_bytes(dir)));
+            now.unsure || dirs.any(|dir| dir.join(name).symlink_metadata().is_ok())
+        };
+        without_calls(text, is_file)
     }
 
     // The commands in the substitutions of a word that goes to `out`, and the
@@ -1731,7 +1831,12 @@ fn leaves_out(word: &Word, command: &Command) -> bool {
         Role::Pattern if word.from > 0 => (0, &[b"--exclude", b"--ignore"]),
         _ => return false,
     };
-    literal(word).is_some_and(|value| marks.iter().any(|m| value[from..].starts_with(m)))
+    // What the shell finds for `!*.env` starts with the mark as well.
+    let is_marked = |value: &Value| {
+        let rest = value.bytes.get(from..).unwrap_or_default();
+        marks.iter().any(|m| rest.starts_with(m))
+    };
+    matches!(&word.value, Fact::Known(values) if values.iter().all(is_marked))
 }
 
 fn is_git_grep(command: &Command) -> bool {

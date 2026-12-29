@@ -38,7 +38,7 @@ fn full(text: &[u8]) -> Script {
         home: b"/h",
         cwd: b"/w",
         path: b"/usr/bin:/bin",
-        is_set: &|_| false,
+        variable: &|_| None,
         is_placed: &|name| name.ends_with(b".example"),
         disk: &NoDisk,
     };

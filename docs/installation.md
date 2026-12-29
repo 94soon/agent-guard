@@ -48,6 +48,10 @@ does not run a hook that you have not trusted, and an update makes this necessar
 again. `agent-guard doctor` tells when hooks wait for your trust. Set
 `AGENT_GUARD_CODEX_TRUST_CHECK=off` to leave this check out.
 
+`codex exec` says nothing about hooks that wait for your trust. It runs every command
+without them, also after an update. Before you use it, run `agent-guard doctor` and
+look for the line `Codex trusts the hooks`.
+
 A plugin does not put `agent-guard` on your `PATH`. Its program is
 `~/.claude/plugins/cache/agent-guard/agent-guard/current/bin/agent-guard`.
 

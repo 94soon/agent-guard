@@ -154,7 +154,7 @@ mod tests {
             home: home.as_os_str().as_bytes(),
             cwd: folder.path().as_os_str().as_bytes(),
             path: b"/usr/bin:/bin",
-            is_set: &|_| false,
+            variable: &|_| None,
         };
         let lists = Lists::default();
         let left_out = |input: Value| left_out(&input, &lists, &world);

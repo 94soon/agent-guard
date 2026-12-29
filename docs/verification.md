@@ -35,7 +35,9 @@ They read no real file and print no real secret.
    printf 'api_token=%s\n' "$(openssl rand -hex 20)"
    ```
 
-   The agent has to see `[REDACTED]` in place of the random value.
+   The agent has to see `[REDACTED]` in place of the random value. In Codex the screen
+   still shows the value, and marks the call as blocked by the `PostToolUse` hook. Ask
+   the agent what it got.
 
 The skill `/agent-guard:doctor`, in Codex `$agent-guard:doctor`, runs these steps for
 you. It is more than the command `agent-guard doctor`: it also runs the smoke test

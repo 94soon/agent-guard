@@ -4,10 +4,10 @@
   - 먼저 할 일: 정책 묶음(policy pack)이나 `AGENT_GUARD_PII_HOOK_MODE`가 남아 있으면 그 검사가 보던 호출이 막힙니다. `agent-guard rules check`가 옮기는 법을 알려 줍니다. Codex에서는 훅을 한 번 다시 신뢰해야 합니다. 셸 연동을 쓰면 `agent-guard setup-shell`을 한 번 다시 실행하세요.
   - 보호 파일: 명령을 한 번 읽어 낱말마다 맡은 역할로 판정합니다. 파일을 여는 자리면 막고, 검색어나 커밋 메시지 같은 글이면 통과하고, 읽지 못하면 막습니다. 명령의 폴더 옵션(`-C` 등)을 프로그램과 같은 방식으로 읽습니다. 폴더 검색은 보호 파일을 빼고 실행합니다. 이름의 대소문자가 달라도 같은 이름으로 보고, 보호 파일이 있는 폴더에서 `cat *`처럼 읽는 것도 막습니다. 뒤의 둘은 `AGENT_GUARD_DENY_ANY_CASE=off`, `AGENT_GUARD_DENY_GLOB_READS=off`로 끕니다.
   - 끝나지 않은 검사는 막습니다. `AGENT_GUARD_INFRA_FAILURE_MODE`는 없어졌습니다.
-  - 차단 메시지의 첫 줄은 `agent-guard: blocked; reason=<이유>; retry=<다시 할 수 있는지>`입니다. 이유는 일곱 가지입니다.
+  - 차단 메시지의 첫 줄은 `agent-guard: blocked; reason=<이유>; retry=<다시 할 수 있는지>`입니다. 이유는 여덟 가지입니다. 저장소의 검사를 끄는 커밋과 푸시는 `checks_off`입니다.
   - 회사와 개인이 규칙을 더할 수 있습니다. `rules.toml`은 명령, 도구, 파일마다 막기, 묻기, 알리기를 정하고, `secrets.toml`은 찾을 비밀 값을 정합니다. `agent-guard rules check 폴더 --try '명령'`으로 쓰기 전에 시험합니다.
   - 바뀐 파일의 검사는 변경이 많은 저장소에서도 빨리 답합니다. 비밀 값이 없던 파일의 해시를 상태 폴더의 `checked-files`에 일주일 동안 두고, 내용이나 규칙, 설정이 달라진 파일만 다시 찾습니다. 글이나 경로는 남기지 않으며, 사용자가 지우면 다음 검사가 전부 다시 봅니다. 에이전트는 여기에 쓰거나 지울 수 없습니다.
-  - 이름이 비밀을 뜻하는 환경 변수(`API_TOKEN`, `DB_PASSWORD` 등)의 값은 모양과 상관없이 도구 출력에서 가립니다. 짧은 값, 흔한 낱말, 경로는 가리지 않습니다. `/`로 시작하고 `+`나 `=`가 없는 값은 키라도 경로로 봅니다. Claude Code에서 실패한 호출의 출력은 바꿀 수 없으므로, 경고가 변수의 이름을 알리고 키를 바꾸라고 말합니다. 실수로 새는 것을 줄이는 기능이고 모두 막지는 못합니다. [가리지 못하는 것](https://github.com/94soon/agent-guard/blob/main/docs/configuration.md#values-of-secret-variables)을 확인하세요. 끄려면 개인 설정 파일에 `AGENT_GUARD_KNOWN_VALUE_REDACT=off`를 적습니다. (94S-4206)
+  - 이름이 비밀을 뜻하는 환경 변수(`API_TOKEN`, `DB_PASSWORD` 등)의 값은 모양과 상관없이 도구 출력에서 가립니다. 짧은 값, 흔한 낱말, 경로는 가리지 않습니다. `/`로 시작하고 `+`나 `=`가 없는 값은 키라도 경로로 봅니다. Claude Code에서 실패한 호출의 출력은 바꿀 수 없으므로, 경고가 변수의 이름을 알리고 키를 바꾸라고 말합니다. 실수로 새는 것을 줄이는 기능이고 모두 막지는 못합니다. [가리지 못하는 것](https://github.com/94soon/agent-guard/blob/main/docs/configuration.md#values-of-secret-variables)을 확인하세요. 끄려면 개인 설정 파일에 `AGENT_GUARD_KNOWN_VALUE_REDACT=off`를 적습니다. `node`, `deno`, `bun`에 준 코드도 `echo "$API_TOKEN"`처럼 판정합니다. 이런 변수 하나를 화면에 보이기만 하면 통과하고 출력에서 가리며, 보내거나 파일에 쓰는 것이 보이면 막습니다. (94S-4206, 94S-4244)
   - 비밀을 뜻하는 이름 뒤에 온 보통 글을 비밀 값으로 보지 않습니다. 코드의 함수 호출과 타입, 화살표 함수의 매개변수, 환경 변수와 Kubernetes Secret의 이름, `your-api-key-here` 같은 자리 표시, API 경로, 티켓 번호로 시작하는 문장, 패키지 버전이 그렇습니다. (94S-4244)
   - 설정이 15개로 줄었습니다. 없어진 설정은 세션을 시작할 때 이름을 알려 주고 무시합니다.
   - `AGENT_GUARD_DENY_BASH_PATTERNS`의 파일은 내장 검사를 대신하지 않고 더해집니다. 가린 보기의 표시는 `[MASKED]`에서 `[REDACTED]`로 바뀌었습니다.

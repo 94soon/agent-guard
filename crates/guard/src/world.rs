@@ -15,11 +15,15 @@ pub struct World<'a> {
     pub home: &'a [u8],
     pub cwd: &'a [u8],
     pub path: &'a [u8],
-    /// Whether the environment holds a variable.
-    pub is_set: &'a dyn Fn(&[u8]) -> bool,
+    /// What the environment gives a variable.
+    pub variable: &'a dyn Fn(&[u8]) -> Option<Vec<u8>>,
 }
 
 impl World<'_> {
+    pub(crate) fn is_set(&self, name: &[u8]) -> bool {
+        (self.variable)(name).is_some()
+    }
+
     pub(crate) fn read(&self, text: &[u8]) -> Script {
         cmdfacts::read(
             text,
@@ -27,7 +31,7 @@ impl World<'_> {
                 home: self.home,
                 cwd: self.cwd,
                 path: self.path,
-                is_set: self.is_set,
+                variable: self.variable,
                 // Such a name can be a link to a protected file.
                 is_placed: &is_exempt,
                 disk: &Files,

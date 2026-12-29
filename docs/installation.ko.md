@@ -1,4 +1,4 @@
-<!-- translated-from: docs/installation.md; source-blob: 6956f9084220ac9f607af084cf2e883c513175f2 -->
+<!-- translated-from: docs/installation.md; source-blob: 64b974aa2c8319e282ab7b66e0330400b58cf848 -->
 
 <a id="installing-agent-guard"></a>
 
@@ -47,6 +47,8 @@ codex plugin add agent-guard@agent-guard
 프로그램은 릴리스 태그에만 있습니다. `main` 브랜치에는 없으므로, `main`을 체크아웃해서 쓰는 플러그인은 호출을 막고 프로그램이 없다고 알립니다.
 
 설치하거나 업데이트한 뒤에는 새 세션을 시작하세요. Codex에서는 **Review hooks**도 열어 `agent-guard@agent-guard`의 훅을 하나씩 보고 신뢰하세요. Codex는 신뢰하지 않은 훅을 실행하지 않으며, 업데이트하면 다시 신뢰해야 합니다. 신뢰를 기다리는 훅이 있으면 `agent-guard doctor`가 알려 줍니다. 이 확인을 빼려면 `AGENT_GUARD_CODEX_TRUST_CHECK=off`로 두세요.
+
+`codex exec`는 신뢰를 기다리는 훅이 있어도 알리지 않습니다. 업데이트한 뒤에도 마찬가지로 모든 명령을 훅 없이 실행합니다. 쓰기 전에 `agent-guard doctor`를 실행해 `Codex trusts the hooks` 줄이 나오는지 보세요.
 
 플러그인은 `agent-guard`를 `PATH`에 넣지 않습니다. 플러그인의 프로그램은 `~/.claude/plugins/cache/agent-guard/agent-guard/current/bin/agent-guard`입니다.
 

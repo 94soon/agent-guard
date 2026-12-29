@@ -1,4 +1,4 @@
-<!-- translated-from: docs/verification.md; source-blob: fd0de689d18eef27a35283c1c9267e227f889e26 -->
+<!-- translated-from: docs/verification.md; source-blob: 905f333042cd54d1b4bf4b88da5a861820f0c5f3 -->
 
 <a id="verification"></a>
 
@@ -39,7 +39,7 @@
    printf 'api_token=%s\n' "$(openssl rand -hex 20)"
    ```
 
-   エージェントには、ランダムな値の代わりに `[REDACTED]` が見えるはずです。
+   エージェントには、ランダムな値の代わりに `[REDACTED]` が見えるはずです。Codexの画面には値がそのまま出て、その呼び出しは `PostToolUse` hookにブロックされたと表示されます。エージェントに、何を受け取ったか聞いてください。
 
 スキル `/agent-guard:doctor`（Codexでは `$agent-guard:doctor`）が、この手順を実行します。コマンド `agent-guard doctor` より多くのことをし、smoke testと二つのプローブも今のセッションで実行します。`/doctor` だけだとClaude Codeが自分自身を点検するので、名前は全部入力してください。
 

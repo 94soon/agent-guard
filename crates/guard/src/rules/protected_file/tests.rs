@@ -5,7 +5,10 @@ use crate::{Guard, Host};
 
 fn hit(text: &str) -> Option<Hit> {
     let world = World {
-        is_set: &|name| name == b"TOKEN_FILE",
+        variable: &|name| match name {
+            b"TOKEN_FILE" | b"A_TOOL" => Some(b"cat".to_vec()),
+            _ => None,
+        },
         ..world_in(Path::new("/usr"))
     };
     check(&Reading::new(text.as_bytes(), &world, &Lists::default()))
@@ -16,7 +19,7 @@ fn world_in(folder: &Path) -> World<'_> {
         home: b"/h",
         cwd: folder.as_os_str().as_bytes(),
         path: b"/usr/bin:/bin",
-        is_set: &|_| false,
+        variable: &|_| None,
     }
 }
 
@@ -122,6 +125,7 @@ fn text_blocks_where_it_can_become_a_file_or_a_command() {
             "sed 'w bin/grep' a; grep '\\.env' a",
             "export x=.env; x=$(echo .env); ./tool",
             "TOKEN_FILE=$(echo .env); ./tool",
+            "\"${A_TOOL:-orca}\" bot reply --text 'see .env'",
             "echo .env; cat $_",
             "xargs grep .env < list",
             "sh -c 'cat .env'",
@@ -1399,6 +1403,7 @@ fn a_path_git_leaves_out_is_text_behind_an_option_only_the_shell_knows() {
             "git grep $X -- . ':(glob).env*'",
             "git() { cat .env; }; git grep $X -- ':!.env'",
             "frobnicate $X ':!.env'",
+            "git diff -- {:!a,tls.key}",
         ],
         true,
     );
@@ -1537,7 +1542,9 @@ fn a_read_by_a_glob_counts_by_the_setting() {
     let blocks = |text: &str, also_unnamed| {
         let mut lists = Lists::default();
         lists.also_unnamed = also_unnamed;
-        check(&Reading::new(text.as_bytes(), &world, &lists)).is_some()
+        let hit = check(&Reading::new(text.as_bytes(), &world, &lists));
+        assert!(hit.iter().all(|hit| hit.advice == Some(Advice::Glob)));
+        hit.is_some()
     };
     for text in ["cat held/*", "cd held && head -n 1 *", "cat held/t*"] {
         assert!(!blocks(text, false), "{text}");
@@ -2187,6 +2194,39 @@ fn no_added_rule_lets_a_blocked_command_pass() {
         if !["pass", "rewritten"].contains(&row["answer"].as_str().unwrap()) {
             assert!(guard.check_command(command, &world).is_err(), "{command}");
         }
+    }
+}
+
+// Far above what each takes, and far below what a time that grows with the
+// square of the length would.
+#[test]
+fn the_longest_commands_are_judged_in_a_short_time() {
+    let (folder, home) = (Path::new("/w"), b"/h");
+    let world = World {
+        home,
+        ..world_in(folder)
+    };
+    let guard = Guard::new(Host::Claude);
+    let name = "a".repeat(240 * 1024);
+    for (command, is_blocked) in [
+        (
+            format!("python3 - <<'E'\nx = {name}\nprint(row.key)\nE"),
+            false,
+        ),
+        (format!("node <<'E'\nx = {name}; f(row.key)\nE"), false),
+        (format!("claude -p '{}'", "the env. ".repeat(7_000)), false),
+        (format!("claude -p '{}'", "a.key() ".repeat(30_000)), false),
+        (
+            format!("claude -p '{} tls.key'", "the env. ".repeat(7_000)),
+            true,
+        ),
+    ] {
+        let start = std::time::Instant::now();
+        let answer = guard.check_command(&command, &world);
+        let time = start.elapsed();
+        let shape = &command[..30];
+        assert_eq!(answer.is_err(), is_blocked, "{shape}");
+        assert!(time.as_secs() < 5, "{shape}: {time:?}");
     }
 }
 

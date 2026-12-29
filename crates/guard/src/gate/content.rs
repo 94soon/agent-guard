@@ -634,32 +634,51 @@ impl Repository {
             git.args(options).args(commits).arg("--");
             Asked::start(git)
         };
-        let log = |option: &str, commits: &[OsString]| {
+        let log = |option: &str, shown: &[&str], commits: &[OsString]| {
             // `-c` shows for a merge what none of its parents has.
             let options = ["-c", "log.showRoot=true", "log", "-c", option];
             let more = ["--no-show-signature", "--no-notes", "--no-decorate"];
-            let format = ["--encoding=UTF-8", "--format=%x00%n%B%x00"];
-            ask(
-                &[&options[..], &more, &format, &DIFF_OPTIONS].concat(),
-                commits,
-            )
+            ask(&[&options[..], &more, shown].concat(), commits)
         };
-        let read = |asked: Asked| {
+        let start = |option: &str, commits: &[OsString]| {
+            let format = ["--encoding=UTF-8", "--format=%x00%n%B%n%e%x00"];
+            log(option, &[&format[..], &DIFF_OPTIONS].concat(), commits)
+        };
+        let read = |asked: Asked, option: &str, commits: &[OsString]| {
             let mut made = T::default();
-            asked.patch(&mut |file| look(file, &mut made))?;
+            let mut names_encoding = false;
+            asked.patch(&mut |file| {
+                names_encoding |= file.path.is_empty() && !file.text.ends_with(b"\n");
+                look(file, &mut made)
+            })?;
+            // The bytes of a message need not be in the encoding that it names.
+            if names_encoding {
+                let raw = ["--encoding=none", "--format=raw", "--no-patch"];
+                let raw = log(option, &raw, commits)?.answer()?;
+                let raw = raw.ok_or("git log failed")?;
+                let lines = raw.split_inclusive(|b| *b == b'\n');
+                // In this format four blanks stand before each line of a message.
+                let messages: Vec<&[u8]> = lines.filter_map(|l| l.strip_prefix(b"    ")).collect();
+                let messages = Added {
+                    text: messages.concat(),
+                    ..Added::default()
+                };
+                look(messages, &mut made)?;
+            }
             Ok(made)
         };
         // Most pushes send one commit, so that one does not wait for the list of
         // the others.
         let sent = [&revisions[..], &["--not".into(), known]].concat();
-        let last = log("--max-count=1", &sent)?;
+        let last = start("--max-count=1", &sent)?;
         let others = ask(&["rev-list", "--parents", "--skip=1"], &sent)?;
         thread::scope(|scope| {
-            let last = scope.spawn(|| read(last));
+            let last = scope.spawn(|| read(last, "--max-count=1", &sent));
             let others = others.answer()?.ok_or("git rev-list failed")?;
             let parts = parts(&others);
             let others = share_out(&parts, MOST_GITS, |part| {
-                read(log("--no-walk=unsorted", part)?)
+                let option = "--no-walk=unsorted";
+                read(start(option, part)?, option, part)
             });
             let last = last.join().expect("it does not panic");
             let tags = tags.map(read_tags);

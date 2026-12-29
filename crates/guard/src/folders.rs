@@ -796,7 +796,7 @@ pub fn git_is_led(text: &[u8], world: &World<'_>) -> bool {
         b"GIT_NOGLOB_PATHSPECS",
     ];
     let mut names = NAMES.iter();
-    names.any(|name| holds(text, name) || (world.is_set)(name))
+    names.any(|name| holds(text, name) || world.is_set(name))
 }
 
 fn takes(tool: Tool, args: &[Arg<'_>]) -> Takes {

@@ -100,7 +100,7 @@ mod tests {
             home: b"/h",
             cwd: b"/w",
             path: b"/usr/bin:/bin",
-            is_set: &|_| false,
+            variable: &|_| None,
         };
         let lists = Lists::default();
         for (command, expected) in [

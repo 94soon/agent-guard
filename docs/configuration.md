@@ -18,7 +18,8 @@ agent-guard: blocked; reason=protected_file; retry=no
 | --- | --- | --- |
 | `protected_file` | The call opens a protected file, or sends it out | `no` |
 | `secret_command` | The command prints or sends a secret without naming a file, such as `env` or a read from a password manager | `no` |
-| `secret_value` | The text of the call holds a secret value | `after-fix` |
+| `secret_value` | The text of the call, a changed file, or what a commit or push records holds a secret value | `after-fix` |
+| `checks_off` | The command turns off the checks that the repository has for a commit or a push | `after-fix` |
 | `unreadable` | The command cannot be read far enough to tell what it opens | `other-tool` |
 | `check_failed` | The check did not finish | `no`, or `same-call` when the time ran out |
 | `guard_config` | The call changes the settings or the rules of Agent Guard | `no` |
@@ -180,6 +181,13 @@ printed alone has neither. So Agent Guard also takes the values of its own
 environment variables, and masks them in the output of a tool or of
 `agent-guard exec`, whatever stands around them. It changes nothing about what is blocked before a command runs.
 
+A command that only shows such a variable passes, and its output is masked:
+`echo "$API_TOKEN"`. A command that visibly sends the value or writes it into a file
+is blocked, and so is one that prints the whole environment. The same holds for a
+program given to `node`, `deno` or `bun`: `console.log(process.env.API_TOKEN)`
+passes, and `fetch` with the value, `writeFileSync` with it or
+`console.log(process.env)` does not.
+
 A variable counts if its name ends in a word such as `PASSWORD`, `SECRET`, `TOKEN`,
 `CREDENTIAL`, `_KEY` or `_PASS`. An `S`, a number or an ending such as `_OLD` or
 `_PROD` can follow. These values are not masked, because ordinary text holds them too:
@@ -199,6 +207,7 @@ if the hook has the variable and the output holds the value as a whole:
 | --- | --- |
 | Claude Code: the output of a failed call | No hook can change it. The agent is told the name of the variable, or else of the rule, and that the key has to be changed |
 | Codex: what a command prints while it still runs, and the result of a failed MCP call | Codex starts no hook for them |
+| Codex: the output on the screen, and the session files that Codex keeps in `CODEX_HOME` (`~/.codex`) | A hook changes only what the model gets. Both hold the original output, also after the session |
 | A value that a command sets or fetches itself, or that comes from a container or another computer | The hook does not have it |
 | Claude Code: a variable from `CLAUDE_ENV_FILE`, or one that only a startup file of the shell sets when you did not start Claude Code from a terminal | Commands get it and hooks do not |
 | Codex: a variable from `shell_environment_policy.set`, or one that only `.zshrc` sets when you did not start Codex from a terminal | Commands get it and hooks do not |

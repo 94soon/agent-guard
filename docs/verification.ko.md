@@ -1,4 +1,4 @@
-<!-- translated-from: docs/verification.md; source-blob: fd0de689d18eef27a35283c1c9267e227f889e26 -->
+<!-- translated-from: docs/verification.md; source-blob: 905f333042cd54d1b4bf4b88da5a861820f0c5f3 -->
 
 <a id="verification"></a>
 
@@ -39,7 +39,7 @@
    printf 'api_token=%s\n' "$(openssl rand -hex 20)"
    ```
 
-   에이전트에게는 무작위 값 대신 `[REDACTED]`가 보여야 합니다.
+   에이전트에게는 무작위 값 대신 `[REDACTED]`가 보여야 합니다. Codex의 화면에는 값이 그대로 나오고, 그 호출이 `PostToolUse` 훅에 막혔다고 표시됩니다. 에이전트에게 무엇을 받았는지 물어보세요.
 
 `/agent-guard:doctor` 스킬(Codex에서는 `$agent-guard:doctor`)이 이 순서를 대신해 줍니다. `agent-guard doctor` 명령보다 하는 일이 많아서, smoke test와 두 시험 명령도 지금 세션에서 실행합니다. `/doctor`만 입력하면 Claude Code가 자기 자신을 점검하므로 이름을 모두 입력하세요.
 

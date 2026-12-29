@@ -30,8 +30,17 @@ output. The optional shell integration masks it. See
 
 The Codex plugin covers `Bash`, `apply_patch`, `Agent`, `Task` and MCP tools with
 the same checks. Codex starts a hook only after you have trusted it, and an update
-of the plugin asks for your trust again. See
+of the plugin asks for your trust again. Until then `codex exec` runs without any
+check and does not say so. See [Plugins](installation.md#plugins) for how to look, and
 [Codex Hooks](https://learn.chatgpt.com/docs/hooks).
+
+Masking in Codex has two limits:
+
+- It changes what the model gets. The screen still shows the original output, and
+  Codex keeps it in its session files in `CODEX_HOME` (`~/.codex`).
+- The masked output reaches the model as the message of a hook, in a call that
+  counts as blocked or failed, also when the command succeeded. In Code Mode the
+  model does not get the exit code of that command.
 
 Codex has no hooks for its other tools, such as a hosted web search. A tool that
 wraps a command may not start them either, so probe the way your sessions work.
@@ -117,7 +126,7 @@ fails on every [exit status](verification.md#exit-status) other than 0.
 | Claude Code | Any other tool | No |
 | Claude Code | A command after `!` | Only with the [shell integration](#shell-integration) |
 | Claude Code | Images and PDF files | The text parts only |
-| Codex | `Bash`, `exec_command`, `apply_patch`, `Agent`, `Task`, `mcp__*` | Yes, also of a shell command that failed. Codex shows the masked text as a message of the hook |
+| Codex | `Bash`, `exec_command`, `apply_patch`, `Agent`, `Task`, `mcp__*` | Yes, also of a shell command that failed, but only in what the model gets. See [Codex](#codex) |
 | Codex | What a command prints before it ends, if Codex shows it while the command still runs | No. The hook gets the output only at the end |
 | Codex | An MCP call that failed | No. Codex starts no hook for it |
 | Codex | `write_stdin`, other tools, hosted web search | No |

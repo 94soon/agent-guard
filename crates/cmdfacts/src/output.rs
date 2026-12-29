@@ -119,14 +119,10 @@ fn line(name: &[u8], given: &[Given<'_>]) -> Option<&'static Row> {
         }
     }
     let word = |at: usize| given.get(first + at).and_then(|g| g.1).unwrap_or_default();
-    let two = [word(0), b" ", word(1)].concat();
-    let fits =
-        |r: &&&Row| r.under == "-" || listed(r.under, ',', word(0)) || listed(r.under, ',', &two);
-    let under: &[u8] = match of_name.iter().find(fits)? {
-        r if listed(r.under, ',', &two) => &two,
-        r if r.under == "-" => b"",
-        _ => word(0),
-    };
+    let subs = [3, 2, 1].map(|len| (0..len).map(word).collect::<Vec<_>>().join(&b' '));
+    let sub_of = |r: &Row| subs.iter().find(|sub| listed(r.under, ',', sub));
+    let fits = |r: &&&Row| r.under == "-" || sub_of(r).is_some();
+    let under: &[u8] = sub_of(of_name.iter().find(fits)?).map_or(b"", |sub| sub);
     let options = || {
         let options = given.iter().take_while(|g| g.1 != Some(b"--"));
         options.filter(|g| g.0 == Role::Option)

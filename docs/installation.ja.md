@@ -1,4 +1,4 @@
-<!-- translated-from: docs/installation.md; source-blob: 6956f9084220ac9f607af084cf2e883c513175f2 -->
+<!-- translated-from: docs/installation.md; source-blob: 64b974aa2c8319e282ab7b66e0330400b58cf848 -->
 
 <a id="installing-agent-guard"></a>
 
@@ -47,6 +47,8 @@ codex plugin add agent-guard@agent-guard
 プログラムはリリースのタグにだけあります。`main` ブランチにはないので、`main` をチェックアウトして使うプラグインは呼び出しをブロックし、プログラムがないと伝えます。
 
 インストールや更新の後は、新しいセッションを始めてください。Codexでは **Review hooks** も開き、`agent-guard@agent-guard` のhookを一つずつ見て信頼してください。Codexは信頼されていないhookを実行せず、更新するとまた信頼が必要になります。信頼を待つhookがあれば `agent-guard doctor` が知らせます。この確認を省くには `AGENT_GUARD_CODEX_TRUST_CHECK=off` を設定してください。
+
+`codex exec` は、信頼を待つhookがあっても知らせません。更新した後も同じで、すべてのコマンドをhookなしで実行します。使う前に `agent-guard doctor` を実行し、`Codex trusts the hooks` の行が出ることを確かめてください。
 
 プラグインは `agent-guard` を `PATH` に入れません。プラグインのプログラムは `~/.claude/plugins/cache/agent-guard/agent-guard/current/bin/agent-guard` です。
 
