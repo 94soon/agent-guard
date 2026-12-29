@@ -681,14 +681,18 @@ fn lists_environment(name: &[u8], args: &[&Word], text: &[u8]) -> bool {
     }
 }
 
-// `env -i A=b`: it empties the environment, and prints what stands behind that.
+// `env -i A=b`: it empties the environment, and prints the plain text behind that.
 fn lists_only_its_words(name: &[u8], args: &[&Word], text: &[u8]) -> bool {
     let empties =
-        |w: &&Word| literal(w).is_some_and(|w| text::is_one_of(w, "-i --ignore-environment"));
+        |w: &Word| literal(w).is_some_and(|w| text::is_one_of(w, "-i --ignore-environment"));
+    let is_plain = |w: &&Word| {
+        let mut pieces = w.pieces.iter();
+        assigns(w, text) && pieces.all(|piece| matches!(piece.part, Part::Mark | Part::Text))
+    };
     name == b"env"
         && args
             .split_first()
-            .is_some_and(|(first, rest)| empties(first) && rest.iter().all(|w| assigns(w, text)))
+            .is_some_and(|(first, rest)| empties(first) && rest.iter().all(is_plain))
 }
 
 // `printenv CLAUDE_JOB_DIR`, or `env | grep '^CLAUDE_JOB_DIR='`.
