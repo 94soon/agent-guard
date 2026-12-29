@@ -60,8 +60,8 @@ sudo rm "$company/rules.toml"
 ok 'rules of a company that somebody else could change block every call'
 
 # A value that only the text around it shows, so that an exception can let it
-# pass.
-value=$(openssl rand -hex 20)
+# pass. It is long so that the test does not depend on chance.
+value=$(openssl rand -hex 48)
 hash=$(printf '%s' "$value" | shasum -a 256 | cut -d ' ' -f 1)
 cat >"$case_dir/home/.config/agent-guard/rules.toml" <<EOF
 version = 1
