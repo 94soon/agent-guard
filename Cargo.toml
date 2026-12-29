@@ -10,7 +10,6 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
-aho-corasick = "1"
 cmdfacts = { path = "crates/cmdfacts" }
 guard = { path = "crates/guard" }
 # The ordered map that serde_json also uses.

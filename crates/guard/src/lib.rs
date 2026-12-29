@@ -25,6 +25,7 @@ mod rules;
 pub mod running;
 pub mod secrets;
 mod sha256;
+mod starts;
 #[cfg(test)]
 mod tests;
 mod tools;

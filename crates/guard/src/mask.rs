@@ -2,15 +2,14 @@
 
 use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsString;
-use std::iter;
 use std::ops::Range;
 
-use aho_corasick::{AhoCorasick, AhoCorasickKind, PatternID};
 use regex::Regex;
 use secret_filter::{Found, Origin, secret_values};
 use serde_json::{Map, Value};
 
 use crate::secrets::{Error, Scanner};
+use crate::starts::Starts;
 use crate::tools::is_figma_key;
 
 /// What stands in the place of a secret.
@@ -433,29 +432,62 @@ fn with_copies(
     if values.is_empty() {
         return Ok(ranges);
     }
-    // Not a DFA, the default for few values: for a long value that repeats
-    // itself, the time to build one grows with the square of the length.
-    //
-    // The library moves the state at the end of each value to the front. If most
-    // states are one, as for `item1`, `item12` and so on, that grows with the square
-    // of their number, unless as many others come first.
-    let others = vec![0; values.len()];
-    let search = AhoCorasick::builder()
-        .kind(Some(AhoCorasickKind::ContiguousNFA))
-        .build(iter::once(&others[..]).chain(values))
-        .map_err(Error::new)?;
-    let copies = search
-        .find_overlapping_iter(text)
-        .filter(|copy| copy.pattern() != PatternID::ZERO)
-        .map(|copy| copy.range())
-        .filter(|range| {
-            let is_rare = range.len() >= 6 && text[range.clone()].iter().any(u8::is_ascii_digit);
-            is_rare || stands_alone(text, range)
-        })
-        // The rules did not take the other words where they found the first.
-        .filter(|range| !own.contains(range));
+    let wanted = wanted(&values);
+    let search = Starts::new(&values)?;
+    // The longest copy at a place covers the shorter ones there.
+    let copies = search.longest(text).filter_map(|(start, mut number)| {
+        let is_apart = starts_apart(text, start);
+        loop {
+            let range = start..start + values[number].len();
+            let value = &wanted[number];
+            let is_copy = value.is_rare || is_apart && ends_apart(text, range.end);
+            // The rules did not take the other words where they found the first.
+            number = match is_copy {
+                true if !own.contains(&range) => return Some(range),
+                true => value.shorter?,
+                // This value is not rare, so none that it begins with is.
+                false if !is_apart => return None,
+                false => value.shorter_apart?,
+            };
+        }
+    });
     ranges.extend(copies);
     Ok(merge(ranges))
+}
+
+/// What decides whether a place of a value is a copy of it.
+struct Wanted {
+    /// It counts also inside of a longer name.
+    is_rare: bool,
+    /// The number of the longest other value that this one begins with.
+    shorter: Option<usize>,
+    /// The same, but only of those that end before the end of a name.
+    shorter_apart: Option<usize>,
+}
+
+/// `values` is sorted and holds none twice.
+fn wanted(values: &[&[u8]]) -> Vec<Wanted> {
+    let mut all: Vec<Wanted> = Vec::with_capacity(values.len());
+    for (number, value) in values.iter().enumerate() {
+        let mut shorter = number.checked_sub(1);
+        while let Some(other) = shorter.filter(|other| !value.starts_with(values[*other])) {
+            shorter = all[other].shorter;
+        }
+        let shorter_apart = shorter.and_then(|other| {
+            let is_apart = ends_apart(value, values[other].len());
+            if is_apart {
+                Some(other)
+            } else {
+                all[other].shorter_apart
+            }
+        });
+        all.push(Wanted {
+            is_rare: value.len() >= 6 && value.iter().any(u8::is_ascii_digit),
+            shorter,
+            shorter_apart,
+        });
+    }
+    all
 }
 
 /// Whether a value is unlikely to be an ordinary word: eight bytes or more, and
@@ -469,14 +501,22 @@ pub(crate) fn is_distinct(value: &[u8]) -> bool {
     value.len() >= 8 && kinds.iter().filter(|kind| **kind).count() >= 2
 }
 
-/// Whether no letter, digit, `_` or `-` touches the range. A value of words,
-/// such as `my-service`, is otherwise part of a longer name. The letter of an
-/// escape like `\n` does not count, nor an option such as `-p`, nor the `-` of a
-/// default as in `${NAME:-value}`.
-fn stands_alone(text: &[u8], range: &Range<usize>) -> bool {
-    let in_name = |b: &u8| b.is_ascii_alphanumeric() || b"_-".contains(b);
-    let before = &text[..range.start];
-    let is_apart = match before {
+fn in_name(b: &u8) -> bool {
+    b.is_ascii_alphanumeric() || b"_-".contains(b)
+}
+
+/// Whether no letter, digit, `_` or `-` stands behind the end of a value.
+fn ends_apart(text: &[u8], end: usize) -> bool {
+    !text.get(end).is_some_and(in_name)
+}
+
+/// Whether no letter, digit, `_` or `-` stands before the start of a value. A
+/// value of words, such as `my-service`, is otherwise part of a longer name. The
+/// letter of an escape like `\n` does not count, nor an option such as `-p`, nor
+/// the `-` of a default as in `${NAME:-value}`.
+fn starts_apart(text: &[u8], start: usize) -> bool {
+    let before = &text[..start];
+    match before {
         [.., b':', b'-'] => true,
         [.., b'\\', letter] | [.., b' ' | b'\t' | b'\n', b'-', letter] => {
             letter.is_ascii_alphabetic() || !in_name(letter)
@@ -487,8 +527,7 @@ fn stands_alone(text: &[u8], range: &Range<usize>) -> bool {
             start.is_some_and(|at| name[..=at].ends_with(b"${") && at + 1 < name.len())
         }
         _ => !before.last().is_some_and(in_name),
-    };
-    is_apart && !text.get(range.end).is_some_and(in_name)
+    }
 }
 
 /// Sorts the ranges and joins those that overlap.
@@ -529,32 +568,132 @@ mod tests {
 
     use super::*;
 
-    // Many values that begin with another one are the slow case of the search.
+    fn with_zone_rule() -> Scanner {
+        let mut scanner = Scanner::default();
+        let rule = "version = 1\n[[rules]]\nid = \"zone\"\nregex = 'zone=(\\S+)'\n";
+        scanner.add_rules("secrets.toml".into(), rule).unwrap();
+        scanner
+    }
+
+    // Values that begin with or contain each other are the slow case of a search.
     #[test]
-    fn many_different_values_take_no_longer_if_one_begins_with_another() {
-        let scanner = Scanner::default();
+    fn many_different_values_take_no_longer_if_they_contain_each_other() {
+        let scanner = with_zone_rule();
         let known = KnownValues::default();
-        let text = |word: fn(usize) -> String| {
-            let words: Vec<String> = (0..100_000).map(word).collect();
+        let text = |count: usize, word: fn(usize) -> String| {
+            let words: Vec<String> = (0..count).map(word).collect();
             format!("password: must be set, {}", words.join(" "))
         };
-        // No word begins with another one in the second text.
+        // About 1 MB each. No word of the first text contains another one.
         let texts = [
-            text(|n| format!("item{n}")),
-            text(|n| format!("item{n:05}")),
+            text(100_000, |n| format!("item{n:05}")),
+            text(100_000, |n| format!("item{n}")),
+            text(1_000, |n| "ab".repeat(8 + n)),
+            text(1_000, |n| "a1".repeat(8 + n)),
+            text(4_000, |n| "A".repeat(16 + n % 500)),
+            // At most places of the first word stand all the others, and none
+            // of them ends there.
+            text(1_000, |n| {
+                let times = if n == 0 { 300_000 } else { 8 + n };
+                format!("zone={}", "a+".repeat(times))
+            }),
         ];
-        let mut times = [std::time::Duration::MAX; 2];
+        let mut times = [std::time::Duration::MAX; 6];
         for _ in 0..3 {
             for (text, time) in texts.iter().zip(&mut times) {
                 let start = std::time::Instant::now();
                 let masked = scanner.mask_text(text.as_bytes(), &known).unwrap();
                 *time = start.elapsed().min(*time);
                 let (masked, _) = masked.expect("the words look like values");
-                assert!(!String::from_utf8_lossy(&masked).contains("item"));
+                let masked = String::from_utf8(masked).unwrap();
+                let rest = masked.replace(MASK, "").replace("zone=", "");
+                assert!(rest.trim_end().ends_with(" be set,"));
             }
         }
-        let [nested, apart] = times;
-        assert!(nested < apart * 6, "{nested:?} and {apart:?}");
+        let apart = times[0];
+        assert!(times.iter().all(|time| *time < apart * 6), "{times:?}");
+    }
+
+    /// Masks `zone=VALUE` for each value and, in the last line, `copies`, where
+    /// no name stands before a value. Gives that line.
+    fn copies_masked(values: &[&str], copies: &str) -> String {
+        let text = format!("zone={}\n{copies}", values.join("\nzone="));
+        let masked = with_zone_rule().mask_text(text.as_bytes(), &KnownValues::default());
+        let masked = String::from_utf8(masked.unwrap().unwrap().0).unwrap();
+        let rest = masked.strip_prefix(&*format!("zone={MASK}\n").repeat(values.len()));
+        rest.expect("each value with a name is masked").to_owned()
+    }
+
+    /// A value with a digit. Without one, only a copy that stands apart goes.
+    fn made(number: u32) -> String {
+        fake("generic-api-key", seed() + number).value().to_owned()
+    }
+
+    #[test]
+    fn a_copy_in_another_line_without_a_name_goes() {
+        let [a, b] = [0, 1].map(made);
+        let masked = copies_masked(&[&a, &b], &format!("got {b}, {a}.\nx{a}x"));
+        let expected = "got [REDACTED], [REDACTED].\nx[REDACTED]x";
+        assert!(masked == expected, "seed {}", seed());
+    }
+
+    #[test]
+    fn a_value_that_is_part_of_another_goes_and_so_does_the_other() {
+        let [a, b, c] = [0, 1, 2].map(made);
+        let whole = format!("{a}{b}{c}");
+        let copies = format!("got {whole}, {b}.\n{a}{b} {b}{c}");
+        for values in [[&*whole, &*b], [&*b, &*whole]] {
+            let masked = copies_masked(values.as_slice(), &copies);
+            let expected = format!("got [REDACTED], [REDACTED].\n{a}[REDACTED] [REDACTED]{c}");
+            assert!(masked == expected, "seed {}", seed());
+        }
+    }
+
+    #[test]
+    fn values_that_start_alike_go_as_a_whole() {
+        let [a, b, c] = [0, 1, 2].map(made);
+        let [ab, ac] = [&b, &c].map(|end| format!("{a}{end}"));
+        let masked = copies_masked(&[&ab, &a, &ac], &format!("got {a}, {ab}, {ac}.\n{ac}{ab}"));
+        let expected = "got [REDACTED], [REDACTED], [REDACTED].\n[REDACTED][REDACTED]";
+        assert!(masked == expected, "seed {}", seed());
+        // The longer one is a part of a name here, and the shorter one is not.
+        let values = [
+            "quiet-harbor",
+            "quiet-harbor/east",
+            "quiet-harbor/east-side",
+        ];
+        for (copies, expected) in [
+            ("quiet-harbor/east-side", "[REDACTED]"),
+            ("quiet-harbor/east-sides", "[REDACTED]/east-sides"),
+            ("quiet-harbor/easts", "[REDACTED]/easts"),
+            ("quiet-harbors/east", "quiet-harbors/east"),
+            ("a-quiet-harbor/east", "a-quiet-harbor/east"),
+        ] {
+            assert_eq!(copies_masked(&values, copies), expected);
+        }
+    }
+
+    #[test]
+    fn a_copy_goes_also_where_a_rule_took_only_its_first_word() {
+        let mut scanner = Scanner::default();
+        let rules = "version = 1\n[[rules]]\nid = \"zone\"\nregex = 'zone=([a-z]+)'\n\
+            [[rules]]\nid = \"area\"\nregex = 'area=\"([a-z ]+)\"'\n";
+        scanner.add_rules("secrets.toml".into(), rules).unwrap();
+        let text = b"zone=quiet harbor red sun\narea=\"quiet harbor\"";
+        let masked = scanner.mask_text(text, &KnownValues::default());
+        let (masked, _) = masked.unwrap().unwrap();
+        let expected = "zone=[REDACTED] red sun\narea=\"[REDACTED]\"";
+        assert_eq!(String::from_utf8(masked).unwrap(), expected);
+    }
+
+    #[test]
+    fn values_that_overlap_go_as_a_whole() {
+        let [a, b, c, d] = [0, 1, 2, 3].map(made);
+        let [ab, bc, cd] = [[&a, &b], [&b, &c], [&c, &d]].map(|[x, y]| format!("{x}{y}"));
+        let copies = format!("got {a}{b}{c}, {a}{b}{c}{d}.\n{bc}{d} {ab}{ab}");
+        let masked = copies_masked(&[&ab, &bc, &cd], &copies);
+        let expected = "got [REDACTED], [REDACTED].\n[REDACTED] [REDACTED][REDACTED]";
+        assert!(masked == expected, "seed {}", seed());
     }
 
     #[test]
