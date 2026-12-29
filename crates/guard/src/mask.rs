@@ -1,11 +1,12 @@
 //! Takes the secrets out of what a tool printed.
 
 use std::collections::HashSet;
+use std::ffi::OsString;
 use std::ops::Range;
 
 use aho_corasick::{AhoCorasick, AhoCorasickKind};
 use regex::Regex;
-use secret_filter::Found;
+use secret_filter::{Found, secret_values};
 use serde_json::{Map, Value};
 
 use crate::secrets::{Error, Scanner};
@@ -14,11 +15,42 @@ use crate::tools::is_figma_key;
 /// What stands in the place of a secret.
 pub const MASK: &str = "[REDACTED]";
 
+/// Values that are secret wherever they stand in an output.
+///
+/// It has no `Debug`, so that no message can hold them.
+#[derive(Default)]
+pub struct KnownValues {
+    values: Vec<String>,
+}
+
+impl KnownValues {
+    /// The values of the variables whose names mean a secret. Short and common
+    /// values, paths and plain addresses are left out, because an output has them
+    /// for other reasons too.
+    pub fn of_variables(variables: impl IntoIterator<Item = (OsString, OsString)>) -> Self {
+        let text = |text: OsString| text.to_string_lossy().into_owned();
+        let all: Vec<(String, String)> = variables
+            .into_iter()
+            .map(|(name, value)| (text(name), text(value)))
+            .collect();
+        let secrets = secret_values(all.iter().map(|(name, value)| (&**name, &**value)));
+        KnownValues {
+            values: secrets.iter().map(|s| s.value.to_owned()).collect(),
+        }
+    }
+}
+
+/// Adds values that belong to no variable.
+impl Extend<String> for KnownValues {
+    fn extend<T: IntoIterator<Item = String>>(&mut self, values: T) {
+        self.values.extend(values);
+    }
+}
+
 /// What the search for secrets in an output knows about its call.
 #[derive(Default)]
 pub struct Known<'a> {
-    /// Values that are secret wherever they stand.
-    pub values: &'a [&'a str],
+    pub values: KnownValues,
     /// The paths that the model gave to the tool. The host compares them.
     pub paths: &'a [&'a str],
     /// The tool belongs to Figma, where the key of a file opens nothing.
@@ -37,8 +69,8 @@ pub enum Outcome {
 
 impl Scanner {
     /// The text without its secrets, or `None` if it holds none.
-    pub fn mask_text(&self, text: &[u8], values: &[&str]) -> Result<Option<Vec<u8>>, Error> {
-        let ranges = with_copies(text, &self.find_in_output(text, values)?)?;
+    pub fn mask_text(&self, text: &[u8], known: &KnownValues) -> Result<Option<Vec<u8>>, Error> {
+        let ranges = with_copies(text, &self.find_in_output(text, &known.values)?)?;
         Ok((!ranges.is_empty()).then(|| replace(text, 0, &ranges)))
     }
 
@@ -52,7 +84,7 @@ impl Scanner {
         // One search over all strings also finds a key that is cut into lines.
         let texts: Vec<&str> = leaves.iter().map(|leaf| leaf.text.as_str()).collect();
         let joined = texts.join("\n");
-        let mut found = self.find_in_output(joined.as_bytes(), known.values)?;
+        let mut found = self.find_in_output(joined.as_bytes(), &known.values.values)?;
         if known.is_figma {
             let field = Regex::new(r#""(?:fileKey|file_key)"\s*:\s*"[A-Za-z0-9]{22}""#).unwrap();
             let fields: Vec<_> = field
@@ -444,7 +476,9 @@ mod tests {
         let text = fake("generic-api-key", seed());
         let value = text.value();
         let both = format!("{}\nagain {value}.", text.text);
-        let masked = Scanner::default().mask_text(both.as_bytes(), &[]).unwrap();
+        let nothing = KnownValues::default();
+        let masked = Scanner::default().mask_text(both.as_bytes(), &nothing);
+        let masked = masked.unwrap();
         let masked = String::from_utf8(masked.unwrap()).unwrap();
         assert!(!masked.contains(value), "seed {}", seed());
         assert!(masked.ends_with("again [REDACTED]."), "seed {}", seed());
@@ -452,17 +486,38 @@ mod tests {
 
     #[test]
     fn a_known_value_goes_from_an_output_without_any_rule() {
-        let known = Known {
-            values: &["quiet-harbor-7"],
-            ..Known::default()
-        };
+        let mut known = Known::default();
+        known.values.extend(["quiet-harbor-7".to_owned()]);
         let result = json!("seed quiet-harbor-7 quiet-harbor");
         let (_, masked) = mask(&result, &known);
         assert_eq!(masked, "seed [REDACTED] quiet-harbor");
     }
 
     #[test]
+    fn the_value_of_a_variable_goes_in_any_shape_and_beside_any_text() {
+        for shape in ["strong-password", "word", "passphrase", "hex-key", "uuid"] {
+            let value = fake(shape, seed());
+            let value = value.value();
+            for name in ["DB_PASSWORD", "STRIPE_KEY", "AWS_CREDENTIALS"] {
+                let known = Known {
+                    values: KnownValues::of_variables([(name.into(), value.into())]),
+                    ..Known::default()
+                };
+                let result = json!([
+                    value,
+                    format!("x{value}y"),
+                    format!("error: token: {value}")
+                ]);
+                let (_, masked) = mask(&result, &known);
+                let shows = masked.to_string().contains(value);
+                assert!(!shows, "{shape} {name}, seed {}", seed());
+            }
+        }
+    }
+
+    #[test]
     fn a_value_of_words_goes_only_where_it_is_no_part_of_a_name() {
+        let nothing = KnownValues::default();
         let mut scanner = Scanner::default();
         let rule = "version = 1\n[[rules]]\nid = \"zone\"\nregex = 'zone=([a-z0-9-]+)'\n";
         scanner.add_rules("secrets.toml".into(), rule).unwrap();
@@ -488,7 +543,8 @@ mod tests {
             ("quiet-harbor-7", "x-quiet-harbor-7x", "x-[REDACTED]x"),
         ] {
             let text = format!("zone={value} {copies}");
-            let masked = scanner.mask_text(text.as_bytes(), &[]).unwrap().unwrap();
+            let masked = scanner.mask_text(text.as_bytes(), &nothing).unwrap();
+            let masked = masked.unwrap();
             let expected = format!("zone=[REDACTED] {expected}");
             assert_eq!(String::from_utf8(masked).unwrap(), expected);
         }
@@ -499,7 +555,8 @@ mod tests {
             ("b=\"quiet harbor red sun\"", "b=\"[REDACTED] sun\""),
         ] {
             let text = format!("zone=quiet harbor red sun\n{copies}");
-            let masked = scanner.mask_text(text.as_bytes(), &[]).unwrap().unwrap();
+            let masked = scanner.mask_text(text.as_bytes(), &nothing).unwrap();
+            let masked = masked.unwrap();
             let expected = format!("zone=[REDACTED] harbor red sun\n{expected}");
             assert_eq!(String::from_utf8(masked).unwrap(), expected);
         }

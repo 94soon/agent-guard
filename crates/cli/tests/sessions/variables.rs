@@ -1,0 +1,164 @@
+use std::ffi::OsString;
+use std::os::unix::ffi::OsStringExt;
+
+use super::*;
+
+/// Lowercase letters, which no rule takes for a secret.
+fn value() -> String {
+    fake("word", seed()).value().to_owned()
+}
+
+/// A session of the host in which `EXAMPLE_TOKEN` has the value.
+fn session(host: &'static str, name: &str, value: &str) -> Session {
+    let mut session = Session::of(host, name);
+    session.variables.push(("EXAMPLE_TOKEN", value.to_owned()));
+    session
+}
+
+/// Whether any file below the folder holds the text.
+fn is_in_files(folder: &Path, text: &str) -> bool {
+    fs::read_dir(folder).unwrap().any(|entry| {
+        let entry = entry.unwrap();
+        let path = entry.path();
+        match entry.file_type().unwrap().is_dir() {
+            true => is_in_files(&path, text),
+            false => String::from_utf8_lossy(&fs::read(path).unwrap()).contains(text),
+        }
+    })
+}
+
+#[test]
+fn the_value_of_a_secret_variable_is_masked_where_nothing_else_stands() {
+    let value = value();
+    for host in ["claude", "codex"] {
+        let shows = |session: &Session| {
+            let page = json!({
+                "tool_name": "mcp__docs__read", "tool_input": {},
+                "tool_response": [{"type": "text", "text": value}],
+            });
+            let answers = [session.ran("cat a", &value), session.hook(POST, page)];
+            answers.map(|answer| match &*answer.stdout {
+                "" => true,
+                shown => {
+                    assert!(!shown.contains(&value), "seed {}", seed());
+                    assert!(shown.contains("[REDACTED]"), "{shown}");
+                    false
+                }
+            })
+        };
+        assert_eq!(shows(&Session::of(host, "no-variable")), [true; 2]);
+        let mut session = session(host, "variable", &value);
+        assert_eq!(shows(&session), [false; 2], "seed {}", seed());
+
+        // Only the settings of the user turn it off.
+        let off = ("AGENT_GUARD_KNOWN_VALUE_REDACT", "off".to_owned());
+        session.variables.push(off);
+        assert_eq!(shows(&session), [false; 2]);
+        session.set("settings", "AGENT_GUARD_KNOWN_VALUE_REDACT=off\n");
+        assert_eq!(shows(&session), [true; 2]);
+    }
+}
+
+#[test]
+fn exec_masks_the_value_of_a_secret_variable() {
+    let value = value();
+    let session = session("claude", "variable-exec", &value);
+    let script = "echo \"$EXAMPLE_TOKEN\"; echo \"$EXAMPLE_TOKEN\" >&2; exit 3";
+    let output = session
+        .command(PROGRAM)
+        .args(["exec", "sh", "-c", script])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3));
+    // What comes behind it in the errors tells about the pipe.
+    for shown in [output.stdout, output.stderr] {
+        assert!(shown.starts_with(b"[REDACTED]\n"), "seed {}", seed());
+    }
+}
+
+#[test]
+fn a_short_or_common_value_and_a_path_stay() {
+    for value in ["zq8-xw", "disabled", "/srv/keys/deploy"] {
+        for host in ["claude", "codex"] {
+            let answer = session(host, "ordinary", value).ran("cat a", value);
+            assert_eq!(answer.stdout, "", "{value}");
+        }
+    }
+}
+
+#[test]
+fn a_variable_that_is_no_unicode_does_not_stop_the_check() {
+    let value = value();
+    let session = session("claude", "no-unicode", &value);
+    let mut input = bash("cat a");
+    input["tool_response"] = json!({"stdout": value});
+    session.write("input", input.to_string());
+    let output = session
+        .command(PROGRAM)
+        .args(["hook", "claude", POST])
+        .env(
+            "OTHER_TOKEN",
+            OsString::from_vec(b"\xff\xfe quiet \xc3".into()),
+        )
+        .env(OsString::from_vec(b"\xff".into()), "a")
+        .stdin(fs::File::open(session.path("input")).unwrap())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let shown = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        shown.contains(r#""stdout":"[REDACTED]""#),
+        "seed {}",
+        seed()
+    );
+}
+
+#[test]
+fn the_value_of_a_variable_is_in_no_file_argument_or_answer() {
+    let value = value();
+    for host in ["claude", "codex"] {
+        let mut session = session(host, "kept", &value);
+        let bin = session.path("bin");
+        fs::create_dir(&bin).unwrap();
+        let git = "#!/bin/sh\necho \"$@\" >> \"$HOME/arguments\"\nexec /usr/bin/git \"$@\"\n";
+        common::write_program(&bin.join("git"), git);
+        let path = format!("{}:/usr/bin:/bin", bin.display());
+        session.variables.push(("PATH", path));
+
+        // More places than one check can list.
+        let many = format!("{value} ").repeat(100_001);
+        for (text, code) in [(&value, 0), (&many, 2)] {
+            let answer = session.ran("make", text);
+            assert_eq!(answer.code, code);
+            assert!(answer.stdout.contains("[REDACTED]"));
+            let said = answer.stdout + &answer.stderr;
+            assert!(!said.contains(&value), "seed {}", seed());
+        }
+        assert!(session.path("arguments").exists());
+        assert!(!is_in_files(session.folder.path(), &value));
+    }
+}
+
+#[test]
+fn a_check_that_runs_out_of_time_does_not_show_the_value() {
+    let value = value();
+    let running = ["claude", "codex"].map(|host| {
+        let session = session(host, "variable-late", &value);
+        let mut child = session.start(POST);
+        let mut stdin = child.stdin.take().unwrap();
+        let mut input = bash("make");
+        input["tool_response"] = json!({"stdout": value});
+        // Without the end of the input, the check waits for it.
+        stdin.write_all(input.to_string().as_bytes()).unwrap();
+        (session, child, stdin)
+    });
+    for (session, child, stdin) in running {
+        let answer = answer(child);
+        drop(stdin);
+        assert_eq!(answer.code, 2);
+        let said = answer.stdout + &answer.stderr;
+        assert!(said.contains("it took too long"), "{said}");
+        assert!(!said.contains(&value), "seed {}", seed());
+        assert!(!is_in_files(session.folder.path(), &value));
+    }
+}

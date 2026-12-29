@@ -266,7 +266,7 @@ fn an_allow_comment_counts_in_the_repository_alone() {
 #[test]
 fn known_values_are_found_in_output() {
     let scanner = Scanner::default();
-    let found = scanner.find_in_output(b"a plain-word b plain-word", &["plain-word"]);
+    let found = scanner.find_in_output(b"a plain-word b plain-word", &["plain-word".to_owned()]);
     let places: Vec<_> = found.unwrap().iter().map(|f| (f.start, f.end)).collect();
     assert_eq!(places, [(2, 12), (15, 25)]);
 }

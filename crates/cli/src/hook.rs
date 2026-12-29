@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use std::thread;
 use std::time::SystemTime;
 
-use guard::mask;
+use guard::mask::{self, KnownValues};
 use guard::secrets::{Error, Scanner};
 use guard::{Block, Guard, Host, Lists, Patterns, Reason, World};
 use serde_json::Value;
@@ -272,9 +272,8 @@ impl Hook {
 
     fn mask(&self, result: &mut Value) -> Result<mask::Outcome, Error> {
         let values = known_values(&self.guard, &self.settings, &self.input.folder);
-        let values: Vec<&str> = values.iter().map(String::as_str).collect();
         let (tool, input) = (&self.input.tool, &self.input.tool_input);
-        self.guard.mask_result(tool, input, result, &values)
+        self.guard.mask_result(tool, input, result, values)
     }
 
     /// Whether a search ran with all that was put into it before.
@@ -481,15 +480,18 @@ pub fn left_behind(event: Event, settings: &Settings, home: &Path) -> Option<Str
     ))
 }
 
-/// The values that are masked because a protected file of this folder holds
-/// them. Only a user who lets agent-guard read these files has any.
-pub fn known_values(guard: &Guard, settings: &Settings, folder: &Path) -> Vec<String> {
-    let reads = settings.word(settings::DENY_READ_MODE) == "mask"
-        && settings.word(settings::KNOWN_VALUE_REDACT) == "on";
-    match reads {
-        true => guard.known_values(folder),
-        false => Vec::new(),
+/// The values that are masked wherever they stand: those of the variables of this
+/// process, and those in the `.env` files around `folder` if the user lets
+/// agent-guard read these files.
+pub fn known_values(guard: &Guard, settings: &Settings, folder: &Path) -> KnownValues {
+    if settings.word(settings::KNOWN_VALUE_REDACT) != "on" {
+        return KnownValues::default();
     }
+    let mut known = KnownValues::of_variables(std::env::vars_os());
+    if settings.word(settings::DENY_READ_MODE) == "mask" {
+        known.extend(guard.known_values(folder));
+    }
+    known
 }
 
 /// What the settings say a call is judged by.

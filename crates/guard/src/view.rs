@@ -14,7 +14,7 @@ use std::path::Path;
 use cmdfacts::text::basename;
 
 use crate::lists::{Lists, Patterns};
-use crate::mask::{MASK, is_distinct};
+use crate::mask::{KnownValues, MASK, is_distinct};
 use crate::secrets::Scanner;
 
 const MOST_FILE_BYTES: u64 = 64 * 1024;
@@ -152,7 +152,7 @@ impl View {
             }
             out.push('\n');
         }
-        let masked = scanner.mask_text(out.as_bytes(), &[]);
+        let masked = scanner.mask_text(out.as_bytes(), &KnownValues::default());
         if let Some(masked) = masked.map_err(|e| e.to_string())? {
             out = String::from_utf8(masked).map_err(|e| e.to_string())?;
         }

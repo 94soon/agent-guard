@@ -26,7 +26,8 @@ fn a_value_that_a_variable_names_as_secret_is_masked_without_its_name() {
     let mut session = Session::new("printenv");
     session.variables.extend([
         ("APP_TOKEN", "short".to_owned()),
-        ("APP_SECRET", "line one\nab\nline two\n".to_owned()),
+        // As a whole, a value that starts like a path is not looked for.
+        ("APP_SECRET", "/line one\nab\nline two\n".to_owned()),
         ("APP_PASSWORD", String::new()),
         ("APP_NAME", "a name".to_owned()),
     ]);

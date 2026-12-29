@@ -278,9 +278,14 @@ impl Scanner {
     }
 
     /// Finds the secrets that are masked, and every place of the `known` values.
-    pub(crate) fn find_in_output(&self, text: &[u8], known: &[&str]) -> Result<Vec<Found>, Error> {
+    pub(crate) fn find_in_output(
+        &self,
+        text: &[u8],
+        known: &[String],
+    ) -> Result<Vec<Found>, Error> {
+        let known: Vec<&str> = known.iter().map(String::as_str).collect();
         let options = FindOptions {
-            literals: known,
+            literals: &known,
             ..FindOptions::default()
         };
         let mut found = find(&self.filter, text, &options)?;

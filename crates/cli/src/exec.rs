@@ -12,7 +12,8 @@ use std::path::Path;
 use std::process::{Command, ExitCode, ExitStatus, Stdio};
 use std::time::SystemTime;
 
-use guard::{Host, mask, names_secret};
+use guard::mask::{self, KnownValues};
+use guard::{Host, names_secret};
 
 use crate::event::Event;
 use crate::hook;
@@ -152,8 +153,7 @@ fn target(fd: BorrowedFd) -> Option<Metadata> {
 
 struct Masker {
     guard: guard::Guard,
-    /// Values that are secret wherever they stand.
-    known: Vec<String>,
+    known: KnownValues,
 }
 
 impl Masker {
@@ -169,8 +169,7 @@ impl Masker {
     }
 
     fn mask(&self, text: &[u8]) -> Result<Option<Vec<u8>>, String> {
-        let known: Vec<&str> = self.known.iter().map(String::as_str).collect();
-        let masked = self.guard.scanner.mask_text(text, &known);
+        let masked = self.guard.scanner.mask_text(text, &self.known);
         masked.map_err(|e| e.to_string())
     }
 }
