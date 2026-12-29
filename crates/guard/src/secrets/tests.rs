@@ -507,6 +507,23 @@ fn a_value_that_looks_like_code_or_a_path_is_found() {
     );
 }
 
+// Such letters are a name in code elsewhere.
+#[test]
+fn letters_behind_a_note_are_found() {
+    let scanner = Scanner::default();
+    let letters = regex::Regex::new("[a-z]{2,}[A-Z]{3,}[a-z]{2,}").unwrap();
+    let made = (seed()..).map(|seed| fake("assigned-value", seed));
+    let mut found = made.filter_map(|made| Some(letters.find(made.value())?.as_str().to_owned()));
+    let value = found.find(|value| value.len() >= 8).unwrap();
+    for text in [
+        "password: (see note) VALUE",
+        "password: <see note> VALUE",
+        "password: (see note) VALUE, please",
+    ] {
+        assert!(finds_value(&scanner, text, &value), "{text}");
+    }
+}
+
 #[test]
 fn code_with_a_numbered_name_passes() {
     let scanner = Scanner::default();
