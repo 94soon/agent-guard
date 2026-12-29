@@ -1,6 +1,6 @@
 # Privacy and Data Handling
 
-Last updated: 2026-12-28
+Last updated: 2026-12-29
 
 Agent Guard works on your computer. It sends nothing anywhere: there is no Agent
 Guard service, account, telemetry, crash report or analytics. It keeps no text that
@@ -13,11 +13,16 @@ it looked through.
 | `SessionStart` | Your Agent Guard settings and rules | Tells what has no effect or cannot be used |
 | `UserPromptSubmit` | The text of the prompt | Blocks a secret value, or a protected file named with `@`, before the model gets it |
 | `PreToolUse` | The name and the input of the tool: paths, commands, new content, addresses, arguments | Blocks a call that would expose a secret |
-| `PostToolUse` | The output of the tool. After a tool that can change files, also the changed files of the repository | Masks secret values, and finds those that were written to a file |
-| `PostToolUseFailure` (Claude Code) | The error text of a failed tool | Tells the agent not to repeat a secret value |
+| `PostToolUse` | The output of the tool, and the environment variables of the hook. After a tool that can change files, also the changed files of the repository | Masks secret values, and finds those that were written to a file |
+| `PostToolUseFailure` (Claude Code) | The error text of a failed tool, and the environment variables of the hook | Tells the agent which secret was shown and not to repeat it |
 | `Stop` | The changed files of the repository | Finds secret values before the turn ends |
 
-In a terminal, Agent Guard reads only the files and the output that you give it.
+The values of variables whose names mean a secret, such as `API_TOKEN`, are compared
+with the output. Agent Guard can name such a variable to the agent, but never shows
+its value.
+
+In a terminal, Agent Guard reads only the files and the output that you give it, and
+for `agent-guard exec` also the environment variables.
 With `AGENT_GUARD_DENY_READ_MODE=mask`, it also reads the `.env` files of the
 repository, so that it can mask their values.
 
@@ -33,10 +38,11 @@ Agent Guard keeps a log of its own runs in `$XDG_STATE_HOME/agent-guard`, or in
 - a random number for the run, the version, the start and end time and the duration;
 - the host and the event, such as `claude` and `hook-pre-tool`;
 - the result, the exit status, the reason for a block, and the ids of added rules
-  and exceptions that applied.
+  and exceptions that applied;
+- a mark if an output was masked only because of the value of a variable.
 
-It has no command, path, prompt, output, environment variable, session id or tool
-name. Records go after a week, or when there are more than 999.
+It has no command, path, prompt, output, name or value of a variable, session id or
+tool name. Records go after a week, or when there are more than 999.
 
 A folder `notes` beside them holds what one hook has to tell a later one:
 

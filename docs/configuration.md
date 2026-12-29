@@ -65,7 +65,7 @@ repaired, and the message names the line.
 | `AGENT_GUARD_TRACKED_FILE_EXCEPTION` | `on` (default), `off` | Lets an agent read [committed files](#committed-files) with a protected name |
 | `AGENT_GUARD_DENY_READ_MODE` | `block` (default), `mask` | With `mask`, a blocked read shows the file [without its values](#masked-file-views) |
 | `AGENT_GUARD_MASK_DENY_VALUES` | path | A file with patterns for text that no masked view shows |
-| `AGENT_GUARD_KNOWN_VALUE_REDACT` | `on` (default), `off` | With `DENY_READ_MODE=mask`, masks the values of the `.env` files of the repository in tool output |
+| `AGENT_GUARD_KNOWN_VALUE_REDACT` | `on` (default), `off` | Masks the [values of secret variables](#values-of-secret-variables) in tool output. With `DENY_READ_MODE=mask`, also the values of the `.env` files of the repository |
 | `AGENT_GUARD_DENY_BASH_PATTERNS` | path | A file with regular expressions, one a line, for commands to block in addition |
 | `AGENT_GUARD_GITLEAKS_CONFIG` | path | A gitleaks configuration that replaces the built-in rules for [secret values](#secret-values) |
 | `AGENT_GUARD_SCAN_INPUT_MAX_BYTES` | number | How many new bytes of a repository one check looks through. The default, 104857600, is also the smallest value |
@@ -139,7 +139,8 @@ It cannot follow what is only known when the command runs. A file name that come
 out of another program, or a script that the command starts, is not looked into.
 Its output is still checked, and the secret values that a rule finds there are
 masked. A value that stands alone, without a name such as `API_TOKEN`, is found only
-if it has a known form, such as a GitHub token.
+if it has a known form, such as a GitHub token, or if it is the
+[value of a secret variable](#values-of-secret-variables).
 
 ### Folder searches
 
@@ -171,6 +172,38 @@ and to commits.
 `AGENT_GUARD_GITLEAKS_CONFIG` names a gitleaks configuration that replaces the
 built-in rules. It can extend them with `[extend] useDefault = true`. To add rules
 and keep the built-in ones, use a [`secrets.toml`](#rules-for-secret-values).
+
+### Values of secret variables
+
+The rules find a value by its form or by the name in front of it. A password that is
+printed alone has neither. So Agent Guard also takes the values of its own
+environment variables, and masks them wherever they stand in the output of a tool or
+of `agent-guard exec`. It changes nothing about what is blocked before a command runs.
+
+A variable counts if its name ends in a word such as `PASSWORD`, `SECRET`, `TOKEN`,
+`CREDENTIAL`, `_KEY` or `_PASS`. An `S`, a number or an ending such as `_OLD` or
+`_PROD` can follow. These values are not masked, because ordinary text holds them too:
+
+- less than eight characters, or only one or two different ones;
+- a path, an address without a password, and a date of eight digits;
+- a common word or default value, such as `disabled` or `changeme`;
+- the value that `HOME`, `USER`, `LOGNAME`, `HOSTNAME`, `SHELL` or `PWD` has too.
+
+**This reduces accidental leaks and does not prevent them all.** A value is found only
+if the hook has the variable and the output holds the value as a whole:
+
+| Not masked | Why |
+| --- | --- |
+| Claude Code: the output of a failed call | No hook can change it. The agent is told the name of the variable, or else of the rule, and that the key has to be changed |
+| Codex: what a command prints while it still runs, and the result of a failed MCP call | Codex starts no hook for them |
+| A value that a command sets or fetches itself, or that comes from a container or another computer | The hook does not have it |
+| Claude Code: a variable from `CLAUDE_ENV_FILE`, or one that only a startup file of the shell sets when you did not start Claude Code from a terminal | Commands get it and hooks do not |
+| Codex: a variable from `shell_environment_policy.set`, or one that only `.zshrc` sets when you did not start Codex from a terminal | Commands get it and hooks do not |
+| A value that is cut off, split over lines, spaced out, escaped or in another case | It is not the same text |
+
+The value stays in the memory of the check. Agent Guard writes it into no message, no
+file and no argument of another program. `AGENT_GUARD_KNOWN_VALUE_REDACT=off` in your
+settings file turns this off.
 
 ### `.gitleaksignore`
 
@@ -381,6 +414,11 @@ Agent Guard keeps a log of its own runs in
 `${XDG_STATE_HOME:-~/.local/state}/agent-guard`, for a week or 999 runs. A record
 has the time, the host, the event, the result, the reason, the ids of the added
 rules and the duration. It has no command, no path, no prompt and no output.
+
+A record has `"only_variables":true` if nothing in the output would have been masked
+without the [values of secret variables](#values-of-secret-variables). It tells
+neither which variable nor how many. If this is often there, a variable may have a
+value that is an ordinary word for you.
 
 The folder `checked-files` there makes the check of changed files fast where much
 is changed: it keeps a hash of each changed file that held no secret value, for a

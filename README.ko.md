@@ -1,4 +1,4 @@
-<!-- translated-from: README.md; source-blob: 7faef1680d5796febb8aa4281bb5c7c538facd53 -->
+<!-- translated-from: README.md; source-blob: ef550c96343001901e3f2298eb21cf29b3515f8b -->
 
 <p align="center">
   <a href="https://github.com/94soon/agent-guard/releases"><img src="docs/assets/icon.png" alt="Agent Guard icon" width="128" height="128"></a>
@@ -26,10 +26,19 @@
 Agent Guard는 Claude Code, Codex, Git hook, GitHub Actions, 터미널에서 쓸 수 있습니다. 뒤에 다른 서비스가 없는 프로그램 하나이며, 아무것도 컴퓨터 밖으로 보내지 않습니다.
 
 - **도구를 실행하기 전에**, 보호 파일을 열거나 비밀 값을 출력하거나 보내거나 파일에 쓰는 호출을 막습니다.
-- **도구를 실행한 뒤에**, 모델이 읽기 전에 출력에 든 비밀 값을 가립니다.
+- **도구를 실행한 뒤에**, 모델이 읽기 전에 출력에 든 비밀 값을 가립니다. `API_TOKEN` 같은 변수의 값은 출력의 어디에 있어도 가립니다.
 - **커밋이나 push 전에**, Git에 들어갈 내용에서 비밀 값을 찾습니다.
 
 여러 보호 방법 가운데 하나로 쓰세요. GitHub Secret Scanning, Push Protection, 리뷰, 올바른 자격 증명 관리는 계속 필요합니다. Agent Guard는 비밀 저장소, DLP, EDR이 아닙니다.
+
+**실수로 새는 것을 줄이는 도구이고, 모두 막지는 못합니다.** 호스트가 훅에 맡기지 않아 가릴 수 없는 곳이 있습니다.
+
+| 호스트 | 모델이 그대로 보는 것 |
+| --- | --- |
+| Claude Code | 실패한 호출의 출력. 이때 Agent Guard는 변수나 규칙의 이름을 알리고 키를 바꾸라고 말합니다 |
+| Codex | 명령이 아직 실행되는 동안 찍은 출력과, 실패한 MCP 호출의 결과 |
+
+찾지 못하는 값까지 포함한 전체 목록은 [출력 가리기의 범위](docs/integrations.md#output-masking-coverage)(영어)에 있습니다.
 
 ![Claude Code의 Agent Guard: 에이전트가 Bash의 `cat`과 Read로 비밀 키가 든 .env를 읽으려 하면 차단되며, shell integration을 활성화한 상태에서 사용자가 직접 실행한 `! cat .env`는 키를 [REDACTED]로 표시합니다](docs/demo.gif)
 

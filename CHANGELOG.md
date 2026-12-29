@@ -7,6 +7,7 @@
   - 차단 메시지의 첫 줄은 `agent-guard: blocked; reason=<이유>; retry=<다시 할 수 있는지>`입니다. 이유는 일곱 가지입니다.
   - 회사와 개인이 규칙을 더할 수 있습니다. `rules.toml`은 명령, 도구, 파일마다 막기, 묻기, 알리기를 정하고, `secrets.toml`은 찾을 비밀 값을 정합니다. `agent-guard rules check 폴더 --try '명령'`으로 쓰기 전에 시험합니다.
   - 바뀐 파일의 검사는 변경이 많은 저장소에서도 빨리 답합니다. 비밀 값이 없던 파일의 해시를 상태 폴더의 `checked-files`에 일주일 동안 두고, 내용이나 규칙, 설정이 달라진 파일만 다시 찾습니다. 글이나 경로는 남기지 않으며, 사용자가 지우면 다음 검사가 전부 다시 봅니다. 에이전트는 여기에 쓰거나 지울 수 없습니다.
+  - 이름이 비밀을 뜻하는 환경 변수(`API_TOKEN`, `DB_PASSWORD` 등)의 값은 모양과 상관없이 도구 출력에서 가립니다. 짧은 값, 흔한 낱말, 경로는 가리지 않습니다. Claude Code에서 실패한 호출의 출력은 바꿀 수 없으므로, 경고가 변수의 이름을 알리고 키를 바꾸라고 말합니다. 실수로 새는 것을 줄이는 기능이고 모두 막지는 못합니다. [가리지 못하는 것](https://github.com/94soon/agent-guard/blob/main/docs/configuration.md#values-of-secret-variables)을 확인하세요. 끄려면 개인 설정 파일에 `AGENT_GUARD_KNOWN_VALUE_REDACT=off`를 적습니다. (94S-4206)
   - 설정이 15개로 줄었습니다. 없어진 설정은 세션을 시작할 때 이름을 알려 주고 무시합니다.
   - `AGENT_GUARD_DENY_BASH_PATTERNS`의 파일은 내장 검사를 대신하지 않고 더해집니다. 가린 보기의 표시는 `[MASKED]`에서 `[REDACTED]`로 바뀌었습니다.
   - 설정을 돕던 플러그인 스킬의 이름이 `doctor`로 바뀌었습니다. Claude Code에서는 `/agent-guard:doctor`, Codex에서는 `$agent-guard:doctor`로 부릅니다. 하는 일은 같고, 옛 이름은 없어졌습니다.

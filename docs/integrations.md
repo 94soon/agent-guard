@@ -113,11 +113,13 @@ fails on every [exit status](verification.md#exit-status) other than 0.
 | --- | --- | --- |
 | Claude Code | `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `Bash`, `PowerShell`, `apply_patch`, `Read`, `NotebookRead`, `Grep`, `Glob`, `WebFetch`, `WebSearch`, `Agent`, `Task`, `Skill`, `Monitor`, `LSP`, `ListMcpResourcesTool`, `ReadMcpResourceTool` and `mcp__*` | Yes |
 | Claude Code | `REPL`, `Eval` and `Poll`, the results of Code Mode | Yes, what the script returns. The script itself gets the output of a failed call, and the part of a long output after about 30,000 characters, as it is |
-| Claude Code | A failed call | No. The agent is told not to repeat the value. See [anthropics/claude-code#97278](https://github.com/anthropics/claude-code/issues/97278) |
+| Claude Code | A failed call | No. The agent is told which variable or rule it was, not to repeat the value, and that the key has to be changed. See [anthropics/claude-code#97278](https://github.com/anthropics/claude-code/issues/97278) |
 | Claude Code | Any other tool | No |
 | Claude Code | A command after `!` | Only with the [shell integration](#shell-integration) |
 | Claude Code | Images and PDF files | The text parts only |
-| Codex | `Bash`, `exec_command`, `apply_patch`, `Agent`, `Task`, `mcp__*` | Yes. Codex shows the masked text as a message of the hook |
+| Codex | `Bash`, `exec_command`, `apply_patch`, `Agent`, `Task`, `mcp__*` | Yes, also of a shell command that failed. Codex shows the masked text as a message of the hook |
+| Codex | What a command prints before it ends, if Codex shows it while the command still runs | No. The hook gets the output only at the end |
+| Codex | An MCP call that failed | No. Codex starts no hook for it |
 | Codex | `write_stdin`, other tools, hosted web search | No |
 
 On an MCP server with `figma` in its name, a file key in a `fileKey` or `file_key`
@@ -129,9 +131,11 @@ Masking has these limits:
   before the output is checked.
 - The host has the last word. Claude Code can keep the original output if the
   masked one does not fit the format of the tool, so Agent Guard keeps the format.
+- Only text is masked. The names of fields and the numbers in a result stay.
 - A value without a known shape or a telling name, such as `APP_SEED=…`, is not
-  found. With `AGENT_GUARD_DENY_READ_MODE=mask`, the values of the `.env` files of
-  the repository are masked wherever they stand.
+  found. The [values of secret variables](configuration.md#values-of-secret-variables)
+  are masked wherever they stand. With `AGENT_GUARD_DENY_READ_MODE=mask`, so are the
+  values of the `.env` files of the repository.
 
 ## Hook time limits
 
