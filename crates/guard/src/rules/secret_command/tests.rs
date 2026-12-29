@@ -1188,6 +1188,68 @@ fn functions_that_call_themselves_have_the_answer_of_what_they_start() {
     each(&commands);
 }
 
+// A mark in the first line reads like the start of a command, up to the end of
+// the code.
+#[test]
+fn a_mark_that_starts_no_command_hides_none_behind_it() {
+    let ruby = "def stepN(name, dir)\n  path = File.join(dir, \"#{name}-N.log\")\n count = File.readlines(path).count { |line| line.include?(\"error\") }\n  puts \"#{name}: #{count} lines in #{path}\"\n  { name: name, path: path, count: count }\nend\n\n";
+    let perl = "sub stepN {\n  my ($name, $dir) = @_;\n  my $path = \"$dir/$name-N.log\";\n open(my $fh, '<', $path) or die \"cannot open $path: $!\";\n  my $count = grep { /error/ } <$fh>;\n  print \"$name: $count lines in $path\\n\";\n  return { name => $name, path => $path, count => $count };\n}\n\n";
+    let ruby_marks = [
+        "FENCE = /^```(\\w*)$/\n",
+        "# Quote names with ` in the query\n",
+        "# The old `system' call\n",
+    ];
+    let perl_marks = [
+        "my $fence = qr/^```(\\w*)$/;\n",
+        "my %opts = (\"run\" => 1, \"system\" => 'a');\n",
+        "# The old `system' call\n",
+    ];
+    let mut commands = Vec::new();
+    for (program, step, marks, last) in [
+        (
+            "ruby",
+            ruby,
+            ruby_marks,
+            [
+                ("puts 1", None),
+                ("cmd = %w[git status]\nsystem(*cmd)", None),
+                ("cmd = %w[gh auth token]\nsystem(*cmd)", Some(Leak::Store)),
+                (
+                    "cmd = [\"docker\", \"exec\", \"web\", \"env\"]\nsystem(*cmd)",
+                    Some(Leak::Environment),
+                ),
+            ],
+        ),
+        (
+            "perl",
+            perl,
+            perl_marks,
+            [
+                ("print 1;", None),
+                ("my @cmd = ('git', 'status');\nsystem(@cmd);", None),
+                (
+                    "my @cmd = ('gh', 'auth', 'token');\nsystem(@cmd);",
+                    Some(Leak::Store),
+                ),
+                (
+                    "my @cmd = ('docker', 'exec', 'web', 'env');\nsystem(@cmd);",
+                    Some(Leak::Environment),
+                ),
+            ],
+        ),
+    ] {
+        for (mark, count) in marks.iter().flat_map(|mark| [(mark, 20), (mark, 40)]) {
+            let steps = (0..count).map(|at| step.replace('N', &at.to_string()));
+            let steps = steps.collect::<Vec<_>>().concat();
+            for (last, expected) in last {
+                let code = format!("{program} - <<'E'\n{mark}\n{steps}{last}\nE");
+                commands.push((code, expected));
+            }
+        }
+    }
+    each(&commands);
+}
+
 #[test]
 fn a_remainder_and_a_format_in_ruby_start_no_list() {
     let mut commands = Vec::new();

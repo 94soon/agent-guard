@@ -385,6 +385,7 @@ pub fn of(code: &[u8], language: Language) -> Vec<Started> {
             .iter()
             .filter(|c| c.args.iter().any(has_name))
             .collect();
+        values().share(calls.len());
         for call in &calls {
             if matches!(call.to, To::Own(_)) {
                 let first = call.args.first().map(|arg| arg.value.names());
@@ -980,6 +981,83 @@ mod tests {
             let found = of(code.as_bytes(), language);
             assert!(said(&found).contains(&"a h z"), "{code}: {found:?}");
         }
+    }
+
+    // Those before it may be long, many, or read wrongly to the end of the code.
+    #[test]
+    fn a_command_in_a_variable_is_found_behind_any_other_call() {
+        use Language::{Js, Perl, Python, Ruby};
+        let names = |count| "'b', ".repeat(count);
+        let start = std::time::Instant::now();
+        for (language, long, wrong, last) in [
+            (
+                Python,
+                format!("for f in [{}]: run(f'b {{f}} {{f}}')\n", names(3000)),
+                "cmd = ['b', 'c']\nrun(cmd, 'it\n",
+                &[
+                    "cmd = ['a', 'z']\nrun(cmd)",
+                    "cmd = 'a z'\nrun(cmd)",
+                    "x = 'z'\ny = x\nrun(['a', y])",
+                    "x = ['a']\nrun(x + ['z'])",
+                    "for x in ['b', 'z']: run(['a', x])",
+                    "def g(x):\n  run(x)\ny = ['a', 'z']\ng(y)",
+                ][..],
+            ),
+            (
+                Js,
+                format!(
+                    "for (const f of [{}]) execSync(`b ${{f}} ${{f}}`);\n",
+                    names(3000)
+                ),
+                "cmd = ['b', 'c'];\nexecSync(cmd, 'it\n",
+                &[
+                    "cmd = ['z'];\nspawnSync('a', cmd);",
+                    "cmd = 'a z';\nexecSync(cmd);",
+                ],
+            ),
+            (
+                Ruby,
+                format!(
+                    "[{}].each {{ |f| system(\"b #{{f}} #{{f}}\") }}\n",
+                    names(3000)
+                ),
+                "# the old `system' call\nputs \"#{b}: #{c}\"\n",
+                &[
+                    "cmd = %w[a z]\nsystem(*cmd)",
+                    "cmd = ['a', 'z']\nsystem *cmd",
+                    "cmd = 'a z'\nsystem(cmd)",
+                ],
+            ),
+            (
+                Perl,
+                format!(
+                    "foreach my $f ({}) {{ system(\"b $f $f\"); }}\n",
+                    names(3000)
+                ),
+                "my %b = (\"system\" => 'b');\nprint \"$b: $c\\n\";\n",
+                &[
+                    "my @cmd = ('a', 'z');\nsystem(@cmd);",
+                    "my $cmd = 'a z';\nsystem($cmd);",
+                ],
+            ),
+        ] {
+            let before = [long.clone(), long + &wrong.repeat(30)];
+            let many = [1, 30, 3000].map(|times| wrong.repeat(times));
+            for before in before.iter().chain(&many) {
+                for last in last {
+                    let first = match language {
+                        Python => "from subprocess import run\n",
+                        _ => "",
+                    };
+                    let code = [first, before, "\n", last].concat();
+                    let found = of(code.as_bytes(), language);
+                    let mut sure = found.iter().filter(|one| one.is_sure);
+                    let len = before.len();
+                    assert!(sure.any(|one| one.text == b"a z"), "{len} {last}");
+                }
+            }
+        }
+        assert!(start.elapsed().as_secs() < 60);
     }
 
     // Once too much was read, a call is still read by itself.

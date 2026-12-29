@@ -33,6 +33,8 @@ const MOST_FUNCTIONS: usize = 32;
 const MOST_INNER: usize = 60;
 /// How much of a call is read once all that may be read is used up.
 const A_FEW: usize = 256;
+/// The least that each call may still use then.
+const LEAST: usize = 1024;
 
 /// An expression, as far as it says which text comes out.
 #[derive(Clone, Debug, PartialEq)]
@@ -171,6 +173,10 @@ impl Value {
 struct Given {
     value: Value,
     has_names: bool,
+    /// Whether it names the variable itself.
+    on_itself: bool,
+    /// Where it stands. What a loop gives stands behind all others.
+    at: usize,
     /// How much code it is.
     len: usize,
 }
@@ -178,13 +184,10 @@ struct Given {
 /// All that the code gives to a variable.
 #[derive(Default)]
 struct Assigned {
-    /// First those that name the variable itself.
+    /// In the order of the code.
     all: Vec<Given>,
-    on_itself: usize,
     /// `x = {"a": "b"}`: no value of `x`, but of `x["a"]`.
-    dicts: Vec<Value>,
-    /// How much code it is.
-    len: usize,
+    dicts: Vec<Given>,
 }
 
 // The entry of an `Env` for what a loop takes out of this parameter.
@@ -192,8 +195,13 @@ fn each_of(name: &[u8]) -> Vec<u8> {
     [name, b"[]"].concat()
 }
 
+// A name, its value, and how much code that is.
+type Loop = (Vec<u8>, Value, usize);
+type Loops = HashMap<Vec<u8>, Vec<(Value, usize)>>;
+
 /// The code, with what its names mean. Whatever goes from a name to its values,
-/// or from a function to the calls in it, takes from `left`.
+/// or from a function to the calls in it, takes from `left`, and from the
+/// `share` of the call once nothing is left.
 pub struct Code<'a> {
     text: &'a [u8],
     language: Language,
@@ -202,13 +210,20 @@ pub struct Code<'a> {
     /// Where each name may get a value.
     places: OnceCell<HashMap<&'a [u8], Vec<usize>>>,
     assigned: RefCell<HashMap<Vec<u8>, Rc<Assigned>>>,
-    loops: OnceCell<HashMap<Vec<u8>, Vec<Value>>>,
+    loops: OnceCell<Loops>,
     /// The functions that were followed, each with what it got.
     seen: RefCell<HashSet<(usize, Env)>>,
-    /// How many bytes may still be read or made. The last of them are for the
-    /// plain texts that a name has: what is given to it is not followed then.
+    /// How many bytes may still be read or made.
     left: Cell<usize>,
-    reserve: usize,
+    /// How many of them each call may use when all others are used up. So no
+    /// call takes away what a later one needs.
+    each_share: Cell<usize>,
+    share: Cell<usize>,
+    /// How many bytes of what is given to names may still be read, which is done
+    /// once for each name.
+    given_left: Cell<usize>,
+    /// Where the call is that is followed.
+    call_at: Cell<usize>,
     /// Whether something was not followed to its end.
     is_cut: Cell<bool>,
 }
@@ -229,8 +244,11 @@ impl<'a> Code<'a> {
             assigned: RefCell::default(),
             loops: OnceCell::new(),
             seen: RefCell::default(),
-            left: Cell::new(left + left / 4),
-            reserve: left / 4,
+            left: Cell::new(left),
+            each_share: Cell::new(left / 4),
+            share: Cell::new(left / 4),
+            given_left: Cell::new(left),
+            call_at: Cell::new(0),
             is_cut: Cell::new(false),
         }
     }
@@ -238,15 +256,26 @@ impl<'a> Code<'a> {
     /// Takes these bytes from what may still be read, and says whether there is
     /// more.
     pub fn takes(&self, len: usize) -> bool {
-        self.left.set(self.left.get().saturating_sub(len));
+        let left = if self.is_spent() {
+            &self.share
+        } else {
+            &self.left
+        };
+        left.set(left.get().saturating_sub(len));
         if self.is_spent() {
             self.is_cut.set(true);
         }
-        !self.is_spent()
+        !self.is_out()
     }
 
+    // Whether each call has only its share.
     fn is_spent(&self) -> bool {
-        self.left.get() <= self.reserve
+        self.left.get() == 0
+    }
+
+    // Whether this call has used that too.
+    fn is_out(&self) -> bool {
+        self.is_spent() && self.share.get() == 0
     }
 
     pub fn is_cut(&self) -> bool {
@@ -259,6 +288,23 @@ impl<'a> Code<'a> {
         match self.is_spent() {
             true => &rest[..rest.len().min(A_FEW)],
             false => rest,
+        }
+    }
+
+    // The same for what is given to a name.
+    fn given_from(&self, at: usize) -> &'a [u8] {
+        let rest = &self.text[at..];
+        match self.given_left.get() {
+            0 => &rest[..rest.len().min(A_FEW)],
+            _ => rest,
+        }
+    }
+
+    fn takes_given(&self, len: usize) {
+        let left = self.given_left.get().saturating_sub(len);
+        self.given_left.set(left);
+        if left == 0 {
+            self.is_cut.set(true);
         }
     }
 
@@ -392,42 +438,60 @@ impl<'a> Code<'a> {
         }
         let is_name = |b: &&u8| is_name_byte(**b) || **b == b'.' || **b == b'%';
         start -= before[..start].iter().rev().take_while(is_name).count();
-        if !self.takes(before.len() - start) {
+        let len = before.len() - start;
+        if self.given_left.get() == 0 && len > A_FEW {
             return None;
         }
+        self.takes_given(len);
         Some(Reader::new(&before[start..], self.language).expression(true))
     }
 
     // `x.forEach((a) =>` and `x.each { |a|`: each name with its values.
-    fn blocks(&self) -> Vec<(Vec<u8>, Value)> {
+    fn blocks(&self) -> Vec<Loop> {
         static BLOCKS: LazyLock<Regex> = LazyLock::new(|| {
             let blocks = r"\b(?:forEach|map|flatMap|filter|each\w*)\s*(?:\(\s*(?:async\s*)?\(?(?P<a>[\w, \[\]:]*)\)?\s*=>|(?:\{|do)\s*\|(?P<b>[\w, ()]*)\|)";
             Regex::new(blocks).expect("the pattern can be read")
         });
         let mut found = Vec::new();
         for block in BLOCKS.captures_iter(self.text) {
+            let left = self.given_left.get();
             let Some(value) = self.value_before(block.get(0).map_or(0, |all| all.start())) else {
                 continue;
             };
             let names = block.name("a").or(block.name("b"));
-            found.extend(taken(
-                names.map_or(&b""[..], |names| names.as_bytes()),
-                value,
-            ));
+            let names = names.map_or(&b""[..], |names| names.as_bytes());
+            found.extend(taken(names, value, left - self.given_left.get()));
         }
         found
+    }
+
+    /// Gives each of so many calls the same share.
+    pub fn share(&self, calls: usize) {
+        let each = self.each_share.get() / calls.max(1);
+        self.each_share.set(each.max(LEAST));
     }
 
     /// The commands that this call starts, each with whether a shell reads it.
     /// `calls` are all calls with a name in them, in the order of the code.
     pub fn commands(&self, call: &Call, calls: &[&Call]) -> Vec<(Vec<u8>, bool)> {
         let mut found = Vec::new();
-        self.follow(call, calls, &Env::new(), &mut Vec::new(), &mut found);
-        found
+        self.call_at.set(call.at);
+        loop {
+            let was_spent = self.is_spent();
+            self.share.set(self.each_share.get());
+            self.follow(call, calls, &Env::new(), &mut Vec::new(), &mut found);
+            // The call that uses up the rest is followed once more, as the others
+            // behind it are.
+            if was_spent || !self.is_spent() {
+                return found;
+            }
+        }
     }
 
     /// What this call would start if its function were a shell.
     pub fn as_command(&self, call: &Call) -> Vec<(Vec<u8>, bool)> {
+        self.call_at.set(call.at);
+        self.share.set(self.each_share.get());
         self.lines(b"", &call.args, true, &Env::new())
     }
 
@@ -458,7 +522,8 @@ impl<'a> Code<'a> {
             }
             let function = &self.functions[*at];
             let inner = self.bind(function, &call.args, env);
-            if !self.seen.borrow_mut().insert((*at, inner.clone())) {
+            let is_new = self.seen.borrow_mut().insert((*at, inner.clone()));
+            if !is_new {
                 continue;
             }
             inside.push(*at);
@@ -471,6 +536,10 @@ impl<'a> Code<'a> {
                 self.follow(call, calls, &inner, inside, found);
             }
             inside.pop();
+            // It was not followed to its end, so another call may do that.
+            if self.is_out() {
+                self.seen.borrow_mut().remove(&(*at, inner));
+            }
         }
     }
 
@@ -589,7 +658,7 @@ impl<'a> Code<'a> {
             }
             self.takes(made.iter().map(|(text, _)| text.len() + 16).sum());
             found.extend(made);
-            if self.left.get() == 0 {
+            if self.is_out() {
                 break;
             }
         }
@@ -601,13 +670,14 @@ impl<'a> Code<'a> {
         let mut found = match value {
             Value::Text(text) => vec![Flat::Text(text.clone())],
             Value::Unknown | Value::Dict(_) => Vec::new(),
-            Value::Item(_) | Value::Each(..) if self.left.get() == 0 => Vec::new(),
+            Value::Item(_) | Value::Each(..) if self.is_out() => Vec::new(),
             Value::Item(one) => {
                 let (known, name) = match &**one {
                     Value::Name(name) => (self.assigned(name), each_of(name)),
                     _ => Default::default(),
                 };
-                let known = known.dicts.iter().chain([&**one]);
+                let known = known.dicts.iter().map(|given| &given.value);
+                let known = known.chain([&**one]);
                 let mut found = Vec::new();
                 // `d = {"a": d["b"]}` is not followed again.
                 if busy.len() < DEEPEST && (name.is_empty() || !busy.contains(&name)) {
@@ -626,26 +696,19 @@ impl<'a> Code<'a> {
                 let mut found = env.get(name).cloned().unwrap_or_default();
                 let is_busy = busy.contains(name);
                 let is_known = is_busy && !found.is_empty();
-                // Too much was read: only what stands beside the first name.
-                let is_behind = self.is_spent() && busy.iter().any(|name| !name.is_empty());
-                let values = match self.left.get() {
-                    0 => Rc::default(),
-                    _ if is_known || is_behind => Rc::default(),
-                    _ => self.assigned(name),
+                let values = match is_known || self.is_out() {
+                    true => Rc::default(),
+                    false => self.assigned(name),
                 };
-                // `c = c + ["x"]` is not followed again.
-                let from = if is_busy { values.on_itself } else { 0 };
                 busy.push(name.clone());
-                for given in &values.all[from..] {
+                for given in self.within(self.in_order(&values)) {
                     self.takes(1);
-                    if self.left.get() == 0 {
-                        break;
+                    // `c = c + ["x"]` is not followed again.
+                    let is_known = is_busy && given.on_itself;
+                    let is_last = busy.len() > DEEPEST && given.has_names;
+                    if !is_known && !is_last && !self.is_long(given) {
+                        found.extend(self.flat(&given.value, env, busy));
                     }
-                    let is_last = busy.len() > DEEPEST;
-                    if is_last && given.has_names || self.is_spent() && given.len > A_FEW {
-                        continue;
-                    }
-                    found.extend(self.flat(&given.value, env, busy));
                 }
                 busy.pop();
                 found
@@ -684,7 +747,7 @@ impl<'a> Code<'a> {
                 if busy.len() < DEEPEST {
                     busy.push(Vec::new());
                     let (elements, names) = self.elements(one, *place);
-                    for one in elements {
+                    for one in self.within(elements) {
                         found.extend(self.flat(&one, env, busy));
                     }
                     if *place == Place::Whole {
@@ -718,7 +781,7 @@ impl<'a> Code<'a> {
             // Each value is copied, and it may be a long list.
             let copied = first.iter().map(Flat::len).sum::<usize>() * wanted / len;
             self.takes(copied);
-            if self.left.get() == 0 {
+            if self.is_out() {
                 return;
             }
             *first = match is_each {
@@ -732,12 +795,39 @@ impl<'a> Code<'a> {
         // What stands in the call itself is always read.
         let added = second.iter().map(Flat::len).max().unwrap_or(0);
         self.takes(wanted * added);
-        if self.left.get() == 0 && wanted > 1 {
+        if self.is_out() && wanted > 1 {
             return;
         }
         for (one, two) in first.iter_mut().zip(second.iter().cycle()) {
             one.add(two);
         }
+    }
+
+    // What a name got: first what names the name itself. A call with only its
+    // share starts with what stands right before it.
+    fn in_order<'b>(&self, values: &'b Assigned) -> Box<dyn Iterator<Item = &'b Given> + 'b> {
+        let all = &values.all;
+        if self.is_spent() {
+            let near = all.partition_point(|given| given.at < self.call_at.get());
+            let (before, behind) = all.split_at(near);
+            return Box::new(before.iter().rev().chain(behind));
+        }
+        let on_itself = all.iter().filter(|given| given.on_itself);
+        let others = all.iter().filter(|given| !given.on_itself);
+        Box::new(on_itself.chain(others))
+    }
+
+    // Those of them that a call may follow. With only its share it keeps half of
+    // that for the rest of its arguments.
+    fn within<T>(&self, all: impl IntoIterator<Item = T>) -> impl Iterator<Item = T> {
+        let keep = self.share.get() / 2;
+        let all = all.into_iter();
+        all.take_while(move |_| !self.is_spent() || self.share.get() > keep)
+    }
+
+    // Whether it takes more than a good part of the share.
+    fn is_long(&self, given: &Given) -> bool {
+        self.is_spent() && given.len > self.share.get() / 4
     }
 
     // What a loop over this gives to a name, and the names that lead to it.
@@ -748,7 +838,7 @@ impl<'a> Code<'a> {
         let mut todo = vec![value.clone()];
         while let Some(value) = todo.pop() {
             self.takes(1);
-            if self.left.get() == 0 {
+            if self.is_out() {
                 break;
             }
             let is_dict = matches!(value, Value::Dict(_));
@@ -771,11 +861,16 @@ impl<'a> Code<'a> {
                 Value::Any(all) | Value::Join(all) => todo.extend(all.into_iter().rev()),
                 Value::Name(name) if !names.contains(&name) => {
                     let known = self.assigned(&name);
-                    self.takes(known.len / 8);
-                    if self.left.get() > 0 {
-                        let all = known.all.iter().map(|given| &given.value);
-                        todo.extend(all.chain(&known.dicts).rev().cloned());
+                    let mut all = Vec::new();
+                    let given = self.in_order(&known).chain(&known.dicts);
+                    for given in self.within(given) {
+                        self.takes(1);
+                        if !self.is_long(given) {
+                            self.takes(given.len / 8);
+                            all.push(given.value.clone());
+                        }
                     }
+                    todo.extend(all.into_iter().rev());
                     names.insert(name);
                 }
                 Value::Split(one) => {
@@ -786,6 +881,10 @@ impl<'a> Code<'a> {
                 _ => {}
             }
         }
+        // A share is enough for the first of them.
+        if self.is_spent() {
+            found.truncate(1 + self.share.get() / 128);
+        }
         (found, names)
     }
 
@@ -794,16 +893,18 @@ impl<'a> Code<'a> {
         if let Some(known) = self.assigned.borrow().get(name) {
             return known.clone();
         }
-        let given = |value: Value, len| Given {
+        let given = |value: Value, at, len| Given {
             has_names: !value.names().is_empty(),
+            on_itself: value.names().contains(&name),
             value,
+            at,
             len,
         };
         let mut found: Vec<Given> = Vec::new();
         let mut sums = 0;
         let places = self.places.get_or_init(|| given_places(self.text));
         for at in places.get(name).into_iter().flatten() {
-            let after = self.from(*at);
+            let after = self.given_from(*at);
             // `x.append("a")` adds words, and `x.extend(["a"])` a list of them.
             let adds = [&b".append("[..], b".push(", b".extend("];
             let added = adds.iter().find(|call| after.starts_with(call));
@@ -822,7 +923,7 @@ impl<'a> Code<'a> {
             } else {
                 continue;
             };
-            self.takes(len);
+            self.takes_given(len);
             sums = if adds { sums + 1 } else { 0 };
             let (value, len) = match found.last() {
                 Some(last) if adds && sums < MOST_SUMS => {
@@ -830,43 +931,33 @@ impl<'a> Code<'a> {
                 }
                 _ => (value, len),
             };
-            found.push(given(value, len));
+            found.push(given(value, *at, len));
         }
         let loops = self.loops.get_or_init(|| {
-            let mut loops: HashMap<Vec<u8>, Vec<Value>> = HashMap::new();
-            for (name, value) in self.for_loops().into_iter().chain(self.blocks()) {
+            let mut loops = Loops::new();
+            for (name, value, len) in self.for_loops().into_iter().chain(self.blocks()) {
                 let known = loops.entry(name).or_default();
                 // Most code loops over a few lists, and a name again and again.
-                if known.len() > 256 || !known.contains(&value) {
-                    known.push(value);
+                if known.len() > 256 || !known.iter().any(|(known, _)| *known == value) {
+                    known.push((value, len));
                 }
             }
             loops
         });
         let of_name = loops.get(name).into_iter().flatten();
-        found.extend(of_name.map(|value| given(value.clone(), 0)));
-        let len = found.iter().map(|given| 8 + given.len).sum();
-        let (dicts, found): (Vec<_>, Vec<_>) = found
+        let in_loops = of_name.map(|(value, len)| given(value.clone(), usize::MAX, *len));
+        found.extend(in_loops);
+        let (dicts, all) = found
             .into_iter()
             .partition(|given| matches!(given.value, Value::Dict(_)));
-        let (mut all, others): (Vec<_>, Vec<_>) = found
-            .into_iter()
-            .partition(|given| given.value.names().contains(&name));
-        let on_itself = all.len();
-        all.extend(others);
-        let found = Rc::new(Assigned {
-            all,
-            on_itself,
-            dicts: dicts.into_iter().map(|given| given.value).collect(),
-            len,
-        });
+        let found = Rc::new(Assigned { all, dicts });
         let mut assigned = self.assigned.borrow_mut();
         assigned.insert(name.to_vec(), found.clone());
         found
     }
 
     // `for a, b in LIST` and `for (const a of LIST)`: each name with its values.
-    fn for_loops(&self) -> Vec<(Vec<u8>, Value)> {
+    fn for_loops(&self) -> Vec<Loop> {
         static LOOPS: LazyLock<Regex> = LazyLock::new(|| {
             let loops = r"\b(?:for|foreach)[ \t]*\(?[ \t]*(?:const|let|var|my)?[ \t]*[\[(]?(?P<names>[$\w][\w, \t$]*?)[\])]?[ \t]+(?:in|of)[ \t]+";
             Regex::new(loops).expect("the pattern can be read")
@@ -874,11 +965,11 @@ impl<'a> Code<'a> {
         let mut found = Vec::new();
         for one in LOOPS.captures_iter(self.text) {
             let end = one.get(0).map_or(0, |all| all.end());
-            let mut reader = Reader::new(self.from(end), self.language);
+            let mut reader = Reader::new(self.given_from(end), self.language);
             let value = reader.expression(false);
-            self.takes(reader.at);
+            self.takes_given(reader.at);
             let names = one.name("names").map_or(&b""[..], |names| names.as_bytes());
-            found.extend(taken(names, value));
+            found.extend(taken(names, value, reader.at));
         }
         found
     }
@@ -930,7 +1021,7 @@ fn assigns(after: &[u8]) -> Option<(usize, bool)> {
 }
 
 // Each of the names that a loop gives, with its values.
-fn taken(names: &[u8], list: Value) -> Vec<(Vec<u8>, Value)> {
+fn taken(names: &[u8], list: Value, len: usize) -> Vec<Loop> {
     let names = names.split(|b| !is_name_byte(*b));
     let names: Vec<&[u8]> = names.filter(|name| !name.is_empty()).collect();
     let place = |at| match names.len() {
@@ -940,7 +1031,9 @@ fn taken(names: &[u8], list: Value) -> Vec<(Vec<u8>, Value)> {
     let list = Rc::new(list);
     let value = |at| Value::Each(list.clone(), place(at));
     let names = names.iter().enumerate();
-    names.map(|(at, name)| (name.to_vec(), value(at))).collect()
+    names
+        .map(|(at, name)| (name.to_vec(), value(at), len))
+        .collect()
 }
 
 // The functions of the code, in its order.
