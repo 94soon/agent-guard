@@ -46,7 +46,6 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 name = "guard"
 version = "3.23.0"
 dependencies = [
- "aho-corasick",
  "cmdfacts",
  "indexmap",
  "memchr",
@@ -141,8 +140,8 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "secret-filter"
-version = "0.8.0"
-source = "git+https://github.com/94soon/secret-filter.git?tag=v0.8.0#ba21ce64206cd1a25bb7be315bc6e97d37cbc8dc"
+version = "0.9.0"
+source = "git+https://github.com/94soon/secret-filter.git?tag=v0.9.0#c626879f3a4bdbb569c77ffb60a6a4a0f163fd46"
 dependencies = [
  "aho-corasick",
  "memchr",
@@ -156,7 +155,7 @@ dependencies = [
 [[package]]
 name = "secret-filter-fake"
 version = "0.0.0"
-source = "git+https://github.com/94soon/secret-filter.git?tag=v0.8.0#ba21ce64206cd1a25bb7be315bc6e97d37cbc8dc"
+source = "git+https://github.com/94soon/secret-filter.git?tag=v0.9.0#c626879f3a4bdbb569c77ffb60a6a4a0f163fd46"
 dependencies = [
  "regex",
  "regex-syntax",

@@ -72,10 +72,13 @@ fn an_update_of_the_rules_masks_no_fewer_kinds_of_values() {
     assert!(masked.len() >= MASKED, "{} and not {shown:?}", masked.len());
 }
 
-// A random value with a digit, and one of small and capital letters. Some random
-// letters look like words, so that second one is always the same.
+// A random value with a digit in front of a letter, and one of small and capital
+// letters, which is always the same.
 pub(super) fn values() -> (Fake, Fake) {
-    let has_digit = |made: &Fake| made.value().bytes().any(|b| b.is_ascii_digit());
+    let has_digit = |made: &Fake| {
+        let digit = |c: char| c.is_ascii_digit();
+        made.value().trim_end_matches(digit).contains(digit)
+    };
     let mut made = (seed()..).map(|seed| fake("assigned-value", seed));
     let mixed = fake("assigned-value", 110);
     assert!(!has_digit(&mixed), "take another seed");
@@ -200,6 +203,433 @@ rules = [
   { id = 'number', regex = 'CUST-[0-9]+', class = 'personal' },
 ]
 ";
+
+// Each text passes as it is. The second one has a value close by, which is found.
+const ORDINARY: [(&str, &str); 31] = [
+    (
+        "login(password=\"\", self.user1)",
+        "login(password=\"\", self.VALUE)",
+    ),
+    (
+        "{\"password\": \"\", \"new_password2\": \"\"}",
+        "{\"password\": \"\", \"VALUE\": \"\"}",
+    ),
+    (
+        "sign(secret=\"\", utf8Encoder.encode(part))",
+        "sign(secret=\"\", VALUE(part))",
+    ),
+    (
+        "API_KEY=your-api-key-here",
+        "API_KEY=your-api-key-here VALUE",
+    ),
+    ("token: your-token-here", "token: your-VALUE-here"),
+    (
+        "const handler = (req, same) => ({ token: same });",
+        "const handler = (req, same) => ({ token: \"VALUE\" });",
+    ),
+    (
+        "const f = same => ({ password: same.value });",
+        "const f = same => ({ password: VALUE });",
+    ),
+    (
+        "((same) => ({ password: same, migratingPassword: same }))(",
+        "((same) => ({ password: same, migratingPassword: VALUE }))(",
+    ),
+    (
+        "client: { token_endpoint_auth_method: \"client_secret_post\" },\nstyle: { text: \"#fff\" },",
+        "client: { token_endpoint_auth_method: \"client_secret_post\", client: \"VALUE\" },",
+    ),
+    (
+        "keyPrefix: \"user:token:\",\nuserPrefix: \"user:\",",
+        "keyPrefix: \"user:token:\",\npassword: \"VALUE\",",
+    ),
+    (
+        "def ask(self, prompt=\"Password: \"):\n    p = getpass(prompt=prompt)\n    raise Error(\"aborted\")",
+        "def ask(self, password=\"\nVALUE\n\"):",
+    ),
+    (
+        "{\"usable_password\": \"false\", \"password1\": \"\"},",
+        "{\"usable_password\": \"VALUE\", \"password1\": \"\"},",
+    ),
+    (
+        "\"password\": \"\",\n\"email\": \"test@example.com\",",
+        "\"password\": \"\", VALUE\n\"email\": \"test@example.com\",",
+    ),
+    (
+        "{\"snapshotToken\": \"v:10\"}",
+        "{\"snapshotToken\": \"VALUE\"}",
+    ),
+    (
+        "API_TOKEN=../secrets/api_token_2",
+        "API_TOKEN=../secrets/VALUE",
+    ),
+    (
+        "private_key: ~/.ssh/id_ed25519",
+        "private_key: ~/.ssh/VALUE",
+    ),
+    (
+        "API_TOKEN=/run/secrets/api_token\nAPI_KEY=your-api-key",
+        "API_TOKEN=/run/secrets/api_token\nAPI_KEY=VALUE",
+    ),
+    (
+        "access token: when expired the client asks again",
+        "access token: when expired the client sends VALUE",
+    ),
+    (
+        "error: password: authentication is disabled",
+        "error: password: VALUE is disabled",
+    ),
+    (
+        "error: password: does not match the policy",
+        "error: password: VALUE does not match",
+    ),
+    (
+        "setClientSecret: ABC-123 adds 2 checks in v1.2.3",
+        "setClientSecret: ABC-123 adds VALUE in v1.2.3",
+    ),
+    (
+        "setClientSecret: PROJ-42の受け入れ条件に従う。",
+        "setClientSecret: PROJ-42の受け入れ条件に従う。 VALUE",
+    ),
+    (
+        "client secret: `/v1/providers/rotation`",
+        "client secret: `/v1/providers/VALUE`",
+    ),
+    ("clientSecret: OKTA_CLIENT_SECRET,", "clientSecret: VALUE,"),
+    (
+        "const token = await createToken(db);",
+        "const token = VALUE;",
+    ),
+    (
+        "existingSecret: egress-credentials",
+        "existingSecret: VALUE",
+    ),
+    ("+  password: password,", "+  password: VALUE,"),
+    (
+        "'@octokit/auth-token': 4.0.0",
+        "'@octokit/auth-token': VALUE",
+    ),
+    (
+        "`API_KEY=` is **** in the log",
+        "`API_KEY=` is VALUE in the log",
+    ),
+    (
+        "`API_KEY=` is backwards-compatible with it",
+        "`API_KEY=` is VALUE, backwards-compatible with it",
+    ),
+    (
+        "`API_KEY=` is set in the panel (settings), under \"development\"",
+        "`API_KEY=` is set in the panel (VALUE), under \"development\"",
+    ),
+];
+
+#[test]
+fn ordinary_text_passes_and_a_value_close_to_it_does_not() {
+    let scanner = Scanner::default();
+    let (value, _) = values();
+    let mut wrong = Vec::new();
+    for (text, with_value) in ORDINARY {
+        if !scanner
+            .find_in_output(text.as_bytes(), &[])
+            .unwrap()
+            .is_empty()
+        {
+            wrong.push(text);
+        }
+        if !finds_value(&scanner, with_value, value.value()) {
+            wrong.push(with_value);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_value_after_a_name_without_one_is_found_in_a_sentence() {
+    let scanner = Scanner::default();
+    let (value, _) = values();
+    let mut wrong = Vec::new();
+    for (text, value) in [
+        // Only a symbol, or its place, tells it from a word.
+        ("- `DB_PASSWORD=` is VALUE for now", "harbor!"),
+        ("- `DB_PASSWORD=` is VALUE for now", "!harbor"),
+        ("`API_KEY=` is now VALUE", "!@%&"),
+        ("`API_KEY=` is VALUE here", "密码玄!"),
+        ("`API_KEY=` is now VALUE", "quietharbor-stonebridge"),
+        ("`API_KEY=` VALUE", "\u{d7b0}\u{d7b1}"),
+        (
+            "`API_KEY=` is now set to use for all the other calls to (VALUE) so far",
+            "harborq",
+        ),
+        ("Run `ls` with API_KEY=` VALUE `", "harbor quiet stone"),
+        (
+            "\"API_KEY=\" then DB_PASSWORD=\" VALUE \"",
+            "harbor quiet stone",
+        ),
+        ("- `API_KEY=` VALUE\r\n- `DB_PASSWORD=`\r\n", value.value()),
+        ("- `API_KEY=`\n- VALUE", value.value()),
+        ("the`client secret:` VALUE", value.value()),
+        ("the\"client secret:\" VALUE", value.value()),
+        // Brackets that are open, doubled or closed before the value ends.
+        ("API_KEY=VALUE", "<harbor stone"),
+        ("API_KEY=VALUE", "<<harbor stone>>"),
+        ("API_KEY=VALUE", "<harbor\nstone>"),
+        ("token=VALUEstone-2b", "<harbor quiet>)"),
+        ("token=VALUEstone-2b", "<harbor quiet>\""),
+    ] {
+        if !finds_value(&scanner, text, value) {
+            wrong.push((text, value));
+        }
+    }
+    for text in [
+        "- `DB_PASSWORD=` is great! Run it again",
+        "`API_KEY=` is **bold** && required",
+        "`API_KEY=` is not set (optional) in this file",
+        "`API_KEY=` is read in src/config.rs:12\r\n- `DB_PASSWORD=`\r\n",
+        "- `API_KEY=`\n- `DB_PASSWORD=`\n- `DEPLOY_TOKEN=` is read in src/config.rs:12",
+        "the`client secret:` 값은 따로 보관합니다",
+        "API_KEY=<your key>",
+    ] {
+        if !scanner
+            .find_in_output(text.as_bytes(), &[])
+            .unwrap()
+            .is_empty()
+        {
+            wrong.push((text, ""));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_passphrase_is_found_after_a_name_without_a_value_and_a_sentence_is_not() {
+    let scanner = Scanner::default();
+    let passphrase = fake("passphrase", seed());
+    for text in [
+        "`API_KEY=` VALUE",
+        "`API_KEY=` VALUE\r\n- `DB_PASSWORD=`\r\n",
+        "`API_KEY=`\n- VALUE",
+        "API_KEY= (empty) VALUE",
+        "API_KEY=\"${API_KEY:-}\" VALUE",
+        "API_KEY=\"<값을 넣으세요>\" VALUE",
+    ] {
+        assert!(finds_value(&scanner, text, passphrase.value()), "{text}");
+        for sentence in [
+            "read from the settings file",
+            "comes with every new release",
+            "ends the list",
+        ] {
+            let text = text.replace("VALUE", sentence);
+            let found = rules(scanner.find_in_output(text.as_bytes(), &[]));
+            assert!(found.is_empty(), "{text}: {found:?}");
+        }
+    }
+    let letters = passphrase.value().replace(' ', "");
+    assert!(finds_value(&scanner, "`API_KEY=`\n- VALUE", &letters));
+    let status = format!("error: password: {}", passphrase.value());
+    let found = scanner.find_in_prompt(status.as_bytes()).unwrap();
+    assert!(!found.is_empty(), "{status}");
+}
+
+// Each text is close to an ordinary one that passes, and v3.23.0 finds its value.
+#[test]
+fn a_value_that_looks_like_code_or_a_path_is_found() {
+    let scanner = Scanner::default();
+    let (value, mixed) = values();
+    let mut wrong = Vec::new();
+    for text in [
+        "(app) => ({ token: \"app.VALUE\" })",
+        "(app) => ({ token: `app.VALUE` })",
+        "() => ({ password: \".VALUE\" })",
+        "password: <see note> self.VALUE",
+        "password: (see note) this.VALUE",
+        "password: (see note) VALUE",
+        "password: \"\" VALUE",
+        "password: (empty) password1 is VALUE",
+        "client secret: \"/v1/vault/harbor-VALUE\"",
+        "client secret: /v1/VALUE/rotate",
+        "{\"snapshotToken\": \"d12:abc\", \"credential\": \"VALUE\"}",
+    ] {
+        if !finds_value(&scanner, text, value.value()) {
+            wrong.push(text);
+        }
+    }
+    for text in ["password: (see note) VALUE", "password: \"\" VALUE"] {
+        if !finds_value(&scanner, text, mixed.value()) {
+            wrong.push(text);
+        }
+    }
+    let short = fake("password", seed());
+    for text in [
+        "password: <see note> self.VALUE",
+        "client secret: /v1/harbor-VALUE/rotate",
+        "client secret: /vault/harbor-VALUE",
+    ] {
+        if !finds_value(&scanner, text, short.value()) {
+            wrong.push(text);
+        }
+    }
+    let strong = fake("strong-password", seed());
+    for text in [
+        "password: (empty), password1: VALUE",
+        "password: (empty) password1 VALUE",
+    ] {
+        if !finds_value(&scanner, text, strong.value()) {
+            wrong.push(text);
+        }
+    }
+    let route = "client secret: /v1/VALUE/rotate";
+    if !finds_value(&scanner, route, &mixed.value()[..12]) {
+        wrong.push(route);
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    // A value with the form of a path, and the page or the file that a sentence names.
+    for (text, is_found) in [
+        ("client secret: \"/harbor-12/stone_3/river\"", true),
+        ("{\"secret\": \"/harbor-12/stone_3/river\"}", true),
+        ("client secret: \"/v1/harbor/stone\"", true),
+        ("client secret: \"/vault/quiet-harbor-12\"", true),
+        ("client secret: /docs/step-12", false),
+        ("client secret: /v1/harbor/stone", false),
+        ("client secret: /docs/chapter_3/rotate", false),
+        ("client secret: \"/home/user/.ssh/id_ed25519\"", false),
+    ] {
+        let found = scanner.find_in_prompt(text.as_bytes()).unwrap();
+        assert_eq!(!found.is_empty(), is_found, "{text}: {found:?}");
+    }
+    let handle = format!("{{\"snapshotToken\": \"d12:{}\"}}", value.value());
+    assert!(
+        scanner
+            .find_in_prompt(handle.as_bytes())
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn random_letters_in_a_route_are_found_and_joined_words_are_not() {
+    let scanner = Scanner::default();
+    let route = "client secret: /v1/VALUE/rotate";
+    let hard = regex::Regex::new("(?i)[b-df-hj-np-tv-xz]{5}").unwrap();
+    for (letters, is_hard) in [("[a-z]{5,}[A-Z]", false), ("[a-z]{3,}[A-Z][a-z]{3,}", true)] {
+        let letters = regex::Regex::new(letters).unwrap();
+        let made = (seed()..).map(|seed| fake("assigned-value", seed));
+        let mut found =
+            made.filter_map(|made| Some(letters.find(made.value())?.as_str().to_owned()));
+        let value = found.find(|value| hard.is_match(value) == is_hard).unwrap();
+        assert!(finds_value(&scanner, route, &value), "{letters}");
+    }
+    for route in ["/v1/userTokens/rotate", "/v2/https/clientSecrets"] {
+        let text = format!("client secret: {route}");
+        let found = scanner.find_in_prompt(text.as_bytes()).unwrap();
+        assert!(found.is_empty(), "{route}");
+    }
+}
+
+// Such letters are a name in code elsewhere.
+#[test]
+fn letters_behind_a_note_are_found() {
+    let scanner = Scanner::default();
+    let letters = regex::Regex::new("[a-z]{2,}[A-Z]{3,}[a-z]{2,}").unwrap();
+    let made = (seed()..).map(|seed| fake("assigned-value", seed));
+    let mut found = made.filter_map(|made| Some(letters.find(made.value())?.as_str().to_owned()));
+    let value = found.find(|value| value.len() >= 8).unwrap();
+    for text in [
+        "password: (see note) VALUE",
+        "password: <see note> VALUE",
+        "password: (see note) VALUE, please",
+    ] {
+        assert!(finds_value(&scanner, text, &value), "{text}");
+    }
+}
+
+#[test]
+fn code_with_a_numbered_name_passes() {
+    let scanner = Scanner::default();
+    for text in [
+        "{\"password1\": \"form.password1\"}",
+        "{\"new_password1\": \"must_be_8_chars\"}",
+        "password1 = getpass(prompt)",
+        "user.set_password(password1)",
+        "login(password=\"\", getAPIKey)",
+        "login(password=\"\", readDBName, 3)",
+    ] {
+        let output = scanner.find_in_output(text.as_bytes(), &[]).unwrap();
+        let prompt = scanner.find_in_prompt(text.as_bytes()).unwrap();
+        assert!(output.is_empty() && prompt.is_empty(), "{text}");
+    }
+}
+
+#[test]
+fn a_value_far_behind_its_name_is_found() {
+    let scanner = Scanner::default();
+    let (value, _) = values();
+    for words in [10, 110, 300, 10_000] {
+        let far = "and so on ".repeat(words);
+        for start in ["password: must be", "password: PROJ-42 is about"] {
+            let text = format!("{start} {far}VALUE, and so on");
+            assert!(finds_value(&scanner, &text, value.value()), "{words}");
+        }
+    }
+}
+
+#[test]
+fn every_value_in_a_sentence_about_its_name_is_found() {
+    let (value, _) = values();
+    let text = "password: must be changed from item12 to VALUE";
+    assert!(finds_value(&Scanner::default(), text, value.value()));
+}
+
+// All of one long line of ordinary output would go otherwise.
+#[test]
+fn only_a_sentence_about_its_name_leads_to_a_value_far_behind() {
+    let scanner = Scanner::default();
+    let far = "and so on ".repeat(110);
+    for start in [
+        "{\"secret\": \"present\", \"items\": \"",
+        "{\"webhook\": \"/api/hooks/github\", \"items\": \"",
+        "error: token: expired is ",
+        "password: cannot be ",
+        "\"password\": must be ",
+        "`password`: must be ",
+    ] {
+        let text = format!("{start}{far}item12");
+        let found = scanner.find_in_output(text.as_bytes(), &[]).unwrap();
+        let end = start.len() + far.len();
+        assert!(found.iter().all(|item| item.end <= end), "{start}");
+    }
+}
+
+// Each name in a long line would read all of it, and the time grew with its square.
+#[test]
+fn the_time_of_a_long_line_grows_with_its_length() {
+    let scanner = Scanner::default();
+    for (part, is_found) in [
+        ("password: must be changed, and so on. ", false),
+        ("password: must be changed to utf8 or so. ", true),
+    ] {
+        let time = |names: usize| {
+            let text = part.repeat(names);
+            let run = || {
+                let start = std::time::Instant::now();
+                let found = scanner.find_in_output(text.as_bytes(), &[]).unwrap();
+                assert_eq!(!found.is_empty(), is_found);
+                start.elapsed()
+            };
+            (0..3).map(|_| run()).min().unwrap()
+        };
+        let (short, long) = (time(1_500), time(12_000));
+        assert!(long < short * 24, "{part}: {short:?} and {long:?}");
+    }
+}
+
+// Whether output hides the whole value in the place of VALUE, and a prompt stops.
+fn finds_value(scanner: &Scanner, text: &str, value: &str) -> bool {
+    let text = text.replace("VALUE", value);
+    let at = text.find(value).unwrap();
+    let found = scanner.find_in_output(text.as_bytes(), &[]).unwrap();
+    let is_found = |item: &Found| item.start <= at && item.end >= at + value.len();
+    found.iter().any(is_found) && !scanner.find_in_prompt(text.as_bytes()).unwrap().is_empty()
+}
 
 #[test]
 fn a_rule_file_adds_to_each_place_by_the_class_of_a_rule() {

@@ -76,8 +76,12 @@ fn beside_names() -> Filter {
     const KEYWORDS: &str = r#"["passw", "passphrase", "dbpass", "db_pass", "db-pass", "secret", "token", "sessionkey", "session_key", "session-key", "apikey", "api_key", "api-key", "accesskey", "access_key", "access-key", "privatekey", "private_key", "private-key", "signingkey", "signing_key", "signing-key", "encryptionkey", "encryption_key", "encryption-key", "credential", "bearer", "webhook", "_pat", "-pat", "_pwd", "-pwd"]"#;
     // A word that looks like a value, in the same line or the two below it.
     const NEARBY: &str = r"[^\n]{0,160}?(?:\n[^\n]{0,80}?){0,2}(?:^|[^\w@#$%^&*!+/.=-])((?:[\w@#$%^&*!+./=-]*(?:[a-z][\w@#$%^&*!+.=-]*[0-9]|[0-9][\w@#$%^&*!+.=-]*[a-z]|[a-z0-9][@#$%^&*!][a-z0-9])[\w@#$%^&*!+/=-]*)|[a-z]{3,}[@#$%^*]+|[@#$%^*]+[a-z]{3,}|(?-i:[A-Za-z]*(?:[a-z][A-Z]{2}|[a-z][A-Z][a-z][A-Z])[A-Za-z]*)|#[0-9]{7,}|[0-9](?:\.?[0-9]){3,})(?:[^\w@#$%^&*+/-]|$)";
+    // The sounds between the vowels of a word: one, or some that stand together in English.
+    const SOUNDS: &str = "(?:b(?:[dhjlmpqrst]|cl|gr|str)|c(?:[chklrst]|gr|hn|kgr|kl|kp|ks|kst|kt|kw|tl|tr|ts)|d(?:[bdgjlmnrsvw]|dl|dr)|f(?:[flrst]|tw)|g(?:[ghlmnrs]|gl|gr|hl|ht|htl|nm)|k[bfmns]|l(?:[cdfghklnprstv]|dl|dr|ds|gr|lb|ls|pf|ph|th|thz|ts)|m(?:[bdmps]|ns|pl|pr|pt|pts)|n(?:[bcdfghjklmnrstvw]|ch|chr|cl|cr|ct|dl|dp|dr|ds|gl|gr|gs|gth|kn|sf|sh|sl|sp|st|str|th|tl|tm|tr|ts|tt)|p(?:[cdhlmprst]|gr|hs|pl|pr|str|ts)|r(?:[bcdfghklmnprstvw]|ch|dc|dl|dpr|ds|dw|kd|kfl|kl|ks|lp|ms|ns|ph|pr|sc|sh|st|tc|th|tm|tpr|ts|wr)|s(?:[chklmnprstw]|ch|cr|hb|pl|sf|sl|sw|tgr|tl|tn|tr|ts)|t(?:[bcfhlprstw]|ch|hm|hr|tl|tr)|w(?:[hlnrs]|nl|nw)|x(?:[chmpt]|cl|pl|pr|tr|ts)|[b-df-hj-np-tv-z])";
+    let word = format!("(?:{SOUNDS}?(?:[aeiouy]{{1,3}}{SOUNDS})*[aeiouy]{{1,3}}{SOUNDS}?)");
     let rules = include_str!("secrets/beside-names.toml")
         .replace("ALLOWED", include_str!("secrets/no-values.toml"))
+        .replace("SAID", &word)
         .replace("NEARBY", NEARBY)
         .replace("KEYWORDS", KEYWORDS)
         .replace("NAME", NAME);
@@ -398,7 +402,19 @@ fn find(filter: &Filter, text: &[u8], options: &FindOptions<'_>) -> Result<Vec<F
     let search = |text| {
         let found = filter.find(text, options);
         let mut found = found.map_err(|error| Error(error.to_string()))?;
-        found.retain(|item| !prose::says_no_value(text, item));
+        let mut values = prose::Values::default();
+        let mut beside = Vec::new();
+        found.retain(|item| {
+            let says_no_value = prose::says_no_value(text, item, &mut values);
+            // The name can belong to a value further on in its line.
+            beside.extend(values.take_beside().into_iter().map(|word| Found {
+                start: word.start,
+                end: word.end,
+                ..item.clone()
+            }));
+            !says_no_value
+        });
+        found.extend(beside);
         Ok(found)
     };
     if text.len() <= MAX_INPUT_BYTES {
