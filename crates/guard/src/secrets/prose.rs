@@ -7,6 +7,9 @@ use secret_filter::{Class, Found, Origin};
 
 /// How many lines below a value may hold the real one.
 const LINES_BELOW: usize = 2;
+/// How much of the text before and behind a value is read. A long line can hold
+/// thousands of names, and each would read all of it.
+const NEAR_BYTES: usize = 1024;
 
 /// What can stand in the place of a value. Folders and names are made of words,
 /// because longer ones can be random letters.
@@ -95,7 +98,8 @@ fn pattern(text: &str) -> Regex {
 /// belong to that one.
 pub fn says_no_value(text: &[u8], found: &Found) -> bool {
     let value = &text[found.start..found.end];
-    let line = memchr::memrchr(b'\n', &text[..found.start]).map_or(0, |at| at + 1);
+    let first = found.start.saturating_sub(NEAR_BYTES);
+    let line = memchr::memrchr(b'\n', &text[first..found.start]).map_or(first, |at| first + at + 1);
     let before = &text[line..found.start];
     if found.rule == "generic-api-key" && found.origin == Origin::Gitleaks {
         return COMMIT.is_match(value) && NAMES_COMMIT.is_match(before);
@@ -103,7 +107,7 @@ pub fn says_no_value(text: &[u8], found: &Found) -> bool {
     if found.origin != Origin::SecretFilter || found.class == Class::Key {
         return false;
     }
-    let after = &text[found.end..];
+    let after = &text[found.end..text.len().min(found.end + NEAR_BYTES)];
     if found.rule == "generic-named-value" && is_parameter(before, value) {
         return true;
     }
@@ -116,10 +120,14 @@ pub fn says_no_value(text: &[u8], found: &Found) -> bool {
             || TICKET.is_match(&text[line..found.end])
     };
     let mut near = after.split(|b| *b == b'\n').take(1 + LINES_BELOW);
+    // A path with a number is one in a sentence. In quotes it can be the value.
+    let is_quoted_number = matches!(before.last(), Some(b'"' | b'\''))
+        && value.iter().any(u8::is_ascii_digit)
+        && !value.ends_with(b"/id_ed25519");
     // Words behind an open path can be a password with blanks.
     let is_alone = || {
         let is_file = ROOT.is_match(value) || !ASSIGNS.is_match(before);
-        (WORDS.is_match(value) && is_file || says) && ENDS.is_match(after)
+        (WORDS.is_match(value) && is_file && !is_quoted_number || says) && ENDS.is_match(after)
     };
     let looks_secret = |line: &[u8]| VALUE.is_match(&TIME.replace_all(line, &b""[..]));
     (is_alone() || is_sentence()) && !near.any(looks_secret)
@@ -127,7 +135,11 @@ pub fn says_no_value(text: &[u8], found: &Found) -> bool {
 
 /// Whether a value is a parameter of the function that `before` begins, or a member
 /// of one. `secret-filter` cannot tell, because its patterns compare no two words.
+/// In quotes it is a text.
 fn is_parameter(before: &[u8], value: &[u8]) -> bool {
+    if matches!(before.last(), Some(b'"' | b'\'' | b'`')) {
+        return false;
+    }
     let name = value.split(|b| *b == b'.').next();
     PARAMETERS.captures(before).is_some_and(|found| {
         let parameters = found.get(1).or(found.get(2)).expect("one of them matches");
