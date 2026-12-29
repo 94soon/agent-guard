@@ -365,6 +365,43 @@ fn what_ruby_asks_of_its_environment_names_no_file() {
 }
 
 #[test]
+fn a_variable_of_javascript_names_no_file_in_a_string_or_in_a_function() {
+    each_pair(
+        "javascript-variable",
+        &[
+            (
+                "python3 -c 's = s.replace(\"process.env.PORT\", \"port\")'",
+                "python3 -c 's = open(\"dir/process.env.PORT\")'",
+            ),
+            (
+                "ruby -e 'puts \"import.meta.env.VITE_A\"'",
+                "ruby -e 'puts \"process.env.PORT\", File.read(\".env\")'",
+            ),
+            (
+                "node -e 's = s.replace(\"process.env.PORT\", \"port\")'",
+                "node -e 'f(\"process.env\")'",
+            ),
+            (
+                "f() {\nnode -e 'f(process.env.PORT)'\n}\nf",
+                "f() {\nnode -e 'f(process.env.PORT); fs.readFileSync(\".env\")'\n}\nf",
+            ),
+            (
+                "f() {\nenv A=1 node -e 'f(process.env.PORT)'\n}\nf",
+                "f() {\nenv A=1 node -e 'f(process.env)'\n}\nf",
+            ),
+        ],
+    );
+    let place = place("javascript-variable-file");
+    let reads = "python3 -c 'print(open(\"process.env.local\").read())'";
+    let below = format!("cd ./src && {reads}");
+    place.0.write("w/src/process.env.local");
+    place.all("pass", &[reads]);
+    place.all("unreadable", &[&below]);
+    place.0.write("w/process.env.local");
+    assert_ne!(place.answer(reads), "pass");
+}
+
+#[test]
 fn a_javascript_program_opens_nothing_where_every_name_in_it_is_known() {
     let ends = |rest: &str| format!("node -e 'const n = \"AuthKey\" + \".p8\"; {rest}'");
     let ordinary = [

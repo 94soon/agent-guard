@@ -121,9 +121,7 @@ pub(crate) fn without_reads(
     let is_tested = flow == Flow::default();
     let is_clear = (is_tested && is_run || place.is_shown && !flow.unknown)
         && is_known(&without(text, &reads, |_| true));
-    let mut parts = text.split(|b| *b == b'`').skip(1).step_by(2).peekable();
-    let has_sentence = parts.peek().is_some() && text.iter().any(u8::is_ascii_whitespace)
-        || parts.any(|part| !holds(part, b"${"));
+    let has_sentence = has_sentence(text);
     let ends = code.templates.keys().map(|open| (*open, code.pairs[open]));
     let mut templates: Vec<(usize, usize)> = ends.collect();
     templates.sort_unstable();
@@ -138,15 +136,41 @@ pub(crate) fn without_reads(
         let is_plain = || {
             place.is_alone
                 && read.how == How::Member
-                && stands_alone(text, &read.span, is_word)
                 && if is_word {
-                    !has_sentence
+                    !has_sentence && is_no_file(text, &read.span, place)
                 } else {
-                    is_code && read.span.start >= template_end
+                    stands_alone(text, &read.span, false)
+                        && is_code
+                        && read.span.start >= template_end
                 }
         };
         is_code && is_clear || is_plain()
     }))
+}
+
+/// The code of another language without the reads that it holds as text:
+/// `s.replace("process.env.A", "b")`. The code is a word of a command.
+pub(crate) fn without_texts(text: &[u8], place: Place) -> Option<Vec<u8>> {
+    if !place.is_alone || has_sentence(text) {
+        return None;
+    }
+    let is_plain = |read: &Read| read.how == How::Member && is_no_file(text, &read.span, place);
+    Some(without(text, &reads(text), is_plain))
+}
+
+// Whether backquotes hold more than a value.
+fn has_sentence(text: &[u8]) -> bool {
+    let mut parts = text.split(|b| *b == b'`').skip(1).step_by(2).peekable();
+    parts.peek().is_some() && text.iter().any(u8::is_ascii_whitespace)
+        || parts.any(|part| !holds(part, b"${"))
+}
+
+// Whether a variable in the word of a command names no file. The start of a
+// string could be one.
+fn is_no_file(text: &[u8], span: &Range<usize>, place: Place) -> bool {
+    let is_start = matches!(text[..span.start].last(), Some(b'"' | b'\''));
+    let start = span.start - usize::from(is_start);
+    (!is_start || place.is_free) && stands_alone(text, &(start..span.end), true)
 }
 
 // A program with `x` for some of its reads.
@@ -237,7 +261,7 @@ fn reads(text: &[u8]) -> Vec<Read<'_>> {
         // A call gives something else back: `process.env.toString()`.
         let is_call = get("member").is_some() && text[span.end..].starts_with(b"(");
         // A part of a path, or of a longer name.
-        let is_part = span.start > 0 && b"/\\.-$'\"".contains(&text[span.start - 1]);
+        let is_part = span.start > 0 && b"/\\.-$".contains(&text[span.start - 1]);
         if is_call || is_part || get("called").is_none() && is_one_of(name, WHOLE) {
             return None;
         }
@@ -832,6 +856,7 @@ mod tests {
             let place = Place {
                 is_shown: true,
                 is_alone: true,
+                is_free: false,
             };
             let found = without_reads(text.as_bytes(), true, true, place);
             let found = found.map(|text| String::from_utf8(text).unwrap());
@@ -842,7 +867,11 @@ mod tests {
     // Whether a program with a variable of a secret's name keeps that name.
     fn keeps(text: &str, is_word: bool, is_run: bool, is_shown: bool, is_alone: bool) -> bool {
         let text = text.replace("VALUE", "process.env.API_KEY");
-        let place = Place { is_shown, is_alone };
+        let place = Place {
+            is_shown,
+            is_alone,
+            is_free: false,
+        };
         let left = without_reads(text.as_bytes(), is_word, is_run, place);
         left.is_none_or(|left| left == text.as_bytes())
     }
@@ -908,6 +937,38 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_string_that_starts_with_a_variable_names_no_file_where_none_is_there() {
+        let read = "process.env.PORT";
+        for (text, goes) in [
+            ("s.replace('VALUE', 'port')", true),
+            ("f(\"VALUE\")", true),
+            ("f(\"a VALUE\")", true),
+            ("f('a'\"VALUE\")", false),
+            ("f(\"VALUE/a\")", false),
+            ("f('a/VALUE')", false),
+            ("f(`VALUE`)", false),
+        ] {
+            let text = text.replace("VALUE", read);
+            for is_free in [true, false] {
+                let place = Place {
+                    is_shown: false,
+                    is_alone: true,
+                    is_free,
+                };
+                let goes = goes && (is_free || text.contains("\"a "));
+                for left in [
+                    without_texts(text.as_bytes(), place),
+                    without_reads(text.as_bytes(), true, false, place),
+                ] {
+                    let is_kept = left.is_none_or(|left| left == text.as_bytes());
+                    assert_eq!(!is_kept, goes, "{text}, no such file: {is_free}");
+                }
+            }
+            assert_eq!(without_texts(text.as_bytes(), Place::default()), None);
+        }
+    }
+
     // The time of each grows with its length alone, or the budget ends it.
     #[test]
     fn a_long_program_is_read_in_a_short_time() {
@@ -928,6 +989,7 @@ mod tests {
                 let place = Place {
                     is_shown: true,
                     is_alone: true,
+                    is_free: true,
                 };
                 without_reads(text.as_bytes(), is_word, true, place);
             }

@@ -36,7 +36,7 @@ use crate::names::{Names, unquoted};
 use crate::reading::Reading;
 use crate::rules::code_place::Places;
 use crate::rules::code_text::{Codes, Language, names_interpreter};
-use crate::rules::env_reads::without_reads;
+use crate::rules::env_reads::{without_reads, without_texts};
 use crate::rules::program_text::{
     if_it_opens_nothing, without_calls, without_env_calls, without_members,
 };
@@ -1021,11 +1021,15 @@ impl Judge<'_> {
             names.has(Source::PROGRAM) || names.has(Source::ANY)
         };
         let alone = command.name == Fact::Known(Vec::new());
-        // `deno eval CODE`, `node -pe CODE`
-        let is_js = matches!(&command.name, Fact::Known(name) if is_one_of(name, "node nodejs deno bun"))
+        // `deno eval CODE`, `node -pe CODE`, and `env node -e CODE` in a function
+        let is_js =
+            matches!(&command.name, Fact::Known(name) if is_one_of(name, "node nodejs deno bun"));
+        let is_code = (is_js || self.places.get(word).is_alone)
             && self.codes.get(word).is_some_and(|code| code.is_run);
         // It may be a file.
-        if matches!(word.role, Role::Unknown | Role::Option) && !is_js && self.names.are_protected()
+        if matches!(word.role, Role::Unknown | Role::Option)
+            && !is_code
+            && self.names.are_protected()
         {
             if let Some(held) = self.names_file(word) {
                 self.found(&Out::Loose, held, None);
@@ -1508,7 +1512,9 @@ impl Judge<'_> {
         let code = code.filter(|_| !self.uses.renames);
         let language = code.map(|code| code.language);
         let is_run = code.is_some_and(|code| code.is_run);
-        let place = self.places.get(word);
+        let mut place = self.places.get(word);
+        // Behind a function, a name may run something else: `f() { node -e CODE; }`.
+        place.is_shown &= language.is_some();
         // Only the text of a here-document ends with a line.
         let is_word = !text[..word.span.end].ends_with(b"\n");
         values.iter().find_map(|value| {
@@ -1517,9 +1523,15 @@ impl Judge<'_> {
                     && self.names.held(&value.bytes)
                     && (!self.names.are_protected() || {
                         let text = &value.bytes;
-                        let is_js = language == Some(Language::Js);
-                        let left = is_js.then(|| without_reads(text, is_word, is_run, place));
-                        let text = left.flatten().map_or(Cow::Borrowed(text), Cow::Owned);
+                        let said = self.codes.get(word).map(|code| code.language);
+                        let left = match said {
+                            Some(Language::Js) if language.is_some() || place.is_alone => {
+                                without_reads(text, is_word, is_run, place)
+                            }
+                            Some(_) if is_word => without_texts(text, place),
+                            _ => None,
+                        };
+                        let text = left.map_or(Cow::Borrowed(text), Cow::Owned);
                         let left = language.and_then(|known| without_members(&text, known));
                         let left =
                             left.unwrap_or_else(|| self.without_calls(&without_env_calls(&text)));

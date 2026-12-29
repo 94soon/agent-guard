@@ -3,7 +3,10 @@
 //! reads it.
 
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 use std::ops::Range;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use cmdfacts::text::{basename, holds, is_one_of};
@@ -15,7 +18,9 @@ use regex::bytes::Regex;
 
 use crate::reading::Reading;
 use crate::rules::secret_command::names_secret;
-use crate::world::World;
+
+/// The objects that hold the variables of JavaScript.
+const OBJECTS: [&[u8]; 4] = [b"process.env", b"import.meta.env", b"Bun.env", b"Deno.env"];
 
 const PROGRAMS: &str = "node nodejs deno bun tsx ts-node";
 
@@ -35,6 +40,9 @@ pub(crate) struct Place {
     /// Whether the interpreter stands first in its command, with nothing but
     /// options before the code.
     pub is_alone: bool,
+    /// Whether no file here has the name of the object with the variables:
+    /// `process.env.local`.
+    pub is_free: bool,
 }
 
 /// The words of a command itself. One that another shell reads, or whose output
@@ -49,6 +57,7 @@ struct Finder<'a> {
     quotes: HashMap<usize, usize>,
     /// Whether the here-documents may stand alone, and None without one.
     documents: Option<bool>,
+    is_free: bool,
 }
 
 impl Places {
@@ -62,11 +71,15 @@ impl Places {
             places: HashMap::new(),
             quotes: HashMap::new(),
             documents: holds(text, b"<<").then(|| documents_are_clear(text)),
+            is_free: false,
         };
-        if !stays_in_a_folder(reading) {
-            finder.documents = Some(false);
-        } else if finder.documents.is_none() {
-            finder.quotes = quotes(text);
+        match folders(reading) {
+            Some(folders) if finder.documents.is_none() => {
+                finder.quotes = quotes(text);
+                finder.is_free = names_in_strings(text) && !folders.iter().any(|dir| has_such(dir));
+            }
+            Some(_) => {}
+            None => finder.documents = Some(false),
         }
         finder.nodes(&script.nodes, !changes_what_is_shown(&script.nodes, text));
         Places(finder.places)
@@ -103,6 +116,7 @@ impl Finder<'_> {
                     let place = Place {
                         is_shown: shown_bodies.contains(&body.id),
                         is_alone: self.documents == Some(true),
+                        is_free: self.is_free,
                     };
                     self.places.insert(&body.text, place);
                 }
@@ -113,7 +127,11 @@ impl Finder<'_> {
 
     fn word(&mut self, word: &Word, is_shown: bool) {
         let is_alone = self.documents.is_none() && self.is_alone(&word.span);
-        let place = Place { is_shown, is_alone };
+        let place = Place {
+            is_shown,
+            is_alone,
+            is_free: self.is_free,
+        };
         if place != Place::default() {
             self.places.insert(word, place);
         }
@@ -224,7 +242,7 @@ fn runs_code(before: &[u8]) -> bool {
         return false;
     };
     let is_eval = |word: &[u8]| *program == b"deno" && word == b"eval";
-    is_one_of(program, "node nodejs bun deno")
+    is_one_of(program, "node nodejs bun deno python python3 ruby perl")
         && !options.is_empty()
         && (is_one_of(last, OPTIONS) || is_eval(last) && part.last().is_some_and(is_blank))
         && options.iter().all(|w| w.starts_with(b"-") || is_eval(w))
@@ -313,9 +331,32 @@ fn is_in_the_text(piece: &Piece, text: &[u8]) -> bool {
     }
 }
 
-// Whether the whole command can be read, and stays where it is or goes to one
-// folder that is there.
-fn stays_in_a_folder(reading: &Reading<'_>) -> bool {
+// Whether a string may start with the object that holds the variables.
+fn names_in_strings(text: &[u8]) -> bool {
+    let mut parts = text.split(|b| b"'\"".contains(b)).skip(1);
+    parts.any(|part| OBJECTS.iter().any(|name| part.starts_with(name)))
+}
+
+// Whether a file in a folder has the name of such an object. A folder that
+// can't be read may have one.
+fn has_such(dir: &Path) -> bool {
+    let Ok(mut entries) = std::fs::read_dir(dir) else {
+        return true;
+    };
+    entries.any(|entry| {
+        entry.map_or(true, |entry| {
+            let name = entry.file_name();
+            OBJECTS.iter().any(|object| {
+                let start = name.as_bytes().get(..object.len());
+                start.is_some_and(|start| start.eq_ignore_ascii_case(object))
+            })
+        })
+    })
+}
+
+// The folders that a command works in, if the whole command can be read, and
+// stays where it is or goes to one folder that is there.
+fn folders(reading: &Reading<'_>) -> Option<Vec<PathBuf>> {
     let mut is_known = true;
     let mut targets: Vec<(Vec<u8>, bool)> = Vec::new();
     visit(&reading.script, reading.text, &mut |item, text| {
@@ -343,12 +384,16 @@ fn stays_in_a_folder(reading: &Reading<'_>) -> bool {
             is_known &= !(is_inner && targets.len() > known);
         }
     });
-    is_known
-        && match &targets[..] {
-            [] => true,
-            [(target, is_cd)] => is_folder(target, *is_cd, reading.world),
-            _ => false,
+    let now = reading.world.folder();
+    match &targets[..] {
+        _ if !is_known => None,
+        [] => Some(vec![now.into()]),
+        [(target, is_cd)] => {
+            let to = now.join(OsStr::from_bytes(target));
+            (may_lead(target, *is_cd) && to.is_dir()).then(|| vec![now.into(), to])
         }
+        _ => None,
+    }
 }
 
 // The folders that these words lead to, each with whether `cd` does it. None
@@ -386,25 +431,19 @@ fn goes_to(words: &[&[u8]]) -> Option<Vec<(Vec<u8>, bool)>> {
     Some(found)
 }
 
-fn is_folder(target: &[u8], is_cd: bool, world: &World<'_>) -> bool {
-    use std::os::unix::ffi::OsStrExt;
-
+fn may_lead(target: &[u8], is_cd: bool) -> bool {
     let is_plain = target.first().is_some_and(|b| !b"-+=~".contains(b))
         && !target.iter().any(|b| b"*?[{<> \t\n".contains(b));
     let is_direct = (target.starts_with(b"/") || target.starts_with(b"./"))
         && !target.split(|b| *b == b'/').any(|part| part == b"..");
-    is_plain
-        && (is_direct || !is_cd)
-        && world
-            .folder()
-            .join(std::ffi::OsStr::from_bytes(target))
-            .is_dir()
+    is_plain && (is_direct || !is_cd)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::lists::Lists;
+    use crate::world::World;
 
     fn places(text: &str) -> Vec<(bool, bool)> {
         let nothing = |_: &[u8]| None;
@@ -448,6 +487,9 @@ mod tests {
             ("if true; then\nnode -e CODE\nfi", true),
             ("diff <(node -e CODE) a", true),
             ("node -e CODE; deno eval CODE", true),
+            ("python3 -c CODE; ruby -e CODE", true),
+            ("python3 -m a -c CODE", false),
+            ("php -r CODE", false),
             ("cd usr && node -e CODE", false),
             ("cd /nowhere && node -e CODE", false),
             ("cd /usr && cd /bin && node -e CODE", false),
