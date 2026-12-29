@@ -316,6 +316,63 @@ fn ordinary_text_passes_and_a_value_close_to_it_does_not() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+#[test]
+fn a_value_after_a_name_without_one_is_found_in_a_sentence() {
+    let scanner = Scanner::default();
+    let (value, _) = values();
+    let mut wrong = Vec::new();
+    for (text, value) in [
+        // Only a symbol, or its place, tells it from a word.
+        ("- `DB_PASSWORD=` is VALUE for now", "harbor!"),
+        ("- `DB_PASSWORD=` is VALUE for now", "!harbor"),
+        ("`API_KEY=` is now VALUE", "!@%&"),
+        ("`API_KEY=` is VALUE here", "密码玄!"),
+        ("`API_KEY=` is now VALUE", "quietharbor-stonebridge"),
+        ("`API_KEY=` VALUE", "\u{d7b0}\u{d7b1}"),
+        (
+            "`API_KEY=` is now set to use for all the other calls to (VALUE) so far",
+            "harborq",
+        ),
+        ("Run `ls` with API_KEY=` VALUE `", "harbor quiet stone"),
+        (
+            "\"API_KEY=\" then DB_PASSWORD=\" VALUE \"",
+            "harbor quiet stone",
+        ),
+        ("- `API_KEY=` VALUE\r\n- `DB_PASSWORD=`\r\n", value.value()),
+        ("- `API_KEY=`\n- VALUE", value.value()),
+        ("the`client secret:` VALUE", value.value()),
+        ("the\"client secret:\" VALUE", value.value()),
+        // Brackets that are open, doubled or closed before the value ends.
+        ("API_KEY=VALUE", "<harbor stone"),
+        ("API_KEY=VALUE", "<<harbor stone>>"),
+        ("API_KEY=VALUE", "<harbor\nstone>"),
+        ("token=VALUEstone-2b", "<harbor quiet>)"),
+        ("token=VALUEstone-2b", "<harbor quiet>\""),
+    ] {
+        if !finds_value(&scanner, text, value) {
+            wrong.push((text, value));
+        }
+    }
+    for text in [
+        "- `DB_PASSWORD=` is great! Run it again",
+        "`API_KEY=` is **bold** && required",
+        "`API_KEY=` is not set (optional) in this file",
+        "`API_KEY=` is read in src/config.rs:12\r\n- `DB_PASSWORD=`\r\n",
+        "- `API_KEY=`\n- `DB_PASSWORD=`\n- `DEPLOY_TOKEN=` is read in src/config.rs:12",
+        "the`client secret:` 값은 따로 보관합니다",
+        "API_KEY=<your key>",
+    ] {
+        if !scanner
+            .find_in_output(text.as_bytes(), &[])
+            .unwrap()
+            .is_empty()
+        {
+            wrong.push((text, ""));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 fn finds_value(scanner: &Scanner, text: &str, value: &str) -> bool {
     let text = text.replace("VALUE", value);
     let at = text.find(value).unwrap();
