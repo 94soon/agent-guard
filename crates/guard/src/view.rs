@@ -153,7 +153,7 @@ impl View {
             out.push('\n');
         }
         let masked = scanner.mask_text(out.as_bytes(), &KnownValues::default());
-        if let Some(masked) = masked.map_err(|e| e.to_string())? {
+        if let Some((masked, _)) = masked.map_err(|e| e.to_string())? {
             out = String::from_utf8(masked).map_err(|e| e.to_string())?;
         }
         match out.len() <= MOST_VIEW_BYTES {

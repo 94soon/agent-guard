@@ -107,6 +107,48 @@ fn a_failed_call_names_the_variable_or_else_the_rule() {
 }
 
 #[test]
+fn the_log_marks_what_only_a_variable_has_masked() {
+    let (value, token) = (value(), token());
+    let mut session = session("claude", "variable-log", &value);
+    session.variables.push(("APP_TOKEN", token.clone()));
+    let is_marked = |run: &dyn Fn()| {
+        _ = fs::remove_dir_all(session.path(".local/state"));
+        run();
+        let log = session.command(PROGRAM).args(["logs", "export"]).output();
+        let log = String::from_utf8(log.unwrap().stdout).unwrap();
+        assert_eq!(log.lines().count(), 2, "{log}");
+        assert!(!log.contains("_TOKEN"), "{log}");
+        log.contains(r#""only_variables":true"#)
+    };
+    let failed = |text: &str| {
+        let mut input = bash("make");
+        input["error"] = text.into();
+        session.hook("hook-post-tool-failure", input);
+    };
+    let exec = |script: &str| {
+        let mut exec = session.command(PROGRAM);
+        exec.args(["exec", "sh", "-c", script]).output().unwrap();
+    };
+    let both = format!("{value} {token}");
+    for (text, is_only) in [
+        ("a", false),
+        (&value, true),
+        (&token, false),
+        (&both, false),
+    ] {
+        assert_eq!(is_marked(&|| _ = session.ran("ls", text)), is_only);
+        assert_eq!(is_marked(&|| failed(text)), is_only);
+    }
+    for (script, is_only) in [
+        ("echo a", false),
+        ("echo a; echo $EXAMPLE_TOKEN >&2", true),
+        ("echo $APP_TOKEN; echo $EXAMPLE_TOKEN >&2", false),
+    ] {
+        assert_eq!(is_marked(&|| exec(script)), is_only, "{script}");
+    }
+}
+
+#[test]
 fn a_short_or_common_value_and_a_path_stay() {
     for value in ["zq8-xw", "disabled", "/srv/keys/deploy"] {
         for host in ["claude", "codex"] {

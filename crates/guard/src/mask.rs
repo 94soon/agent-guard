@@ -69,7 +69,13 @@ impl KnownValues {
                 _ => &*item.rule,
             })
             .collect();
+        // Also what a rule found at the same place counts here.
+        let is_variable = |item: &Found| {
+            let mut literals = item.literals.iter();
+            literals.len() > 0 && literals.all(|i| *i < self.variables.len())
+        };
         Sources {
+            only_variables: !found.is_empty() && found.iter().all(is_variable),
             variables: variables.into_iter().cloned().collect(),
             rules: rules.into_iter().map(str::to_owned).collect(),
         }
@@ -111,13 +117,21 @@ pub struct Sources {
     /// The rules that found something else than these values. The rule
     /// `env-file-value` stands for a value of a `.env` file.
     pub rules: Vec<String>,
+    /// Whether nothing in the output would be masked without the values of
+    /// variables.
+    pub only_variables: bool,
 }
 
 impl Scanner {
     /// The text without its secrets, or `None` if it holds none.
-    pub fn mask_text(&self, text: &[u8], known: &KnownValues) -> Result<Option<Vec<u8>>, Error> {
-        let ranges = with_copies(text, &self.find_in_output(text, &known.values)?)?;
-        Ok((!ranges.is_empty()).then(|| replace(text, 0, &ranges)))
+    pub fn mask_text(
+        &self,
+        text: &[u8],
+        known: &KnownValues,
+    ) -> Result<Option<(Vec<u8>, Sources)>, Error> {
+        let found = self.find_in_output(text, &known.values)?;
+        let ranges = with_copies(text, &found)?;
+        Ok((!ranges.is_empty()).then(|| (replace(text, 0, &ranges), known.sources(&found))))
     }
 
     /// Masks the secrets in the strings of a result.
@@ -160,7 +174,9 @@ impl Scanner {
             // A range that ends inside of a character leaves a part of it.
             String::from_utf8(masked).unwrap_or_else(|_| MASK.to_owned())
         });
-        Ok((outcome, known.values.sources(&found)))
+        let mut sources = known.values.sources(&found);
+        sources.only_variables &= !joined.contains('\0');
+        Ok((outcome, sources))
     }
 }
 
@@ -530,7 +546,7 @@ mod tests {
         let nothing = KnownValues::default();
         let masked = Scanner::default().mask_text(both.as_bytes(), &nothing);
         let masked = masked.unwrap();
-        let masked = String::from_utf8(masked.unwrap()).unwrap();
+        let masked = String::from_utf8(masked.unwrap().0).unwrap();
         assert!(!masked.contains(value), "seed {}", seed());
         assert!(masked.ends_with("again [REDACTED]."), "seed {}", seed());
     }
@@ -581,22 +597,30 @@ mod tests {
             ..Known::default()
         };
         known.values.extend([other.clone()]);
-        for (text, names, rules) in [
-            ("nothing", &[][..], &[][..]),
-            (&word, &["APP_TOKEN", "OTHER_TOKEN"], &[]),
-            // A rule finds this one too.
-            (&token, &["GITHUB_TOKEN"], &[]),
-            (&other, &[], &["env-file-value"]),
+        for (text, names, rules, only_variables) in [
+            ("nothing", &[][..], &[][..], false),
+            (&word, &["APP_TOKEN", "OTHER_TOKEN"], &[], true),
             (
-                &format!("{token} {other}"),
-                &["GITHUB_TOKEN"],
+                &format!("{word} a\0b"),
+                &["APP_TOKEN", "OTHER_TOKEN"],
+                &[],
+                false,
+            ),
+            // A rule finds this one too.
+            (&token, &["GITHUB_TOKEN"], &[], false),
+            (&other, &[], &["env-file-value"], false),
+            (
+                &format!("{word} {other}"),
+                &["APP_TOKEN", "OTHER_TOKEN"],
                 &["env-file-value"],
+                false,
             ),
         ] {
             let found = Scanner::default().mask_result(&mut json!(text), &known);
             let (_, sources) = found.unwrap();
             assert_eq!(sources.variables, names, "seed {}", seed());
             assert_eq!(sources.rules, rules, "seed {}", seed());
+            assert_eq!(sources.only_variables, only_variables, "{names:?}");
         }
     }
 
@@ -629,7 +653,7 @@ mod tests {
         ] {
             let text = format!("zone={value} {copies}");
             let masked = scanner.mask_text(text.as_bytes(), &nothing).unwrap();
-            let masked = masked.unwrap();
+            let (masked, _) = masked.unwrap();
             let expected = format!("zone=[REDACTED] {expected}");
             assert_eq!(String::from_utf8(masked).unwrap(), expected);
         }
@@ -641,7 +665,7 @@ mod tests {
         ] {
             let text = format!("zone=quiet harbor red sun\n{copies}");
             let masked = scanner.mask_text(text.as_bytes(), &nothing).unwrap();
-            let masked = masked.unwrap();
+            let (masked, _) = masked.unwrap();
             let expected = format!("zone=[REDACTED] harbor red sun\n{expected}");
             assert_eq!(String::from_utf8(masked).unwrap(), expected);
         }

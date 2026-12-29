@@ -23,6 +23,8 @@ pub struct Answer {
     pub rule: Option<&'static str>,
     /// The added rules that fit, each as `effect:id`.
     pub added: Vec<String>,
+    /// Whether only the values of variables were found in the output.
+    pub only_variables: bool,
 }
 
 impl Answer {

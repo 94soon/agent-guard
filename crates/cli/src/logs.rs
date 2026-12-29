@@ -12,8 +12,9 @@ use serde_json::Value;
 use crate::state::{self, State};
 
 /// What an export holds of a record. A log that somebody changed can have more.
-const FIELDS: [&str; 14] = [
+const FIELDS: [&str; 15] = [
     "added",
+    "only_variables",
     "schema",
     "run_id",
     "time",
@@ -121,7 +122,7 @@ fn lines(state: &State) -> io::Result<Vec<Value>> {
     Ok(lines)
 }
 
-/// The known fields of a line, all of them numbers or short words.
+/// The known fields of a line, all of them numbers, short words or yes and no.
 fn checked(line: &str) -> Option<Value> {
     let Ok(Value::Object(mut line)) = line.parse() else {
         return None;
@@ -133,7 +134,7 @@ fn checked(line: &str) -> Option<Value> {
 
 fn is_plain(value: &Value) -> bool {
     match value {
-        Value::Null | Value::Number(_) => true,
+        Value::Null | Value::Bool(_) | Value::Number(_) => true,
         Value::String(word) => {
             let mut bytes = word.bytes();
             word.len() <= 64 && bytes.all(|b| b.is_ascii_alphanumeric() || b":._-".contains(&b))

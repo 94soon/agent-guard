@@ -197,6 +197,7 @@ impl Hook {
             outcome: Outcome::Pass,
             rule: Some(Reason::SecretValue.code()),
             added: &used,
+            only_variables: false,
             exit_code: 0,
             start: SystemTime::now(),
         });
@@ -264,7 +265,10 @@ impl Hook {
             true if self.settings.word(settings::OUTPUT_REDACT) == "off" => Answer::default(),
             true => match self.mask(&mut result) {
                 Ok((mask::Outcome::Unchanged, _)) => Answer::default(),
-                Ok((outcome, _)) => Answer::replaced(self.host, &result, outcome, None),
+                Ok((outcome, sources)) => Answer {
+                    only_variables: sources.only_variables,
+                    ..Answer::replaced(self.host, &result, outcome, None)
+                },
                 Err(e) => self.unfinished(&e.to_string()),
             },
         }
@@ -305,6 +309,7 @@ impl Hook {
             Ok((_, sources)) => Answer {
                 outcome: Outcome::Warned,
                 rule: Some(Reason::SecretValue.code()),
+                only_variables: sources.only_variables,
                 ..Answer::told(
                     self.event,
                     &format!(
