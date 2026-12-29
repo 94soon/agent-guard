@@ -1,0 +1,24 @@
+{
+  "jobs": [
+    {
+      "conclusion": "cancelled",
+      "id": 160972398242,
+      "name": "Developer tools (macos-latest, part 1)"
+    },
+    {
+      "conclusion": "cancelled",
+      "id": 160972398431,
+      "name": "Developer tools (macos-latest, part 2)"
+    },
+    {
+      "conclusion": "failure",
+      "id": 161001771560,
+      "name": "Native redactor gate"
+    },
+    {
+      "conclusion": "cancelled",
+      "id": 161001772395,
+      "name": "Native hook core differential (macos-latest)"
+    }
+  ]
+}

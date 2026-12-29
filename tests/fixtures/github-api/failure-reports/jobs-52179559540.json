@@ -1,0 +1,9 @@
+{
+  "jobs": [
+    {
+      "conclusion": "failure",
+      "id": 161353505186,
+      "name": "Release candidate (aarch64-apple-darwin)"
+    }
+  ]
+}

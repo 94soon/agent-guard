@@ -1,0 +1,14 @@
+{
+  "jobs": [
+    {
+      "conclusion": "cancelled",
+      "id": 162166655456,
+      "name": "Warm gitleaks helper (macos-15)"
+    },
+    {
+      "conclusion": "failure",
+      "id": 162173429817,
+      "name": "Gitleaks helper gate"
+    }
+  ]
+}

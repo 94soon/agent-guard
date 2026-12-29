@@ -727,9 +727,16 @@ full performance run.
 `performance-verdict.sh` classifies release and nightly evidence alike.
 Completed threshold excess warns; absent, unfinished or invalid measurements
 block publication. Required adoption improvement and correctness validation
-still fail closed. Nightly issue bodies preserve tool errors verbatim and use
-a cause fingerprint so different failures open separate issues. Runner CPU
-alone does not change the issue identity.
+still fail closed.
+
+`failure-reports.yml` runs every two hours and reads how the runs of every
+workflow on main ended. A check that fails on main, on a schedule, or in a
+release or release candidate of any branch keeps one open issue; later failures
+are comments on it, and it closes with the address of the run once the check
+passes again. A run started by hand on a pull request's branch is reported in
+one comment on that pull request instead. A run that ended at its time limit
+counts as a failure, a replaced or hand-cancelled one does not. The reports
+name only the check, its jobs and the run: read the run for the reason.
 
 ## Test partitions
 

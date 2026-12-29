@@ -35,6 +35,36 @@ for id in $(jq -r '.workflow_runs[].id' "$OUT/pr-ci-time/runs.json"); do
     --jq '.jobs[] | {name, status, conclusion, started_at, completed_at, steps: (.steps | length)}' | jq -sc '{jobs: .}' >"$OUT/pr-ci-time/jobs-$id.json"
 done
 
+# Runs of each kind that tests/failure-reports.sh tells apart, with the jobs
+# that did not pass and the annotations of these.
+REPORTS="$OUT/failure-reports"
+rm -rf "$REPORTS"
+mkdir -p "$REPORTS"
+while read -r run; do
+  gh api "repos/$REPO/actions/runs/$run" --jq '{id, name, path, status, conclusion, event, head_branch,
+    head_sha, run_attempt, run_started_at, html_url}'
+  jobs="$REPORTS/jobs-${run%%/*}.json"
+  gh api --paginate "repos/$REPO/actions/runs/$run/jobs?per_page=100" --jq '.jobs[]
+    | select(.conclusion != "success" and .conclusion != "skipped") | {id, name, conclusion}' | jq -s '{jobs: .}' >"$jobs"
+  for id in $(jq '.jobs[].id' "$jobs"); do
+    gh api "repos/$REPO/check-runs/$id/annotations" --jq '[.[] | {annotation_level, message: (.message | gsub("@[A-Za-z0-9-]+"; "@somebody"))}]' \
+      >"$REPORTS/annotations-$id.json"
+  done
+done <<RUNS | jq -s '{workflow_runs: .}' >"$REPORTS/runs.json"
+52175066645/attempts/1
+52423929645/attempts/1
+52177545115/attempts/2
+52426323436/attempts/2
+52127257364/attempts/1
+52148569940/attempts/1
+50630139434/attempts/1
+52179559540/attempts/1
+51296178517/attempts/3
+52130060890/attempts/3
+52060517016/attempts/1
+52051317940/attempts/1
+RUNS
+
 # A release whose macOS jobs got no runner, for tests/release-script.sh.
 RELEASE_BRANCH=release/v3.22.5 RELEASE_PR=977 RELEASE_RUN=51226824882
 mkdir -p "$OUT/release"
@@ -110,6 +140,11 @@ pr-ci-time/runs.json, pr-ci-time/jobs-<run id>.json
   --jq <filter>; gh api --paginate 'repos/$REPO/actions/runs/<id>/attempts/1/jobs?per_page=100'
   --jq <filter> for each run. Kept: run id, name, event, created_at, status; job name,
   status, conclusion, started_at, completed_at, and the number of steps.
+
+failure-reports/runs.json, jobs-<run id>.json, annotations-<job id>.json
+  Commands: gh api 'repos/$REPO/actions/runs/<id>/attempts/1', '.../jobs?per_page=100' and
+  'repos/$REPO/check-runs/<job id>/annotations' --jq <filter> for runs that ended in each way
+  tests/failure-reports.sh tells apart. A user's name in an annotation is replaced.
 
 release/
   candidate-runs.json  gh run list --branch $RELEASE_BRANCH --event workflow_dispatch

@@ -1,0 +1,29 @@
+{
+  "jobs": [
+    {
+      "conclusion": "cancelled",
+      "id": 162204916601,
+      "name": "Native installation (macos-15)"
+    },
+    {
+      "conclusion": "cancelled",
+      "id": 162211478051,
+      "name": "Native hook core build (aarch64-apple-darwin)"
+    },
+    {
+      "conclusion": "failure",
+      "id": 162218136521,
+      "name": "Native hook core (aarch64-apple-darwin)"
+    },
+    {
+      "conclusion": "failure",
+      "id": 162218358178,
+      "name": "Native platforms gate"
+    },
+    {
+      "conclusion": "failure",
+      "id": 162218443255,
+      "name": "Native platform artifacts"
+    }
+  ]
+}

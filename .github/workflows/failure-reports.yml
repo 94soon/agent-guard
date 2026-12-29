@@ -1,0 +1,35 @@
+name: Failure reports
+# Every two hours, opens, extends and closes the issues about failed runs. The
+# rules are in .github/scripts/report-failures.sh. It reads what GitHub keeps
+# about the runs, so a call that is late or lost only delays a report.
+on:
+  schedule:
+    - cron: '13 */2 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+# One at a time: two calls that run together could both open an issue.
+concurrency:
+  group: failure-reports
+  cancel-in-progress: false
+jobs:
+  report:
+    name: Failure reports
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The workflows of main decide which checks exist, also in a manual run.
+          ref: main
+          sparse-checkout: .github
+      - name: Report failed runs and close issues of checks that pass again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: bash .github/scripts/report-failures.sh

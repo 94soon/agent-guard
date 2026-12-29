@@ -1,0 +1,24 @@
+{
+  "jobs": [
+    {
+      "conclusion": "cancelled",
+      "id": 161452763864,
+      "name": "Native hook core build (aarch64-apple-darwin)"
+    },
+    {
+      "conclusion": "failure",
+      "id": 161458596233,
+      "name": "Native hook core (aarch64-apple-darwin)"
+    },
+    {
+      "conclusion": "failure",
+      "id": 161458665245,
+      "name": "Native platforms gate"
+    },
+    {
+      "conclusion": "failure",
+      "id": 161458733420,
+      "name": "Native platform artifacts"
+    }
+  ]
+}
