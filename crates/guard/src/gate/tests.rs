@@ -335,6 +335,22 @@ fn every_message_of_a_push_is_read_to_its_end() {
     repo.git("r", "config i18n.logOutputEncoding UTF-16");
     repo.commit("two SECRET");
     repo.stops_at("git push", "", 1);
+    // Whatever encoding a commit names, of the last one or one before.
+    for more in [0, 1] {
+        let repo = Repo::new();
+        repo.git("r", "config i18n.commitEncoding UTF-16LE");
+        repo.commit("two");
+        repo.passes("git push");
+        // One of the two has as many bytes as that encoding needs.
+        for start in ["two", "three"] {
+            repo.commit(&format!("{start} SECRET"));
+            for _ in 0..more {
+                repo.commit("four");
+            }
+            repo.stops_at("git push", "", 1);
+            repo.git("r", "reset -q --hard origin/main");
+        }
+    }
 }
 
 #[test]
@@ -522,7 +538,9 @@ fn every_line_of_every_commit_of_a_push_is_looked_at_once() {
         let text = String::from_utf8(file.text).unwrap();
         let is_message = file.path.is_empty();
         let text = if is_message { text.trim() } else { &text };
-        seen.push((file.path, text.to_owned()));
+        if !text.is_empty() {
+            seen.push((file.path, text.to_owned()));
+        }
         Ok(())
     };
     let seen = repository.outgoing(&Push::default(), None, look).unwrap();
