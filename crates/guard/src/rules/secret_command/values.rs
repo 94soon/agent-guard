@@ -88,7 +88,7 @@ impl Flat {
     fn len(&self) -> usize {
         match self {
             Flat::Text(text) => 1 + text.len() / 16,
-            Flat::List(words) => 1 + words.len(),
+            Flat::List(words) => 1 + words.iter().map(|word| 1 + word.len() / 16).sum::<usize>(),
         }
     }
 
@@ -489,9 +489,15 @@ impl<'a> Code<'a> {
     pub fn commands(&self, call: &Call, calls: &[&Call]) -> Vec<(Vec<u8>, bool)> {
         let mut found = Vec::new();
         self.call_at.set(call.at);
+        // The calls in a function are followed for themselves too, so what is
+        // given to it needs less.
+        let share = match call.to {
+            To::Own(_) => (self.each_share.get() / 16).max(LEAST),
+            To::Program { .. } => self.each_share.get(),
+        };
         loop {
             let was_spent = self.is_spent();
-            self.share.set(self.each_share.get());
+            self.share.set(share);
             self.follow(call, calls, &Env::new(), &mut Vec::new(), &mut found);
             // The call that uses up the rest is followed once more, as the others
             // behind it are.
@@ -683,7 +689,7 @@ impl<'a> Code<'a> {
         let mut found = match value {
             Value::Text(text) => vec![Flat::Text(text.clone())],
             Value::Unknown | Value::Dict(_) => Vec::new(),
-            Value::Item(_) | Value::Each(..) if self.is_out() => Vec::new(),
+            Value::Name(_) | Value::Item(_) | Value::Each(..) if self.is_out() => Vec::new(),
             Value::Item(one) => {
                 let (known, name) = match &**one {
                     Value::Name(name) => (self.assigned(name), each_of(name)),
@@ -709,7 +715,7 @@ impl<'a> Code<'a> {
                 let mut found = env.get(name).cloned().unwrap_or_default();
                 let is_busy = busy.contains(name);
                 let is_known = is_busy && !found.is_empty();
-                let values = match is_known || self.is_out() {
+                let values = match is_known {
                     true => Rc::default(),
                     false => self.assigned(name),
                 };
