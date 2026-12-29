@@ -2,27 +2,29 @@
 //! a member of an object (`row.key`, `process.env.PORT`), and in a program that
 //! opens nothing also a regular expression, or a file ending that it compares.
 
+use std::cell::LazyCell;
 use std::ops::Range;
 
 use cmdfacts::text::{holds, is_name_byte, is_one_of, name_len};
 
 use crate::lists::{Lists, is_exempt};
 use crate::rules::code_text::Language;
+use crate::rules::js_code::Code;
 use crate::rules::secret_command::names_secret;
 
 /// The words with which a program can open a file, start another one or run a
 /// text, as parts of its names.
 const OPENING_PYTHON: &str = "import exec eval compile __ getattr globals locals vars modules \
     breakpoint open frame";
-const OPENING_JS: &str = "require import binding module eval Function constructor global child fs. \
-    vm. Deno Bun";
+const OPENING_JS: &str =
+    "require import binding module eval Function constructor global child Deno Bun";
 
 /// The modules that only work on values.
 const PLAIN_MODULES: &str = "sys re json string math itertools collections functools textwrap \
     unicodedata html";
 
 /// What gives back every variable, asked of the object that holds them.
-const WHOLE: &str = "toObject valueOf toString toLocaleString toJSON constructor __proto__ \
+pub(crate) const WHOLE: &str = "toObject valueOf toString toLocaleString toJSON constructor __proto__ \
     __defineGetter__ __defineSetter__ __lookupGetter__ __lookupSetter__ entries keys values items \
     copy";
 
@@ -36,6 +38,7 @@ pub(crate) fn without_members(text: &[u8], language: Language) -> Option<Vec<u8>
 /// where a sentence ends. A name that `is_file` stays.
 pub(crate) fn without_calls(text: &[u8], is_file: impl Fn(&[u8]) -> bool) -> Vec<u8> {
     let mut out = Vec::with_capacity(text.len());
+    let is_all_file = LazyCell::new(|| is_file(text));
     for (at, c) in text.iter().enumerate() {
         out.push(*c);
         let rest = &text[at + 1..];
@@ -56,7 +59,7 @@ pub(crate) fn without_calls(text: &[u8], is_file: impl Fn(&[u8]) -> bool) -> Vec
                 && name.contains(&b'.')
                 && parts.all(is_member)
                 && !is_file(name)
-                && !is_file(text)
+                && !*is_all_file
             {
                 out.truncate(start);
             }
@@ -108,15 +111,7 @@ fn may_open(text: &[u8], language: Language) -> bool {
             .split(|b| b";\n".contains(b))
             .any(|line| !imports_plain_modules(line) && holds_any(line, OPENING_PYTHON)),
         Language::Js => {
-            // `process.argv` is a value, `process.getBuiltinModule` is none.
-            let calls = |at: usize| {
-                let rest = &text[at + b"process.".len()..];
-                let behind = rest.iter().find(|b| !b.is_ascii_lowercase());
-                behind.is_some_and(|b| b.is_ascii_uppercase() || *b == b'(')
-            };
-            holds_any(text, OPENING_JS)
-                || memchr::memmem::find_iter(text, b"process.").any(calls)
-                || holds(text, b"process[")
+            holds_any(text, OPENING_JS) || !Code::of(text).is_some_and(|code| code.is_plain())
         }
         _ => true,
     }
@@ -161,9 +156,8 @@ fn members(text: &[u8], code: Range<usize>, out: &mut Vec<u8>) {
     while at < code.end {
         let c = text[at];
         let rest = &text[at + 1..];
-        let len = name_len(rest);
-        let is_member = c == b'.'
-            && len > 0
+        let len = if c == b'.' { name_len(rest) } else { 0 };
+        let is_member = len > 0
             && at > code.start
             && (is_name_byte(text[at - 1]) || b")]".contains(&text[at - 1]));
         let (name, behind) = rest.split_at(len);
@@ -239,7 +233,7 @@ fn literals(text: &[u8], language: Language) -> Option<Vec<Range<usize>>> {
     Some(found)
 }
 
-fn end_of_literal(text: &[u8], start: usize) -> Option<usize> {
+pub(crate) fn end_of_literal(text: &[u8], start: usize) -> Option<usize> {
     let mut in_class = false;
     let mut at = start + 1;
     loop {
@@ -338,7 +332,7 @@ mod tests {
         use Language::{Js, Perl, Python};
         for (text, language) in [
             ("import json, sys; import re as r\nf(r)", Python),
-            ("process.argv.map(f)", Js),
+            ("process.argv.map(f => f.key)", Js),
         ] {
             assert!(!may_open(text.as_bytes(), language), "{text}");
         }

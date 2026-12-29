@@ -14,7 +14,8 @@ use cmdfacts::{
 use super::{Leak, Sort};
 use crate::lists::Lists;
 use crate::reading::Reading;
-use crate::rules::code_text::Codes;
+use crate::rules::code_text::{Codes, Language};
+use crate::rules::env_reads::Flow;
 use crate::rules::shell_text::{Scripts, is_shell, joined, without_option};
 use crate::world::World;
 
@@ -39,7 +40,10 @@ pub fn check(reading: &Reading<'_>) -> Option<Leak> {
 /// place they may not go to. Nothing if it uses no such variable.
 pub fn of<'a>(reading: &Reading<'a>) -> Vec<Spread<'a>> {
     let mut names = variables(reading.text).map(|(name, _)| name);
-    if !reading.text.contains(&VALUE) && !names.any(|name| is_secret(name, Leak::ToServer)) {
+    if !reading.text.contains(&VALUE)
+        && !names.any(|name| is_secret(name, Leak::ToServer))
+        && !holds(reading.text, b".env")
+    {
         return Vec::new();
     }
     let spreads = [Leak::ToFile, Leak::ToServer].into_iter().map(|sink| {
@@ -174,7 +178,8 @@ impl<'a> Spread<'a> {
             match &node.kind {
                 Kind::Body(body) => {
                     let carries = !body.quoted && self.word(&body.text, text);
-                    self.bodies.insert(body.id, carries);
+                    let shows = self.shows(&body.text, text);
+                    self.bodies.insert(body.id, shows || carries);
                     self.found |= carries
                         && self.sink == Leak::ToServer
                         && self.is_run(&body.text)
@@ -290,7 +295,7 @@ impl<'a> Spread<'a> {
                 continue;
             }
             let carries = self.word(word, text);
-            given |= carries;
+            given |= self.shows(word, text) || carries;
             if matches!(word.role, Role::Unknown | Role::Option) {
                 // `docker exec -e T=$T x`
                 self.assign(word, text);
@@ -437,6 +442,21 @@ impl<'a> Spread<'a> {
     // Whether an interpreter runs the text of a word.
     fn is_run(&self, word: &Word) -> bool {
         self.codes.get(word).is_some_and(|code| code.is_run)
+    }
+
+    // Whether an interpreter runs the text of a word that shows a secret
+    // variable. It may also send or write it by itself.
+    fn shows(&mut self, word: &Word, text: &[u8]) -> bool {
+        let code = self.codes.get(word);
+        if !code.is_some_and(|code| code.is_run && code.language == Language::Js) {
+            return false;
+        }
+        let flow = Flow::of(&super::outline(word, text));
+        self.found |= match self.sink {
+            Leak::ToFile => flow.written,
+            _ => flow.sent,
+        };
+        flow.shown
     }
 
     // Whether the shell puts the text of a variable here that the command set.

@@ -66,6 +66,35 @@ fn the_value_of_a_secret_variable_is_masked_where_nothing_else_stands() {
 }
 
 #[test]
+fn a_value_that_a_program_prints_by_the_name_of_its_variable_is_masked() {
+    let value = value();
+    for host in ["claude", "codex"] {
+        let session = session(host, "variable-program", &value);
+        for code in [
+            "console.log(process.env.EXAMPLE_TOKEN)",
+            "console.log(`a ${process.env.EXAMPLE_TOKEN} b`)",
+        ] {
+            let command = format!("node -e '{code}'");
+            let before = session.hook("hook-pre-tool", bash(&command));
+            assert_eq!(before.code, 0, "{}", before.stderr);
+            // The runner may have no node, and a shell prints the same.
+            let line = code.contains('`');
+            let script = match line {
+                true => "echo \"a $EXAMPLE_TOKEN b\"",
+                false => "echo \"$EXAMPLE_TOKEN\"",
+            };
+            let printed = session.command("sh").args(["-c", script]).output();
+            let printed = String::from_utf8(printed.unwrap().stdout).unwrap();
+            assert!(printed.contains(&value), "seed {}", seed());
+            let shown = session.ran(&command, &printed).stdout;
+            assert!(!shown.contains(&value), "seed {}", seed());
+            let left = if line { "a [REDACTED] b" } else { "[REDACTED]" };
+            assert!(shown.contains(left), "{shown}");
+        }
+    }
+}
+
+#[test]
 fn exec_masks_the_value_of_a_secret_variable() {
     let value = value();
     let session = session("claude", "variable-exec", &value);

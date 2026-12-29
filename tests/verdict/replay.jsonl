@@ -1231,7 +1231,7 @@
 {"command": "node -e 'const d=JSON.parse(process.argv[1]); console.log(d.key)' '{}'", "answer": "pass"}
 {"command": "node -e 'const n=\"server\"; console.log(require(\"fs\").readFileSync(`${n}.key`,\"utf8\"))'", "answer": "unreadable"}
 {"command": "node -e 'const r = /id[_a-z]*/; console.log(r.test(\"x\"))'", "answer": "pass"}
-{"command": "node -e 'const {PORT} = process.env; console.log(PORT)'", "answer": "unreadable"}
+{"command": "node -e 'const {PORT} = process.env; console.log(PORT)'", "answer": "pass"}
 {"command": "node -e 'const {a, b} = require(\"./x\")'", "answer": "pass"}
 {"command": "node -e 'const {spawn}=require(\"node:child_process\"); const srv=spawn(process.execPath,[\"server.mjs\"],{env:{...process.env,PORT:\"43119\"},stdio:\"ignore\"}); srv.kill()'", "answer": "unreadable"}
 {"command": "node -e 'import(\"shelljs\").then(s => console.log(s.cat(\"d/id_[r]*\").toString()))'", "answer": "unreadable"}

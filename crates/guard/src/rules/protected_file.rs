@@ -10,6 +10,7 @@ mod guess;
 #[cfg(test)]
 mod tests;
 
+use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
@@ -21,19 +22,20 @@ use cmdfacts::glob::meets;
 use cmdfacts::output::{self, Runs};
 use cmdfacts::text::{basename, find, is_name_byte, is_one_of, name_len};
 use cmdfacts::{
-    Body, Command, Cwd, Fact, Kind, Made, Node, Part, Piece, Quote, Role, Script, Shape, Value,
-    Word, assigns, braces, can_open, clean, enters, is_inert, is_listed, literal, names_in, quote,
-    walk, words_of,
+    Body, Command, Cwd, Fact, Item, Kind, Made, Node, Part, Piece, Quote, Role, Script, Shape,
+    Value, Word, assigns, braces, can_open, clean, enters, is_inert, is_listed, literal, names_in,
+    quote, visit, walk, words_of,
 };
 use indexmap::IndexSet;
 
 use self::dirs::Dirs;
-use self::files::{Copied, Files, Rest, Source, may_open, names_git};
+use self::files::{Copied, Files, Rest, Source, may_open, names_git, written_in_place};
 use crate::folders::git_is_led;
 use crate::lists::{is_exempt, normalize};
 use crate::names::{Names, unquoted};
 use crate::reading::Reading;
-use crate::rules::code_text::{Codes, names_interpreter};
+use crate::rules::code_text::{Codes, Language, names_interpreter};
+use crate::rules::env_reads::without_reads;
 use crate::rules::program_text::{if_it_opens_nothing, without_calls, without_members};
 use crate::rules::shell_text::{Scripts, is_shell, runs_words};
 use crate::world::{self, World};
@@ -925,6 +927,13 @@ impl Judge<'_> {
                 self.names.is_script = false;
             }
         }
+        // `sed -i 's/a/NAME/' LIST; xargs cat < LIST`
+        for name in written_in_place(command) {
+            let is_name = !name.iter().any(u8::is_ascii_whitespace) && self.names.held(name);
+            if is_name && self.files().rest(self.at).names.has(Source::EDITED) {
+                self.found(&Out::Loose, name.to_vec(), None);
+            }
+        }
         // An operand xargs adds can be `-e`, or a file of the list.
         let xargs = command.has_wrapper("xargs");
         let last = words_of(command).last();
@@ -1007,8 +1016,12 @@ impl Judge<'_> {
             names.has(Source::PROGRAM) || names.has(Source::ANY)
         };
         let alone = command.name == Fact::Known(Vec::new());
+        // `deno eval CODE`, `node -pe CODE`
+        let is_js = matches!(&command.name, Fact::Known(name) if is_one_of(name, "node nodejs deno bun"))
+            && self.codes.get(word).is_some_and(|code| code.is_run);
         // It may be a file.
-        if matches!(word.role, Role::Unknown | Role::Option) && self.names.are_protected() {
+        if matches!(word.role, Role::Unknown | Role::Option) && !is_js && self.names.are_protected()
+        {
             if let Some(held) = self.names_file(word) {
                 self.found(&Out::Loose, held, None);
             }
@@ -1067,7 +1080,7 @@ impl Judge<'_> {
             }
             Role::Program(_)
                 if !several && matches!(out, Out::Text) && self.names_nothing(word) => {}
-            Role::Unknown if self.is_only_given(word, command, text) => {}
+            Role::Unknown if self.is_only_given(word, command, text) => self.text(word, text, out),
             Role::Read => {
                 let read = printed_into(word, text, input);
                 // Of the rest, `sed -i` changes a file and `mv` removes one.
@@ -1106,13 +1119,19 @@ impl Judge<'_> {
         }
     }
 
-    // Whether a word is an argument of a script here that runs none of them:
-    // `sh -c 'echo "$1"' x WORD`.
+    // Whether a word is an argument of a script here that runs none of them and
+    // writes no file: `sh -c 'echo "$1"' x WORD`. It may print them.
     fn is_only_given(&self, word: &Word, command: &Command, text: &[u8]) -> bool {
         let runs_no_word = |script: &Script| {
             let mut uses = Uses::default();
             uses.script(Some(script), text);
-            !uses.runs_text && uses.by_xargs == 0
+            let mut writes = false;
+            visit(script, text, &mut |item, text| {
+                if let Item::Nodes(nodes) = item {
+                    writes |= written(nodes, text).next().is_some();
+                }
+            });
+            !uses.runs_text && uses.by_xargs == 0 && !writes
         };
         !self.names.are_protected()
             && literal(word).is_some()
@@ -1130,6 +1149,7 @@ impl Judge<'_> {
             return false;
         };
         self.names.are_protected()
+            && code.is_known
             && if_it_opens_nothing(&text[word.from..], code.language, self.names.lists)
                 .is_some_and(|text| !self.names.held(&text))
     }
@@ -1475,15 +1495,24 @@ impl Judge<'_> {
                 || self.names.held(&decoded))
             .then_some(shown);
         };
-        let language = self.names.language.filter(|_| !self.uses.renames);
+        let code = self.codes.get(word).filter(|code| code.is_known);
+        let language = code
+            .map(|code| code.language)
+            .filter(|_| !self.uses.renames);
+        // Only the text of a here-document ends with a line.
+        let is_word = !text[..word.span.end].ends_with(b"\n");
         values.iter().find_map(|value| {
             let held = if value.globs.is_empty() {
                 !self.is_exempt(&value.bytes[word.from..])
                     && self.names.held(&value.bytes)
                     && (!self.names.are_protected() || {
-                        let text = language.and_then(|known| without_members(&value.bytes, known));
-                        let text = text.unwrap_or_else(|| self.without_calls(&value.bytes));
-                        self.names.held(&text)
+                        let text = &value.bytes;
+                        let is_js = language == Some(Language::Js);
+                        let left = is_js.then(|| without_reads(text, is_word));
+                        let text = left.flatten().map_or(Cow::Borrowed(text), Cow::Owned);
+                        let left = language.and_then(|known| without_members(&text, known));
+                        let left = left.unwrap_or_else(|| self.without_calls(&text));
+                        self.names.held(&left)
                     })
             } else {
                 self.names.globs(&live(value))
