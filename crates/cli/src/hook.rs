@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use std::thread;
 use std::time::SystemTime;
 
-use guard::mask::{self, KnownValues};
+use guard::mask::{self, KnownValues, Sources};
 use guard::secrets::{Error, Scanner};
 use guard::{Block, Guard, Host, Lists, Patterns, Reason, World};
 use serde_json::Value;
@@ -263,14 +263,14 @@ impl Hook {
             }
             true if self.settings.word(settings::OUTPUT_REDACT) == "off" => Answer::default(),
             true => match self.mask(&mut result) {
-                Ok(mask::Outcome::Unchanged) => Answer::default(),
-                Ok(outcome) => Answer::replaced(self.host, &result, outcome, None),
+                Ok((mask::Outcome::Unchanged, _)) => Answer::default(),
+                Ok((outcome, _)) => Answer::replaced(self.host, &result, outcome, None),
                 Err(e) => self.unfinished(&e.to_string()),
             },
         }
     }
 
-    fn mask(&self, result: &mut Value) -> Result<mask::Outcome, Error> {
+    fn mask(&self, result: &mut Value) -> Result<(mask::Outcome, Sources), Error> {
         let values = known_values(&self.guard, &self.settings, &self.input.folder);
         let (tool, input) = (&self.input.tool, &self.input.tool_input);
         self.guard.mask_result(tool, input, result, values)
@@ -301,15 +301,18 @@ impl Hook {
         }
         let mut error = self.input.take("error");
         match self.mask(&mut error) {
-            Ok(mask::Outcome::Unchanged) => Answer::default(),
-            Ok(_) => Answer {
+            Ok((mask::Outcome::Unchanged, _)) => Answer::default(),
+            Ok((_, sources)) => Answer {
                 outcome: Outcome::Warned,
                 rule: Some(Reason::SecretValue.code()),
                 ..Answer::told(
                     self.event,
-                    "agent-guard: the output of this failed call holds a secret value, and Claude \
-                     Code lets no hook mask it. Do not repeat or use that value, also not in a \
-                     later call. Tell the user that it was shown and may need to be replaced.",
+                    &format!(
+                        "agent-guard: the output of this failed call holds {}, and Claude Code \
+                         lets no hook mask it. Do not repeat or use what is secret there, also \
+                         not in a later call. Tell the user what was shown, and to change the key.",
+                        in_words(&sources)
+                    ),
                 )
             },
             Err(e) => self.unfinished(&e.to_string()),
@@ -478,6 +481,22 @@ pub fn left_behind(event: Event, settings: &Settings, home: &Path) -> Option<Str
          the pack: calls go on when it is gone",
         pack.display()
     ))
+}
+
+/// Names the secrets of an output without their values.
+fn in_words(sources: &Sources) -> String {
+    let variables = sources.variables.iter();
+    let mut words: Vec<String> = variables
+        .map(|name| format!("the value of the variable {name}"))
+        .collect();
+    if !sources.rules.is_empty() {
+        words.push(format!("a secret value ({})", sources.rules.join(", ")));
+    }
+    match words.is_empty() {
+        // A NUL can hide one from every rule.
+        true => "text that could not be checked".to_owned(),
+        false => words.join(" and "),
+    }
 }
 
 /// The values that are masked wherever they stand: those of the variables of this

@@ -1,12 +1,12 @@
 //! Takes the secrets out of what a tool printed.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsString;
 use std::ops::Range;
 
 use aho_corasick::{AhoCorasick, AhoCorasickKind};
 use regex::Regex;
-use secret_filter::{Found, secret_values};
+use secret_filter::{Found, Origin, secret_values};
 use serde_json::{Map, Value};
 
 use crate::secrets::{Error, Scanner};
@@ -20,6 +20,9 @@ pub const MASK: &str = "[REDACTED]";
 /// It has no `Debug`, so that no message can hold them.
 #[derive(Default)]
 pub struct KnownValues {
+    /// The names of the variables that have the first of the values, in the same
+    /// order.
+    variables: Vec<String>,
     values: Vec<String>,
 }
 
@@ -34,8 +37,41 @@ impl KnownValues {
             .map(|(name, value)| (text(name), text(value)))
             .collect();
         let secrets = secret_values(all.iter().map(|(name, value)| (&**name, &**value)));
-        KnownValues {
-            values: secrets.iter().map(|s| s.value.to_owned()).collect(),
+        let (variables, values) = secrets
+            .iter()
+            .map(|secret| (secret.name.to_owned(), secret.value.to_owned()))
+            .unzip();
+        KnownValues { variables, values }
+    }
+
+    /// Tells what gave each secret away.
+    fn sources(&self, found: &[Found]) -> Sources {
+        let mut variables = BTreeSet::new();
+        let mut places = Vec::new();
+        for item in found {
+            let names = item.literals.iter().filter_map(|i| self.variables.get(*i));
+            for name in names {
+                variables.insert(name);
+                places.push(item.start..item.end);
+            }
+        }
+        // A rule often finds the value of a variable too.
+        let places = merge(places);
+        let is_apart = |item: &&Found| {
+            let next = places.partition_point(|place| place.end <= item.start);
+            places.get(next).is_none_or(|place| item.end <= place.start)
+        };
+        let rules: BTreeSet<&str> = found
+            .iter()
+            .filter(is_apart)
+            .map(|item| match item.origin {
+                Origin::Literal => "env-file-value",
+                _ => &*item.rule,
+            })
+            .collect();
+        Sources {
+            variables: variables.into_iter().cloned().collect(),
+            rules: rules.into_iter().map(str::to_owned).collect(),
         }
     }
 }
@@ -67,6 +103,16 @@ pub enum Outcome {
     Refusable,
 }
 
+/// What gave the secrets in an output away. It holds names and no value.
+#[derive(Debug, PartialEq)]
+pub struct Sources {
+    /// The variables whose values stand in the output.
+    pub variables: Vec<String>,
+    /// The rules that found something else than these values. The rule
+    /// `env-file-value` stands for a value of a `.env` file.
+    pub rules: Vec<String>,
+}
+
 impl Scanner {
     /// The text without its secrets, or `None` if it holds none.
     pub fn mask_text(&self, text: &[u8], known: &KnownValues) -> Result<Option<Vec<u8>>, Error> {
@@ -78,7 +124,11 @@ impl Scanner {
     ///
     /// The names of fields stay, because two of them could become the same one,
     /// and so do the bytes of images.
-    pub fn mask_result(&self, result: &mut Value, known: &Known<'_>) -> Result<Outcome, Error> {
+    pub fn mask_result(
+        &self,
+        result: &mut Value,
+        known: &Known<'_>,
+    ) -> Result<(Outcome, Sources), Error> {
         let mut leaves = Vec::new();
         collect(result, &mut Vec::new(), &[], known, &mut leaves);
         // One search over all strings also finds a key that is cut into lines.
@@ -99,7 +149,7 @@ impl Scanner {
         let ranges = with_copies(joined.as_bytes(), &found)?;
 
         let mut start = 0;
-        Ok(change(leaves, |text| {
+        let outcome = change(leaves, |text| {
             let offset = start;
             start += text.len() + 1;
             // A NUL can cut a secret in two.
@@ -109,7 +159,8 @@ impl Scanner {
             let masked = replace(text.as_bytes(), offset, &ranges);
             // A range that ends inside of a character leaves a part of it.
             String::from_utf8(masked).unwrap_or_else(|_| MASK.to_owned())
-        }))
+        });
+        Ok((outcome, known.values.sources(&found)))
     }
 }
 
@@ -446,7 +497,7 @@ mod tests {
 
     fn mask(result: &Value, known: &Known<'_>) -> (Outcome, Value) {
         let mut result = result.clone();
-        let outcome = Scanner::default().mask_result(&mut result, known).unwrap();
+        let (outcome, _) = Scanner::default().mask_result(&mut result, known).unwrap();
         (outcome, result)
     }
 
@@ -512,6 +563,40 @@ mod tests {
                 let shows = masked.to_string().contains(value);
                 assert!(!shows, "{shape} {name}, seed {}", seed());
             }
+        }
+    }
+
+    #[test]
+    fn the_sources_name_each_variable_and_the_rules_that_found_more() {
+        let [word, other] = [0, 1].map(|i| fake("word", seed() + i).value().to_owned());
+        let token = fake("github-pat", seed()).value().to_owned();
+        let variables = [
+            ("OTHER_TOKEN", &word),
+            ("APP_TOKEN", &word),
+            ("GITHUB_TOKEN", &token),
+        ];
+        let variables = variables.map(|(name, value)| (name.into(), value.into()));
+        let mut known = Known {
+            values: KnownValues::of_variables(variables),
+            ..Known::default()
+        };
+        known.values.extend([other.clone()]);
+        for (text, names, rules) in [
+            ("nothing", &[][..], &[][..]),
+            (&word, &["APP_TOKEN", "OTHER_TOKEN"], &[]),
+            // A rule finds this one too.
+            (&token, &["GITHUB_TOKEN"], &[]),
+            (&other, &[], &["env-file-value"]),
+            (
+                &format!("{token} {other}"),
+                &["GITHUB_TOKEN"],
+                &["env-file-value"],
+            ),
+        ] {
+            let found = Scanner::default().mask_result(&mut json!(text), &known);
+            let (_, sources) = found.unwrap();
+            assert_eq!(sources.variables, names, "seed {}", seed());
+            assert_eq!(sources.rules, rules, "seed {}", seed());
         }
     }
 

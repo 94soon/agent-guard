@@ -20,7 +20,7 @@ use crate::gate::changed::in_changes;
 use crate::gate::{self, Stop};
 use crate::lists::{Lists, Patterns, normalize};
 use crate::lockfile::Kind;
-use crate::mask::{Known, KnownValues, Outcome};
+use crate::mask::{Known, KnownValues, Outcome, Sources};
 use crate::memory::Memory;
 use crate::names::Names;
 use crate::prompt;
@@ -237,7 +237,7 @@ impl Guard {
         input: &Value,
         result: &mut Value,
         values: KnownValues,
-    ) -> Result<Outcome, secrets::Error> {
+    ) -> Result<(Outcome, Sources), secrets::Error> {
         let paths = ["file_path", "notebook_path"].map(|name| input[name].as_str());
         let paths: Vec<&str> = paths.into_iter().flatten().collect();
         let known = Known {

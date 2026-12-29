@@ -77,6 +77,36 @@ fn exec_masks_the_value_of_a_secret_variable() {
 }
 
 #[test]
+fn a_failed_call_names_the_variable_or_else_the_rule() {
+    let (value, token) = (value(), token());
+    let session = session("claude", "variable-failed", &value);
+    let known = "the value of the variable EXAMPLE_TOKEN";
+    // Two rules find it.
+    let other = "a secret value (github-pat, vendor-token)";
+    for (shown, expected) in [
+        (&value, known),
+        (&token, other),
+        (&format!("{token} {value}"), &format!("{known} and {other}")),
+        (&"a\0b".to_owned(), "text that could not be checked"),
+    ] {
+        let mut input = bash("make");
+        input["error"] = format!("Exit code 1\n{shown}").into();
+        let answer = session.hook("hook-post-tool-failure", input);
+        assert_eq!(answer.code, 0);
+        let said = answer.output("additionalContext").to_string();
+        let held = format!("holds {expected}, and");
+        assert!(said.contains(&held), "{said}, seed {}", seed());
+        assert!(said.contains("to change the key"), "{said}");
+        let all = answer.stdout + &answer.stderr;
+        assert!(
+            !all.contains(&value) && !all.contains(&token),
+            "seed {}",
+            seed()
+        );
+    }
+}
+
+#[test]
 fn a_short_or_common_value_and_a_path_stay() {
     for value in ["zq8-xw", "disabled", "/srv/keys/deploy"] {
         for host in ["claude", "codex"] {
