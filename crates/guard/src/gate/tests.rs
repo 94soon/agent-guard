@@ -341,11 +341,11 @@ fn every_message_of_a_push_is_read_to_its_end() {
         repo.git("r", "config i18n.commitEncoding UTF-16LE");
         repo.commit("two");
         repo.passes("git push");
-        // One of the two has as many bytes as that encoding needs.
-        for start in ["two", "three"] {
+        // One of the two has an even length, as that encoding needs.
+        for start in ["two", "four"] {
             repo.commit(&format!("{start} SECRET"));
             for _ in 0..more {
-                repo.commit("four");
+                repo.commit("five");
             }
             repo.stops_at("git push", "", 1);
             repo.git("r", "reset -q --hard origin/main");
