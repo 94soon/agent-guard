@@ -115,7 +115,7 @@ fn is_checksum(text: &[u8], path: Option<&str>, found: &Found) -> bool {
 /// Where a secret value is.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Secret {
-    /// Empty for the message of a commit.
+    /// Empty for the message of a commit or a tag.
     pub path: String,
     pub line: usize,
     pub rule: String,

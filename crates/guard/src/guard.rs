@@ -589,7 +589,7 @@ fn commit_block(stop: Stop) -> Block {
     match stop {
         Stop::Secret(Secret { path, line, rule }) => {
             let place = match path.is_empty() {
-                true => "the message of a commit".to_owned(),
+                true => "the message of a commit or a tag".to_owned(),
                 false => format!("{path}, line {line},"),
             };
             Block::new(

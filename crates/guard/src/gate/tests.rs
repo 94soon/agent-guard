@@ -356,6 +356,49 @@ fn a_push_by_a_pattern_is_judged_by_the_refs_it_names() {
 }
 
 #[test]
+fn the_message_of_a_tag_is_read_where_a_push_sends_it() {
+    let repo = Repo::new();
+    let tag = |name: &str, message: &str| {
+        repo.write("message", message);
+        repo.git("r", &format!("tag -f -a -F ../message {name}"));
+    };
+    repo.git("r", "tag light");
+    tag("plain", "one\n");
+    tag("v1", "one\n\ntoken SECRET\n");
+    repo.git("r", "update-ref refs/x/deep/two v1");
+    for command in [
+        "git push origin v1",
+        "git push origin main tags/v1",
+        "git push origin refs/tags/v1:refs/tags/v2",
+        "git push --tags",
+        "git push --follow-tags",
+        "git push origin 'refs/tags/v*'",
+        "git push origin 'refs/x/*'",
+        "git push origin 'refs/*'",
+        "git push --mirror",
+    ] {
+        repo.stops_at(command, "", 3);
+    }
+    for command in [
+        "git push",
+        "git push origin main",
+        "git push origin light plain",
+        "git push origin 'refs/tags/p*'",
+        "git push origin 'refs/tags/*1x'",
+        "git push origin :v1",
+    ] {
+        repo.passes(command);
+    }
+    repo.git("r", "config remote.origin.push refs/tags/v1");
+    repo.stops_at("git push", "", 3);
+    repo.git("r", "config --unset remote.origin.push");
+    tag("v1", "one\n");
+    repo.git("r", "update-ref -d refs/x/deep/two");
+    repo.passes("git push --tags");
+    repo.passes("git push --mirror");
+}
+
+#[test]
 fn commits_are_read_as_git_sends_them() {
     let repo = Repo::new();
     let id = |name: &str| {

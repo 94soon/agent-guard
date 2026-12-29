@@ -19,7 +19,8 @@ use crate::running::Running;
 /// The lines that a change adds to one file.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Added {
-    /// From the top of the repository. Empty for the message of a commit.
+    /// From the top of the repository. Empty for the message of a commit
+    /// or a tag.
     pub path: String,
     pub text: Vec<u8>,
     /// The number in the file of each line of `text`. Empty for a whole file.
@@ -218,6 +219,7 @@ impl Git {
         }
         let settings = settings.answer()?.unwrap_or_default();
         let mut patterns = push.patterns.clone();
+        let mut names = push.sources.clone().unwrap_or_default();
         if push.sources.is_none() {
             any_branch |= push_more_than_head(&settings);
             for source in pushed_by(&settings) {
@@ -225,6 +227,7 @@ impl Git {
                     patterns.push(OsString::from_vec(source.to_vec()));
                 } else if let Some(id) = commit(OsStr::from_bytes(source))?.answer()? {
                     revisions.push(OsString::from_vec(id.trim_ascii().to_vec()));
+                    names.push(OsStr::from_bytes(source).to_owned());
                 }
             }
         }
@@ -234,9 +237,12 @@ impl Git {
         if any_branch {
             revisions.push("--branches".into());
         }
+        names.retain(|name| name != "HEAD");
         if push.tags {
             revisions.push("--tags".into());
+            names.push("refs/tags/*".into());
         }
+        names.extend_from_slice(&patterns);
         for pattern in patterns {
             // Git does not send this one by a pattern.
             revisions.push("--exclude=refs/stash".into());
@@ -244,7 +250,31 @@ impl Git {
                 [b"--glob=", pattern.as_bytes()].concat(),
             ));
         }
-        Ok(Sent { revisions, known })
+        Ok(Sent {
+            revisions,
+            known,
+            names,
+        })
+    }
+
+    /// Asks for the tags among these refs, each of which may have a `*`.
+    fn tags(&self, names: &[OsString]) -> Result<Asked, Error> {
+        let mut git = self.command();
+        // A tag without a message is no object of its own.
+        let message = "%(if:equals=tag)%(objecttype)%(then)%(contents)%(end)";
+        git.args([
+            "for-each-ref",
+            &format!("--format=%(refname)%00{message}%00"),
+        ]);
+        // A `*` of git stops at a `/` here, and not in what is pushed.
+        git.args(names.iter().map(|name| {
+            let name = full_name(name);
+            let folder = name.iter().position(|b| *b == b'*');
+            let folder = folder.map(|at| name[..at].iter().rposition(|b| *b == b'/'));
+            let end = folder.map_or(name.len(), Option::unwrap_or_default);
+            OsString::from_vec(name[..end].to_vec())
+        }));
+        Asked::start(git)
     }
 
     // The option for the commits that the remote has already, as far as this
@@ -285,6 +315,28 @@ pub struct Sent {
     revisions: Vec<OsString>,
     /// The option for those the remote has already.
     known: OsString,
+    /// The refs that are named, some with a `*`.
+    names: Vec<OsString>,
+}
+
+// The ref that a push means if the name is that of a tag.
+fn full_name(name: &OsStr) -> Vec<u8> {
+    let name = name.as_bytes();
+    match name.starts_with(b"refs/") {
+        true => name.to_vec(),
+        false => [b"refs/tags/", name.strip_prefix(b"tags/").unwrap_or(name)].concat(),
+    }
+}
+
+fn is_named(name: &OsStr, by: &[u8]) -> bool {
+    let name = full_name(name);
+    match name.iter().position(|b| *b == b'*') {
+        Some(at) => {
+            let (start, end) = (&name[..at], &name[at + 1..]);
+            by.len() >= start.len() + end.len() && by.starts_with(start) && by.ends_with(end)
+        }
+        None => by == name,
+    }
 }
 
 /// A git that runs and will answer.
@@ -414,22 +466,45 @@ impl Repository {
     }
 
     /// The lines that each commit adds that the remote does not have, and the
-    /// messages of these commits. `sent` is what `Git::sent_by` says of the push,
-    /// where it was asked already. Several threads call `look`, and what it makes
-    /// of the files comes in the order of the commits.
+    /// messages of these commits and of the tags. `sent` is what `Git::sent_by`
+    /// says of the push, where it was asked already. Several threads call `look`,
+    /// and what it makes of the files comes in the order of the commits.
     pub fn outgoing<T: Default + Send>(
         &self,
         push: &Push,
         sent: Option<Sent>,
         look: impl Fn(Added, &mut T) -> Result<(), Error> + Sync,
     ) -> Result<Vec<T>, Error> {
-        let Sent { revisions, known } = match sent {
+        let Sent {
+            revisions,
+            known,
+            names,
+        } = match sent {
             Some(sent) => sent,
             None => self.git.sent_by(push)?,
         };
         if revisions.is_empty() {
             return Ok(Vec::new());
         }
+        let tags = (!names.is_empty()).then(|| self.git.tags(&names));
+        let tags = tags.transpose()?;
+        // Nothing here knows which tags the remote has.
+        let read_tags = |tags: Asked| {
+            let mut made = T::default();
+            let answer = tags.answer()?.ok_or("git for-each-ref failed")?;
+            let fields: Vec<&[u8]> = answer.split(|b| *b == 0).collect();
+            for field in fields.chunks_exact(2) {
+                let (name, message) = (field[0].trim_ascii_start(), field[1]);
+                if !message.is_empty() && names.iter().any(|by| is_named(by, name)) {
+                    let message = Added {
+                        text: message.to_vec(),
+                        ..Added::default()
+                    };
+                    look(message, &mut made)?;
+                }
+            }
+            Ok::<_, Error>(made)
+        };
         let ask = |options: &[&str], commits: &[OsString]| {
             let mut git = self.git.command();
             git.args(options).args(commits).arg("--");
@@ -463,7 +538,8 @@ impl Repository {
                 read(log("--no-walk=unsorted", part)?)
             });
             let last = last.join().expect("it does not panic");
-            iter::once(last).chain(others).collect()
+            let tags = tags.map(read_tags);
+            iter::once(last).chain(others).chain(tags).collect()
         })
     }
 }
