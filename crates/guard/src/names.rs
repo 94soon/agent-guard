@@ -10,8 +10,10 @@ use crate::lists::Lists;
 use crate::matcher::Matcher;
 use crate::rules::code_text::Language;
 
-/// The names of the folder with the user's own settings, in lower case.
-const SETTINGS: [&[u8]; 3] = [
+/// The names of the folder with the user's own settings, and of the one with what
+/// the checks of changed files remember, in lower case.
+const SETTINGS: [&[u8]; 4] = [
+    b"agent-guard/checked-files",
     b"agent-guard/policies",
     b"agent-guard/settings",
     b".config/agent-guard",

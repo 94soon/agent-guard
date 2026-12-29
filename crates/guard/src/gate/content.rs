@@ -3,16 +3,19 @@
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::{self, BufRead, BufReader};
+use std::io::{self, BufRead, BufReader, Write};
 use std::iter;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
+use std::time::Duration;
 
 use cmdfacts::text::is_one_of;
 
+use super::top_of;
 use crate::files::share_out;
+use crate::memory::identity;
 use crate::repository;
 use crate::running::Running;
 
@@ -112,6 +115,11 @@ impl Git {
         Ok((last("alias."), corrects))
     }
 
+    /// Which git this is. Another one may say something else.
+    pub fn identity(&self) -> Result<Vec<u8>, Error> {
+        identity(&self.program).map_err(failed)
+    }
+
     fn command(&self) -> Command {
         let mut git = Command::new(&self.program);
         git.current_dir(&self.folder)
@@ -184,6 +192,37 @@ impl Git {
     fn diff(&self, args: &[OsString]) -> Result<Asked, Error> {
         let mut git = self.command();
         git.arg("diff").args(DIFF_OPTIONS).args(args);
+        Asked::start(git)
+    }
+
+    /// Asks for one line for each file that `diff` shows with these arguments:
+    /// `:MODE MODE ID ID LETTER<TAB>PATH`, with the objects of both sides. That
+    /// takes git much less time than the patch.
+    pub fn list(&self, args: &[OsString]) -> Result<Asked, Error> {
+        let mut git = self.command();
+        // The first two options are for a patch.
+        git.args(["diff", "--raw", "--no-abbrev"])
+            .args(&DIFF_OPTIONS[2..])
+            .args(args);
+        Asked::start(git)
+    }
+
+    /// Asks for the same lines and the patch at once, so that both tell of the
+    /// same state.
+    pub fn list_with_patch(&self, args: &[OsString]) -> Result<Asked, Error> {
+        self.diff(&[&["--raw".into(), "--no-abbrev".into()], args].concat())
+    }
+
+    /// Asks for all settings.
+    pub fn settings(&self) -> Result<Asked, Error> {
+        self.start(&["config", "-z", "--list"])
+    }
+
+    /// Asks for the attributes of the files that [`Asked::answer_to`] gets.
+    pub fn attributes(&self) -> Result<Asked, Error> {
+        let mut git = self.command();
+        git.args(["check-attr", "-z", "--all", "--stdin"]);
+        git.stdin(Stdio::piped());
         Asked::start(git)
     }
 
@@ -348,7 +387,7 @@ impl Asked {
     }
 
     // Its output, or None if it says no.
-    fn answer(self) -> Result<Option<Vec<u8>>, Error> {
+    pub fn answer(self) -> Result<Option<Vec<u8>>, Error> {
         let out = self.0.output().map_err(failed)?;
         match out.status.code() {
             Some(0) => Ok(Some(out.stdout)),
@@ -357,14 +396,26 @@ impl Asked {
         }
     }
 
-    /// Gives `each` the files of the patches it prints.
-    pub fn patch(mut self, each: Each<'_>) -> Result<(), Error> {
+    /// Its answer to `input`.
+    pub fn answer_to(mut self, input: &[u8]) -> Result<Option<Vec<u8>>, Error> {
+        let mut to = self.0.take_stdin().expect("it is piped");
+        // It may answer before it has read all.
+        thread::scope(|scope| {
+            // A git that ended reads no more, and its status tells that.
+            scope.spawn(move || _ = to.write_all(input));
+            self.answer()
+        })
+    }
+
+    /// Gives `each` the files of the patches it prints, and returns the lines of
+    /// the list before them.
+    pub fn patch(mut self, each: Each<'_>) -> Result<Vec<Vec<u8>>, Error> {
         let out = self.0.take_stdout().expect("it is piped");
         let read = read_patch(BufReader::new(out), each);
         let status = self.0.wait().map_err(failed)?;
-        read?;
+        let listed = read?;
         match status.success() {
-            true => Ok(()),
+            true => Ok(listed),
             false => Err(format!("git ended with {status}")),
         }
     }
@@ -374,8 +425,12 @@ pub struct Repository {
     pub git: Git,
     pub top: PathBuf,
     /// The other parents of the commit that ends a merge.
-    merged: Vec<OsString>,
+    pub merged: Vec<OsString>,
 }
+
+/// How often git is asked again for a repository that seems to be there.
+const MORE_TRIES: usize = 3;
+const BETWEEN_TRIES: Duration = Duration::from_millis(30);
 
 impl Repository {
     /// The repository around the folder of `git`, or None where there is none.
@@ -387,7 +442,17 @@ impl Repository {
         };
         let git = &repository.git;
         let args = ["rev-parse", "--show-toplevel", "--git-path", "MERGE_HEAD"];
-        let Some(answer) = git.ask(&args)? else {
+        let mut answer = git.ask(&args)?;
+        // A git that fails for a moment also says that there is none, and then
+        // nothing would be looked at.
+        for _ in 0..MORE_TRIES {
+            if answer.is_some() || top_of(&git.folder).is_none() {
+                break;
+            }
+            thread::sleep(BETWEEN_TRIES);
+            answer = git.ask(&args)?;
+        }
+        let Some(answer) = answer else {
             // One without files can still push.
             let is_bare = git.ask(&["rev-parse", "--git-dir"])?.is_some();
             return Ok(is_bare.then_some(repository));
@@ -655,7 +720,7 @@ fn failed(e: io::Error) -> Error {
 // Reads what `git diff` and `git log` print with `DIFF_OPTIONS`. Every line of a
 // hunk starts with a blank, `+`, `-` or `\`, so that no content can be taken for
 // what stands around it.
-fn read_patch(mut from: impl BufRead, each: Each<'_>) -> Result<(), Error> {
+fn read_patch(mut from: impl BufRead, each: Each<'_>) -> Result<Vec<Vec<u8>>, Error> {
     enum In {
         Header,
         // The parents, and the number of the next line of the new file.
@@ -663,6 +728,7 @@ fn read_patch(mut from: impl BufRead, each: Each<'_>) -> Result<(), Error> {
         Message,
     }
     let mut place = In::Header;
+    let mut listed = Vec::new();
     let mut file = Added::default();
     let mut line = Vec::new();
     let mut done = |file: &mut Added| {
@@ -701,6 +767,8 @@ fn read_patch(mut from: impl BufRead, each: Each<'_>) -> Result<(), Error> {
                     let path = path.strip_prefix(b"\"").unwrap_or(path);
                     let path = path.strip_prefix(b"b/").unwrap_or(path);
                     file.path = String::from_utf8_lossy(path).into_owned();
+                } else if bare.starts_with(b":") {
+                    listed.push(bare.to_vec());
                 }
             }
             In::Hunk(parents, number) => {
@@ -718,7 +786,8 @@ fn read_patch(mut from: impl BufRead, each: Each<'_>) -> Result<(), Error> {
         }
         line.clear();
     }
-    done(&mut file)
+    done(&mut file)?;
+    Ok(listed)
 }
 
 // `@@ -1 +2,3 @@`, with one `@` and one `-` more for each parent more.

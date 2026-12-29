@@ -6,6 +6,7 @@
   - 끝나지 않은 검사는 막습니다. `AGENT_GUARD_INFRA_FAILURE_MODE`는 없어졌습니다.
   - 차단 메시지의 첫 줄은 `agent-guard: blocked; reason=<이유>; retry=<다시 할 수 있는지>`입니다. 이유는 일곱 가지입니다.
   - 회사와 개인이 규칙을 더할 수 있습니다. `rules.toml`은 명령, 도구, 파일마다 막기, 묻기, 알리기를 정하고, `secrets.toml`은 찾을 비밀 값을 정합니다. `agent-guard rules check 폴더 --try '명령'`으로 쓰기 전에 시험합니다.
+  - 바뀐 파일의 검사는 변경이 많은 저장소에서도 빨리 답합니다. 비밀 값이 없던 파일의 해시를 상태 폴더의 `checked-files`에 일주일 동안 두고, 내용이나 규칙, 설정이 달라진 파일만 다시 찾습니다. 글이나 경로는 남기지 않으며, 지우면 다음 검사가 전부 다시 봅니다.
   - 설정이 15개로 줄었습니다. 없어진 설정은 세션을 시작할 때 이름을 알려 주고 무시합니다.
   - `AGENT_GUARD_DENY_BASH_PATTERNS`의 파일은 내장 검사를 대신하지 않고 더해집니다. 가린 보기의 표시는 `[MASKED]`에서 `[REDACTED]`로 바뀌었습니다.
   - 없앤 동작(Removed): `setup --install`, `setup --install-gitleaks-helper`, `checksum`, `agent-guard plugin …`, 컨테이너 보호, 이름 가리기(`KEY_NAME_REDACT`), 쓰기 제안(`WRITE_SECRET_MODE`), 정책 묶음의 `read` 예외와 `value_shape` 예외.

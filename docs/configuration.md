@@ -382,6 +382,11 @@ Agent Guard keeps a log of its own runs in
 has the time, the host, the event, the result, the reason, the ids of the added
 rules and the duration. It has no command, no path, no prompt and no output.
 
+The folder `checked-files` there makes the check of changed files fast where much
+is changed: it keeps a hash of each changed file that held no secret value, for a
+week. No text, path or value can be read from it, and an agent may not write to
+it. You can delete it at any time; the next check then looks at everything again.
+
 ```sh
 agent-guard logs
 agent-guard logs export --output agent-guard-log.jsonl

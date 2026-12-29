@@ -11,20 +11,41 @@ const ROUNDS: [u32; 64] = [
     0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ];
 
+pub type Hash = [u8; 32];
+
 /// The hash of `bytes` in small hexadecimal digits.
 pub fn hex(bytes: &[u8]) -> String {
+    hash(bytes).map(|byte| format!("{byte:02x}")).concat()
+}
+
+/// One hash of all `parts`, which another cut between them would change.
+pub fn hash_all(parts: &[&[u8]]) -> Hash {
+    hash(
+        &parts
+            .iter()
+            .flat_map(|part| hash(part))
+            .collect::<Vec<u8>>(),
+    )
+}
+
+pub fn hash(bytes: &[u8]) -> Hash {
     let mut state: [u32; 8] = [
         0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
         0x5be0cd19,
     ];
-    let mut padded = bytes.to_vec();
-    padded.push(0x80);
-    padded.resize((bytes.len() + 9).next_multiple_of(64) - 8, 0);
-    padded.extend((bytes.len() as u64 * 8).to_be_bytes());
-    for block in padded.chunks_exact(64) {
+    let blocks = bytes.chunks_exact(64);
+    let mut last = blocks.remainder().to_vec();
+    last.push(0x80);
+    last.resize((last.len() + 8).next_multiple_of(64) - 8, 0);
+    last.extend((bytes.len() as u64 * 8).to_be_bytes());
+    for block in blocks.chain(last.chunks_exact(64)) {
         add_block(&mut state, block);
     }
-    state.map(|word| format!("{word:08x}")).concat()
+    let mut hash = [0; 32];
+    for (bytes, word) in hash.chunks_exact_mut(4).zip(state) {
+        bytes.copy_from_slice(&word.to_be_bytes());
+    }
+    hash
 }
 
 fn add_block(state: &mut [u32; 8], block: &[u8]) {

@@ -6,17 +6,18 @@ use secret_filter_fake::{fake, seed};
 
 use super::*;
 use crate::lists::Lists;
+use crate::memory::Memory;
 use crate::repository::tests::PATH;
 use crate::tests::Folder;
 
 /// A repository in the folder `r`, with a remote `up` in a folder of its own.
-struct Repo {
-    folder: Folder,
-    secret: String,
+pub struct Repo {
+    pub folder: Folder,
+    pub secret: String,
 }
 
 impl Repo {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let folder = Folder::new("gate");
         for name in ["r/sub/a", "r/clean", "home/x"] {
             folder.write(name);
@@ -34,7 +35,7 @@ impl Repo {
         repo
     }
 
-    fn git(&self, folder: &str, args: &str) {
+    pub fn git(&self, folder: &str, args: &str) {
         let mut git = Command::new(crate::repository::program(PATH, "git").unwrap());
         git.current_dir(self.folder.path().join(folder))
             .args(args.split(' '))
@@ -49,7 +50,7 @@ impl Repo {
     }
 
     // Puts `text` into a file, with the secret for `SECRET`.
-    fn write(&self, name: &str, text: &str) {
+    pub fn write(&self, name: &str, text: &str) {
         let text = text.replace("SECRET", &self.secret);
         fs::write(self.folder.path().join(name), text).unwrap();
     }
@@ -100,6 +101,20 @@ impl Repo {
     fn passes(&self, command: &str) {
         assert_eq!(self.check(command), Ok(()), "{command}");
     }
+}
+
+// Every look at the changes is also made with a memory, which may change no answer.
+fn in_changes(
+    folder: &Path,
+    programs: &[u8],
+    scanner: &Scanner,
+) -> Result<Option<Vec<Secret>>, Error> {
+    let look = |memory: &Memory| changed::in_changes(folder, programs, scanner, memory, &[]);
+    let program = std::env::current_exe().unwrap();
+    let found = look(&Memory::default());
+    let knows_another = Memory::new(b"key", &program, &[1; 32]).unwrap();
+    assert_eq!(look(&knows_another), found);
+    found
 }
 
 #[test]

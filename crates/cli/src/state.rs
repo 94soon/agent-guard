@@ -10,6 +10,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use guard::Memory;
 use serde_json::{Value, json};
 
 use crate::owned;
@@ -26,6 +27,13 @@ const KEPT_RECORDS: usize = 899;
 const SUFFIX: usize = 6;
 /// The folder in the private folder that keeps the notes.
 const NOTES: &str = "notes";
+/// The folder in it with what the checks of changed files remember. No agent may
+/// write there: `SETTINGS` in the crate `guard` has the same name.
+const CHECKED: &str = "checked-files";
+/// The file there with random text, without which nobody can tell or make a
+/// hash.
+const KEY: &str = "key";
+const KEY_LENGTH: usize = 43;
 /// No folder is read further than this.
 const MOST_ENTRIES: usize = 2000;
 
@@ -149,19 +157,31 @@ impl State {
     pub fn keep(&self, kind: &str, id: &str, text: &str) -> io::Result<()> {
         let folder = self.path()?.join(NOTES);
         make_private(self.path()?)?;
-        make_private(&folder)?;
-        let name = name(kind, id)?;
-        for entry in fs::read_dir(&folder)?.take(MOST_ENTRIES).flatten() {
-            let changed = entry.metadata().and_then(|data| data.modified());
-            let age = changed.ok().and_then(|at| at.elapsed().ok());
-            if age.is_some_and(|age| age > DAY) {
-                _ = fs::remove_file(entry.path());
-            }
+        put(&folder, &name(kind, id)?, text.as_bytes(), DAY)
+    }
+
+    /// What the last check of the changes around `folder` remembered. It knows
+    /// nothing where that cannot be read, or where another user could have
+    /// written it.
+    pub fn checked(&self, folder: &Path) -> Checked {
+        self.read_checked(folder).unwrap_or_default()
+    }
+
+    fn read_checked(&self, folder: &Path) -> io::Result<Checked> {
+        let place = self.path()?.join(CHECKED);
+        make_private(self.path()?)?;
+        make_private(&place)?;
+        let mut key = read_private(&place.join(KEY)).unwrap_or_default();
+        if key.len() != KEY_LENGTH {
+            key = random(KEY_LENGTH)?.into_bytes();
+            put(&place, KEY, &key, WEEK)?;
         }
-        // The name appears once all of the text is there.
-        let part = folder.join(format!(".{name}.{}", random(SUFFIX)?));
-        write_new(&part, text.as_bytes())?;
-        fs::rename(&part, folder.join(name)).inspect_err(|_| _ = fs::remove_file(&part))
+        let file = place.join(Memory::name(&key, folder));
+        let kept = read_private(&file).unwrap_or_default();
+        Ok(Checked {
+            memory: Memory::new(&key, &std::env::current_exe()?, &kept)?,
+            file: Some(file),
+        })
     }
 
     /// The note of this kind for `id`, which is gone after that.
@@ -179,6 +199,42 @@ impl State {
             Err(e) => Err(e),
         }
     }
+}
+
+/// The memory of the changed files around a folder.
+#[derive(Default)]
+pub struct Checked {
+    pub memory: Memory,
+    /// None where nothing can be kept.
+    file: Option<PathBuf>,
+}
+
+impl Checked {
+    /// Keeps what the check that used the memory learned. Without it, the next
+    /// one looks at everything again.
+    pub fn save(&self) {
+        let file = self.file.as_deref();
+        let parts = file.and_then(|file| Some((file.parent()?, file.file_name()?.to_str()?)));
+        if let (Some((folder, name)), Some(kept)) = (parts, self.memory.to_keep()) {
+            _ = put(folder, name, &kept, WEEK);
+        }
+    }
+}
+
+/// Writes a file of a private folder, and removes those that are older than
+/// `most`. The name appears once all of the text is there.
+fn put(folder: &Path, name: &str, text: &[u8], most: Duration) -> io::Result<()> {
+    make_private(folder)?;
+    for entry in fs::read_dir(folder)?.take(MOST_ENTRIES).flatten() {
+        let changed = entry.metadata().and_then(|data| data.modified());
+        let age = changed.ok().and_then(|at| at.elapsed().ok());
+        if age.is_some_and(|age| age > most) {
+            _ = fs::remove_file(entry.path());
+        }
+    }
+    let part = folder.join(format!(".{name}.{}", random(SUFFIX)?));
+    write_new(&part, text)?;
+    fs::rename(&part, folder.join(name)).inspect_err(|_| _ = fs::remove_file(&part))
 }
 
 /// Makes a folder that nobody else can use, or tells that it is not one.
@@ -201,6 +257,15 @@ fn is_private(folder: &Path) -> io::Result<()> {
     is_private
         .then_some(())
         .ok_or_else(|| ErrorKind::PermissionDenied.into())
+}
+
+// A file that only this user can use, as `write_new` makes it.
+fn read_private(file: &Path) -> io::Result<Vec<u8>> {
+    let data = fs::symlink_metadata(file)?;
+    match data.is_file() && data.uid() == owned::user() && data.mode() & 0o077 == 0 {
+        true => fs::read(file),
+        false => Err(ErrorKind::PermissionDenied.into()),
+    }
 }
 
 fn write_new(file: &Path, text: &[u8]) -> io::Result<()> {
@@ -354,5 +419,58 @@ mod tests {
                 .record(&record(Outcome::Pass, SystemTime::now()))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn what_checks_remember_is_only_read_where_no_one_else_can_write() {
+        let base = Folder::new("state-checked");
+        let state = State::open(base.path());
+        let set = |path: &Path, mode| fs::set_permissions(path, fs::Permissions::from_mode(mode));
+        let work = base.path().join("work");
+        let checked = state.checked(&work);
+        // Nothing was looked at.
+        checked.save();
+        let file = checked.file.unwrap();
+        let place = file.parent().unwrap();
+        assert!(!file.exists());
+        let key = fs::read(place.join(KEY)).unwrap();
+        assert_eq!(key.len(), KEY_LENGTH);
+        put(
+            place,
+            file.file_name().unwrap().to_str().unwrap(),
+            &[1; 64],
+            WEEK,
+        )
+        .unwrap();
+
+        let is_known = || !state.checked(&work).memory.is_empty();
+        assert!(is_known());
+        assert!(state.checked(base.path()).memory.is_empty());
+        for (path, mode, usual) in [
+            (&*file, 0o620, 0o600),
+            (&*file, 0o602, 0o600),
+            (place, 0o720, 0o700),
+            (place, 0o707, 0o700),
+            (state.path().unwrap(), 0o770, 0o700),
+        ] {
+            set(path, mode).unwrap();
+            assert!(!is_known(), "{} {mode:o}", path.display());
+            set(path, usual).unwrap();
+            assert!(is_known());
+        }
+        // A link leads to a file of another place.
+        let other = base.path().join("other");
+        fs::rename(&file, &other).unwrap();
+        std::os::unix::fs::symlink(&other, &file).unwrap();
+        assert!(!is_known());
+        fs::rename(&other, &file).unwrap();
+        assert!(is_known());
+
+        // Another key makes other names.
+        fs::write(place.join(KEY), "short").unwrap();
+        assert!(!is_known());
+        assert_ne!(fs::read(place.join(KEY)).unwrap(), key);
+        fs::write(place.join(KEY), key).unwrap();
+        assert!(is_known());
     }
 }

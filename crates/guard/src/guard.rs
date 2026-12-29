@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use secret_filter::Found;
 use serde_json::Value;
@@ -16,10 +16,12 @@ use crate::block::{Block, Host, Reason};
 use crate::changes;
 use crate::folders::tool::{self, LeftOut};
 use crate::folders::{self, Plan};
+use crate::gate::changed::in_changes;
 use crate::gate::{self, Stop};
 use crate::lists::{Lists, Patterns, normalize};
 use crate::lockfile::Kind;
 use crate::mask::{Known, Outcome};
+use crate::memory::Memory;
 use crate::names::Names;
 use crate::prompt;
 use crate::reading::Reading;
@@ -106,10 +108,17 @@ impl Guard {
         gate::check(reading, &self.scanner).map_err(commit_block)
     }
 
-    /// Judges what is new in the files of the repository around `folder`.
-    /// `programs` is the `PATH` to look for git in.
-    pub fn check_changes(&self, folder: &Path, programs: &[u8]) -> Result<(), Block> {
-        let found = gate::in_changes(folder, programs, &self.scanner);
+    /// Judges what is new in the files of the repository around the folder, after
+    /// a call or at the end of the work.
+    pub fn check_changes(
+        &self,
+        call: Option<(&str, &Value)>,
+        world: &World<'_>,
+        memory: &Memory,
+    ) -> Result<(), Block> {
+        let edited = call.map(|(tool, input)| edited(tool, input, world));
+        let files: Vec<_> = edited.into_iter().flatten().map(|(_, file)| file).collect();
+        let found = in_changes(world.folder(), world.path, &self.scanner, memory, &files);
         let found = found.map_err(Block::check_failed)?.unwrap_or_default();
         match &found[..] {
             [] => Ok(()),
@@ -120,20 +129,12 @@ impl Guard {
     /// Judges the files that an edit named, as they are after it, where
     /// `check_changes` does not look at them.
     pub fn check_written(&self, tool: &str, input: &Value, world: &World<'_>) -> Result<(), Block> {
-        let edits = tools::edits(tool, input).unwrap_or_default();
-        let names: BTreeSet<&str> = edits.iter().filter_map(|e| e.path.as_deref()).collect();
-        let files = names.into_iter().filter_map(|name| {
-            let path = normalize(name.as_bytes(), world.home);
-            let file = world.folder().join(OsStr::from_bytes(&path));
-            // An edit may also have removed it.
-            let file = file.canonicalize().ok().filter(|file| file.is_file())?;
-            Some((name, file))
-        });
-        let (names, files): (Vec<_>, Vec<_>) = files.unzip();
+        let edited = edited(tool, input, world).into_iter();
+        let (names, files): (Vec<_>, Vec<_>) = edited.unzip();
         let unseen = gate::unseen(&files, world.folder(), world.path);
         for file in unseen.map_err(Block::check_failed)? {
             let at = files.iter().position(|other| other == file);
-            let name = names[at.expect("it is one of them")];
+            let name = &names[at.expect("it is one of them")];
             self.check_file(name, file, world)?;
         }
         Ok(())
@@ -544,6 +545,21 @@ fn changed_file_block(Secret { path, line, rule }: &Secret) -> Block {
              Take the value out before anything records or sends it."
         ),
     )
+}
+
+// The files that an edit names and that are there now, as the edit names them and
+// without links.
+fn edited(tool: &str, input: &Value, world: &World<'_>) -> Vec<(String, PathBuf)> {
+    let edits = tools::edits(tool, input).unwrap_or_default();
+    let names: BTreeSet<String> = edits.into_iter().filter_map(|e| e.path).collect();
+    let files = names.into_iter().filter_map(|name| {
+        let path = normalize(name.as_bytes(), world.home);
+        let file = world.folder().join(OsStr::from_bytes(&path));
+        // An edit may also have removed it.
+        let file = file.canonicalize().ok().filter(|file| file.is_file())?;
+        Some((name, file))
+    });
+    files.collect()
 }
 
 fn settings_block() -> Block {

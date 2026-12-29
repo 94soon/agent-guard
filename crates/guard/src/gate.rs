@@ -1,6 +1,7 @@
 //! Finds the `git commit` and `git push` of a command, and looks for secrets in
 //! what they would record.
 
+pub mod changed;
 pub(crate) mod content;
 mod options;
 #[cfg(test)]
@@ -126,26 +127,6 @@ pub fn check(reading: &Reading<'_>, scanner: &Scanner) -> Result<(), Stop> {
     Ok(())
 }
 
-/// Finds the secrets in all that is new in the files of the repository around
-/// `folder`, or None where there is no repository.
-pub fn in_changes(
-    folder: &Path,
-    programs: &[u8],
-    scanner: &Scanner,
-) -> Result<Option<Vec<Secret>>, Error> {
-    let git = Git::new(programs, folder, &[])?;
-    let all = [OsString::from(WHOLE)];
-    let asked = Asked {
-        staged: Some(git.staged()?),
-        changed: Some(git.changed(&all)?),
-        unknown: Some(git.unknown(&all, false)?),
-        ..Asked::default()
-    };
-    let repository = Repository::open(git)?;
-    let found = repository.map(|repository| scan(&repository, asked, folder, scanner));
-    found.transpose()
-}
-
 /// Those of `files`, given without links, that `in_changes` does not look at:
 /// outside the repository around `folder`, in another one, or passed over by git.
 pub(crate) fn unseen<'a>(
@@ -154,7 +135,7 @@ pub(crate) fn unseen<'a>(
     programs: &[u8],
 ) -> Result<Vec<&'a PathBuf>, Error> {
     let folder = folder.canonicalize().map_err(|e| e.to_string())?;
-    let top = folder.ancestors().find(|top| top.join(".git").exists());
+    let top = top_of(&folder);
     let name_of = |file: &'a PathBuf| file.strip_prefix(top?).ok().map(Path::as_os_str);
     let names: Vec<&OsStr> = files.iter().filter_map(name_of).collect();
     let seen = match top {
@@ -163,6 +144,11 @@ pub(crate) fn unseen<'a>(
     };
     let is_unseen = |file: &&'a PathBuf| name_of(file).is_none_or(|name| !seen.contains(name));
     Ok(files.iter().filter(is_unseen).collect())
+}
+
+// Where the repository around this folder most likely begins, without git.
+fn top_of(folder: &Path) -> Option<&Path> {
+    folder.ancestors().find(|top| top.join(".git").exists())
 }
 
 /// Finds the secrets in what is staged in the repository around `folder`, or
@@ -177,9 +163,11 @@ pub fn in_index(
         staged: Some(git.staged()?),
         ..Asked::default()
     };
-    let repository = Repository::open(git)?;
-    let found = repository.map(|repository| scan(&repository, asked, folder, scanner));
-    found.transpose()
+    let Some(repository) = Repository::open(git)? else {
+        return Ok(None);
+    };
+    let search = Search::new(&repository, folder, scanner)?;
+    scan(&repository, asked, search).map(Some)
 }
 
 /// The pattern for the whole repository, also from a folder in it.
@@ -584,7 +572,8 @@ impl Gate<'_> {
             };
             match repository {
                 Some(repository) => {
-                    let found = scan(repository, asked, folder, scanner)?;
+                    let search = Search::new(repository, folder, scanner)?;
+                    let found = scan(repository, asked, search)?;
                     if let Some(first) = found.into_iter().next() {
                         return Err(Stop::Secret(first));
                     }
@@ -604,31 +593,21 @@ impl Gate<'_> {
 fn scan(
     repository: &Repository,
     asked: Asked<'_>,
-    folder: &Path,
-    scanner: &Scanner,
+    search: Search<'_>,
 ) -> Result<Vec<Secret>, Error> {
-    let ignored = IgnoreList::read(&[&repository.top, folder]);
-    let ignored = ignored.map_err(|e| e.to_string())?;
+    let secrets = look_at(repository, asked, &search)?;
+    search.end(secrets)
+}
+
+fn look_at(
+    repository: &Repository,
+    asked: Asked<'_>,
+    search: &Search<'_>,
+) -> Result<Vec<Secret>, Error> {
     let mut secrets = Vec::new();
-    let bytes = AtomicUsize::new(0);
-    let for_added = Mutex::new(TIME_FOR_ADDED);
-    let unfinished = OnceLock::new();
     let look = |file: Added, secrets: &mut Vec<Secret>| {
-        let size = file.text.len();
-        if bytes.fetch_add(size, Ordering::Relaxed) + size > scanner.most_new_bytes {
-            return Err(content::too_much(scanner.most_new_bytes));
-        }
-        let path = Some(&*file.path).filter(|path| !path.is_empty());
-        let given = *for_added.lock().expect("no panic");
-        let mut left = given;
-        let found = scanner.find_in_repository(&file.text, path, &file.lines, &ignored, &mut left);
-        let mut for_added = for_added.lock().expect("no panic");
-        *for_added = for_added.saturating_sub(given - left);
-        let (found, added) = found.map_err(|e| e.to_string())?;
-        secrets.extend(found.iter().map(|found| Secret::new(&file.path, found)));
-        if let Err(e) = added {
-            unfinished.get_or_init(|| e.to_string());
-        }
+        search.count(&file)?;
+        secrets.extend(search.look(&file)?.secrets);
         Ok(())
     };
     if let Some(push) = asked.push {
@@ -643,11 +622,77 @@ fn scan(
         changed.patch(&mut each)?;
     }
     if let Some(names) = asked.unknown {
-        repository.unknown(names, scanner.most_new_bytes, &mut each)?;
+        repository.unknown(names, search.scanner.most_new_bytes, &mut each)?;
     }
-    match unfinished.into_inner() {
-        Some(why) if secrets.is_empty() => Err(why),
-        _ => Ok(secrets),
+    Ok(secrets)
+}
+
+/// One search through what is new in a repository, on any number of threads.
+struct Search<'a> {
+    scanner: &'a Scanner,
+    ignored: IgnoreList,
+    files: AtomicUsize,
+    bytes: AtomicUsize,
+    /// The time that is left for the rules of the rule files.
+    for_added: Mutex<Duration>,
+    /// Why these did not finish.
+    unfinished: OnceLock<String>,
+}
+
+/// What a search says of one file.
+struct Looked {
+    secrets: Vec<Secret>,
+    /// Every rule finished.
+    is_whole: bool,
+}
+
+impl<'a> Search<'a> {
+    fn new(repository: &Repository, folder: &Path, scanner: &'a Scanner) -> Result<Self, Error> {
+        let ignored = IgnoreList::read(&[&repository.top, folder]);
+        Ok(Search {
+            scanner,
+            ignored: ignored.map_err(|e| e.to_string())?,
+            files: AtomicUsize::new(0),
+            bytes: AtomicUsize::new(0),
+            for_added: Mutex::new(TIME_FOR_ADDED),
+            unfinished: OnceLock::new(),
+        })
+    }
+
+    /// Whether there is still not too much new text with this file.
+    fn count(&self, file: &Added) -> Result<(), Error> {
+        let (size, most) = (file.text.len(), self.scanner.most_new_bytes);
+        self.files.fetch_add(1, Ordering::Relaxed);
+        match self.bytes.fetch_add(size, Ordering::Relaxed) + size > most {
+            true => Err(content::too_much(most)),
+            false => Ok(()),
+        }
+    }
+
+    fn look(&self, file: &Added) -> Result<Looked, Error> {
+        let path = Some(&*file.path).filter(|path| !path.is_empty());
+        let given = *self.for_added.lock().expect("no panic");
+        let mut left = given;
+        let (text, lines) = (&file.text, &file.lines);
+        let found = (self.scanner).find_in_repository(text, path, lines, &self.ignored, &mut left);
+        let mut for_added = self.for_added.lock().expect("no panic");
+        *for_added = for_added.saturating_sub(given - left);
+        let (found, added) = found.map_err(|e| e.to_string())?;
+        if let Err(e) = &added {
+            self.unfinished.get_or_init(|| e.to_string());
+        }
+        Ok(Looked {
+            secrets: found.iter().map(|f| Secret::new(&file.path, f)).collect(),
+            is_whole: added.is_ok(),
+        })
+    }
+
+    /// All that was found, or why that may not be all.
+    fn end(self, secrets: Vec<Secret>) -> Result<Vec<Secret>, Error> {
+        match self.unfinished.into_inner() {
+            Some(why) if secrets.is_empty() => Err(why),
+            _ => Ok(secrets),
+        }
     }
 }
 

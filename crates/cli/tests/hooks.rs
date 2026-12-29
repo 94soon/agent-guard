@@ -337,6 +337,75 @@ fn a_secret_in_a_changed_file_is_told_after_the_call_and_at_the_end() {
 }
 
 #[test]
+fn what_a_check_remembers_tells_nothing_and_hides_no_secret() {
+    let token = token();
+    for host in HOSTS {
+        let session = Session::new("remembered", host);
+        let place = ".local/state/agent-guard/checked-files";
+        let place = session.folder.path().join(place);
+        let kept = || -> Vec<(String, Vec<u8>)> {
+            let files = fs::read_dir(&place).unwrap().map(|file| file.unwrap());
+            let files = files.filter(|file| file.file_name() != "key");
+            files
+                .map(|file| {
+                    let name = file.file_name().into_string().unwrap();
+                    (name, fs::read(file.path()).unwrap())
+                })
+                .collect()
+        };
+        let look = |named: &str| {
+            let input = json!({
+                "tool_name": "Edit",
+                "tool_input": {"file_path": named},
+                "tool_response": {"success": true},
+            });
+            session.hook("hook-post-tool", input).code
+        };
+        session.write("plain-name", &"plain words\n".repeat(10_000));
+        session.write("small", "x\n");
+        session.git(&["add", "small"]);
+        for _ in 0..3 {
+            assert_eq!(look("small"), 0);
+        }
+        let [(name, hashes)] = &kept()[..] else {
+            panic!("one repository")
+        };
+        // The mark that much is new, and the two files.
+        assert_eq!((name.len(), hashes.len()), (64, 3 * 32));
+        let text = String::from_utf8_lossy(hashes);
+        assert!(!text.contains("plain") && !text.contains("small"));
+
+        for name in ["small", "plain-name", "new"] {
+            session.write(name, &format!("{token}\n"));
+            for _ in 0..3 {
+                assert_eq!(look("small"), 2, "{name}");
+                assert_eq!(session.hook("hook-stop", json!({})).code, 2);
+            }
+            session.write(name, &"other words\n".repeat(10_000));
+            assert_eq!(look(name), 0);
+        }
+        // A look after damage is a full one.
+        let (name, hashes) = &kept()[0];
+        for damaged in [&hashes[..hashes.len() / 2 + 1], b"", &[0; 99]] {
+            fs::write(place.join(name), damaged).unwrap();
+            assert_eq!(look("small"), 0);
+            session.write("small", &format!("{token}\n"));
+            assert_eq!(look("small"), 2);
+            session.write("small", "x\n");
+        }
+        assert_eq!(look("small"), 0);
+        // A new rule counts from the next call on.
+        let rules = "version = 1\nrules = [{ id = 'own', regex = 'other words' }]\n";
+        let folder = session.folder.path().join(".config/agent-guard");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("secrets.toml"), rules).unwrap();
+        assert_eq!(look("small"), 2);
+        fs::remove_file(folder.join("secrets.toml")).unwrap();
+        assert_eq!(look("small"), 0);
+    }
+}
+
+#[test]
 fn a_file_that_a_tool_named_is_checked_wherever_it_is() {
     let token = token();
     for host in HOSTS {

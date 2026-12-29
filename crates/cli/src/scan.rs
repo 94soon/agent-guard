@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use std::time::SystemTime;
 
 use guard::secrets::{Scanner, Secret};
-use guard::{in_changes, in_files, in_index};
+use guard::{Memory, in_changes, in_files, in_index};
 
 use crate::hook::scanner;
 use crate::settings::{self, Settings};
@@ -86,7 +86,7 @@ fn in_repository(
     let programs = programs.into_vec();
     let found = match command {
         "scan-staged" => in_index(&here, &programs, scanner),
-        _ => in_changes(&here, &programs, scanner),
+        _ => in_changes(&here, &programs, scanner, &Memory::default(), &[]),
     };
     found?.ok_or_else(|| format!("{} is in no Git repository", here.display()))
 }

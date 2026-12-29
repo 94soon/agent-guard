@@ -47,8 +47,13 @@ A folder `notes` beside them holds what one hook has to tell a later one:
 A note is deleted when it is used. One that is left over is deleted by a later run
 once it is a day old.
 
-`AGENT_GUARD_LOG_MODE=off` turns the log off. The notes stay, because the checks
-need them.
+A folder `checked-files` holds, for each folder where much is changed, one hash for
+each changed file that held no secret value, so that the next check need not search
+it again. The hashes are made with a random key in the same folder and tell no text,
+path or value. They go after a week.
+
+`AGENT_GUARD_LOG_MODE=off` turns the log off. The notes and the hashes stay, because
+the checks need them.
 
 ## Network
 

@@ -231,13 +231,20 @@ impl Hook {
         }
         thread::scope(|scope| {
             let written = scope.spawn(|| guard.check_written(tool, input, &self.world()));
-            let changes = guard.check_changes(&self.input.folder, &self.path);
+            let changes = self.check_changes(Some((tool, input)));
             let written = written.join().expect("a panic ends the program");
             match changes {
                 Err(block) if block.reason == Reason::SecretValue => Err(block),
                 changes => written.and(changes),
             }
         })
+    }
+
+    fn check_changes(&self, call: Option<(&str, &Value)>) -> Result<(), Block> {
+        let checked = self.state.checked(&self.input.folder);
+        let changes = (self.guard).check_changes(call, &self.world(), &checked.memory);
+        checked.save();
+        changes
     }
 
     fn check_result(&self, mut result: Value) -> Answer {
@@ -368,7 +375,7 @@ impl Hook {
         if self.input.is_set("stop_hook_active") {
             return Ok(Answer::default());
         }
-        match self.guard.check_changes(&self.input.folder, &self.path) {
+        match self.check_changes(None) {
             // The work of the session does not wait for a check that fails.
             Err(block) if block.reason != Reason::SecretValue => {
                 let text = format!("agent-guard: {}", block.text.replace('\n', " "));

@@ -153,6 +153,8 @@ pub struct Scanner {
     for_output: Option<Filter>,
     // The rule files, each with its name.
     added: Vec<(String, Filter)>,
+    /// The text of every file that the rules come from.
+    pub(crate) sources: Vec<String>,
 }
 
 impl Default for Scanner {
@@ -164,6 +166,7 @@ impl Default for Scanner {
             beside_names: OnceLock::new(),
             for_output: None,
             added: Vec::new(),
+            sources: Vec::new(),
         }
     }
 }
@@ -189,13 +192,16 @@ impl Scanner {
             beside_names: OnceLock::new(),
             for_output: (!layers.has_default_rules).then(Filter::builtin),
             added: Vec::new(),
+            sources: layers.texts,
         })
     }
 
     /// Adds the rules of a rule file with the content `text`, or tells every line
     /// of it that is wrong.
     pub fn add_rules(&mut self, file: String, text: &str) -> Result<(), String> {
-        self.added.push((file, added_filter(text)?));
+        let filter = added_filter(text)?;
+        self.sources.push(format!("{file}\n{text}"));
+        self.added.push((file, filter));
         Ok(())
     }
 
@@ -427,7 +433,7 @@ fn pieces(text: &[u8]) -> Vec<Range<usize>> {
 }
 
 /// The entries of `.gitleaksignore` files, each `path:rule:line`.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct IgnoreList {
     entries: Vec<(String, String, usize)>,
 }
