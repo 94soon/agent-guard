@@ -202,7 +202,19 @@ rules = [
 ";
 
 // Each text passes as it is. The second one has a value close by, which is found.
-const ORDINARY: [(&str, &str); 25] = [
+const ORDINARY: [(&str, &str); 28] = [
+    (
+        "login(password=\"\", self.user1)",
+        "login(password=\"\", self.VALUE)",
+    ),
+    (
+        "{\"password\": \"\", \"new_password2\": \"\"}",
+        "{\"password\": \"\", \"VALUE\": \"\"}",
+    ),
+    (
+        "sign(secret=\"\", utf8Encoder.encode(part))",
+        "sign(secret=\"\", VALUE(part))",
+    ),
     (
         "API_KEY=your-api-key-here",
         "API_KEY=your-api-key-here VALUE",
