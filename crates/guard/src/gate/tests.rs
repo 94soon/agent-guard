@@ -1,4 +1,5 @@
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Stdio};
 
 use secret_filter_fake::{fake, seed};
@@ -58,12 +59,21 @@ impl Repo {
     }
 
     fn check_with(&self, scanner: &Scanner, command: &str) -> Result<(), Stop> {
+        self.judge(scanner, PATH, command)
+    }
+
+    // With the programs of the folder `path`.
+    fn check_in(&self, path: &[u8], command: &str) -> Result<(), Stop> {
+        self.judge(&Scanner::default(), path, command)
+    }
+
+    fn judge(&self, scanner: &Scanner, path: &[u8], command: &str) -> Result<(), Stop> {
         let home = self.folder.path().join("home");
         let cwd = self.folder.path().join("r");
         let world = World {
             home: home.as_os_str().as_bytes(),
             cwd: cwd.as_os_str().as_bytes(),
-            path: PATH,
+            path,
             is_set: &|_| false,
         };
         let lists = Lists::default();
@@ -293,6 +303,90 @@ fn a_merge_is_judged_by_what_no_parent_has() {
     repo.stops_at("git commit -m x", "clean", 1);
     repo.git("r", "commit -qm merged");
     repo.stops_at("git push", "clean", 1);
+}
+
+// Pushes many commits, and tells the lines that each file of each one adds.
+fn long_history(repo: &Repo) -> Vec<(String, String)> {
+    let mut added = Vec::new();
+    let mut commit = |name: &str, line: &str| {
+        repo.write(&format!("r/{name}"), &format!("{line}\n"));
+        repo.git("r", "add -A");
+        repo.git("r", &format!("commit -q -m say-{line}"));
+        added.push((name.to_owned(), format!("{line}\n")));
+        added.push((String::new(), format!("say-{line}")));
+    };
+    for n in 0..30 {
+        commit("clean", &format!("change-{n}"));
+        if n % 10 == 0 {
+            repo.git("r", "checkout -q -b side");
+            commit("theirs", &format!("side-{n}"));
+            repo.git("r", "checkout -q main");
+            commit("ours", &format!("main-{n}"));
+            repo.git("r", "merge -q --no-ff --no-commit side");
+            commit("ours", &format!("merge-{n}"));
+            repo.git("r", "branch -q -D side");
+        }
+    }
+    repo.git("r", "mv clean renamed");
+    commit("renamed", "renamed");
+    commit("gone", "taken-away");
+    fs::remove_file(repo.folder.path().join("r/gone")).unwrap();
+    commit("clean", "last");
+    // One without a parent.
+    repo.git("r", "checkout -q --orphan alone");
+    repo.git("r", "rm -rqf .");
+    commit("root", "root");
+    repo.git("r", "checkout -q main");
+    repo.git("r", "merge -q --allow-unrelated-histories -m join alone");
+    added.push((String::new(), "join".to_owned()));
+    added
+}
+
+#[test]
+fn every_line_of_every_commit_of_a_push_is_looked_at_once() {
+    let repo = Repo::new();
+    let mut expected = long_history(&repo);
+    let git = Git::new(PATH, &repo.folder.path().join("r"), &[]).unwrap();
+    let repository = Repository::open(git).unwrap().unwrap();
+    let look = |file: Added, seen: &mut Vec<(String, String)>| {
+        let text = String::from_utf8(file.text).unwrap();
+        let is_message = file.path.is_empty();
+        let text = if is_message { text.trim() } else { &text };
+        seen.push((file.path, text.to_owned()));
+        Ok(())
+    };
+    let seen = repository.outgoing(&Push::default(), None, look).unwrap();
+    let mut seen = seen.concat();
+    seen.sort();
+    expected.sort();
+    assert_eq!(seen, expected);
+}
+
+#[test]
+fn a_git_that_fails_leaves_no_commit_of_a_push_unseen() {
+    let repo = Repo::new();
+    long_history(&repo);
+    let real = crate::repository::program(PATH, "git").unwrap();
+    let fails_at = |part: &str, end: &str| {
+        let script = format!(
+            "#!/bin/sh\ncase \" $* \" in *\" {part} \"*) {end} ;; esac\nexec {} \"$@\"\n",
+            real.display()
+        );
+        repo.folder.write("tools/git");
+        let git = repo.folder.path().join("tools/git");
+        fs::write(&git, script).unwrap();
+        fs::set_permissions(&git, fs::Permissions::from_mode(0o700)).unwrap();
+        let tools = repo.folder.path().join("tools");
+        repo.check_in(tools.as_os_str().as_bytes(), "git push")
+    };
+    assert_eq!(fails_at("no-such-word", "exit 1"), Ok(()));
+    for part in ["--max-count=1", "--skip=1", "--no-walk=unsorted"] {
+        for end in ["exit 1", "kill -9 $$", "echo 'diff --git a/x b/x'; exit 1"] {
+            let stop = fails_at(part, end);
+            let is_failure = matches!(stop, Err(Stop::Failed(_)));
+            assert!(is_failure, "{part} {end}: {stop:?}");
+        }
+    }
 }
 
 #[test]

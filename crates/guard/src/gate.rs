@@ -11,6 +11,8 @@ use std::collections::hash_map::{Entry, HashMap};
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
@@ -608,31 +610,34 @@ fn scan(
     let ignored = IgnoreList::read(&[&repository.top, folder]);
     let ignored = ignored.map_err(|e| e.to_string())?;
     let mut secrets = Vec::new();
-    let mut bytes = 0;
-    let mut for_added = TIME_FOR_ADDED;
-    let mut unfinished = None;
-    let mut each = |file: Added| {
-        bytes += file.text.len();
-        if bytes > scanner.most_new_bytes {
+    let bytes = AtomicUsize::new(0);
+    let for_added = Mutex::new(TIME_FOR_ADDED);
+    let unfinished = OnceLock::new();
+    let look = |file: Added, secrets: &mut Vec<Secret>| {
+        let size = file.text.len();
+        if bytes.fetch_add(size, Ordering::Relaxed) + size > scanner.most_new_bytes {
             return Err(content::too_much(scanner.most_new_bytes));
         }
         let path = Some(&*file.path).filter(|path| !path.is_empty());
-        let found =
-            scanner.find_in_repository(&file.text, path, &file.lines, &ignored, &mut for_added);
+        let given = *for_added.lock().expect("no panic");
+        let mut left = given;
+        let found = scanner.find_in_repository(&file.text, path, &file.lines, &ignored, &mut left);
+        let mut for_added = for_added.lock().expect("no panic");
+        *for_added = for_added.saturating_sub(given - left);
         let (found, added) = found.map_err(|e| e.to_string())?;
-        for found in found {
-            secrets.push(Secret::new(&file.path, &found));
-        }
+        secrets.extend(found.iter().map(|found| Secret::new(&file.path, found)));
         if let Err(e) = added {
-            unfinished.get_or_insert(e.to_string());
+            unfinished.get_or_init(|| e.to_string());
         }
         Ok(())
     };
+    if let Some(push) = asked.push {
+        let found = repository.outgoing(push, asked.sent, look)?;
+        secrets.extend(found.into_iter().flatten());
+    }
+    let mut each = |file: Added| look(file, &mut secrets);
     if let Some(staged) = asked.staged {
         repository.staged(staged, &mut each)?;
-    }
-    if let Some(push) = asked.push {
-        repository.outgoing(push, asked.sent, &mut each)?;
     }
     if let Some(changed) = asked.changed {
         changed.patch(&mut each)?;
@@ -640,7 +645,7 @@ fn scan(
     if let Some(names) = asked.unknown {
         repository.unknown(names, scanner.most_new_bytes, &mut each)?;
     }
-    match unfinished {
+    match unfinished.into_inner() {
         Some(why) if secrets.is_empty() => Err(why),
         _ => Ok(secrets),
     }

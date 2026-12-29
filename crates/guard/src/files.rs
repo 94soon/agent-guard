@@ -35,35 +35,44 @@ pub fn in_files(scanner: &Scanner, root: &Path, config: Option<&Path>) -> Result
     let mut files = files_under(scanner, root, &mut searched.skipped)?;
     files.retain(|file| config != Some(file) && !is_archive_name(file));
 
-    // Each thread takes the next file until none is left.
+    let done = share_out(&files, usize::MAX, |file| in_file(scanner, file, &ignored));
+    for (file, found) in files.iter().zip(done) {
+        match found? {
+            Ok(found) => searched.secrets.extend(found),
+            Err(e) => searched.skipped.push(format!("{}: {e}", file.display())),
+        }
+    }
+    Ok(searched)
+}
+
+/// What `work` makes of each of `all`, in their order, on `most` threads or as
+/// many as the computer runs at once.
+pub(crate) fn share_out<T: Sync, R: Send>(
+    all: &[T],
+    most: usize,
+    work: impl Fn(&T) -> R + Sync,
+) -> Vec<R> {
+    // Each thread takes the next one until none is left.
     let next = AtomicUsize::new(0);
-    let search = || {
+    let take = || {
         let mut done = Vec::new();
         loop {
             let at = next.fetch_add(1, Ordering::Relaxed);
-            let Some(file) = files.get(at) else {
+            let Some(one) = all.get(at) else {
                 return done;
             };
-            done.push((at, in_file(scanner, file, &ignored)));
+            done.push((at, work(one)));
         }
     };
     let threads = thread::available_parallelism().map_or(1, usize::from);
     let mut done: Vec<_> = thread::scope(|scope| {
-        let threads = threads.min(files.len());
-        let running: Vec<_> = (0..threads).map(|_| scope.spawn(search)).collect();
+        let threads = threads.min(most).min(all.len());
+        let running: Vec<_> = (0..threads).map(|_| scope.spawn(take)).collect();
         let done = running.into_iter().map(|t| t.join().expect("no panic"));
         done.flatten().collect()
     });
     done.sort_unstable_by_key(|(at, _)| *at);
-    for (at, found) in done {
-        match found? {
-            Ok(found) => searched.secrets.extend(found),
-            Err(e) => searched
-                .skipped
-                .push(format!("{}: {e}", files[at].display())),
-        }
-    }
-    Ok(searched)
+    done.into_iter().map(|(_, made)| made).collect()
 }
 
 /// The files that the rules do not leave out. Links are not followed.

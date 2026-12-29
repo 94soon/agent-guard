@@ -4,12 +4,15 @@ use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, BufRead, BufReader};
+use std::iter;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::thread;
 
 use cmdfacts::text::is_one_of;
 
+use crate::files::share_out;
 use crate::repository;
 use crate::running::Running;
 
@@ -389,33 +392,93 @@ impl Repository {
 
     /// The lines that each commit adds that the remote does not have, and the
     /// messages of these commits. `sent` is what `Git::sent_by` says of the push,
-    /// where it was asked already.
-    pub fn outgoing(&self, push: &Push, sent: Option<Sent>, each: Each<'_>) -> Result<(), Error> {
+    /// where it was asked already. Several threads call `look`, and what it makes
+    /// of the files comes in the order of the commits.
+    pub fn outgoing<T: Default + Send>(
+        &self,
+        push: &Push,
+        sent: Option<Sent>,
+        look: impl Fn(Added, &mut T) -> Result<(), Error> + Sync,
+    ) -> Result<Vec<T>, Error> {
         let Sent { revisions, known } = match sent {
             Some(sent) => sent,
             None => self.git.sent_by(push)?,
         };
         if revisions.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
-        let log = |part: &[&str]| {
+        let ask = |options: &[&str], commits: &[OsString]| {
             let mut git = self.git.command();
-            // `-c` shows for a merge what none of its parents has.
-            git.args(["-c", "log.showRoot=true", "log", "-c"]);
-            git.args(part);
-            git.args(["--no-show-signature", "--no-notes", "--no-decorate"]);
-            git.arg("--format=%x00%n%B%x00").args(DIFF_OPTIONS);
-            git.args(&revisions).arg("--not").arg(&known).arg("--");
+            git.args(options).args(commits).arg("--");
             Asked::start(git)
         };
-        // Most of the time goes into the diffs, so three share the commits.
-        let first = log(&["--max-count=50"])?;
-        let next = log(&["--skip=50", "--max-count=50"])?;
-        let rest = log(&["--skip=100"])?;
-        first.patch(each)?;
-        next.patch(each)?;
-        rest.patch(each)
+        let log = |option: &str, commits: &[OsString]| {
+            // `-c` shows for a merge what none of its parents has.
+            let options = ["-c", "log.showRoot=true", "log", "-c", option];
+            let more = ["--no-show-signature", "--no-notes", "--no-decorate"];
+            let format = ["--format=%x00%n%B%x00"];
+            ask(
+                &[&options[..], &more, &format, &DIFF_OPTIONS].concat(),
+                commits,
+            )
+        };
+        let read = |asked: Asked| {
+            let mut made = T::default();
+            asked.patch(&mut |file| look(file, &mut made))?;
+            Ok(made)
+        };
+        // Most pushes send one commit, so that one does not wait for the list of
+        // the others.
+        let sent = [&revisions[..], &["--not".into(), known]].concat();
+        let last = log("--max-count=1", &sent)?;
+        let others = ask(&["rev-list", "--parents", "--skip=1"], &sent)?;
+        thread::scope(|scope| {
+            let last = scope.spawn(|| read(last));
+            let others = others.answer()?.ok_or("git rev-list failed")?;
+            let parts = parts(&others);
+            let others = share_out(&parts, MOST_GITS, |part| {
+                read(log("--no-walk=unsorted", part)?)
+            });
+            let last = last.join().expect("it does not panic");
+            iter::once(last).chain(others).collect()
+        })
     }
+}
+
+/// How many gits show the commits of a push at once.
+const MOST_GITS: usize = 8;
+
+// Cuts the output of `git rev-list --parents` into parts that take git about as
+// long as each other.
+fn parts(list: &[u8]) -> Vec<Vec<OsString>> {
+    // Git compares a merge with every parent, and in many files.
+    const MERGE: usize = 8;
+    // Their names are arguments, for which a system has a limit.
+    const MOST_COMMITS: usize = 1000;
+    let commits: Vec<_> = list
+        .split(|b| *b == b'\n')
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            let mut ids = line.split(|b| *b == b' ');
+            let id = OsStr::from_bytes(ids.next().unwrap_or_default());
+            let cost = if ids.count() > 1 { MERGE } else { 1 };
+            (id.to_owned(), cost)
+        })
+        .collect();
+    let whole: usize = commits.iter().map(|(_, cost)| cost).sum();
+    // More parts than gits, so that none waits long for the slowest.
+    let most = (whole / (4 * MOST_GITS)).clamp(MERGE, MOST_COMMITS);
+    let mut parts = Vec::new();
+    let mut size = most;
+    for (id, cost) in commits {
+        if size + cost > most {
+            parts.push(Vec::new());
+            size = 0;
+        }
+        size += cost;
+        parts.last_mut().expect("the first one begins").push(id);
+    }
+    parts
 }
 
 impl Added {
