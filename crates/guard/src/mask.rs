@@ -659,6 +659,7 @@ mod tests {
         // The longer one is a part of a name here, and the shorter one is not.
         let values = [
             "quiet-harbor",
+            "quiet-harbor/apple",
             "quiet-harbor/east",
             "quiet-harbor/east-side",
         ];
