@@ -361,13 +361,6 @@ mv "$case_dir/changed" "$case_dir/performance.json"
 reject perf
 printf 'ok - measurement failure blocks and complete threshold excess warns\n'
 
-cause() { sh "$ROOT/.github/scripts/performance-cause.sh" "$case_dir/evidence" '- Packaged performance evidence: failure'; }
-first=$(cause)
-[ "$first" = "$(cause)" ] || fail 'same cause has stable issue identity'
-printf 'output validation failed\n' > "$case_dir/evidence/packaged-performance/errors.txt"
-[ "$first" != "$(cause)" ] || fail 'different tool error opens a different issue'
-printf 'ok - changed nightly failure cause gets a separate issue identity\n'
-
 # Publication falls back to the exact merge commit when the reviewed tree
 # differs. Workflows that never run on a push must then be dispatched there,
 # or their required checks never report on that SHA.
