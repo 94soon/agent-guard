@@ -45,15 +45,25 @@ pub fn meets(glob: &[u8], pattern: &[u8]) -> bool {
     // Any bracket stands for one character here, and one whose end the shells
     // read differently, with what follows, for any.
     let mut one = Vec::with_capacity(glob.len());
-    let mut rest = &glob[..];
-    while let [first, more @ ..] = rest {
-        let end = rest.iter().position(|b| *b == b'/').unwrap_or(rest.len());
-        let (part, below) = rest.split_at(end);
-        (rest, _) = match bracket(part) {
-            Some(len) => (&rest[len..], one.push(b'?')),
-            None if *first == b'[' && part.contains(&b']') => (below, one.push(b'*')),
-            None => (more, one.push(*first)),
-        };
+    for (count, part) in glob.split(|b| *b == b'/').enumerate() {
+        if count > 0 {
+            one.push(b'/');
+        }
+        // No bracket starts behind the last `]`, and none is looked for there.
+        let last = part.iter().rposition(|b| *b == b']');
+        let mut at = 0;
+        while at < part.len() {
+            if part[at] != b'[' || last.is_none_or(|last| at > last) {
+                one.push(part[at]);
+                at += 1;
+            } else if let Some(len) = bracket(&part[at..]) {
+                one.push(b'?');
+                at += len;
+            } else {
+                one.push(b'*');
+                break;
+            }
+        }
     }
     // ok[j]: the glob from its byte i on meets the pattern from its byte j on.
     let mut ok = vec![false; pattern.len() + 1];

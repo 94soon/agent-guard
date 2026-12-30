@@ -2234,11 +2234,9 @@ fn a_program_is_known_only_with_a_plain_path_and_no_settings_of_rg() {
 // square of the length would.
 #[test]
 fn the_longest_commands_are_judged_in_a_short_time() {
-    let (folder, home) = (Path::new("/w"), b"/h");
-    let world = World {
-        home,
-        ..world_in(folder)
-    };
+    // What a glob in the code of a program may name is looked up in the folder.
+    let folder = Folder::new("long-commands");
+    let world = world_in(folder.path());
     let guard = Guard::new(Host::Claude);
     let name = "a".repeat(240 * 1024);
     for (command, is_blocked) in [
@@ -2264,6 +2262,14 @@ fn the_longest_commands_are_judged_in_a_short_time() {
         ),
         (
             format!("grep '{}' a | node -e 'f(a.key)'", "a (b) ".repeat(40_000)),
+            false,
+        ),
+        (
+            format!("node -e 'f(process.env{})'", "[a]".repeat(33_000)),
+            false,
+        ),
+        (
+            format!("node -e 'f(process.env{})'", "[\"a\"]".repeat(20_000)),
             false,
         ),
         (format!("claude -p '{}'", "the env. ".repeat(7_000)), false),

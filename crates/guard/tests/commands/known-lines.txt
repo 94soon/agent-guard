@@ -1,7 +1,7 @@
 # Lines around a program with a member that reads like a protected name. PY is
 # python3 -c 'f(x.key)'. A line behind `+` passes: all of it is known. A line
-# behind `-` is blocked by one condition of `known_program.rs` or of
-# `with_plain_names`, which every such condition has here. The folder ./e holds
+# behind `-` is blocked by one condition of `known_program.rs`, `known_program`
+# or `with_plain_names`, which every such condition has here. The folder ./e holds
 # files with the names `f(x.key)`, `.p8` and `process.env.PORT`, and the link
 # env.ts to tls.key.
 
@@ -69,6 +69,13 @@
 - node -e 'f(a.key)'; node -e 'f(/id_*/)'
 - jq '.a' b; node -e 'f(/id_*/)'
 - awk '{print}' b; node -e 'f(/id_*/)'
+
+# A program at the same place of a text that another shell runs
+- PY; sh -c "python3 -c 'print(open(\"tls.key\").read())'"
+- PY; sh -c 'python3 -c "print(open(\"tls.key\").read())"'
+- PY; eval "python3 -c 'print(open(\"tls.key\").read())'"
+- node -e 'f(x.key)'; sh -c "node -e 'console.log(fs.readFileSync(\"tls.key\", \"utf8\"))'"
+- node -e 'f(x.key)'; eval "node -e 'console.log(fs.readFileSync(\"tls.key\", \"utf8\"))'"
 
 # The program itself
 - 2>&1 PY
