@@ -35,8 +35,7 @@ use crate::lists::{is_exempt, normalize};
 use crate::names::{Names, unquoted};
 use crate::reading::Reading;
 use crate::rules::code_place::Places;
-use crate::rules::code_readers::only_read_code;
-use crate::rules::code_text::{Codes, Language, names_interpreter};
+use crate::rules::code_text::{Code, Codes, Language, names_interpreter};
 use crate::rules::env_reads::{hides_all, without_reads, without_texts};
 use crate::rules::program_text::{
     if_it_opens_nothing, without_calls, without_env_calls, without_members,
@@ -95,8 +94,6 @@ pub(crate) fn judge<'a>(reading: &'a Reading<'_>, names: Names<'a>) -> Option<Hi
         names_any: None,
         uses,
         whole: (&tree.nodes, text),
-        tree,
-        is_only_code: OnceCell::new(),
         files: OnceCell::new(),
         lower: OnceCell::new(),
         piped: RefCell::default(),
@@ -492,9 +489,6 @@ struct Judge<'a> {
     glob: Option<Vec<u8>>,
     names_any: Option<bool>,
     whole: (&'a [Node], &'a [u8]),
-    tree: &'a Script,
-    // Whether what a file of code holds is only code for all that may read it.
-    is_only_code: OnceCell<bool>,
     files: OnceCell<Files>,
     lower: OnceCell<(Vec<u8>, Vec<u8>)>,
     // Where what comes through each `|` goes, or None for where the last
@@ -814,16 +808,6 @@ impl Judge<'_> {
             let mut files = Files::of(self.whole.0, self.whole.1);
             files.follow_copies(|copy, rest, after| self.is_quiet(copy, rest, after));
             files
-        })
-    }
-
-    fn code_is_only_code(&self) -> bool {
-        *self.is_only_code.get_or_init(|| {
-            let files = self.files();
-            !files.takes_names_from_code()
-                && files.written().is_some_and(|written| {
-                    only_read_code(self.tree, self.whole.1, &self.codes, written)
-                })
         })
     }
 
@@ -1167,6 +1151,12 @@ impl Judge<'_> {
                 .is_some_and(runs_no_word)
     }
 
+    // Whether nothing but the interpreter reads a text. One in a file or in a
+    // variable, `$_` too, can be read as anything else.
+    fn is_only_code(&self, code: &Code) -> bool {
+        code.is_known && code.is_direct && !self.uses.renames && !self.uses.last_word
+    }
+
     // Whether a program opens nothing, and holds no name of a protected file but
     // as a pattern or an ending of names.
     fn names_nothing(&mut self, word: &Word) -> bool {
@@ -1174,7 +1164,7 @@ impl Judge<'_> {
             return false;
         };
         self.names.are_protected()
-            && code.is_known
+            && self.is_only_code(&code)
             && if_it_opens_nothing(&text[word.from..], code.language, self.names.lists)
                 .is_some_and(|text| !self.names.held(&text))
     }
@@ -1524,13 +1514,14 @@ impl Judge<'_> {
                 || self.names.held(&decoded))
             .then_some(shown);
         };
-        let code = self.codes.get(word).filter(|code| code.is_known);
-        let code = code.filter(|_| !self.uses.renames);
-        let language = code.map(|code| code.language);
+        let code = self.codes.get(word);
+        let language = code
+            .filter(|code| self.is_only_code(code))
+            .map(|code| code.language);
         let place = self.places.get(word);
         // Only the text of a here-document ends with a line.
         let is_word = !text[..word.span.end].ends_with(b"\n");
-        let said = self.codes.get(word).map(|code| code.language);
+        let said = code.map(|code| code.language);
         let is_js = said == Some(Language::Js) && self.names.are_protected();
         values.iter().find_map(|value| {
             let held = if is_js && hides_all(&value.bytes) {
@@ -1546,11 +1537,6 @@ impl Judge<'_> {
                             _ => None,
                         };
                         let text = left.map_or(Cow::Borrowed(text), Cow::Owned);
-                        // What takes names from a file finds any word of it.
-                        let is_run = code.is_some_and(|code| code.is_run);
-                        let language = language.filter(|_| {
-                            is_run && !self.files().hold_code() || self.code_is_only_code()
-                        });
                         let left = language.and_then(|known| without_members(&text, known));
                         let left =
                             left.unwrap_or_else(|| self.without_calls(&without_env_calls(&text)));

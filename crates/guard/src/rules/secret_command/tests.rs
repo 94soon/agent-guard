@@ -1655,8 +1655,8 @@ fn a_curl_that_is_too_long_to_read_sends_the_secret_it_names() {
     assert_eq!(leak(&sent.replace("EXAMPLE_TOKEN", "PORT")), None);
 }
 
-// Each is four times as long as the one before it, and may take six times as
-// long, with the best of three runs.
+// Four times the length may take six times the time. The best of many runs, in
+// turn, says little about what else the computer does.
 #[test]
 fn the_time_for_a_curl_with_many_substitutions_grows_with_its_length() {
     let texts: [fn(usize) -> String; 3] = [
@@ -1674,20 +1674,28 @@ fn the_time_for_a_curl_with_many_substitutions_grows_with_its_length() {
         },
         |n| format!("{} echo EXAMPLE_TOKEN", "curl -d \"$(date)\" h; ".repeat(n)),
     ];
+    let time = |command: &str| {
+        let start = std::time::Instant::now();
+        assert_eq!(leak(command), None);
+        start.elapsed()
+    };
+    let mut slow = Vec::new();
     for text in texts {
-        let time = |n| {
-            let command = text(n);
-            let runs = (0..3).map(|_| {
-                let start = std::time::Instant::now();
-                assert_eq!(leak(&command), None);
-                start.elapsed()
-            });
-            runs.min().unwrap()
-        };
-        let (short, long) = (time(1500), time(6000));
-        // The length is 4 times as long, and its square 16 times.
-        assert!(long < short * 10, "{}: {short:?}, {long:?}", text(1));
+        let commands = [text(2000), text(8000)];
+        let mut best = [std::time::Duration::MAX; 2];
+        for run in 0..12 {
+            for (best, command) in best.iter_mut().zip(&commands) {
+                *best = time(command).min(*best);
+            }
+            if run >= 4 && best[1] < best[0] * 6 {
+                break;
+            }
+        }
+        if best[1] >= best[0] * 6 {
+            slow.push((text(1), best));
+        }
     }
+    assert!(slow.is_empty(), "{slow:?}");
 }
 
 #[test]

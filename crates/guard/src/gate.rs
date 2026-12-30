@@ -759,11 +759,8 @@ fn takes_out_git_dir(before: &[&Word], last: &Word) -> bool {
         .and_then(|w| literal(w))
         .is_some_and(|name| basename(name) == b"env")
         && match literal(last) {
-            Some(b"-uGIT_DIR" | b"--unset=GIT_DIR") => true,
-            Some(b"GIT_DIR") => before
-                .last()
-                .and_then(|w| literal(w))
-                .is_some_and(|w| is_one_of(w, "-u --unset")),
+            Some(b"-uGIT_DIR") => true,
+            Some(b"GIT_DIR") => before.last().and_then(|w| literal(w)) == Some(b"-u"),
             _ => false,
         }
 }

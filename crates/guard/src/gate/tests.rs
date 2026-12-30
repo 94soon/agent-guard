@@ -704,7 +704,7 @@ fn a_git_without_git_dir_uses_the_repository_it_stands_in() {
     let commands = [
         "env -u GIT_DIR git commit -m x",
         "env -u FOO -u GIT_DIR git commit -m x",
-        "env --unset=GIT_DIR git commit -m x",
+        "env -uGIT_DIR git commit -m x",
         "env -u GIT_DIR git -c alias.ci=commit ci -m x",
         "timeout 5 env -u GIT_DIR git commit -m x",
     ];

@@ -348,6 +348,7 @@ fn a_commit_is_looked_at_in_the_repository_that_git_uses() {
     for (command, code) in [
         ("git commit -m x", 0),
         ("env -u GIT_DIR git commit -m x", 2),
+        ("env -uGIT_DIR git commit -m x", 2),
         ("env -u GIT_DIR git -c alias.ci=commit ci -m x", 2),
     ] {
         let answer = session.send("hook-pre-tool", &bash(command).to_string(), &led);

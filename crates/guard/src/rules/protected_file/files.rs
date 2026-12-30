@@ -14,7 +14,6 @@ use cmdfacts::{
 };
 
 use super::guess::{self, Guess, Guesses, is_plain};
-use crate::rules::code_text::is_code_file;
 
 /// Where text may come from. More than one of these can hold.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -31,8 +30,6 @@ impl Source {
     pub const ANY: Source = Source(4);
     /// A file that `sed -i` changes.
     pub const EDITED: Source = Source(8);
-    /// A file whose name says that its text is code of another language.
-    const CODE: Source = Source(16);
 
     pub fn has(self, other: Source) -> bool {
         self.0 & other.0 != 0
@@ -208,25 +205,6 @@ impl Files {
         self.parts.get(next).copied().unwrap_or_default()
     }
 
-    /// Whether the command writes a file that holds code of another language.
-    pub(super) fn hold_code(&self) -> bool {
-        let mut held = self.held.values().chain([&self.held_anywhere]);
-        held.any(|from| from.has(Source::CODE))
-    }
-
-    /// Whether the shell makes words of what such a file holds, and a command
-    /// takes them for names: `cat $(cat a.js)`.
-    pub(super) fn takes_names_from_code(&self) -> bool {
-        let names = self.rest(0).names;
-        names.has(Source::CODE) || names.has(Source::ANY) && self.hold_code()
-    }
-
-    /// The last parts of the paths that the command writes, in lower case, or
-    /// None if one of them is not in the text.
-    pub(super) fn written(&self) -> Option<&HashSet<Vec<u8>>> {
-        (!self.written_anywhere).then_some(&self.written)
-    }
-
     /// Text of another file in one that runs, runs. `is_quiet` says whether
     /// nothing runs the file of a copy, given what comes with and after it, and
     /// what only comes after it.
@@ -333,11 +311,9 @@ impl Files {
 
     // Also when it can be a file that got text of another one: a copy.
     fn fits(&self, guess: &Guess, name: Option<&[u8]>) -> bool {
-        let is_copy = |from: Source| from.without(Source::CODE) != Source::NONE;
-        let mut copies = self.held.iter().filter(|(_, from)| is_copy(**from));
         guess.fits(name)
-            || is_copy(self.held_anywhere) && guess.fits(None)
-            || copies.any(|(held, _)| guess.fits(Some(held)))
+            || self.held_anywhere != Source::NONE && guess.fits(None)
+            || self.held.keys().any(|held| guess.fits(Some(held)))
     }
 
     // What a word can name. A loop's `$f` is what the loop goes through.
@@ -488,6 +464,9 @@ impl Files {
 
     // `from` goes into the files that these nodes write.
     fn copies(&mut self, nodes: &[Node], text: &[u8], from: Source) {
+        if from == Source::NONE {
+            return;
+        }
         let by_git = names_git(nodes);
         for node in nodes {
             match &node.kind {
@@ -504,21 +483,18 @@ impl Files {
 
     fn copy(&mut self, word: &Word, text: &[u8], from: Source, by_git: bool) {
         let path = literal(word).map(|p| p[word.from.min(p.len())..].to_vec());
-        let name = match &path {
+        match &path {
             Some(path) if path.starts_with(b"/dev/") => return,
-            Some(path) => Some(basename(path).to_ascii_lowercase()),
-            None => last_part(word, text),
-        };
-        let is_code = name.as_ref().is_some_and(|name| is_code_file(name));
-        let from = from.and(if is_code { Source::CODE } else { Source::NONE });
-        if from == Source::NONE {
-            return;
-        }
-        if let Some(name) = name {
-            self.held.entry(name).or_default().add(from);
-        }
-        if path.is_none() {
-            self.held_anywhere.add(from);
+            Some(path) => {
+                let name = basename(path).to_ascii_lowercase();
+                self.held.entry(name).or_default().add(from);
+            }
+            None => {
+                if let Some(name) = last_part(word, text) {
+                    self.held.entry(name).or_default().add(from);
+                }
+                self.held_anywhere.add(from)
+            }
         }
         let from = from.of_files();
         if from != Source::NONE {
