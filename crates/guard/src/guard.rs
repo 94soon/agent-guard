@@ -333,7 +333,9 @@ impl Guard {
                 .iter()
                 .try_for_each(|read| self.check_read(read, world))?;
         }
-        if tool.starts_with("mcp__") || matches!(tool, "WebFetch" | "WebSearch" | "Agent" | "Task")
+        if tool.starts_with("mcp__")
+            || matches!(tool, "WebFetch" | "WebSearch")
+            || tools::is_for_an_agent(tool)
         {
             let text = tools::text_of(tool, input);
             self.check_text(text.as_bytes(), None, "the input of this call")?;

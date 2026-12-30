@@ -38,8 +38,9 @@ it succeeds.
 ## Coverage and limits
 
 Claude Code supports the plugin’s matched tool inputs and outputs. Codex matches
-the currently supported hook surfaces (`Bash`, `apply_patch`, `Agent`, `Task`,
-and MCP tools); it does not claim arbitrary read/search/web interception. Both
+the currently supported hook surfaces (`Bash`, `apply_patch`, MCP tools and the
+calls that hand a text to another agent, such as `spawn_agent`); it does not claim
+arbitrary read/search/web interception. Both
 hosts require hooks to be enabled and trusted. Re-test the exact route after a
 plugin update or when a tool is wrapped by orchestration.
 

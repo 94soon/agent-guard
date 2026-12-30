@@ -201,6 +201,13 @@ fn percent_decoded(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// Whether a call hands a text to another agent. Codex may write the group of a
+/// tool before its name, as in `collaborationspawn_agent`.
+pub fn is_for_an_agent(tool: &str) -> bool {
+    let of_codex = ["spawn_agent", "send_input", "send_message", "followup_task"];
+    matches!(tool, "Agent" | "Task") || of_codex.iter().any(|name| tool.ends_with(name))
+}
+
 /// The input of a call as the text to search for secrets. The key of a Figma
 /// file names a document and opens nothing, so it is left out there.
 pub fn text_of(tool: &str, input: &Value) -> String {

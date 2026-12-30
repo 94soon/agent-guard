@@ -2,7 +2,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash|apply_patch|Agent|Task|mcp__.*",
+        "matcher": "Bash|apply_patch|Agent|Task|mcp__.*|.*(spawn_agent|send_input|send_message|followup_task)$",
         "hooks": [
           {
             "type": "command",
@@ -15,7 +15,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "Bash|apply_patch|Agent|Task|mcp__.*",
+        "matcher": "Bash|apply_patch|Agent|Task|mcp__.*|.*(spawn_agent|send_input|send_message|followup_task)$",
         "hooks": [
           {
             "type": "command",

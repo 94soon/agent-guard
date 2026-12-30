@@ -197,6 +197,74 @@ fn a_search_that_cannot_be_checked_afterwards_does_not_run() {
 }
 
 #[test]
+fn a_text_for_another_agent_is_checked_before_and_after_the_call() {
+    let token = token();
+    // The names and the fields of Codex 0.180.0.
+    for (host, tool, input) in [
+        (
+            "claude",
+            "Agent",
+            json!({"description": "look", "prompt": "TEXT"}),
+        ),
+        (
+            "claude",
+            "Task",
+            json!({"description": "look", "prompt": "TEXT"}),
+        ),
+        (
+            "codex",
+            "spawn_agent",
+            json!({"message": "TEXT", "agent_type": "worker"}),
+        ),
+        (
+            "codex",
+            "spawn_agent",
+            json!({"items": [{"type": "text", "text": "TEXT"}]}),
+        ),
+        (
+            "codex",
+            "collaborationspawn_agent",
+            json!({"task_name": "look", "message": "TEXT", "fork_turns": "none"}),
+        ),
+        (
+            "codex",
+            "multi_agent_v1send_input",
+            json!({"target": "a1", "message": "TEXT", "interrupt": false}),
+        ),
+        (
+            "codex",
+            "collaborationsend_message",
+            json!({"target": "look", "message": "TEXT"}),
+        ),
+        (
+            "codex",
+            "collaborationfollowup_task",
+            json!({"target": "look", "message": "TEXT"}),
+        ),
+    ] {
+        let session = Session::new("for-an-agent", host);
+        let call = |text: &str| {
+            let input = input.to_string().replace("TEXT", text);
+            let input: Value = input.parse().unwrap();
+            json!({"tool_name": tool, "tool_use_id": "t1", "tool_input": input})
+        };
+        let passed = session.hook("hook-pre-tool", call("read src/a.ts and .env.example"));
+        assert_eq!((passed.code, passed.stdout), (0, Value::Null), "{tool}");
+        let blocked = session.hook("hook-pre-tool", call(&format!("use {token}")));
+        assert_eq!(blocked.code, 2, "{tool}, seed {}", seed());
+        let reason = "reason=secret_value";
+        assert!(blocked.stderr.contains(reason), "{tool} {}", blocked.stderr);
+
+        let mut done = call("look");
+        done["tool_response"] = json!({"agent_id": "a1", "nickname": token});
+        let masked = session.hook("hook-post-tool", done);
+        let said = masked.stdout.to_string();
+        assert!(said.contains("[REDACTED]"), "{tool}, seed {}", seed());
+        assert!(!said.contains(&token), "{tool}, seed {}", seed());
+    }
+}
+
+#[test]
 fn an_output_is_masked_in_the_form_of_the_host() {
     let token = token();
     for host in HOSTS {

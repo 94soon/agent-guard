@@ -9,6 +9,8 @@
   - 바뀐 파일의 검사는 변경이 많은 저장소에서도 빨리 답합니다. 비밀 값이 없던 파일의 해시를 상태 폴더의 `checked-files`에 일주일 동안 두고, 내용이나 규칙, 설정이 달라진 파일만 다시 찾습니다. 글이나 경로는 남기지 않으며, 사용자가 지우면 다음 검사가 전부 다시 봅니다. 에이전트는 여기에 쓰거나 지울 수 없습니다.
   - 이름이 비밀을 뜻하는 환경 변수(`API_TOKEN`, `DB_PASSWORD` 등)의 값은 모양과 상관없이 도구 출력에서 가립니다. 짧은 값, 흔한 낱말, 경로는 가리지 않습니다. `/`로 시작하고 `+`나 `=`가 없는 값은 키라도 경로로 봅니다. Claude Code에서 실패한 호출의 출력은 바꿀 수 없으므로, 경고가 변수의 이름을 알리고 키를 바꾸라고 말합니다. 실수로 새는 것을 줄이는 기능이고 모두 막지는 못합니다. [가리지 못하는 것](https://github.com/94soon/agent-guard/blob/main/docs/configuration.md#values-of-secret-variables)을 확인하세요. 끄려면 개인 설정 파일에 `AGENT_GUARD_KNOWN_VALUE_REDACT=off`를 적습니다. `node`, `deno`, `bun`에 준 코드에서 이런 변수가 있는지 확인하거나 값을 화면에 그대로 보이는 것은 통과하고, 보인 값은 출력에서 가립니다. `fetch`나 `writeFileSync`처럼 아는 방법으로 값을 보내거나 파일에 쓰면 막습니다. 다른 언어의 코드는 판정이 다를 수 있습니다. (94S-4206, 94S-4244)
   - 비밀을 뜻하는 이름 뒤에 온 보통 글을 비밀 값으로 보지 않습니다. 코드의 함수 호출과 타입, 화살표 함수의 매개변수, 환경 변수와 Kubernetes Secret의 이름, `your-api-key-here` 같은 자리 표시, API 경로, 티켓 번호로 시작하는 문장, 패키지 버전이 그렇습니다. (94S-4244)
+  - Codex에서 다른 에이전트에게 글을 넘기는 호출(`spawn_agent`, `send_input`, `send_message`, `followup_task`)의 입력과 결과를 Claude Code의 `Agent`처럼 검사합니다. Codex가 글을 암호화해 넘기면 읽을 수 없습니다. (94S-4064)
+  - Linux의 비밀 저장소에서 값을 출력하는 `secret-tool lookup`, `secret-tool search`, `keyctl pipe`, `keyctl print`, `keyctl read`를 macOS의 `security find-generic-password`처럼 막습니다. 저장하거나 이름을 보는 명령은 지나갑니다. (94S-4064)
   - 설정이 15개로 줄었습니다. 없어진 설정은 세션을 시작할 때 이름을 알려 주고 무시합니다.
   - `AGENT_GUARD_DENY_BASH_PATTERNS`의 파일은 내장 검사를 대신하지 않고 더해집니다. 가린 보기의 표시는 `[MASKED]`에서 `[REDACTED]`로 바뀌었습니다.
   - 설정을 돕던 플러그인 스킬의 이름이 `doctor`로 바뀌었습니다. Claude Code에서는 `/agent-guard:doctor`, Codex에서는 `$agent-guard:doctor`로 부릅니다. 하는 일은 같고, 옛 이름은 없어졌습니다.

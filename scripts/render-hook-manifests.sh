@@ -23,9 +23,10 @@ CODEX_EXAMPLE="$ROOT/examples/codex/hooks.json"
 CLAUDE_EXAMPLE="$ROOT/examples/claude/settings.project.json"
 
 # Shared by each host's plugin manifest and its example, so a coverage change
-# cannot land in one and miss the other.
-CODEX_PRE_MATCHER='Bash|apply_patch|Agent|Task|mcp__.*'
-CODEX_POST_MATCHER='Bash|apply_patch|Agent|Task|mcp__.*'
+# cannot land in one and miss the other. The last names are those with which Codex
+# hands a text to another agent. It may write the group of the tool before them.
+CODEX_PRE_MATCHER='Bash|apply_patch|Agent|Task|mcp__.*|.*(spawn_agent|send_input|send_message|followup_task)$'
+CODEX_POST_MATCHER=$CODEX_PRE_MATCHER
 CLAUDE_PRE_MATCHER='Write|Edit|MultiEdit|NotebookEdit|Read|NotebookRead|Grep|Glob|Bash|WebFetch|WebSearch|apply_patch|Agent|Task|mcp__.*'
 # Anchors keep Claude in JavaScript-regex mode while restricting coverage to
 # exact built-in names plus the MCP namespace. Every relied-on built-in is

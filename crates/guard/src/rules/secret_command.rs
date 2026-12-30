@@ -24,11 +24,13 @@ pub use spread::names_secret;
 
 /// Programs that print a stored secret, and the words that make them do so. `|`
 /// separates words, and a `*` at the end stands for any ending.
-const STORES: [(&str, &[&str]); 18] = [
+const STORES: [(&str, &[&str]); 20] = [
     (
         "security",
         &["find-generic-password|find-internet-password|dump-keychain"],
     ),
+    ("secret-tool", &["lookup|search"]),
+    ("keyctl", &["pipe|print|read"]),
     ("op", &["read"]),
     ("op", &["item", "get"]),
     ("vault", &["read"]),

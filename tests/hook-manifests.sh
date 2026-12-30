@@ -33,14 +33,15 @@ calls() {
   done
 }
 both='Write Edit MultiEdit NotebookEdit Read NotebookRead Grep Glob Bash WebFetch WebSearch apply_patch Agent Task mcp__a__b'
+agents='spawn_agent collaborationspawn_agent multi_agent_v1send_input collaborationsend_message collaborationfollowup_task'
 results='PowerShell Skill Monitor LSP ListMcpResourcesTool ReadMcpResourceTool REPL Eval Poll'
 # shellcheck disable=SC2086
 {
   calls "$claude" PreToolUse $both
   calls "$claude" PostToolUse $both $results
   calls "$claude" PostToolUseFailure $both $results
-  calls "$codex" PreToolUse Bash apply_patch Agent Task mcp__a__b
-  calls "$codex" PostToolUse Bash apply_patch Agent Task mcp__a__b
+  calls "$codex" PreToolUse Bash apply_patch Agent Task mcp__a__b $agents
+  calls "$codex" PostToolUse Bash apply_patch Agent Task mcp__a__b $agents
 }
 
 # Without this, Claude Code lets the call or the prompt pass when a hook fails.

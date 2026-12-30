@@ -28,8 +28,10 @@ output. The optional shell integration masks it. See
 
 ## Codex
 
-The Codex plugin covers `Bash`, `apply_patch`, `Agent`, `Task` and MCP tools with
-the same checks. Codex starts a hook only after you have trusted it, and an update
+The Codex plugin covers `Bash`, `apply_patch`, MCP tools and the calls that hand a
+text to another agent (`spawn_agent`, `send_input`, `send_message` and
+`followup_task`) with the same checks. The matcher of a hook can also name
+`spawn_agent` as `Agent`. Codex starts a hook only after you have trusted it, and an update
 of the plugin asks for your trust again. Until then `codex exec` runs without any
 check and does not say so. See [Plugins](installation.md#plugins) for how to look, and
 [Codex Hooks](https://learn.chatgpt.com/docs/hooks).
@@ -42,8 +44,13 @@ Masking in Codex has two limits:
   counts as blocked or failed, also when the command succeeded. In Code Mode the
   model does not get the exit code of that command.
 
-Codex has no hooks for its other tools, such as a hosted web search. A tool that
-wraps a command may not start them either, so probe the way your sessions work.
+The text for another agent has a limit too. With the tools of the group
+`collaboration`, Codex can hand it to the hook encrypted, as it came from the model.
+The check cannot read such a text.
+
+The plugin looks at no other tool of Codex. For a hosted web search, for `write_stdin`
+and for waiting in Code Mode, Codex starts no hook before the call. A tool that wraps
+a command may not start one either, so probe the way your sessions work.
 
 ## Hooks without the plugin
 
@@ -126,7 +133,7 @@ fails on every [exit status](verification.md#exit-status) other than 0.
 | Claude Code | Any other tool | No |
 | Claude Code | A command after `!` | Only with the [shell integration](#shell-integration) |
 | Claude Code | Images and PDF files | The text parts only |
-| Codex | `Bash`, `exec_command`, `apply_patch`, `Agent`, `Task`, `mcp__*` | Yes, also of a shell command that failed, but only in what the model gets. See [Codex](#codex) |
+| Codex | `Bash`, `exec_command`, `apply_patch`, `spawn_agent`, `send_input`, `send_message`, `followup_task`, `mcp__*` | Yes, also of a shell command that failed, but only in what the model gets. See [Codex](#codex) |
 | Codex | What a command prints before it ends, if Codex shows it while the command still runs | No. The hook gets the output only at the end |
 | Codex | An MCP call that failed | No. Codex starts no hook for it |
 | Codex | `write_stdin`, other tools, hosted web search | No |
