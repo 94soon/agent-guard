@@ -1,6 +1,21 @@
 {
   "jobs": [
     {
+      "conclusion": "success",
+      "id": 156226838677,
+      "name": "plan"
+    },
+    {
+      "conclusion": "success",
+      "id": 156226939669,
+      "name": "verify"
+    },
+    {
+      "conclusion": "skipped",
+      "id": 156226940563,
+      "name": "prepare"
+    },
+    {
       "conclusion": "failure",
       "id": 156258642433,
       "name": "publish"

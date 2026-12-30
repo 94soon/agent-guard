@@ -1,7 +1,8 @@
 name: Failure reports
 # Every two hours, opens, extends and closes the issues about failed runs. The
 # rules are in .github/scripts/report-failures.sh. It reads what GitHub keeps
-# about the runs, so a call that is late or lost only delays a report.
+# about the runs of seven days, so within these a late or lost call only delays
+# a report.
 on:
   schedule:
     - cron: '13 */2 * * *'

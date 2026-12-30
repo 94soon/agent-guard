@@ -35,18 +35,19 @@ for id in $(jq -r '.workflow_runs[].id' "$OUT/pr-ci-time/runs.json"); do
     --jq '.jobs[] | {name, status, conclusion, started_at, completed_at, steps: (.steps | length)}' | jq -sc '{jobs: .}' >"$OUT/pr-ci-time/jobs-$id.json"
 done
 
-# Runs of each kind that tests/failure-reports.sh tells apart, with the jobs
-# that did not pass and the annotations of these.
+# Runs of each kind that tests/failure-reports.sh tells apart, with their jobs
+# and the annotations of those that did not pass. The last seven are two nightly
+# failures of Bash parity and the lighter passes of a push that started later.
 REPORTS="$OUT/failure-reports"
 rm -rf "$REPORTS"
 mkdir -p "$REPORTS"
 while read -r run; do
   gh api "repos/$REPO/actions/runs/$run" --jq '{id, name, path, status, conclusion, event, head_branch,
-    head_sha, run_attempt, run_started_at, html_url}'
+    head_sha, run_attempt, run_started_at, html_url, head_repository: {full_name: .head_repository.full_name}}'
   jobs="$REPORTS/jobs-${run%%/*}.json"
-  gh api --paginate "repos/$REPO/actions/runs/$run/jobs?per_page=100" --jq '.jobs[]
-    | select(.conclusion != "success" and .conclusion != "skipped") | {id, name, conclusion}' | jq -s '{jobs: .}' >"$jobs"
-  for id in $(jq '.jobs[].id' "$jobs"); do
+  gh api --paginate "repos/$REPO/actions/runs/$run/jobs?per_page=100" --jq '.jobs[] | {id, name, conclusion}' \
+    | jq -s '{jobs: .}' >"$jobs"
+  for id in $(jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped").id' "$jobs"); do
     gh api "repos/$REPO/check-runs/$id/annotations" --jq '[.[] | {annotation_level, message: (.message | gsub("@[A-Za-z0-9-]+"; "@somebody"))}]' \
       >"$REPORTS/annotations-$id.json"
   done
@@ -63,6 +64,14 @@ done <<RUNS | jq -s '{workflow_runs: .}' >"$REPORTS/runs.json"
 52130060890/attempts/3
 52060517016/attempts/1
 52051317940/attempts/1
+52160225143/attempts/1
+51686944986/attempts/1
+51713421669/attempts/1
+52020629448/attempts/1
+52020678943/attempts/3
+52045922854/attempts/1
+52051317949/attempts/1
+52054871490/attempts/1
 RUNS
 
 # A release whose macOS jobs got no runner, for tests/release-script.sh.

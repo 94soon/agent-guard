@@ -1,3 +1,24 @@
 {
-  "jobs": []
+  "jobs": [
+    {
+      "conclusion": "success",
+      "id": 161253915533,
+      "name": "Shell instruction count against the latest release"
+    },
+    {
+      "conclusion": "success",
+      "id": 161253915979,
+      "name": "Linux musl core"
+    },
+    {
+      "conclusion": "success",
+      "id": 161255613459,
+      "name": "Packaged performance evidence"
+    },
+    {
+      "conclusion": "skipped",
+      "id": 161262056987,
+      "name": "Nightly performance issue"
+    }
+  ]
 }

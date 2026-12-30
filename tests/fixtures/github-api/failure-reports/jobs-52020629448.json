@@ -1,0 +1,59 @@
+{
+  "jobs": [
+    {
+      "conclusion": "success",
+      "id": 160843913703,
+      "name": "Golden tables (aarch64-apple-darwin, gate)"
+    },
+    {
+      "conclusion": "failure",
+      "id": 160843913896,
+      "name": "Bash differential (aarch64-apple-darwin) (0)"
+    },
+    {
+      "conclusion": "failure",
+      "id": 160843913959,
+      "name": "Bash differential (aarch64-apple-darwin) (7)"
+    },
+    {
+      "conclusion": "failure",
+      "id": 160843914002,
+      "name": "Bash differential (aarch64-apple-darwin) (3)"
+    },
+    {
+      "conclusion": "failure",
+      "id": 160843914021,
+      "name": "Bash differential (aarch64-apple-darwin) (5)"
+    },
+    {
+      "conclusion": "failure",
+      "id": 160843914024,
+      "name": "Bash differential (aarch64-apple-darwin) (1)"
+    },
+    {
+      "conclusion": "failure",
+      "id": 160843914025,
+      "name": "Bash differential (aarch64-apple-darwin) (2)"
+    },
+    {
+      "conclusion": "failure",
+      "id": 160843914029,
+      "name": "Bash differential (aarch64-apple-darwin) (6)"
+    },
+    {
+      "conclusion": "success",
+      "id": 160843914122,
+      "name": "Golden tables (aarch64-apple-darwin, gate-readers)"
+    },
+    {
+      "conclusion": "cancelled",
+      "id": 160843914184,
+      "name": "Golden tables (aarch64-apple-darwin, other)"
+    },
+    {
+      "conclusion": "cancelled",
+      "id": 160843914185,
+      "name": "Bash differential (aarch64-apple-darwin) (4)"
+    }
+  ]
+}

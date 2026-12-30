@@ -21,27 +21,50 @@ if [ "$1 $2 $3 $4" != 'api --method GET --paginate' ]; then
   exit
 fi
 path=${5#"repos/$REPO/"}
-case "$path" in
-  actions/runs) file=${9#event=} ;;
-  actions/runs/*/jobs) path=${path#actions/runs/} file=jobs-${path%%/*} ;;
-  actions/workflows/release.yml/runs) file=${9#event=} ;;
+case "$path $*" in
+  actions/runs\ *status=failure*) file=reruns ;;
+  actions/runs\ * | actions/workflows/release.yml/runs\ *) file=${9#event=} ;;
+  actions/runs/*/jobs\ *) path=${path#actions/runs/} file=jobs-${path%%/*} ;;
+  actions/runs/*) path=${path#actions/runs/}; exec jq ".[] | select(.id == ${path%%/*})" "$ANSWERS/all.json" ;;
   check-runs/*) path=${path#check-runs/} file=annotations-${path%%/*} ;;
-  issues/*comments) file=comments ;;
-  issues) file=issues ;;
+  issues/*comments\ *) file=comments ;;
+  issues\ *) file=issues ;;
+  pulls\ *) file=pulls ;;
 esac
 cat "$ANSWERS/$file.json"
 GH
 chmod +x "$CASE/bin/gh"
-for name in 'Warm gitleaks helper' 'Native platform artifacts' 'Performance evidence' \
-  'Experimental native redactor' 'release' 'release candidate'; do
-  printf 'name: %s\non: push\n' "$name" > "$CASE/main/.github/workflows/$name.yml"
-done
+while read -r file name; do
+  { printf 'name: %s\non:\n' "$name"; case "$file" in release*) ;; *) echo '  schedule:' ;; esac; } \
+    > "$CASE/main/.github/workflows/$file.yml"
+done <<'FILES'
+bash-parity Bash parity
+gitleaks-helper Warm gitleaks helper
+native-platforms Native platform artifacts
+native-redaction Experimental native redactor
+performance Performance evidence
+release release
+release-candidate release candidate
+FILES
 
-# github RUNS_FILTER [ISSUES [COMMENTS]]: what GitHub answers from now on.
+# github RUNS_FILTER [ISSUES [COMMENTS]]: what GitHub answers from now on. The
+# newest of these runs started an hour ago, the others as long before it as
+# they really did.
 github() {
+  jq "[.workflow_runs[] | $1]" "$FIX/runs.json" > "$CASE/runs.json"
+  jq -n --slurpfile runs "$CASE/runs.json" --slurpfile all "$FIX/runs.json" '
+    (now - 3600 - ([$runs[][].run_started_at | fromdate] | max // 0) | floor) as $shift
+    | def recent: .run_started_at |= (fromdate + $shift | todate);
+      {runs: ($runs[] | map(recent)), all: ($all[].workflow_runs | map(recent))}' > "$CASE/shifted.json"
+  jq .all "$CASE/shifted.json" > "$ANSWERS/all.json"
   for event in push schedule workflow_dispatch pull_request; do
-    jq --arg event "$event" "{workflow_runs: [.workflow_runs[] | $1 | select(.event == \$event)]}" "$FIX/runs.json" > "$ANSWERS/$event.json"
+    jq --arg event "$event" '.runs | map(select(.event == $event)) | {total_count: length, workflow_runs: .}' \
+      "$CASE/shifted.json" > "$ANSWERS/$event.json"
   done
+  echo '{"total_count": 0, "workflow_runs": []}' > "$ANSWERS/reruns.json"
+  # The pull request of each pull_request run is a merged release.
+  jq '[.workflow_runs[] | {merged_at: "2026-12-27T19:31:59Z", labels: [{name: "release"}], head: {sha: .head_sha}}]' \
+    "$ANSWERS/pull_request.json" > "$ANSWERS/pulls.json"
   printf '%s\n' "${2:-[]}" > "$ANSWERS/issues.json"
   printf '%s\n' "${3:-[]}" > "$ANSWERS/comments.json"
 }
@@ -55,16 +78,23 @@ report() {
 }
 says() { grep -Fq -- "$1" "$WRITES" || fail "the text says: $1"; }
 only() { printf 'select(.id | IN(%s))' "$1"; }
+# later ID: this run started after all the others.
+later() { printf 'if .id == %s then .run_started_at = "2026-12-30T00:00:00Z" else . end' "$1"; }
+ran() { printf '<!-- agent-guard-ci-run:%s -->' "$1"; }
 # written TEXT [TITLE [USER]]: an issue or a comment that is on GitHub.
 written() {
   jq -nc --arg body "$1" --arg title "${2:-}" --arg user "${3:-github-actions[bot]}" \
     '[{id: 7, number: 1059, title: $title, body: $body, user: {login: $user}}]'
 }
+# job RUN NAME CONCLUSION: changes how a job of a recorded run ended.
+job() {
+  jq --arg name "$2" --arg end "$3" '.jobs |= map(if .name == $name then .conclusion = $end else . end | select(.conclusion != "gone"))' \
+    "$FIX/jobs-$1.json" > "$ANSWERS/jobs-$1.json"
+}
 opens() { printf 'POST issues -f title=%s 검사 실패 -F body=@text.md --silent' "$1"; }
 ADDS='POST issues/1059/comments -F body=@text.md --silent'
 CLOSES="$ADDS
 PATCH issues/1059 -f state=closed --silent"
-HELPER='Warm gitleaks helper 검사 실패'
 NATIVE='Native platform artifacts 검사 실패'
 
 # 1. One open issue gathers the failures of a check.
@@ -72,38 +102,96 @@ github "$(only 52175066645,52423929645)"
 report "$(opens 'Warm gitleaks helper')" 'a failure of a scheduled run opens an issue'
 says '`Warm gitleaks helper (macos-15)`: 러너를 받지 못했습니다'
 says 'https://github.com/94soon/agent-guard/actions/runs/52423929645/attempts/1'
-github "$(only 52177545115,52426323436)" "$(written '<!-- agent-guard-ci-run:52177545115/2 -->' "$NATIVE")"
+github "$(only 52177545115,52426323436)" "$(written "$(ran 52177545115/2)" "$NATIVE")"
 report "$ADDS" 'the next failure goes to the open issue'
-says '<!-- agent-guard-ci-run:52426323436/2 -->'
-github "$(only 52426323436)" "$(written '' "$NATIVE")" "$(written '<!-- agent-guard-ci-run:52426323436/2 -->')"
+says "$(ran 52426323436/2)"
+github "$(only 52426323436)" "$(written '' "$NATIVE")" "$(written "$(ran 52426323436/2)")"
 report '' 'a failure is reported once'
-github "$(only 52423929645)" '[]' "$(written '<!-- agent-guard-ci-run:52423929645/1 -->' '' somebody)"
+github "$(only 52423929645)" '[]' "$(written "$(ran 52423929645/1)" '' somebody)"
 report "$(opens 'Warm gitleaks helper')" 'the comment of somebody else hides no failure'
 github "$(only 52177545115,52426323436)"
-report "$(opens 'Native platform artifacts')" 'a new issue starts with the newest failure alone'
-says '<!-- agent-guard-ci-run:52426323436/2 -->'
+report "$(opens 'Native platform artifacts')" 'a new issue names every failure that is not over'
+says "$(ran 52426323436/2)"
+says "$(ran 52177545115/2)"
 
-# 2. An issue closes when its check passes again, or is gone from main.
-passes="$(only 52423929645) | .conclusion = \"success\""
-github "$passes" "$(written '' "$HELPER")"
-report "$CLOSES" 'a pass on main closes the issue'
-says '다시 통과했습니다: https://github.com/94soon/agent-guard/actions/runs/52423929645/attempts/1'
-github "$(only 52175066645,52423929645)" "$(written '' "$HELPER")"
-report "$ADDS" 'a failure after the pass keeps the issue open'
-github "$passes | .head_branch = \"work\"" "$(written '' "$HELPER")"
+# 2. A newer run ends a failure only if it ran and passed what had failed.
+helper=$(written "$(ran 52423929645/1)" 'Warm gitleaks helper 검사 실패')
+passes="$(only 52175066645,52423929645) | $(later 52175066645)"
+github "$passes" "$helper"
+report "$CLOSES" 'a scheduled pass of the failed jobs closes the issue'
+says '다시 통과했습니다: https://github.com/94soon/agent-guard/actions/runs/52175066645/attempts/1'
+github "$passes"
+report '' 'a failure that is over opens no issue'
+github "$(only 52175066645,52423929645)" "$helper"
+report '' 'a pass before the failure leaves the issue open'
+two="$(only 52051317940,52175066645,52423929645) | if .id == 52051317940 then .conclusion = \"failure\" else . end"
+github "$two" "$(written "$(ran 52051317940/1)" 'Warm gitleaks helper 검사 실패')"
+report "$ADDS" 'a new failure keeps the issue open after the first is over'
+github "$two" "$helper" "$(written "$(ran 52051317940/1)")"
+report '' 'a reported failure keeps the issue open after the first is over'
+github "$passes | if .id == 52175066645 then .event = \"push\" else . end" "$helper"
+report '' 'a push with jobs of the same name does not end a scheduled failure'
+github "$passes | if .id == 52175066645 then .head_branch = \"work\" else . end" "$helper"
 report '' 'a pass on another branch leaves the issue open'
+github "$(only 52175066645) | $(later 52175066645)" "$helper"
+report "$CLOSES" 'an issue of a failure older than the list closes'
+job 52175066645 'Warm gitleaks helper (macos-15)' skipped
+report '' 'a scheduled run that skipped the failed job leaves the issue open'
+job 52175066645 'Warm gitleaks helper (macos-15)' gone
+report "$CLOSES" 'a scheduled run that does not know the failed job closes the issue'
+cp "$FIX/jobs-52175066645.json" "$ANSWERS/"
+# Two nights of Bash parity: the pushes that started later and passed skip the
+# golden tables and run one part of the differential instead of eight.
+for night in 51686944986,51713421669 52020629448,52020678943,52045922854,52051317949,52054871490; do
+  github "$(only "$night")"
+  report "$(opens 'Bash parity')" "a lighter push does not hide the failure of ${night%%,*}"
+  says "$(ran "${night%%,*}/1")"
+  github "$(only "$night")" "$(written "$(ran "${night%%,*}/1")" 'Bash parity 검사 실패')"
+  report '' "a lighter push does not close the issue of ${night%%,*}"
+done
 github "$(only 0)" "$(written '' 'Deleted check 검사 실패')"
 report "$CLOSES" 'an issue of a check that main has no more is closed'
 says 'main에서 없어졌습니다'
+# Without a schedule: any newer run on main or on the branch that failed.
+candidate=$(written "$(ran 52179559540/1)" 'release candidate 검사 실패')
+passes="$(only 52179559540,52130060890) | $(later 52130060890) | if .id == 52130060890 then .conclusion = \"success\" else . end"
+job 52130060890 'Release candidate (aarch64-apple-darwin)' success
+github "$passes" "$candidate"
+report "$CLOSES" 'a candidate that passes on the branch that failed closes the issue'
+github "$passes | if .id == 52130060890 then .head_branch = \"other\" else . end" "$candidate"
+report '' 'a candidate that passes on another branch leaves the issue open'
+github "$passes" "$candidate"
+echo '{"jobs":[{"id":1,"name":"Release candidate","conclusion":"success"}]}' > "$ANSWERS/jobs-52130060890.json"
+report "$CLOSES" 'a run that skipped nothing and does not know the failed job closes the issue'
+echo '{"jobs":[{"id":1,"name":"Release candidate","conclusion":"success"},{"id":2,"name":"other","conclusion":"skipped"}]}' \
+  > "$ANSWERS/jobs-52130060890.json"
+report '' 'a run that skipped a job proves no removal'
 
-# 3. A failed run on another branch, started in any way, changes no issue.
-for start in workflow_dispatch push pull_request; do
+# 3. A failed run on another branch or of another repository changes no issue.
+for start in workflow_dispatch push; do
   work="$(only 52127257364) | .head_branch = \"work\" | .event = \"$start\""
   github "$work"
   report '' "a failure on another branch ($start) opens no issue"
   github "$work" "$(written '' 'Performance evidence 검사 실패')"
   report '' "a failure on another branch ($start) adds nothing to an open issue"
 done
+publication=$(written "$(ran 50630139434/1)" 'release 검사 실패')
+published="$(only 50630139434,52160225143) | $(later 52160225143)"
+foreign='.head_repository.full_name = "stranger/agent-guard"'
+github "$(only 50630139434) | $foreign"
+report '' 'a failure of another repository opens no issue'
+github "$published | if .id == 52160225143 then $foreign else . end" "$publication"
+report '' 'a pass of another repository closes no issue'
+for change in '.merged_at = null' '.labels = []'; do
+  github "$(only 50630139434)"
+  jq "map($change)" "$ANSWERS/pulls.json" > "$CASE/pulls" && cp "$CASE/pulls" "$ANSWERS/pulls.json"
+  report '' "a pull request that releases nothing opens no issue ($change)"
+  github "$published" "$publication"
+  jq "map($change)" "$ANSWERS/pulls.json" > "$CASE/pulls" && cp "$CASE/pulls" "$ANSWERS/pulls.json"
+  report '' "a pull request that releases nothing closes no issue ($change)"
+done
+github "$(only 52423929645) | .name = \"release\""
+report "$(opens 'Warm gitleaks helper')" 'the file of a run decides its check, not the name in the run'
 
 # 4. Pushes to main and releases of any branch count. A time limit is a
 # failure although GitHub calls the run cancelled.
@@ -111,16 +199,26 @@ github "$(only 52423929645) | .event = \"push\""
 report "$(opens 'Warm gitleaks helper')" 'a failure of a push to main opens an issue'
 github "$(only 50630139434)"
 report "$(opens release)" 'a failed publication opens an issue'
+github "$published" "$publication"
+report "$CLOSES" 'the next publication closes the issue'
+github "$published | if .id == 52160225143 then .event = \"workflow_dispatch\" | .head_branch = \"main\" else . end" "$publication"
+job 52160225143 publish skipped
+report '' 'a release run that does not publish leaves the issue open'
 github "$(only 52127257364)"
 report "$(opens 'Performance evidence')" 'a failed check of a release branch opens an issue'
-github "$(only 52148569940)" "$(written '' 'Performance evidence 검사 실패')"
-report '' 'a pass on a release branch leaves the issue open'
+github "$(only 52127257364,52148569940)" "$(written "$(ran 52127257364/1)" 'Performance evidence 검사 실패')"
+report '' 'a pass on a release branch does not end a failure of a scheduled check'
 github "$(only 52179559540)"
 report "$(opens 'release candidate')" 'a failed release candidate of a branch opens an issue'
+github "$(only 52423929645)"
+mv "$ANSWERS/schedule.json" "$ANSWERS/reruns.json"
+echo '{"total_count": 0, "workflow_runs": []}' > "$ANSWERS/schedule.json"
+report "$(opens 'Warm gitleaks helper')" 'a failed rerun of an older run opens an issue'
 github "$(only 51296178517)"
 report "$(opens 'release candidate')" 'a run that hit its time limit opens an issue'
 says ': 시간 제한을 넘겼습니다'
 if grep -Fq '이유를 알려 주지 않습니다' "$WRITES"; then fail 'a time limit is a known reason'; fi
+cp "$FIX/jobs-52130060890.json" "$ANSWERS/"
 github "$(only 52130060890,52060517016,52051317940)"
 report '' 'a run that was stopped by hand or replaced is no failure'
 github "$(only 51296178517)"
@@ -135,12 +233,14 @@ says '이유를 알려 주지 않습니다'
 evil='x$(touch pwned)`touch pwned`;touch pwned'
 quoted=$(jq -n --arg evil "$evil" '$evil')
 printf 'name: %s\n' "$evil" > "$CASE/main/.github/workflows/evil.yml"
-github "$(only 52423929645) | .name = $quoted"
+github "$(only 52179559540) | .name = $quoted | .head_branch = \"main\" | .path = \".github/workflows/evil.yml\""
 report "$(opens "$evil")" 'the name of a check stays text'
 github "$(only 52179559540) | .head_branch = $quoted"
 report "$(opens 'release candidate')" 'the name of a branch stays text'
 says "touch pwned ;touch pwned\`"
 [ -z "$(find "$CASE" -name pwned)" ] || fail 'text of a run was executed'
+jq '.total_count = 1001' "$ANSWERS/push.json" > "$CASE/push" && cp "$CASE/push" "$ANSWERS/push.json"
+if call > /dev/null 2>&1; then fail 'a list that GitHub cuts off fails the job'; fi
 rm "$ANSWERS/push.json"
 if call > /dev/null 2>&1; then fail 'a failed read fails the job'; fi
 

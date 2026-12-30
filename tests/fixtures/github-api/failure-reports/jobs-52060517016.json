@@ -1,9 +1,34 @@
 {
   "jobs": [
     {
+      "conclusion": "success",
+      "id": 160972299197,
+      "name": "Native redactor scope"
+    },
+    {
+      "conclusion": "success",
+      "id": 160972398170,
+      "name": "Native scanner partition (part 3)"
+    },
+    {
+      "conclusion": "success",
+      "id": 160972398212,
+      "name": "Native hook core tests (aarch64 Linux)"
+    },
+    {
+      "conclusion": "success",
+      "id": 160972398227,
+      "name": "Native redactor contracts"
+    },
+    {
       "conclusion": "cancelled",
       "id": 160972398242,
       "name": "Developer tools (macos-latest, part 1)"
+    },
+    {
+      "conclusion": "success",
+      "id": 160972398253,
+      "name": "Native scanner partition (part 2)"
     },
     {
       "conclusion": "cancelled",
