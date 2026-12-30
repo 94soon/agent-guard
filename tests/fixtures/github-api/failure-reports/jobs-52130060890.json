@@ -1,0 +1,9 @@
+{
+  "jobs": [
+    {
+      "conclusion": "cancelled",
+      "id": 161229153212,
+      "name": "Release candidate (aarch64-apple-darwin)"
+    }
+  ]
+}

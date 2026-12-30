@@ -1,0 +1,14 @@
+{
+  "jobs": [
+    {
+      "conclusion": "success",
+      "id": 160925368526,
+      "name": "Bash differential (aarch64-apple-darwin) (0)"
+    },
+    {
+      "conclusion": "skipped",
+      "id": 160925370395,
+      "name": "Golden tables (aarch64-apple-darwin, ${{ matrix.shard }})"
+    }
+  ]
+}

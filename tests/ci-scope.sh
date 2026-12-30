@@ -172,8 +172,6 @@ for workflow in mutation-check native-redaction gitleaks-helper legacy-tools nat
   esac
   [ "$(triggers "$file")" = "$want" ] || fail "$workflow runs on $want only"
   [ "$(grep -c '^    - cron:' "$file")" -eq 1 ] || fail "$workflow has one daily schedule"
-  grep -F 'for file in ' "$ROOT/.github/workflows/performance.yml" | grep -Fwq "$workflow.yml" \
-    || fail "failures of $workflow reach the issue writer"
 done
 # CI has no nightly run either: a main push covers its Linux checks and the
 # macOS legs belong to release verification (about 2.6 runner hours a day).
@@ -187,8 +185,8 @@ awk '{ print } /^on:$/ { print "  schedule:" }' "$ROOT/.github/workflows/ci.yml"
 rm -rf "$trigger_tmp"
 
 # Performance measurement runs nightly, manually and on release PRs, outside
-# the native qualification run that release reads. Only the schedule-only
-# notify job may write issues, and release only warns about performance.
+# the native qualification run that release reads. Release only warns about
+# performance; failure-reports.yml writes the issues.
 fail() {
   printf 'not ok - %s\n' "$1"
   exit 1
@@ -306,79 +304,8 @@ perf_case pull_request false false 'bench/process-count/run.sh'
 perf_case pull_request false false ''
 [ "$(awk '/^permissions:/ { on = 1; next } /^[^ ]/ { on = 0 } on' "$perf")" = '  contents: read' ] \
   || fail 'performance workflow token is read-only'
-[ "$(grep -c 'issues: write' "$perf")" -eq 1 ] || fail 'one job writes issues'
-notify=$(awk '/^  notify:/ { on = 1 } on' "$perf")
-printf '%s\n' "$notify" | grep -Fq 'issues: write' || fail 'notify job holds the issue permission'
-printf '%s\n' "$notify" | grep -Fq 'select(.head_repository.full_name == $repo' || fail 'notify accepts heavy results only from this repository'
-printf '%s\n' "$notify" | grep -Fq '.event == "workflow_dispatch" or (.event == "schedule" and $file != "performance.yml")' || fail 'notify accepts only daily and dispatched heavy results'
-printf '%s\n' "$notify" | grep -Fq "if [ \"\$EVENT_SCHEDULE\" = '13 */2 * * *' ]; then" || fail 'a separate schedule reports heavy run failures'
-printf '%s\n' "$notify" | grep -Fq "if: github.event.schedule != '13 */2 * * *'" || fail 'notify avoids downloading evidence from other runs'
-watch=$(mktemp -d)
-trap 'rm -rf "$watch"' 0
-printf '%s\n' "$notify" | awk '/^          if \[ "\$EVENT_SCHEDULE"/ { on = 1 }
-  on { print substr($0, 11) } on && /^          fi$/ { exit }' > "$watch/step.sh"
-[ -s "$watch/step.sh" ] || fail 'the issue schedule has a run block'
-cp "$ROOT/tests/helpers/fake-gh" "$watch/gh"
-mkdir "$watch/rules"
-# Five runs of the recorded response, patched into the cases the step must tell apart.
-jq '[{workflow_runs: (
-  .workflow_runs[0] + {head_repository:{full_name:"fixture/guard"}, event:"workflow_dispatch",
-    conclusion:"failure", name:"Rule mutation check", head_sha:"fixture", run_attempt:1}
-  | [(. + {id:23}), (. + {id:24}),
-     (. + {id:25,event:"pull_request"}),
-     (. + {id:26,head_repository:{full_name:"foreign/guard"}}),
-     (. + {id:27,conclusion:"success"})]
-)}]' "$ROOT/tests/fixtures/github-api/actions-runs.json" > "$watch/rules/mutation-runs.json"
-printf '[{"workflow_runs":[]}]\n' > "$watch/rules/no-runs-synthetic.json"
-printf '[[{"user":{"login":"github-actions[bot]"},"body":"<!-- agent-guard-ci-run:24/1 -->"}]]\n' > "$watch/rules/issues-synthetic.json"
-printf 'match *actions/workflows/mutation-check.yml/runs*\nbody mutation-runs.json\n' > "$watch/rules/1.rule"
-printf 'match *actions/workflows/*/runs*\nbody no-runs-synthetic.json\n' > "$watch/rules/2.rule"
-printf 'match *fixture/guard/issues*\nbody issues-synthetic.json\n' > "$watch/rules/3.rule"
-printf 'match issue create*\n' > "$watch/rules/4.rule"
-printf '#!/bin/sh\necho 2026-01-01T00:00:00Z\n' > "$watch/date"
-chmod +x "$watch/date"
-PATH="$watch:$PATH" EVENT_SCHEDULE='13 */2 * * *' REPO=fixture/guard GITHUB_SERVER_URL=https://example.invalid \
-  RUNNER_TEMP="$watch" FAKE_RESPONSES="$watch/rules" FAKE_CALL_LOG="$watch/calls" \
-  bash -eo pipefail "$watch/step.sh" || fail 'the issue-only schedule runs with fixture data'
-[ "$(grep -c '^issue create ' "$watch/calls")" -eq 1 ] \
-  && [ "$(grep -c '^실행: ' "$watch/issue.md")" -eq 1 ] \
-  && grep -Fq 'https://example.invalid/fixture/guard/actions/runs/23' "$watch/issue.md" \
-  || fail 'only a new failed dispatch from this repository opens an issue'
-rm -rf "$watch"
-trap - 0
-# continue-on-error would turn a failed measurement into success for needs.*.result.
-if awk '/^jobs:/ { on = 1 } /^  notify:/ { on = 0 } on' "$perf" | grep -Fq 'continue-on-error'; then
-  fail 'measurement failures reach notify'
-fi
-printf '%s\n' "$notify" | grep -Fxq '    needs: [build, instruction-count, performance]' || fail 'notify waits for every measurement'
-for result in failure cancelled skipped; do
-  printf '%s\n' "$notify" | grep -Fq "contains(needs.*.result, '$result')" || fail "notify reports a $result measurement"
-done
-# No concurrency group: a pending notify job would be cancelled and its report lost.
-if printf '%s\n' "$notify" | grep -Fq 'concurrency:'; then fail 'notify is never cancelled as pending'; fi
-printf '%s\n' "$notify" | grep -Fq 'gh issue close "$created"' || fail 'overlapping notify runs fold into one issue'
-printf '%s\n' "$notify" | grep -Fq '[ "$number" -lt "$created" ]' || fail 'notify folds only into a smaller issue number'
-printf '%s\n' "$notify" | grep -Fq 'sh .github/scripts/performance-issue-body.sh "$RUNNER_TEMP/evidence" "$failed"' \
-  || fail 'notify builds the body with the tested script'
-# The body and verdict scripts read evidence/<artifact>/ (#715).
-for artifact in packaged-performance instruction-count; do
-  printf '%s\n' "$notify" | grep -A1 -Fx "          name: $artifact" \
-    | grep -Fxq "          path: \${{ runner.temp }}/evidence/$artifact" \
-    || fail "notify downloads $artifact into its own evidence directory"
-done
-# Run notify's own body lines where the script is missing, as after a failed checkout.
-fallback=$(mktemp -d)
-printf '%s\n' "$notify" | awk '/^      - name: Open or update the nightly performance issue$/ { job = 1 } job && /^          body="\$RUNNER_TEMP\/issue.md"$/ { on = 1 } on { print substr($0, 11) } on && /^          fi$/ { exit }' \
-  > "$fallback/body-lines.sh"
-(cd "$fallback" && RUNNER_TEMP="$fallback" RUN_URL=https://example.invalid/run HEAD_SHA=synthetic-sha \
-  failed='- Packaged performance evidence: failure' sh -eu body-lines.sh 2>/dev/null) \
-  && grep -Fxq 'nightly run: https://example.invalid/run' "$fallback/issue.md" \
-  && grep -Fxq '커밋: synthetic-sha' "$fallback/issue.md" \
-  && grep -Fxq '이슈 본문을 만들지 못했습니다. run 로그와 artifact를 확인하세요.' "$fallback/issue.md" \
-  && grep -Fxq -- '- Packaged performance evidence: failure' "$fallback/issue.md" \
-  || { rm -rf "$fallback"; fail 'a body script failure still opens the issue with the run, commit and jobs'; }
-rm -rf "$fallback"
-sh "$ROOT/tests/performance-issue-body.sh" > /dev/null || fail 'nightly issue body fixtures'
+# continue-on-error would turn a failed measurement into a run that passed.
+if grep -Fq 'continue-on-error' "$perf"; then fail 'a failed measurement fails the run'; fi
 # Performance evidence gates shell instructions against the latest release:
 # a 5% rise beyond the script-size share, or no measurement, fails the job.
 shell_gate=$(awk '/^  instruction-count:$/ { on = 1 } on && /^  [a-z-]+:$/ && !/^  instruction-count:$/ { exit } on' "$perf")
@@ -396,7 +323,6 @@ printf '%s\n' "$shell_gate" | grep -Fq "if: failure() && steps.count.outcome == 
   && printf '%s\n' "$shell_gate" | grep -Fq 'sudo timeout --kill-after=5 55 apt-get' \
   && printf '%s\n' "$shell_gate" | grep -Fq 'timeout-minutes: 10' \
   || fail 'the shell gate reports a run that never measured and reuses the valgrind cache'
-printf '%s\n' "$shell_gate" | grep -Fxq "    if: github.event.schedule != '13 */2 * * *'" || fail 'the shell gate runs only on measurement events'
 if printf '%s\n' "$shell_gate" | grep -Eq '^    needs:|continue-on-error'; then fail 'the required shell gate reports independently'; fi
 awk '/^  build:$/ { on = 1; next } on && /^  [a-z-]+:$/ { exit } on' "$perf" \
   | grep -Fxq "    if: github.event.schedule == '23 17 * * *' || github.event_name == 'workflow_dispatch'" \
@@ -470,9 +396,6 @@ fi
 rm -rf "$gate_tmp"
 trap - 0
 pass=$((pass + 3))
-grep -Fq '    needs: [build, instruction-count, performance' "$perf" \
-  && grep -Fq '          name: instruction-count' "$perf" \
-  || fail 'the nightly issue waits for and reads the shell gate'
 grep -Fq 'name: Packaged performance evidence' "$perf" || fail 'packaged measurement moved'
 for text in 'Packaged performance evidence' 'continue-on-error: true'; do
   if grep -Fq "$text" "$native"; then fail "native qualification has no $text"; fi
@@ -523,9 +446,6 @@ grep -Fq 'performance-verdict.sh' "$ROOT/.github/scripts/release-performance.sh"
   && grep -Fq 'threshold_exceeded)' "$ROOT/.github/scripts/release-performance.sh" \
   && grep -Fq 'exit 1' "$ROOT/.github/scripts/release-performance.sh" \
   || fail 'only completed threshold excess warns; failed measurement blocks'
-grep -Fq 'performance-cause.sh' "$perf" \
-  && grep -Fq 'contains($marker)' "$perf" \
-  || fail 'different nightly causes receive separate issues'
 # Hook PRs get a base-versus-head instruction count that reports and never
 # gates on a rise; it fails only when it could not measure.
 count="$ROOT/.github/workflows/hook-instruction-count.yml"
