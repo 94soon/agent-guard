@@ -9,6 +9,11 @@ pr-ci-time/runs.json, pr-ci-time/jobs-<run id>.json
   --jq <filter> for each run. Kept: run id, name, event, created_at, status; job name,
   status, conclusion, started_at, completed_at, and the number of steps.
 
+failure-reports/runs.json, jobs-<run id>.json, annotations-<job id>.json
+  Commands: gh api 'repos/94soon/agent-guard/actions/runs/<id>/attempts/1', '.../jobs?per_page=100' and
+  'repos/94soon/agent-guard/check-runs/<job id>/annotations' --jq <filter> for runs that ended in each way
+  tests/failure-reports.sh tells apart. A user's name in an annotation is replaced.
+
 release/
   candidate-runs.json  gh run list --branch release/v3.22.5 --event workflow_dispatch
                        --json databaseId,headSha,workflowName,status,conclusion

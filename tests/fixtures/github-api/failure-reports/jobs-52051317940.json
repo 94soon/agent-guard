@@ -1,0 +1,29 @@
+{
+  "jobs": [
+    {
+      "conclusion": "success",
+      "id": 160942796861,
+      "name": "Warm gitleaks helper platforms"
+    },
+    {
+      "conclusion": "cancelled",
+      "id": 160942872963,
+      "name": "Warm gitleaks helper (macos-15)"
+    },
+    {
+      "conclusion": "success",
+      "id": 160942872975,
+      "name": "Warm gitleaks helper (ubuntu-24.04)"
+    },
+    {
+      "conclusion": "success",
+      "id": 160942872976,
+      "name": "Unusable helper equals unset in the same tree"
+    },
+    {
+      "conclusion": "failure",
+      "id": 160954223394,
+      "name": "Gitleaks helper gate"
+    }
+  ]
+}

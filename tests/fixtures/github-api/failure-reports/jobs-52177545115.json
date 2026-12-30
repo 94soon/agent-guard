@@ -1,0 +1,64 @@
+{
+  "jobs": [
+    {
+      "conclusion": "success",
+      "id": 161451681497,
+      "name": "Native execution (x86_64-unknown-linux-musl)"
+    },
+    {
+      "conclusion": "success",
+      "id": 161451681627,
+      "name": "Native installation (macos-15)"
+    },
+    {
+      "conclusion": "success",
+      "id": 161451682185,
+      "name": "Native execution (aarch64-unknown-linux-musl)"
+    },
+    {
+      "conclusion": "success",
+      "id": 161451682995,
+      "name": "Native installation (ubuntu-24.04)"
+    },
+    {
+      "conclusion": "success",
+      "id": 161451683611,
+      "name": "Native installation (ubuntu-24.04-arm)"
+    },
+    {
+      "conclusion": "success",
+      "id": 161451724042,
+      "name": "Native execution (aarch64-apple-darwin)"
+    },
+    {
+      "conclusion": "success",
+      "id": 161451737849,
+      "name": "Native platforms scope"
+    },
+    {
+      "conclusion": "cancelled",
+      "id": 161452763864,
+      "name": "Native hook core build (aarch64-apple-darwin)"
+    },
+    {
+      "conclusion": "failure",
+      "id": 161458596233,
+      "name": "Native hook core (aarch64-apple-darwin)"
+    },
+    {
+      "conclusion": "skipped",
+      "id": 161458598115,
+      "name": "Native hook core part ${{ matrix.part }} of 3 (aarch64-apple-darwin)"
+    },
+    {
+      "conclusion": "failure",
+      "id": 161458665245,
+      "name": "Native platforms gate"
+    },
+    {
+      "conclusion": "failure",
+      "id": 161458733420,
+      "name": "Native platform artifacts"
+    }
+  ]
+}
