@@ -74,6 +74,20 @@ are few, so a macOS job can wait long before it starts.
 A pull request to another branch than `main` runs only a secret scan and the ticket
 check.
 
+`failure-reports.yml` reads every two hours how the push, scheduled and
+hand-started runs of the last seven days ended. A workflow that fails on main,
+or in a release or release candidate of any branch, keeps one open issue; later
+failures are comments on it. The issue closes when every job that failed has
+passed in one newer run: a scheduled run if the workflow has a schedule, since a
+push can do less under the same job name, else a run on main or on the branch
+that failed. A failed job that this run no longer has counts as removed if the
+run was scheduled or skipped nothing; otherwise close the issue by hand. A rerun
+that passes ends the failures of its own run and of runs before it, not those of
+a newer run. A release dry run that passes ends no failure. A run started by
+hand on another branch is shown only on its run page. A run that ended at its
+time limit counts as a failure, a replaced or hand-cancelled one does not. The
+reports name only the check, its jobs and the run: read the run for the reason.
+
 ## Documents
 
 Change an existing guide and do not add one. `tests/repo-rules.sh` knows the list of
