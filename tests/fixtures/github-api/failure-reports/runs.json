@@ -2,6 +2,22 @@
   "workflow_runs": [
     {
       "conclusion": "success",
+      "event": "workflow_dispatch",
+      "head_branch": "main",
+      "head_repository": {
+        "full_name": "94soon/agent-guard"
+      },
+      "head_sha": "0839752feb98f6c07a0078c8840f0952f8abb3d1",
+      "html_url": "https://github.com/94soon/agent-guard/actions/runs/48426690196",
+      "id": 48426690196,
+      "name": "release",
+      "path": ".github/workflows/release.yml",
+      "run_attempt": 2,
+      "run_started_at": "2026-12-09T23:45:50Z",
+      "status": "completed"
+    },
+    {
+      "conclusion": "success",
       "event": "schedule",
       "head_branch": "main",
       "head_repository": {

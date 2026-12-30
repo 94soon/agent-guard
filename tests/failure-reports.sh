@@ -24,7 +24,9 @@ path=${5#"repos/$REPO/"}
 case "$path $*" in
   actions/runs\ *status=failure*) file=reruns ;;
   actions/runs\ * | actions/workflows/release.yml/runs\ *) file=${9#event=} ;;
-  actions/runs/*/jobs\ *) path=${path#actions/runs/} file=jobs-${path%%/*} ;;
+  # A 9 in front makes a recorded run newer (see newer below).
+  actions/runs/*/attempts/9/jobs\ *) file=jobs-rerun ;;
+  actions/runs/*/jobs\ *) path=${path#actions/runs/} path=${path%%/*} file=jobs-${path#9} ;;
   actions/runs/*) path=${path#actions/runs/}; exec jq ".[] | select(.id == ${path%%/*})" "$ANSWERS/all.json" ;;
   check-runs/*) path=${path#check-runs/} file=annotations-${path%%/*} ;;
   issues/*comments\ *) file=comments ;;
@@ -78,8 +80,10 @@ report() {
 }
 says() { grep -Fq -- "$1" "$WRITES" || fail "the text says: $1"; }
 only() { printf 'select(.id | IN(%s))' "$1"; }
-# later ID: this run started after all the others.
+# later ID: this run started after all the others, as a rerun does.
 later() { printf 'if .id == %s then .run_started_at = "2026-12-30T00:00:00Z" else . end' "$1"; }
+# newer ID: and it is also a newer run, with 9 in front of its ID.
+newer() { printf '%s | if .id == %s then .id = 9%s else . end' "$(later "$1")" "$1" "$1"; }
 ran() { printf '<!-- agent-guard-ci-run:%s -->' "$1"; }
 # written TEXT [TITLE [USER]]: an issue or a comment that is on GitHub.
 written() {
@@ -116,24 +120,30 @@ says "$(ran 52177545115/2)"
 
 # 2. A newer run ends a failure only if it ran and passed what had failed.
 helper=$(written "$(ran 52423929645/1)" 'Warm gitleaks helper 검사 실패')
-passes="$(only 52175066645,52423929645) | $(later 52175066645)"
+passes="$(only 52175066645,52423929645) | $(newer 52175066645)"
 github "$passes" "$helper"
 report "$CLOSES" 'a scheduled pass of the failed jobs closes the issue'
 says '다시 통과했습니다: https://github.com/94soon/agent-guard/actions/runs/52175066645/attempts/1'
 github "$passes"
 report '' 'a failure that is over opens no issue'
-github "$(only 52175066645,52423929645)" "$helper"
-report '' 'a pass before the failure leaves the issue open'
+github "$(only 52175066645,52423929645) | if .id == 52175066645 then .id = 952175066645 else . end" "$helper"
+report '' 'a pass of a newer run before the failed attempt leaves the issue open'
+github "$(only 52175066645,52423929645) | $(later 52175066645)" "$helper"
+report '' 'a rerun of an older run that passes leaves the issue open'
+github "$(only 52423929645) | .run_attempt = 9 | .conclusion = \"success\"" "$helper"
+jq '.jobs |= map(.conclusion = "success")' "$FIX/jobs-52423929645.json" > "$ANSWERS/jobs-rerun.json"
+jq 'map(.run_started_at |= (fromdate - 3600 | todate))' "$ANSWERS/all.json" > "$CASE/all" && cp "$CASE/all" "$ANSWERS/all.json"
+report "$CLOSES" 'a rerun of the failed run that passes closes the issue'
 two="$(only 52051317940,52175066645,52423929645) | if .id == 52051317940 then .conclusion = \"failure\" else . end"
 github "$two" "$(written "$(ran 52051317940/1)" 'Warm gitleaks helper 검사 실패')"
 report "$ADDS" 'a new failure keeps the issue open after the first is over'
 github "$two" "$helper" "$(written "$(ran 52051317940/1)")"
 report '' 'a reported failure keeps the issue open after the first is over'
-github "$passes | if .id == 52175066645 then .event = \"push\" else . end" "$helper"
+github "$passes | if .id == 952175066645 then .event = \"push\" else . end" "$helper"
 report '' 'a push with jobs of the same name does not end a scheduled failure'
-github "$passes | if .id == 52175066645 then .head_branch = \"work\" else . end" "$helper"
+github "$passes | if .id == 952175066645 then .head_branch = \"work\" else . end" "$helper"
 report '' 'a pass on another branch leaves the issue open'
-github "$(only 52175066645) | $(later 52175066645)" "$helper"
+github "$(only 52175066645) | $(newer 52175066645)" "$helper"
 report "$CLOSES" 'an issue of a failure older than the list closes'
 job 52175066645 'Warm gitleaks helper (macos-15)' skipped
 report '' 'a scheduled run that skipped the failed job leaves the issue open'
@@ -154,11 +164,11 @@ report "$CLOSES" 'an issue of a check that main has no more is closed'
 says 'main에서 없어졌습니다'
 # Without a schedule: any newer run on main or on the branch that failed.
 candidate=$(written "$(ran 52179559540/1)" 'release candidate 검사 실패')
-passes="$(only 52179559540,52130060890) | $(later 52130060890) | if .id == 52130060890 then .conclusion = \"success\" else . end"
+passes="$(only 52179559540,52130060890) | $(newer 52130060890) | if .id == 952130060890 then .conclusion = \"success\" else . end"
 job 52130060890 'Release candidate (aarch64-apple-darwin)' success
 github "$passes" "$candidate"
 report "$CLOSES" 'a candidate that passes on the branch that failed closes the issue'
-github "$passes | if .id == 52130060890 then .head_branch = \"other\" else . end" "$candidate"
+github "$passes | if .id == 952130060890 then .head_branch = \"other\" else . end" "$candidate"
 report '' 'a candidate that passes on another branch leaves the issue open'
 github "$passes" "$candidate"
 echo '{"jobs":[{"id":1,"name":"Release candidate","conclusion":"success"}]}' > "$ANSWERS/jobs-52130060890.json"
@@ -201,9 +211,22 @@ github "$(only 50630139434)"
 report "$(opens release)" 'a failed publication opens an issue'
 github "$published" "$publication"
 report "$CLOSES" 'the next publication closes the issue'
-github "$published | if .id == 52160225143 then .event = \"workflow_dispatch\" | .head_branch = \"main\" else . end" "$publication"
+dispatched="$published | if .id == 52160225143 then .event = \"workflow_dispatch\" | .head_branch = \"main\" else . end"
+github "$dispatched" "$publication"
 job 52160225143 publish skipped
 report '' 'a release run that does not publish leaves the issue open'
+# A recorded dry run on main, whose skipped step has the name it has now.
+step=$(grep -B1 "^ *if: .*needs.plan.outputs.dry_run != 'true'" "$ROOT/.github/workflows/release.yml" | sed -n 's/^ *- name: //p')
+jq --arg step "$step" '(.jobs[].steps[]? | select(.conclusion == "skipped")).name = $step' \
+  "$FIX/jobs-48426690196.json" > "$ANSWERS/jobs-52160225143.json"
+report '' 'a dry run leaves the issue of a failed publication open'
+job 50630139434 verify failure
+job 50630139434 publish skipped
+report '' 'a dry run leaves the issue of a publication that failed before its last job open'
+cp "$FIX/jobs-50630139434.json" "$ANSWERS/"
+github "$dispatched | if .id == 50630139434 then .run_started_at = \"2026-12-29T00:00:00Z\" else . end"
+report "$(opens release)" 'a dry run does not hide a failed publication'
+cp "$FIX/jobs-52160225143.json" "$ANSWERS/"
 github "$(only 52127257364)"
 report "$(opens 'Performance evidence')" 'a failed check of a release branch opens an issue'
 github "$(only 52127257364,52148569940)" "$(written "$(ran 52127257364/1)" 'Performance evidence 검사 실패')"
@@ -214,6 +237,9 @@ github "$(only 52423929645)"
 mv "$ANSWERS/schedule.json" "$ANSWERS/reruns.json"
 echo '{"total_count": 0, "workflow_runs": []}' > "$ANSWERS/schedule.json"
 report "$(opens 'Warm gitleaks helper')" 'a failed rerun of an older run opens an issue'
+jq '.workflow_runs[].run_started_at |= (fromdate - 7 * 86400 | todate)' "$ANSWERS/reruns.json" > "$CASE/reruns" \
+  && cp "$CASE/reruns" "$ANSWERS/reruns.json"
+report '' 'a failure of more than seven days ago opens no issue'
 github "$(only 51296178517)"
 report "$(opens 'release candidate')" 'a run that hit its time limit opens an issue'
 says ': 시간 제한을 넘겼습니다'

@@ -8,6 +8,10 @@
 # which gets a comment for each later failure.
 #
 # A failure is over when every job that failed passed in one newer run.
+# - A rerun starts late on its old commit, so it ends only failures of its own
+#   run and of runs before it.
+# - A release dry run ends nothing. It passes the publish job too, but skips the
+#   step that opens the tap PR.
 # - The event can decide how much a job does under the same name, so for a
 #   workflow with a schedule only a scheduled run counts, the fullest one.
 # - Without a schedule a run on main counts, and one on the branch that failed:
@@ -41,7 +45,8 @@ reported() {
 jobs() {
   mkdir -p "jobs/${1%/*}"
   [ -f "jobs/$1" ] || get "actions/runs/${1%/*}/attempts/${1#*/}/jobs" \
-    | jq -s 'map(.jobs[] | {id, name, conclusion, failed: (.conclusion | IN("success", "skipped", "neutral") | not)})' > "jobs/$1"
+    | jq -s 'map(.jobs[] | {id, name, conclusion, failed: (.conclusion | IN("success", "skipped", "neutral") | not),
+        dry: (.conclusion == "success" and any(.steps[]?; .name == "Open Homebrew tap PR" and .conclusion == "skipped"))})' > "jobs/$1"
 }
 
 # Writes text.md about a run that failed. The file stays empty for a cancelled
@@ -122,13 +127,13 @@ for file in "$workflows"/*.yml; do
     if [ -z "$number" ] && grep -qxF "$key" reported.txt; then continue; fi
     done=
     for pass in $(jq -r --arg key "$key" --arg event "$event" '(.[] | select(.key == $key)) as $failed
-        | .[] | select(.conclusion == "success" and .run_started_at > $failed.run_started_at)
+        | .[] | select(.conclusion == "success" and .id >= $failed.id and .run_started_at > $failed.run_started_at)
         | select(if $event == "" then .head_branch | IN("main", $failed.head_branch) else .event == $event end).key' check.json); do
       jobs "$key"
       jobs "$pass"
       done=$(jq -r --arg event "$event" --slurpfile passed "jobs/$pass" '($passed[0] | map({key: .name, value: .conclusion}) | from_entries) as $now
         | ($event == "schedule" or all($now[]; . != "skipped")) as $full
-        | if all(.[] | select(.failed); $now[.name] == "success" or ($full and $now[.name] == null)) then "yes" else "" end' "jobs/$key")
+        | if any($passed[0][]; .dry) then "" elif all(.[] | select(.failed); $now[.name] == "success" or ($full and $now[.name] == null)) then "yes" else "" end' "jobs/$key")
       if [ -n "$done" ]; then
         over=${over:-$pass}
         break

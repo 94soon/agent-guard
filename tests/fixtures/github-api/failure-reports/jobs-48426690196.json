@@ -1,0 +1,58 @@
+{
+  "jobs": [
+    {
+      "conclusion": "success",
+      "id": 148766170446,
+      "name": "publish",
+      "steps": [
+        {
+          "conclusion": "success",
+          "name": "Set up job"
+        },
+        {
+          "conclusion": "success",
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+        },
+        {
+          "conclusion": "success",
+          "name": "Resolve reviewed release tree"
+        },
+        {
+          "conclusion": "success",
+          "name": "Require checks and completed performance evidence"
+        },
+        {
+          "conclusion": "success",
+          "name": "Qualify and publish the reviewed tree"
+        },
+        {
+          "conclusion": "skipped",
+          "name": "Open Homebrew tap PR"
+        },
+        {
+          "conclusion": "success",
+          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+        },
+        {
+          "conclusion": "success",
+          "name": "Complete job"
+        }
+      ]
+    },
+    {
+      "conclusion": "success",
+      "id": 148766170834,
+      "name": "plan"
+    },
+    {
+      "conclusion": "success",
+      "id": 148766172778,
+      "name": "verify"
+    },
+    {
+      "conclusion": "success",
+      "id": 148766240384,
+      "name": "prepare"
+    }
+  ]
+}

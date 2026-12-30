@@ -36,8 +36,9 @@ for id in $(jq -r '.workflow_runs[].id' "$OUT/pr-ci-time/runs.json"); do
 done
 
 # Runs of each kind that tests/failure-reports.sh tells apart, with their jobs
-# and the annotations of those that did not pass. The last seven are two nightly
-# failures of Bash parity and the lighter passes of a push that started later.
+# and the annotations of those that did not pass. The first is a dry run of a
+# release, the last seven are two nightly failures of Bash parity and the lighter
+# passes of a push that started later.
 REPORTS="$OUT/failure-reports"
 rm -rf "$REPORTS"
 mkdir -p "$REPORTS"
@@ -45,13 +46,15 @@ while read -r run; do
   gh api "repos/$REPO/actions/runs/$run" --jq '{id, name, path, status, conclusion, event, head_branch,
     head_sha, run_attempt, run_started_at, html_url, head_repository: {full_name: .head_repository.full_name}}'
   jobs="$REPORTS/jobs-${run%%/*}.json"
-  gh api --paginate "repos/$REPO/actions/runs/$run/jobs?per_page=100" --jq '.jobs[] | {id, name, conclusion}' \
+  gh api --paginate "repos/$REPO/actions/runs/$run/jobs?per_page=100" --jq '.jobs[] | {id, name, conclusion}
+    + if .name == "publish" then {steps: [.steps[] | {name, conclusion}]} else {} end' \
     | jq -s '{jobs: .}' >"$jobs"
   for id in $(jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped").id' "$jobs"); do
     gh api "repos/$REPO/check-runs/$id/annotations" --jq '[.[] | {annotation_level, message: (.message | gsub("@[A-Za-z0-9-]+"; "@somebody"))}]' \
       >"$REPORTS/annotations-$id.json"
   done
 done <<RUNS | jq -s '{workflow_runs: .}' >"$REPORTS/runs.json"
+48426690196/attempts/2
 52175066645/attempts/1
 52423929645/attempts/1
 52177545115/attempts/2
