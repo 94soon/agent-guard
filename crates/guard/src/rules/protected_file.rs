@@ -34,12 +34,11 @@ use crate::folders::git_is_led;
 use crate::lists::{is_exempt, normalize};
 use crate::names::{Names, unquoted};
 use crate::reading::Reading;
-use crate::rules::code_place::Places;
+use crate::rules::code_place::{Place, Places};
 use crate::rules::code_text::{Codes, Language, names_interpreter};
 use crate::rules::env_reads::{hides_all, without_reads, without_texts};
-use crate::rules::program_text::{
-    if_it_opens_nothing, without_calls, without_env_calls, without_members,
-};
+use crate::rules::known_program;
+use crate::rules::program_text::{without_calls, without_env_calls};
 use crate::rules::shell_text::{Scripts, is_shell, runs_words};
 use crate::world::{self, World};
 
@@ -93,7 +92,7 @@ pub(crate) fn judge<'a>(reading: &'a Reading<'_>, names: Names<'a>) -> Option<Hi
         glob: None,
         names_any: None,
         uses,
-        whole: (&tree.nodes, text),
+        whole: (tree, text),
         files: OnceCell::new(),
         lower: OnceCell::new(),
         piped: RefCell::default(),
@@ -176,8 +175,6 @@ struct Uses {
     fed_shell: bool,
     /// Something may run a word, a variable or a file as shell code.
     runs_text: bool,
-    /// A command may be another one than its name says.
-    renames: bool,
     /// How many commands `xargs` runs.
     by_xargs: usize,
     /// `$_` stands for the last word of the command before.
@@ -250,7 +247,6 @@ impl Uses {
 
     fn command(&mut self, command: &Command, text: &[u8]) {
         self.runs |= may_run(command, text);
-        self.renames |= !command.trusted;
         let redirects = || {
             let redirect = |n: &Node| matches!(n.kind, Kind::Redirect(_));
             command.nodes.iter().any(redirect)
@@ -488,7 +484,7 @@ struct Judge<'a> {
     // whether the text names one anywhere.
     glob: Option<Vec<u8>>,
     names_any: Option<bool>,
-    whole: (&'a [Node], &'a [u8]),
+    whole: (&'a Script, &'a [u8]),
     files: OnceCell<Files>,
     lower: OnceCell<(Vec<u8>, Vec<u8>)>,
     // Where what comes through each `|` goes, or None for where the last
@@ -611,7 +607,7 @@ impl Judge<'_> {
         let now = self.dirs.now.clone();
         for (i, node) in nodes.iter().enumerate() {
             let raw = &text[node.span.clone()];
-            if std::ptr::eq(nodes, self.whole.0) {
+            if std::ptr::eq(nodes, &self.whole.0.nodes[..]) {
                 self.at = node.span.start;
             }
             match &node.kind {
@@ -805,7 +801,7 @@ impl Judge<'_> {
     // What the whole command does with the text it reads from files.
     fn files(&self) -> &Files {
         self.files.get_or_init(|| {
-            let mut files = Files::of(self.whole.0, self.whole.1);
+            let mut files = Files::of(&self.whole.0.nodes, self.whole.1);
             files.follow_copies(|copy, rest, after| self.is_quiet(copy, rest, after));
             files
         })
@@ -1031,7 +1027,9 @@ impl Judge<'_> {
             && !is_code
             && self.names.are_protected()
         {
-            if let Some(held) = self.names_file(word) {
+            // The program of `python3.12 -c`, a name that the tables do not have.
+            let held = self.names_file(word);
+            if let Some(held) = held.filter(|_| self.known_program(word, text).is_none()) {
                 self.found(&Out::Loose, held, None);
             }
             self.look_for_glob(word);
@@ -1087,8 +1085,6 @@ impl Judge<'_> {
             {
                 self.text(word, text, out);
             }
-            Role::Program(_)
-                if !several && matches!(out, Out::Text) && self.names_nothing(word) => {}
             Role::Unknown if self.is_only_given(word, command, text) => self.text(word, text, out),
             Role::Read => {
                 let read = printed_into(word, text, input);
@@ -1149,24 +1145,6 @@ impl Judge<'_> {
                 .take_while(|w| w.span != word.span)
                 .find_map(|w| w.script.as_ref())
                 .is_some_and(runs_no_word)
-    }
-
-    // Whether nothing but its interpreter reads a text. Another program may have
-    // that name, and `$_` holds the text of the last word.
-    fn is_only_code(&self, word: &Word) -> bool {
-        self.codes.is_direct(word) && !self.uses.renames && !self.uses.last_word
-    }
-
-    // Whether a program opens nothing, and holds no name of a protected file but
-    // as a pattern or an ending of names.
-    fn names_nothing(&mut self, word: &Word) -> bool {
-        let (Some(text), Some(code)) = (literal(word), self.codes.get(word)) else {
-            return false;
-        };
-        self.names.are_protected()
-            && self.is_only_code(word)
-            && if_it_opens_nothing(&text[word.from..], code.language, self.names.lists)
-                .is_some_and(|text| !self.names.held(&text))
     }
 
     // Whether the last commit already shows what the command would.
@@ -1515,7 +1493,6 @@ impl Judge<'_> {
             .then_some(shown);
         };
         let said = self.codes.get(word).map(|code| code.language);
-        let language = said.filter(|_| self.is_only_code(word));
         let place = self.places.get(word);
         // Only the text of a here-document ends with a line.
         let is_word = !text[..word.span.end].ends_with(b"\n");
@@ -1526,24 +1503,45 @@ impl Judge<'_> {
             } else if value.globs.is_empty() {
                 !self.is_exempt(&value.bytes[word.from..])
                     && self.names.held(&value.bytes)
-                    && (!self.names.are_protected() || {
-                        let text = &value.bytes;
-                        let left = match said {
-                            Some(Language::Js) => without_reads(text, is_word, place),
-                            Some(_) if is_word => without_texts(text, place),
-                            _ => None,
-                        };
-                        let text = left.map_or(Cow::Borrowed(text), Cow::Owned);
-                        let left = language.and_then(|known| without_members(&text, known));
-                        let left =
-                            left.unwrap_or_else(|| self.without_calls(&without_env_calls(&text)));
-                        self.names.held(&left)
-                    })
+                    && (!self.names.are_protected()
+                        || self.names_more(&value.bytes, said, is_word, place)
+                            && self.known_program(word, text).is_none_or(|left| {
+                                // Behind a quote it is not sure what is a read.
+                                let said = said.filter(|_| !left.contains(&b'\''));
+                                self.names_more(&left, said, is_word, place)
+                            }))
             } else {
                 self.names.globs(&live(value))
             };
             held.then(|| value.bytes.clone())
         })
+    }
+
+    // Whether a text holds a name besides the variables that it reads and the
+    // members that it calls.
+    fn names_more(
+        &mut self,
+        text: &[u8],
+        language: Option<Language>,
+        is_word: bool,
+        place: Place,
+    ) -> bool {
+        let left = match language {
+            Some(Language::Js) => without_reads(text, is_word, place),
+            Some(_) if is_word => without_texts(text, place),
+            _ => None,
+        };
+        let left = left.map_or(Cow::Borrowed(text), Cow::Owned);
+        let left = self.without_calls(&without_env_calls(&left));
+        self.names.held(&left)
+    }
+
+    // Only for a command that is not in a text of another one.
+    fn known_program(&self, word: &Word, text: &[u8]) -> Option<Vec<u8>> {
+        let (script, whole) = self.whole;
+        std::ptr::eq(text, whole)
+            .then(|| known_program::left(word, script, whole, self.world, self.names.lists))
+            .flatten()
     }
 
     fn without_calls(&self, text: &[u8]) -> Vec<u8> {

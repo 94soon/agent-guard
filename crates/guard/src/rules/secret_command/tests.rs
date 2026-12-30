@@ -1655,8 +1655,8 @@ fn a_curl_that_is_too_long_to_read_sends_the_secret_it_names() {
     assert_eq!(leak(&sent.replace("EXAMPLE_TOKEN", "PORT")), None);
 }
 
-// Ten times the length may take twenty times the time. The best of many runs,
-// in turn, says little about what else the computer does.
+// Ten times the length may take thirty-five times the time: a busy computer
+// takes up to 26, and time that grows with the square of the length 45 or more.
 #[test]
 fn the_time_for_a_curl_with_many_substitutions_grows_with_its_length() {
     let texts: [fn(usize) -> String; 3] = [
@@ -1687,11 +1687,11 @@ fn the_time_for_a_curl_with_many_substitutions_grows_with_its_length() {
             for (best, command) in best.iter_mut().zip(&commands) {
                 *best = time(command).min(*best);
             }
-            if run >= 4 && best[1] < best[0] * 20 {
+            if run >= 4 && best[1] < best[0] * 35 {
                 break;
             }
         }
-        if best[1] >= best[0] * 20 {
+        if best[1] >= best[0] * 35 {
             slow.push((text(1), best));
         }
     }

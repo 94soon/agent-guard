@@ -5,7 +5,6 @@
 mod common;
 
 mod commits;
-mod direct_code;
 mod names;
 mod reads;
 mod searches;

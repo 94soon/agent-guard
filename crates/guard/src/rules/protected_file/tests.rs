@@ -2211,9 +2211,17 @@ fn the_longest_commands_are_judged_in_a_short_time() {
     for (command, is_blocked) in [
         (
             format!("python3 - <<'E'\nx = {name}\nprint(row.key)\nE"),
+            true,
+        ),
+        (format!("python3 -c 'x = {name}; f(row.key)'"), false),
+        (
+            format!("node -e '{}'", "f(a.key, x == \".p8\"); ".repeat(10_000)),
             false,
         ),
-        (format!("node <<'E'\nx = {name}; f(row.key)\nE"), false),
+        (
+            format!("grep '{}' a | node -e 'f(a.key)'", "a (b) ".repeat(40_000)),
+            false,
+        ),
         (format!("claude -p '{}'", "the env. ".repeat(7_000)), false),
         (format!("claude -p '{}'", "a.key() ".repeat(30_000)), false),
         (

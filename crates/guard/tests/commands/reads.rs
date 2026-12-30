@@ -280,7 +280,7 @@ fn what_program_text_only_names_or_compares_opens_no_file() {
             "python3 -c 'import sys; print([a for a in sys.argv if a.endswith(\".p8\")])' a | xargs cat",
         ),
         (
-            "curl -s localhost | python3 -c 'print(\"keys (.p8) stay out\")'",
+            "curl -s https://localhost | python3 -c 'print(\"keys (.p8) stay out\")'",
             "python3 -c 'print(\"AuthKey.p8\")' | xargs cat",
         ),
         (
@@ -322,15 +322,73 @@ fn what_program_text_only_names_or_compares_opens_no_file() {
     each_pair("program-text", &pairs);
 }
 
-pub fn each_pair(name: &str, pairs: &[(&str, &str)]) {
+fn each_pair(name: &str, pairs: &[(&str, &str)]) {
     let place = place(name);
     let passes = |command| ["pass", "rewritten"].contains(&place.answer(command));
-    let mut wrong: Vec<&&str> = Vec::new();
     for (ordinary, dangerous) in pairs {
-        wrong.extend(Some(ordinary).filter(|text| !passes(text)));
-        wrong.extend(Some(dangerous).filter(|text| passes(text)));
+        assert!(passes(ordinary), "{ordinary}");
+        assert!(!passes(dangerous), "{dangerous}");
     }
-    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn a_member_in_a_program_names_no_file_where_the_whole_line_is_known() {
+    each_pair(
+        "known-line",
+        &[
+            (
+                "python3 -c 'print(row.key)'",
+                "python3 -m timeit 'print(row.key)'",
+            ),
+            (
+                "python3.12 -c 'print(row[\"a\"].key)' 2>&1 | sed -n 1,5p",
+                "python3.12 -c 'print(row[\"a\"].key)' 2>&1 | sed -n 'w a'",
+            ),
+            (
+                "node -p 'require(\"./a.json\").key'",
+                "node -p 'require(\"./a.json\").key' > a.txt",
+            ),
+            ("node -e 'f(row.key)' a -p", "node node -e 'f(row.key)'"),
+            (
+                "cat a.json | python3 -c 'print(row.key)' | head -3",
+                "cat a.json | python3 -c 'print(row.key)' | sh",
+            ),
+            (
+                "jq '.[] | select(.a == \"b\") | .c' a.json | node -e 'f(row.key)'",
+                "jq '.[] | $a' a.json | node -e 'f(row.key)'",
+            ),
+            (
+                "cd /tmp && python3 -c 'print(row.key)'",
+                "cd src && python3 -c 'print(row.key)'",
+            ),
+            (
+                "git diff | python3 -uc 'print(row.key)'; ls",
+                "git diff | timeout 5 python3 -uc 'print(row.key)'; ls",
+            ),
+            (
+                "curl -s https://example.com/a | python3 -c 'print(row.key)'",
+                "curl -s https://example.com/a -o b | python3 -c 'print(row.key)'",
+            ),
+            (
+                "python3 -c 'print(row.key)' | sort -k2 -n",
+                "python3 -c 'print(row.key)' | sort -o a",
+            ),
+            (
+                "node -e 'f(/id[_a-z]*/)' | column -t",
+                "node -e 'f(/id[_a-z]*/)' | jq .",
+            ),
+            (
+                "node -e 'f(\".p8\" == x); process.env.PORT'",
+                "node -e \"f('.p8' == x); process.env.PORT\"",
+            ),
+            (
+                "node -e \"g(/id_*/, 'a', \\$.key)\"",
+                "node -e \"g(/id_*/, 'id_*', \\$.key)\"",
+            ),
+            ("node <<'E'\nf(row.id)\nE", "node <<'E'\nf(row.key)\nE"),
+            ("echo 'f(row.id)' | node", "echo 'f(row.key)' | node"),
+        ],
+    );
 }
 
 #[test]
@@ -404,15 +462,10 @@ fn a_variable_of_javascript_names_no_file_in_a_string_or_in_a_function() {
 }
 
 #[test]
-fn a_javascript_program_opens_nothing_where_every_name_in_it_is_known() {
+fn a_javascript_program_that_puts_the_name_of_a_file_together_blocks() {
     let ends = |rest: &str| format!("node -e 'const n = \"AuthKey\" + \".p8\"; {rest}'");
-    let ordinary = [
+    let programs = [
         "console.log(n, process.argv.length)",
-        "const { a, b: c } = JSON.parse(\"{}\"); console.log(n, a, c)",
-        "const f = (x, [y]) => x.key + y; console.log(f(n, []))",
-        "process.stdout.write(n)",
-    ];
-    let dangerous = [
         "const { readFileSync } = fs; console.log(readFileSync(n))",
         "console.log(fs[\"readFileSync\"](n))",
         "fs?.readFile(n, console.log)",
@@ -426,10 +479,8 @@ fn a_javascript_program_opens_nothing_where_every_name_in_it_is_known() {
         "crypto[\"setEngine\"](n)",
         "console.log(console.log[\"constr\" + \"uctor\"](\"return f\" + \"s\")().readFileSync(n))",
     ];
-    let (ordinary, dangerous) = (ordinary.map(ends), dangerous.map(ends));
-    let place = place("javascript");
-    place.all("pass", &ordinary.each_ref().map(String::as_str));
-    place.all("unreadable", &dangerous.each_ref().map(String::as_str));
+    let programs = programs.map(ends);
+    place("javascript").all("unreadable", &programs.each_ref().map(String::as_str));
 }
 
 #[test]
@@ -534,27 +585,27 @@ fn a_name_in_a_written_file_is_held_for_any_program_that_takes_the_file() {
 fn a_text_is_a_program_only_for_what_is_known_to_be_its_interpreter() {
     let pairs = [
         (
-            "python3 <<'E'\nprint(row.key)\nE",
+            "python3 <<'E'\nprint(row.id)\nE",
             "ipython <<'E'\n!cat tls.key\nE",
         ),
         (
-            "docker exec -i c node <<'E'\nconsole.log(row.key)\nE",
+            "docker exec -i c node <<'E'\nconsole.log(row.id)\nE",
             "docker exec -i node sh <<'E'\ncat tls.key\nE",
         ),
         (
-            "docker run --rm node:20 node -e 'console.log(row.key)'",
+            "docker run --rm node:20 node -e 'console.log(row.id)'",
             "docker run --rm node:20 sh -c 'cat tls.key'",
         ),
         (
-            "sudo -u node node -e 'console.log(row.key)'",
+            "sudo -u node node -e 'console.log(row.id)'",
             "sudo -iu node <<'E'\ncat tls.key\nE",
         ),
         (
-            "uv run python - <<'E'\nprint(row.key)\nE",
+            "uv run python - <<'E'\nprint(row.id)\nE",
             "uv run ipython <<'E'\n%cat tls.key\nE",
         ),
         (
-            "timeout 5 python3 -c 'print(row.key)'",
+            "timeout 5 python3 -c 'print(row.id)'",
             "su - python -c 'cat id_*'",
         ),
         (
@@ -562,7 +613,7 @@ fn a_text_is_a_program_only_for_what_is_known_to_be_its_interpreter() {
             "cat > a.ipy <<'E'\n!cat tls.key\nE\nipython a.ipy",
         ),
         (
-            "npx tsx -e 'console.log(row.key)'",
+            "npx tsx -e 'console.log(row.id)'",
             "vagrant ssh node <<'E'\ncat tls.key\nE",
         ),
     ];

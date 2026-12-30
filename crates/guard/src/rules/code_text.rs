@@ -4,9 +4,7 @@
 //! its ending, its first line or the command that runs it. Any other text only
 //! talks about code, whatever words it holds.
 
-mod direct;
-
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use cmdfacts::text::{basename, holds, is_name_byte, is_one_of, name_len};
@@ -128,12 +126,6 @@ impl Language {
     }
 }
 
-// Whether a program of this name reads nothing but its language: `ipython` also
-// takes lines for a shell.
-fn is_interpreter(name: &[u8]) -> bool {
-    Language::of_program(name).is_some() && !name.starts_with(b"ipython")
-}
-
 /// Whether a text names a program that could run a file for its name.
 pub(crate) fn names_interpreter(text: &[u8]) -> bool {
     Language::named_in(text).is_some()
@@ -152,8 +144,6 @@ pub(crate) struct Code {
 #[derive(Default)]
 pub(crate) struct Codes {
     words: HashMap<*const Word, Code>,
-    /// The words that nothing but their interpreter gets.
-    direct: HashSet<*const Word>,
     /// Whether the command may also run a file of code that it writes.
     pub runs_files: bool,
 }
@@ -192,15 +182,9 @@ impl Codes {
             }
         }
         Codes {
-            direct: direct::of(script, text, &finder),
             words: finder.words,
             runs_files: finder.runs_files,
         }
-    }
-
-    /// Whether a text goes to its interpreter and nowhere else.
-    pub fn is_direct(&self, word: &Word) -> bool {
-        self.direct.contains(&std::ptr::from_ref(word))
     }
 
     pub fn get(&self, word: &Word) -> Option<Code> {
@@ -234,12 +218,6 @@ struct Finder<'a> {
 /// What an interpreter is given.
 struct Given<'a> {
     language: Language,
-    /// Whether it is that interpreter for sure. Else a word of the command only
-    /// has its name, which users, hosts and folders have too, or it also takes
-    /// lines for a shell, as `ipython` does.
-    is_known: bool,
-    /// The words behind its name.
-    args: Vec<&'a Word>,
     code: Vec<&'a Word>,
     file: Option<&'a Word>,
     reads_input: bool,
@@ -634,10 +612,7 @@ impl<'a> Finder<'a> {
         let mut unknown = None;
         if let Fact::Known(name) = &command.name {
             if let Some(language) = Language::of_program(name) {
-                return Some(Given {
-                    is_known: is_interpreter(name),
-                    ..given(language, &words, text, from_xargs)
-                });
+                return Some(given(language, &words, text, from_xargs));
             }
         } else {
             // `"$PYTHON" -c CODE`
@@ -662,16 +637,7 @@ impl<'a> Finder<'a> {
                     is_one.then(|| Language::named_in(&raw))?
                 }
             };
-            // `docker run python:3 python3 -c CODE`
-            let is_sure = |at: usize| {
-                let word = words.get(at).and_then(|w| literal(w));
-                word.is_some_and(|word| is_interpreter(basename(word)))
-                    && starts(command, &words[..at])
-            };
-            Some(Given {
-                is_known: is_sure(at) || is_sure(at + 1),
-                ..given(language?, &words[at + 1..], text, from_xargs)
-            })
+            Some(given(language?, &words[at + 1..], text, from_xargs))
         });
         // `p=python3; $p -c CODE`
         named.or_else(|| by_uv(command, &words)).or_else(|| {
@@ -679,29 +645,6 @@ impl<'a> Finder<'a> {
             Some(given(of_nodes(nodes, around)?, words, text, from_xargs))
         })
     }
-}
-
-// Whether a command starts the program behind these words of it for sure:
-// `docker exec -i c python3`, `uv run python`. An option may take that word.
-fn starts(command: &Command, words: &[&Word]) -> bool {
-    let Fact::Known(name) = &command.name else {
-        return false;
-    };
-    let words: Vec<_> = words.iter().map(|w| literal(w).unwrap_or(b"-")).collect();
-    let is_value = words
-        .last()
-        .is_some_and(|w| w.starts_with(b"-") && !is_one_of(w, "-- -y --yes"));
-    let has = |word: &[u8]| words.iter().any(|w| *w == word);
-    !is_value
-        && match &name[..] {
-            // One that stays keeps the output: `docker logs c`.
-            b"docker" | b"podman" | b"nerdctl" | b"kubectl" | b"oc" => {
-                has(b"exec") || has(b"run") && has(b"--rm")
-            }
-            b"uv" | b"poetry" | b"pipenv" | b"pdm" | b"rye" | b"hatch" => has(b"run"),
-            b"npx" | b"bunx" | b"pnpx" => true,
-            _ => false,
-        }
 }
 
 // `uv run -` and `uv run --script FILE` start python, which no word names.
@@ -728,8 +671,6 @@ fn by_uv<'a>(command: &Command, words: &[&'a Word]) -> Option<Given<'a>> {
     let reads_input = matches!(literal(first), Some(b"-" | b"/dev/stdin"));
     (is_script || reads_input).then(|| Given {
         language: Python,
-        is_known: true,
-        args: [first].into_iter().chain(words).collect(),
         code: Vec::new(),
         file: Some(first).filter(|_| !reads_input),
         reads_input,
@@ -771,8 +712,6 @@ fn given<'a>(language: Language, words: &[&'a Word], text: &[u8], from_xargs: bo
     let options = language.options();
     let mut given = Given {
         language,
-        is_known: false,
-        args: words.to_vec(),
         code: Vec::new(),
         file: None,
         reads_input: false,
