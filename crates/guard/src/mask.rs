@@ -8,7 +8,7 @@ use regex::Regex;
 use secret_filter::{Found, Origin, secret_values};
 use serde_json::{Map, Value};
 
-use crate::secrets::{Error, Scanner};
+use crate::secrets::{Error, Scanner, readable};
 use crate::starts::Starts;
 use crate::tools::is_figma_key;
 
@@ -130,7 +130,8 @@ impl Scanner {
         known: &KnownValues,
     ) -> Result<Option<(Vec<u8>, Sources)>, Error> {
         let found = self.find_in_output(text, &known.values)?;
-        let ranges = with_copies(text, &found, known)?;
+        let parts = self.find_parts(text, &found)?;
+        let ranges = with_copies(text, &found, &parts, known)?;
         Ok((!ranges.is_empty()).then(|| (replace(text, 0, &ranges), known.sources(&found))))
     }
 
@@ -155,12 +156,10 @@ impl Scanner {
                 .find_iter(&joined)
                 .map(|field| field.range())
                 .collect();
-            found.retain(|item| {
-                let mut around = fields.iter();
-                !around.any(|field| field.contains(&item.start) && item.end <= field.end)
-            });
+            found.retain(|item| !lies_in_one(&fields, item.start, item.end));
         }
-        let ranges = with_copies(joined.as_bytes(), &found, &known.values)?;
+        let parts = self.find_parts(joined.as_bytes(), &found)?;
+        let ranges = with_copies(joined.as_bytes(), &found, &parts, &known.values)?;
 
         let mut start = 0;
         let outcome = change(leaves, |text| {
@@ -381,12 +380,20 @@ fn host_word(path: &[Step<'_>], text: &str) -> Option<bool> {
     Some(words.contains(&text))
 }
 
+/// Whether all of `start..end` lies in one of the fields, which stand in their order.
+fn lies_in_one(fields: &[Range<usize>], start: usize, end: usize) -> bool {
+    let next = fields.partition_point(|field| field.end < end);
+    fields.get(next).is_some_and(|field| field.start <= start)
+}
+
 /// Adds every other place where one of the found values stands. A command often
 /// prints a value a second time without the name that gave it away. The places of
-/// the `known` values are all there already.
-fn with_copies(
+/// the `known` values are all there already. The `parts` of the found values can
+/// stand alone in another place too.
+fn with_copies<'a>(
     text: &[u8],
-    found: &[Found],
+    found: &'a [Found],
+    parts: &'a [Found],
     known: &KnownValues,
 ) -> Result<Vec<Range<usize>>, Error> {
     let mut ranges = merge(found.iter().map(|item| item.start..item.end).collect());
@@ -395,9 +402,15 @@ fn with_copies(
         let mut literals = item.literals.iter();
         literals.any(|i| known.values[*i].as_bytes() == value)
     };
-    let found: Vec<&Found> = found.iter().filter(|item| !is_known(item)).collect();
+    let to_read = |found: &'a [Found]| {
+        (found.iter().zip(readable(found)))
+            .filter(|(item, is_readable)| *is_readable && !is_known(item))
+            .map(|(item, _)| item)
+    };
+    let found: Vec<&Found> = to_read(found).collect();
     // Two rules can take another part of one value each.
-    let values = found.iter().map(|item| &text[item.start..item.end]);
+    let values =
+        (found.iter().copied().chain(to_read(parts))).map(|item| &text[item.start..item.end]);
     let is_word = |value: &[u8]| value.iter().all(u8::is_ascii_alphabetic);
     let is_short_mix = |value: &[u8]| {
         let has = |kind: fn(&u8) -> bool| value.iter().any(kind);
@@ -567,6 +580,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::tests::assert_in_proportion;
 
     fn with_zone_rule() -> Scanner {
         let mut scanner = Scanner::default();
@@ -627,6 +641,102 @@ mod tests {
     /// A value with a digit. Without one, only a copy that stands apart goes.
     fn made(number: u32) -> String {
         fake("generic-api-key", seed() + number).value().to_owned()
+    }
+
+    #[test]
+    fn values_in_each_other_take_time_in_proportion_and_the_last_has_copies() {
+        let (scanner, value) = (Scanner::default(), made(0));
+        assert_in_proportion(1_500, |names| {
+            let line = format!("{}token:{value}", "token:7&".repeat(names));
+            let masked = scanner.mask_text(format!("{line}\ngot {value}").as_bytes(), &{
+                KnownValues::default()
+            });
+            let (masked, _) = masked.unwrap().expect("the line holds secrets");
+            assert!(masked.ends_with(b"\ngot [REDACTED]"), "seed {}", seed());
+        });
+    }
+
+    #[test]
+    fn what_stands_before_an_ampersand_has_copies_too() {
+        let (scanner, value) = (Scanner::default(), made(0));
+        let known = KnownValues::default();
+        let masked = |text: &str| {
+            let masked = scanner.mask_text(text.as_bytes(), &known).unwrap();
+            // Empty if it holds no secret, which no line here may be.
+            String::from_utf8(masked.map_or(Vec::new(), |(text, _)| text)).unwrap()
+        };
+        for line in [
+            "GET /files/7?token=VALUE&download HTTP/1.1",
+            "https://h.example/files/7?token=VALUE&inline&page=1",
+            "https://h.example/files/7?token=VALUE&inline&raw&download#top",
+            "https://h.example/files/7?token=VALUE&...",
+            r#"{"url":"https://h.example/f?access_token=VALUE&raw","status":200}"#,
+            r#"{"url":"https://h.example/f?access_token=VALUE\u0026raw","status":200}"#,
+            "next=https%3A%2F%2Fh.example%2Fcb%3Ftoken%3DVALUE%26download",
+            "next=https%253A%252F%252Fh.example%252Fcb%253Ftoken%253DVALUE%2526inline%2526raw",
+            "https://h.example/files/7?token=VALUE%26inline&raw",
+            r#"{"url":"https://h.example/login?next=%2Fcb%3Ftoken%3DVALUE\u0026embed"}"#,
+            r#"{"url":"https://h.example/login?next=%2Fcb%3Ftoken%3DVALUE\U0026embed"}"#,
+            r#"{"m":"{\"url\":\"/login?next=%2Fcb%3Ftoken%3DVALUE\\u0026embed\"}"}"#,
+            r#"{"url":"https://h.example/login?next=%2Fcb%3Ftoken%3DVALUE\x26embed"}"#,
+            r"next=%2Fcb%3Ftoken\u003dVALUE\u002526embed",
+            "next=%2Flogin%3Fnext%3D%252Fcb%253Ftoken%253DVALUE%5Cu0026embed",
+            "next=%2Flogin%3Fnext%3D%252Fcb%253Ftoken%253DVALUE%5c%5cu0026embed",
+            "sent token: VALUE&next",
+            "token:VALUE&page:2",
+            "password:\nVALUE&next",
+        ] {
+            let other = format!("?token={}&raw{}", made(1), "\nline".repeat(20));
+            for before in ["", &other] {
+                let text = line.replace("VALUE", &value);
+                let masked = masked(&format!(
+                    "{before}\n{text}\n\nThe next part\n\n\nsession {value} opened"
+                ));
+                let copy = masked.ends_with("\nsession [REDACTED] opened");
+                assert!(copy, "{line}, seed {}", seed());
+            }
+        }
+        let url = format!("https://h.example/files/7?token={value}&download");
+        let mut result = json!([url, ["one", "two"], format!("session {value} opened")]);
+        scanner.mask_result(&mut result, &Known::default()).unwrap();
+        assert_eq!(result[2], "session [REDACTED] opened", "seed {}", seed());
+
+        // The whole value has copies too, and so has one with an encoded `&` of its own.
+        let two = format!("{value}%26{}", made(1));
+        for (value, copy) in [
+            (&value, &format!("{value}&download")),
+            (&two, &two),
+            (&two, &value),
+        ] {
+            let line = format!("GET /files/7?token={value}&download");
+            let masked = masked(&format!(
+                "{line}\n\nThe next part\n\n\nsession {copy} opened"
+            ));
+            let is_masked = masked.ends_with("\nsession [REDACTED] opened");
+            assert!(is_masked, "seed {}", seed());
+        }
+
+        // What is no value alone has no copies.
+        for (line, word) in [
+            ("password: required&x9", "required"),
+            (
+                "signing_key: /etc/app/settings.conf&x9",
+                "/etc/app/settings.conf",
+            ),
+        ] {
+            let masked = masked(&format!("{line}\n\nThe next part\n\n\nread {word} again"));
+            assert!(masked.ends_with(&format!("\nread {word} again")), "{line}");
+        }
+    }
+
+    #[test]
+    fn many_figma_fields_take_time_in_proportion() {
+        assert_in_proportion(10_000, |count| {
+            let fields: Vec<_> = (0..count).map(|n| n * 40..n * 40 + 30).collect();
+            let starts = std::hint::black_box(0..count).map(|n| n * 40 + 5);
+            assert!(starts.clone().all(|at| lies_in_one(&fields, at, at + 25)));
+            assert!(!starts.clone().any(|at| lies_in_one(&fields, at, at + 26)));
+        });
     }
 
     #[test]

@@ -15,8 +15,10 @@
 //! built-in one found.
 
 mod config;
+mod parts;
 mod prose;
 
+use std::cmp::Reverse;
 use std::fmt;
 use std::fs;
 use std::io::ErrorKind;
@@ -27,7 +29,7 @@ use std::time::{Duration, Instant};
 
 use secret_filter::{Class, Filter, FindOptions, Found, MAX_INPUT_BYTES, Origin};
 
-use crate::lockfile::Kind;
+use crate::lockfile::{Checksums, Kind};
 
 /// Why a check did not finish. It never means that nothing was found.
 #[derive(Debug)]
@@ -74,8 +76,10 @@ fn beside_names() -> Filter {
     // The words of the names, with what may stand before and behind them.
     const NAME: &str = r"[\w.-]*(?:passw(?:or)?d|passphrase|db[_-]?pass|secret|token|(?:secret|session|api|access|private|signing|encryption)[_-]?key|credential|bearer|webhook|[_-](?:pat|pwd))(?:[_-][a-z0-9]+)*";
     const KEYWORDS: &str = r#"["passw", "passphrase", "dbpass", "db_pass", "db-pass", "secret", "token", "sessionkey", "session_key", "session-key", "apikey", "api_key", "api-key", "accesskey", "access_key", "access-key", "privatekey", "private_key", "private-key", "signingkey", "signing_key", "signing-key", "encryptionkey", "encryption_key", "encryption-key", "credential", "bearer", "webhook", "_pat", "-pat", "_pwd", "-pwd"]"#;
-    // A word that looks like a value, in the same line or the two below it.
-    const NEARBY: &str = r"[^\n]{0,160}?(?:\n[^\n]{0,80}?){0,2}(?:^|[^\w@#$%^&*!+/.=-])((?:[\w@#$%^&*!+./=-]*(?:[a-z][\w@#$%^&*!+.=-]*[0-9]|[0-9][\w@#$%^&*!+.=-]*[a-z]|[a-z0-9][@#$%^&*!][a-z0-9])[\w@#$%^&*!+/=-]*)|[a-z]{3,}[@#$%^*]+|[@#$%^*]+[a-z]{3,}|(?-i:[A-Za-z]*(?:[a-z][A-Z]{2}|[a-z][A-Z][a-z][A-Z])[A-Za-z]*)|#[0-9]{7,}|[0-9](?:\.?[0-9]){3,})(?:[^\w@#$%^&*+/-]|$)";
+    // The way to a word in the same line or the two below it.
+    const NEARBY: &str = r"[^\n]{0,160}?(?:\n[^\n]{0,80}?){0,2}(?:^|[^\w@#$%^&*!+/.=-])";
+    // A word that looks like a value.
+    const MIXED: &str = r"((?:[\w@#$%^&*!+./=-]*(?:[a-z][\w@#$%^&*!+.=-]*[0-9]|[0-9][\w@#$%^&*!+.=-]*[a-z]|[a-z0-9][@#$%^&*!][a-z0-9])[\w@#$%^&*!+/=-]*)|[a-z]{3,}[@#$%^*]+|[@#$%^*]+[a-z]{3,}|(?-i:[A-Za-z]*(?:[a-z][A-Z]{2}|[a-z][A-Z][a-z][A-Z])[A-Za-z]*)|#[0-9]{7,}|[0-9](?:\.?[0-9]){3,})(?:[^\w@#$%^&*+/-]|$)";
     // The sounds between the vowels of a word: one, or some that stand together in English.
     const SOUNDS: &str = "(?:b(?:[dhjlmpqrst]|cl|gr|str)|c(?:[chklrst]|gr|hn|kgr|kl|kp|ks|kst|kt|kw|tl|tr|ts)|d(?:[bdgjlmnrsvw]|dl|dr)|f(?:[flrst]|tw)|g(?:[ghlmnrs]|gl|gr|hl|ht|htl|nm)|k[bfmns]|l(?:[cdfghklnprstv]|dl|dr|ds|gr|lb|ls|pf|ph|th|thz|ts)|m(?:[bdmps]|ns|pl|pr|pt|pts)|n(?:[bcdfghjklmnrstvw]|ch|chr|cl|cr|ct|dl|dp|dr|ds|gl|gr|gs|gth|kn|sf|sh|sl|sp|st|str|th|tl|tm|tr|ts|tt)|p(?:[cdhlmprst]|gr|hs|pl|pr|str|ts)|r(?:[bcdfghklmnprstvw]|ch|dc|dl|dpr|ds|dw|kd|kfl|kl|ks|lp|ms|ns|ph|pr|sc|sh|st|tc|th|tm|tpr|ts|wr)|s(?:[chklmnprstw]|ch|cr|hb|pl|sf|sl|sw|tgr|tl|tn|tr|ts)|t(?:[bcfhlprstw]|ch|hm|hr|tl|tr)|w(?:[hlnrs]|nl|nw)|x(?:[chmpt]|cl|pl|pr|tr|ts)|[b-df-hj-np-tv-z])";
     let word = format!("(?:{SOUNDS}?(?:[aeiouy]{{1,3}}{SOUNDS})*[aeiouy]{{1,3}}{SOUNDS}?)");
@@ -83,6 +87,7 @@ fn beside_names() -> Filter {
         .replace("ALLOWED", include_str!("secrets/no-values.toml"))
         .replace("SAID", &word)
         .replace("NEARBY", NEARBY)
+        .replace("MIXED", MIXED)
         .replace("KEYWORDS", KEYWORDS)
         .replace("NAME", NAME);
     Filter::with_configs(&[&rules]).expect("the rules of this crate can be read")
@@ -111,9 +116,41 @@ pub(crate) fn is_guess(found: &Found) -> bool {
     found.origin != Origin::RuleFile && found.class != Class::Key
 }
 
-fn is_checksum(text: &[u8], path: Option<&str>, found: &Found) -> bool {
-    let lockfile = path.and_then(Kind::of);
-    lockfile.is_some_and(|kind| kind.is_checksum(text, found.start, found.end))
+/// How many found values over the start of a long one leave it unread.
+const MOST_OVER: usize = 16;
+const LONG_VALUE: usize = 100;
+
+/// Tells for each finding whether its value may be read once more.
+///
+/// Thousands of values can lie in each other, each up to the end of a long line, as
+/// in `token:a&token:b&`. To read every one would take the square of its length. So
+/// a long value does not count where `MOST_OVER` others go on over its start, and all
+/// that count hold each byte of the text only so many times.
+pub(crate) fn readable(found: &[Found]) -> Vec<bool> {
+    let place = |at: usize| (found[at].start, Reverse(found[at].end));
+    let mut order: Vec<usize> = (0..found.len()).collect();
+    order.sort_by_key(|at| place(*at));
+    let mut readable = vec![true; found.len()];
+    // The ends of the long values that count and go on.
+    let mut over: Vec<usize> = Vec::with_capacity(MOST_OVER);
+    let mut last = None;
+    for at in order {
+        let Found { start, end, .. } = found[at];
+        // Two rules can find one value.
+        if let Some(last) = last.filter(|last| place(*last) == place(at)) {
+            readable[at] = readable[last];
+            continue;
+        }
+        last = Some(at);
+        if end - start > LONG_VALUE {
+            over.retain(|end| *end > start);
+            readable[at] = over.len() < MOST_OVER;
+            if readable[at] {
+                over.push(end);
+            }
+        }
+    }
+    readable
 }
 
 /// Where a secret value is.
@@ -259,7 +296,10 @@ impl Scanner {
         let options = FindOptions::default();
         let mut found = find(&self.filter, text, &options)?;
         let added = self.find_added(text, &options, &mut found);
-        found.retain(|item| blocks(item) && !is_checksum(text, path, item));
+        let mut checksums = path.and_then(|path| Checksums::of(path, text));
+        let mut is_checksum =
+            |item: &Found| (checksums.as_mut()).is_some_and(|sums| sums.hold(item.start, item.end));
+        found.retain(|item| blocks(item) && !is_checksum(item));
         found.sort_by_key(|item| item.start);
         Ok((found, added))
     }
@@ -292,13 +332,19 @@ impl Scanner {
             literals: &known,
             ..FindOptions::default()
         };
-        let mut found = find(&self.filter, text, &options)?;
+        let mut found = self.find_built_in(text, &options)?;
+        self.find_added(text, &FindOptions::default(), &mut found)?;
+        Ok(found)
+    }
+
+    /// The same without the rules of the rule files.
+    fn find_built_in(&self, text: &[u8], options: &FindOptions<'_>) -> Result<Vec<Found>, Error> {
+        let mut found = find(&self.filter, text, options)?;
         if let Some(filter) = &self.for_output {
             found.extend(find(filter, text, &FindOptions::default())?);
         }
         let beside_names = self.beside_names.get_or_init(beside_names);
         found.extend(find(beside_names, text, &FindOptions::default())?);
-        self.find_added(text, &FindOptions::default(), &mut found)?;
         Ok(found)
     }
 
@@ -334,10 +380,11 @@ impl Scanner {
         for item in &mut found {
             item.line = lines.get(item.line - 1).copied().unwrap_or(item.line);
         }
+        let mut checksums = path.and_then(|path| Checksums::of(path, text));
+        let mut is_checksum =
+            |item: &Found| (checksums.as_mut()).is_some_and(|sums| sums.hold(item.start, item.end));
         found.retain(|item| {
-            blocks(item)
-                && !is_checksum(text, path, item)
-                && !ignored.covers(path.unwrap_or_default(), item)
+            blocks(item) && !is_checksum(item) && !ignored.covers(path.unwrap_or_default(), item)
         });
         Ok((found, added))
     }
@@ -404,8 +451,10 @@ fn find(filter: &Filter, text: &[u8], options: &FindOptions<'_>) -> Result<Vec<F
         let mut found = found.map_err(|error| Error(error.to_string()))?;
         let mut values = prose::Values::default();
         let mut beside = Vec::new();
+        let mut readable = readable(&found).into_iter();
         found.retain(|item| {
-            let says_no_value = prose::says_no_value(text, item, &mut values);
+            let is_readable = readable.next().expect("one for each finding");
+            let says_no_value = is_readable && prose::says_no_value(text, item, &mut values);
             // The name can belong to a value further on in its line.
             beside.extend(values.take_beside().into_iter().map(|word| Found {
                 start: word.start,

@@ -3,7 +3,7 @@ use std::fs;
 use secret_filter_fake::{Fake, fake, seed};
 
 use super::*;
-use crate::tests::Folder;
+use crate::tests::{Folder, assert_in_proportion};
 
 fn rules(found: Result<Vec<Found>, Error>) -> Vec<String> {
     let found = found.unwrap_or_else(|error| panic!("{error}"));
@@ -606,20 +606,40 @@ fn the_time_of_a_long_line_grows_with_its_length() {
     for (part, is_found) in [
         ("password: must be changed, and so on. ", false),
         ("password: must be changed to utf8 or so. ", true),
+        // without a blank, and also behind a name with another word
+        ("token=is:2026:token=is:2026:token=is:2026:", true),
+        ("token=ab:token=is:2026:token=ab=token=is:2026:", true),
+        // each value goes on to the end of the line
+        ("token:7&token:7&token:7&token:7&", true),
+        ("token%3A7%26token%3A7%26token%3A7%26", true),
     ] {
-        let time = |names: usize| {
+        println!("{part}");
+        assert_in_proportion(1_500, |names| {
             let text = part.repeat(names);
-            let run = || {
-                let start = std::time::Instant::now();
-                let found = scanner.find_in_output(text.as_bytes(), &[]).unwrap();
-                assert_eq!(!found.is_empty(), is_found);
-                start.elapsed()
-            };
-            (0..3).map(|_| run()).min().unwrap()
-        };
-        let (short, long) = (time(1_500), time(12_000));
-        assert!(long < short * 24, "{part}: {short:?} and {long:?}");
+            let found = scanner.find_in_output(text.as_bytes(), &[]).unwrap();
+            assert_eq!(!found.is_empty(), is_found);
+        });
     }
+}
+
+#[test]
+fn values_in_each_other_are_read_only_so_many_times() {
+    let scanner = Scanner::default();
+    let read = |names: usize| {
+        let text = "token:7&".repeat(names);
+        let found = scanner.find_in_output(text.as_bytes(), &[]).unwrap();
+        let bytes = found.iter().zip(readable(&found));
+        let bytes = bytes.map(|(item, is_readable)| match is_readable {
+            true => item.end - item.start,
+            false => 0,
+        });
+        let all: usize = found.iter().map(|item| item.end - item.start).sum();
+        (bytes.sum::<usize>(), all, text.len())
+    };
+    let (bytes, all, _) = read(12);
+    assert_eq!(bytes, all);
+    let (bytes, all, len) = read(4_000);
+    assert!(bytes < len * 100 && len * 1_000 < all, "{bytes} of {all}");
 }
 
 // Whether output hides the whole value in the place of VALUE, and a prompt stops.
@@ -835,6 +855,108 @@ fn a_configuration_leaves_files_out_by_their_path_in_a_repository() {
         assert_eq!(scanner.excludes_path(path).unwrap(), is_left_out, "{path}");
         let found = in_repository(&scanner, "mine-1", path, &none);
         assert_eq!(found.is_empty(), is_left_out, "{path}");
+    }
+}
+
+#[test]
+fn letters_behind_the_sign_of_a_password_are_no_name_in_code() {
+    let like_code = regex::Regex::new("^[^@]*[0-9][^@]*@[a-z]+[A-Z]+[a-z]*$").unwrap();
+    let mut made = (seed()..).map(|seed| fake("url-login-with-at", seed));
+    let made = made.find(|made| like_code.is_match(made.value())).unwrap();
+    let scanner = Scanner::default();
+    for text in ["`API_KEY=` VALUE", "password: \"\"\nVALUE"] {
+        assert!(finds_value(&scanner, text, made.value()), "{made:?} {text}");
+    }
+}
+
+#[test]
+fn a_value_behind_one_quote_is_read_to_its_end() {
+    let scanner = Scanner::default();
+    let (halves, made) = (
+        fake("sidekiq-sensitive-url", seed()),
+        fake("password", seed()),
+    );
+    for (text, value) in [
+        ("API_KEY=\" VALUE", halves.value()),
+        ("password: \"\nVALUE for the server", made.value()),
+        ("password: \"\nthen VALUE for the server", made.value()),
+        ("API_KEY=` VALUE\nnext line", halves.value()),
+        // the quote is a part of the value
+        ("password: \"ab\"VALUE", made.value()),
+        ("password=`\na1b`VALUE", made.value()),
+    ] {
+        assert!(finds_value(&scanner, text, value), "{made:?} {text}");
+    }
+}
+
+#[test]
+fn a_value_is_found_in_usual_formats_and_its_neighbours_stay() {
+    let scanner = Scanner::default();
+    let (value, mixed) = values();
+    for text in [
+        // JSON
+        "{\"user\": \"app\", \"password\": \"VALUE\", \"port\": 5432}",
+        "{\n  \"token\": \"VALUE\",\n  \"email\": \"app1@mail.example\"\n}",
+        "{\"api_key\":\"VALUE\",\"region\":\"eu-west-1\"}",
+        // YAML
+        "db:\n  password: VALUE\n  port: 5432",
+        "client_secret: 'VALUE'\nimage: app:1.2.3",
+        // a log
+        "2026-01-02T03:04:05Z INFO login token=VALUE user=app1",
+        "[warn] access_key: VALUE, retry 3 of 5",
+        // a diff
+        "@@ -1,2 +1,2 @@\n-DB_PASSWORD=\n+DB_PASSWORD=VALUE\n HOST=db1.example",
+        "+  \"secret\": \"VALUE\",\n   \"commit\": \"1a2b3c4\"",
+    ] {
+        for value in [value.value(), mixed.value()] {
+            assert!(finds_value(&scanner, text, value), "{text}");
+            let text = text.replace("VALUE", value);
+            let found = scanner.find_in_output(text.as_bytes(), &[]).unwrap();
+            let is_value = |item: &Found| &text[item.start..item.end] == value;
+            assert!(found.iter().all(is_value), "{text}");
+        }
+    }
+}
+
+#[test]
+fn text_behind_a_quoted_value_is_no_value() {
+    let scanner = Scanner::default();
+    for text in [
+        "\"password\": \"password\",\n\"email\": \"user1@mail.example\"",
+        "secret: 'secret',\nalg: 'HS256'",
+        "password = \"password\"\n\ndef assertUserInDBSession(self):",
+        "if (starts(part, \"password=\")) {\n\tfree(password);\n\tpassword = copy(\"\");",
+    ] {
+        let found = scanner.find_in_output(text.as_bytes(), &[]).unwrap();
+        let line = text.find('\n').unwrap();
+        assert!(found.iter().all(|item| item.end <= line), "{text}");
+    }
+    let made = fake("password", seed());
+    for text in ["`API_KEY=`empty `\n`VALUE", "\"password\": \"\", VALUE"] {
+        assert!(finds_value(&scanner, text, made.value()), "{made:?} {text}");
+    }
+}
+
+#[test]
+fn a_value_in_a_note_or_after_another_value_is_found() {
+    let scanner = Scanner::default();
+    let (made, (_, mixed)) = (fake("password", seed()), values());
+    for text in [
+        "API_TOKEN=ab== ` VALUE for the server",
+        "password: (staging VALUE)",
+        "password: [VALUE, until May]",
+        "API_TOKEN=first `\n` VALUE",
+    ] {
+        for value in [made.value(), mixed.value()] {
+            assert!(finds_value(&scanner, text, value), "{made:?} {text}");
+        }
+    }
+    for text in [
+        "password: (the one of the staging server)",
+        "PASSWORD_HASHERS=[\"app.hashers.MD5PasswordHasher\"]",
+    ] {
+        let found = scanner.find_in_output(text.as_bytes(), &[]).unwrap();
+        assert!(found.is_empty(), "{text}");
     }
 }
 

@@ -1,7 +1,9 @@
 //! Tells the checksums of a lockfile from secrets.
 
+use std::ops::Range;
 use std::sync::LazyLock;
 
+use memchr::{memchr, memrchr};
 use regex::bytes::Regex;
 
 /// The lockfiles, and where the checksum stands in a line of each: the first
@@ -39,23 +41,68 @@ impl Kind {
         let name = path.rsplit('/').next()?;
         CHECKSUMS.iter().position(|row| row.0 == name).map(Kind)
     }
+}
 
-    /// Whether all of `start..end` belongs to checksums.
-    pub fn is_checksum(self, text: &[u8], start: usize, end: usize) -> bool {
-        // A lockfile can be long, and a checksum is on one line.
-        let from = text[..start].iter().rposition(|b| *b == b'\n');
-        let from = from.map_or(0, |at| at + 1);
-        let to = text[end..].iter().position(|b| *b == b'\n');
-        let to = to.map_or(text.len(), |at| end + at);
-        let found = PATTERNS[self.0].captures_iter(&text[from..to]);
-        let mut checksums = found.filter_map(|line| line.get(1));
-        checksums.any(|sum| from + sum.start() <= start && end <= from + sum.end())
+/// The checksums in the text of a lockfile. It keeps those of the last line, because
+/// a lockfile can be a single one, and nothing may read it for each value.
+pub struct Checksums<'a> {
+    kind: Kind,
+    text: &'a [u8],
+    line: Range<usize>,
+    places: Vec<Range<usize>>,
+}
+
+impl<'a> Checksums<'a> {
+    /// None if `path` names no lockfile.
+    pub fn of(path: &str, text: &'a [u8]) -> Option<Self> {
+        let mut checksums = Checksums {
+            kind: Kind::of(path)?,
+            text,
+            line: 0..0,
+            places: Vec::new(),
+        };
+        checksums.read_line(0);
+        Some(checksums)
+    }
+
+    fn read_line(&mut self, at: usize) {
+        let from = memrchr(b'\n', &self.text[..at]).map_or(0, |at| at + 1);
+        let to = memchr(b'\n', &self.text[at..]).map_or(self.text.len(), |n| at + n);
+        let found = PATTERNS[self.kind.0].captures_iter(&self.text[from..to]);
+        let places = found.filter_map(|line| line.get(1));
+        self.places = places
+            .map(|sum| from + sum.start()..from + sum.end())
+            .collect();
+        self.line = from..to;
+    }
+
+    /// Whether all of `start..end` belongs to a checksum, which is on one line.
+    pub fn hold(&mut self, start: usize, end: usize) -> bool {
+        if !(self.line.start..=self.line.end).contains(&start) {
+            self.read_line(start);
+        }
+        let next = self.places.partition_point(|sum| sum.end < end);
+        self.places.get(next).is_some_and(|sum| sum.start <= start)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::assert_in_proportion;
+
+    #[test]
+    fn a_lockfile_of_one_line_takes_time_in_proportion() {
+        let field = format!("\"integrity\":\"sha512-{}==\",", "a1".repeat(43));
+        let first = "\"integrity\":\"".len();
+        assert_in_proportion(300, |fields| {
+            let text = field.repeat(fields);
+            let mut checksums = Checksums::of("package-lock.json", text.as_bytes()).unwrap();
+            for at in (first..text.len()).step_by(field.len()) {
+                assert!(checksums.hold(at, at + field.len() - first - 2));
+            }
+        });
+    }
 
     #[test]
     fn only_the_checksum_field_of_the_named_file_counts() {
@@ -85,9 +132,8 @@ mod tests {
             let text = format!("first line\n{}\nlast line", line.replace("VALUE", &value));
             let start = text.find(&value).unwrap();
             let is_checksum = |text: &str, start, end| {
-                Kind::of(path)
-                    .unwrap()
-                    .is_checksum(text.as_bytes(), start, end)
+                let checksums = Checksums::of(path, text.as_bytes());
+                checksums.unwrap().hold(start, end)
             };
             assert!(is_checksum(&text, start, start + value.len()), "{text}");
             // More than the checksum, and what stands before it in the line.
