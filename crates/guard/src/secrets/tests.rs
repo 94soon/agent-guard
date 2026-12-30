@@ -850,6 +850,25 @@ fn letters_behind_the_sign_of_a_password_are_no_name_in_code() {
 }
 
 #[test]
+fn text_behind_a_quoted_value_is_no_value() {
+    let scanner = Scanner::default();
+    for text in [
+        "\"password\": \"password\",\n\"email\": \"user1@mail.example\"",
+        "secret: 'secret',\nalg: 'HS256'",
+        "password = \"password\"\n\ndef assertUserInDBSession(self):",
+        "if (starts(part, \"password=\")) {\n\tfree(password);\n\tpassword = copy(\"\");",
+    ] {
+        let found = scanner.find_in_output(text.as_bytes(), &[]).unwrap();
+        let line = text.find('\n').unwrap();
+        assert!(found.iter().all(|item| item.end <= line), "{text}");
+    }
+    let made = fake("password", seed());
+    for text in ["`API_KEY=`empty `\n`VALUE", "\"password\": \"\", VALUE"] {
+        assert!(finds_value(&scanner, text, made.value()), "{made:?} {text}");
+    }
+}
+
+#[test]
 fn an_added_rule_ends_with_the_time_it_is_given() {
     let mut scanner = Scanner::default();
     scanner.add_rules("rules".to_owned(), ADDED).unwrap();
