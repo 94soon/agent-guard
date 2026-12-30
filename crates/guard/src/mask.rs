@@ -629,7 +629,9 @@ mod tests {
     }
 
     /// Masks `zone=VALUE` for each value and, in the last line, `copies`, where
-    /// no name stands before a value. Gives that line.
+    /// no name stands before a value. Gives that line. A made value may end in a
+    /// word such as `key`, and a rule reads what stands behind `key, ` as a value
+    /// with its full stop. So no comma stands before another value.
     fn copies_masked(values: &[&str], copies: &str) -> String {
         let text = format!("zone={}\n{copies}", values.join("\nzone="));
         let masked = with_zone_rule().mask_text(text.as_bytes(), &KnownValues::default());
@@ -658,7 +660,8 @@ mod tests {
 
     #[test]
     fn what_stands_before_an_ampersand_has_copies_too() {
-        let (scanner, value) = (Scanner::default(), made(0));
+        // Two kinds of signs at the end, whatever the seed gives.
+        let (scanner, value) = (Scanner::default(), format!("{}7x", made(0)));
         let known = KnownValues::default();
         let masked = |text: &str| {
             let masked = scanner.mask_text(text.as_bytes(), &known).unwrap();
@@ -742,8 +745,8 @@ mod tests {
     #[test]
     fn a_copy_in_another_line_without_a_name_goes() {
         let [a, b] = [0, 1].map(made);
-        let masked = copies_masked(&[&a, &b], &format!("got {b}, {a}.\nx{a}x"));
-        let expected = "got [REDACTED], [REDACTED].\nx[REDACTED]x";
+        let masked = copies_masked(&[&a, &b], &format!("got {b}; {a}.\nx{a}x {b},"));
+        let expected = "got [REDACTED]; [REDACTED].\nx[REDACTED]x [REDACTED],";
         assert!(masked == expected, "seed {}", seed());
     }
 
@@ -751,10 +754,11 @@ mod tests {
     fn a_value_that_is_part_of_another_goes_and_so_does_the_other() {
         let [a, b, c] = [0, 1, 2].map(made);
         let whole = format!("{a}{b}{c}");
-        let copies = format!("got {whole}, {b}.\n{a}{b} {b}{c}");
+        let copies = format!("got {whole}; {b}.\n{a}{b} {b}{c} {b},");
         for values in [[&*whole, &*b], [&*b, &*whole]] {
             let masked = copies_masked(values.as_slice(), &copies);
-            let expected = format!("got [REDACTED], [REDACTED].\n{a}[REDACTED] [REDACTED]{c}");
+            let first = "got [REDACTED]; [REDACTED].";
+            let expected = format!("{first}\n{a}[REDACTED] [REDACTED]{c} [REDACTED],");
             assert!(masked == expected, "seed {}", seed());
         }
     }
@@ -763,8 +767,9 @@ mod tests {
     fn values_that_start_alike_go_as_a_whole() {
         let [a, b, c] = [0, 1, 2].map(made);
         let [ab, ac] = [&b, &c].map(|end| format!("{a}{end}"));
-        let masked = copies_masked(&[&ab, &a, &ac], &format!("got {a}, {ab}, {ac}.\n{ac}{ab}"));
-        let expected = "got [REDACTED], [REDACTED], [REDACTED].\n[REDACTED][REDACTED]";
+        let copies = format!("got {a}; {ab}; {ac}.\n{ac}{ab},");
+        let masked = copies_masked(&[&ab, &a, &ac], &copies);
+        let expected = "got [REDACTED]; [REDACTED]; [REDACTED].\n[REDACTED][REDACTED],";
         assert!(masked == expected, "seed {}", seed());
         // The longer one is a part of a name here, and the shorter one is not.
         let values = [
@@ -801,9 +806,9 @@ mod tests {
     fn values_that_overlap_go_as_a_whole() {
         let [a, b, c, d] = [0, 1, 2, 3].map(made);
         let [ab, bc, cd] = [[&a, &b], [&b, &c], [&c, &d]].map(|[x, y]| format!("{x}{y}"));
-        let copies = format!("got {a}{b}{c}, {a}{b}{c}{d}.\n{bc}{d} {ab}{ab}");
+        let copies = format!("got {a}{b}{c}; {a}{b}{c}{d}.\n{bc}{d} {ab}{ab},");
         let masked = copies_masked(&[&ab, &bc, &cd], &copies);
-        let expected = "got [REDACTED], [REDACTED].\n[REDACTED] [REDACTED][REDACTED]";
+        let expected = "got [REDACTED]; [REDACTED].\n[REDACTED] [REDACTED][REDACTED],";
         assert!(masked == expected, "seed {}", seed());
     }
 
