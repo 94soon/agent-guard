@@ -4,7 +4,9 @@
 //! its ending, its first line or the command that runs it. Any other text only
 //! talks about code, whatever words it holds.
 
-use std::collections::HashMap;
+mod direct;
+
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use cmdfacts::text::{basename, holds, is_name_byte, is_one_of, name_len};
@@ -97,15 +99,7 @@ impl Language {
         // The line of a `printf` ends with `\n` as it is written.
         let line = line.split(|b| b"\n\\'\"".contains(b)).next()?;
         let is_uv = || holds(line, b"uv run").then_some(Python);
-        let language = Self::named_in(line).or_else(is_uv)?;
-        let mut words = line
-            .split(u8::is_ascii_whitespace)
-            .map(basename)
-            .filter(|word| !word.is_empty() && !is_one_of(word, "env -S"));
-        Some(Code {
-            is_known: words.next().is_some_and(is_interpreter),
-            ..in_file(language)
-        })
+        Self::named_in(line).or_else(is_uv).map(in_file)
     }
 
     fn options(self) -> Options {
@@ -152,28 +146,14 @@ pub(crate) struct Code {
     /// Whether the command gives it to the interpreter. Else it stands in a
     /// file, and something has to run that first.
     pub is_run: bool,
-    /// Whether what reads it is that interpreter for sure. Else a word of the
-    /// command only has its name, which users, hosts and folders have too, or
-    /// it also takes lines for a shell, as `ipython` does.
-    pub is_known: bool,
-    /// Whether nothing else gets the text: it is a word of the interpreter or
-    /// its standard input, or comes from a plain `cat`, `echo` or `printf`.
-    pub is_direct: bool,
-}
-
-impl Code {
-    fn indirect(self) -> Self {
-        Code {
-            is_direct: false,
-            ..self
-        }
-    }
 }
 
 /// The texts of a command that are code, each by its word.
 #[derive(Default)]
 pub(crate) struct Codes {
     words: HashMap<*const Word, Code>,
+    /// The words that nothing but their interpreter gets.
+    direct: HashSet<*const Word>,
     /// Whether the command may also run a file of code that it writes.
     pub runs_files: bool,
 }
@@ -212,9 +192,15 @@ impl Codes {
             }
         }
         Codes {
+            direct: direct::of(script, text, &finder),
             words: finder.words,
             runs_files: finder.runs_files,
         }
+    }
+
+    /// Whether a text goes to its interpreter and nowhere else.
+    pub fn is_direct(&self, word: &Word) -> bool {
+        self.direct.contains(&std::ptr::from_ref(word))
     }
 
     pub fn get(&self, word: &Word) -> Option<Code> {
@@ -248,7 +234,12 @@ struct Finder<'a> {
 /// What an interpreter is given.
 struct Given<'a> {
     language: Language,
+    /// Whether it is that interpreter for sure. Else a word of the command only
+    /// has its name, which users, hosts and folders have too, or it also takes
+    /// lines for a shell, as `ipython` does.
     is_known: bool,
+    /// The words behind its name.
+    args: Vec<&'a Word>,
     code: Vec<&'a Word>,
     file: Option<&'a Word>,
     reads_input: bool,
@@ -272,8 +263,6 @@ impl<'a> Finder<'a> {
             let code = Some(Code {
                 language,
                 is_run: true,
-                is_known: false,
-                is_direct: false,
             });
             let given = given(language, &words, text, false);
             given.code.iter().for_each(|w| self.mark(w, text, code));
@@ -323,9 +312,6 @@ impl<'a> Finder<'a> {
                     out = out.or(named);
                 }
             }
-            if !only_passes_on(node, text) {
-                out = out.map(Code::indirect);
-            }
             let is_run = matches!(&node.kind, Kind::Command(command)
                 if self.interpreter(command, text).is_some());
             // Any other program may pass on what it reads.
@@ -357,19 +343,12 @@ impl<'a> Finder<'a> {
         let command = match &node.kind {
             Kind::Command(command) => command,
             Kind::Compound(shape, inner) if *shape != Shape::Function => {
-                // Another command in it may read the same.
-                let code = inner.iter().find_map(|node| self.reads(node, text));
-                return code.map(Code::indirect);
+                return inner.iter().find_map(|node| self.reads(node, text));
             }
             _ => return None,
         };
         if let Some(given) = self.interpreter(command, text) {
-            // `python3 -c 'exec(input()); sh()'`: the code decides what reads it.
-            let run = Code {
-                is_direct: given.file.is_none() && given.code.is_empty(),
-                ..given.run()
-            };
-            return given.reads_input.then_some(run);
+            return given.reads_input.then_some(given.run());
         }
         // `ssh h 'cat > a.py; python3 a.py'`
         if let Some(code) = self.written_to(&command.nodes, text) {
@@ -386,7 +365,7 @@ impl<'a> Finder<'a> {
             if let Some(code) = script.nodes.iter().find_map(|n| self.reads(n, around)) {
                 return Some(Code {
                     is_run: code.is_run || Language::named_in(around).is_some(),
-                    ..code.indirect()
+                    ..code
                 });
             }
         }
@@ -395,8 +374,6 @@ impl<'a> Finder<'a> {
         named.next().map(|language| Code {
             language,
             is_run: true,
-            is_known: false,
-            is_direct: false,
         })
     }
 
@@ -450,8 +427,6 @@ impl<'a> Finder<'a> {
                 self.passes_arguments(Code {
                     language,
                     is_run: true,
-                    is_known: false,
-                    is_direct: false,
                 });
             }
         }
@@ -484,7 +459,7 @@ impl<'a> Finder<'a> {
         }
         // `write() { echo CODE; }; write | python3`
         if !command.trusted && self.functions.is_none() {
-            self.functions = code.map(Code::indirect);
+            self.functions = code;
             self.grew |= code.is_some();
         }
     }
@@ -539,10 +514,6 @@ impl<'a> Finder<'a> {
 
     // What reads the file of this name.
     fn language_of(&self, name: &[u8]) -> Option<Code> {
-        let guess = |language| Code {
-            is_known: false,
-            ..in_file(language)
-        };
         let named = || {
             let given = self.files.get(name).copied();
             Language::of_file(name).map(in_file).or(given)
@@ -558,12 +529,12 @@ impl<'a> Finder<'a> {
                 .map(|(_, language)| *language)
         };
         let any = || self.any_file.filter(|_| !is_text_name(name));
-        named().or_else(|| loaded().or_else(any).map(guess))
+        named().or_else(|| loaded().or_else(any).map(in_file))
     }
 
     fn passes_arguments(&mut self, code: Code) {
         self.grew |= self.arguments.is_none();
-        self.arguments.get_or_insert(code.indirect());
+        self.arguments.get_or_insert(code);
     }
 
     fn run_any(&mut self, language: Language) {
@@ -575,11 +546,7 @@ impl<'a> Finder<'a> {
         // Its ending says more than the program: `python3 build.js`.
         if !name.is_empty() && !self.files.contains_key(&name) {
             let is_run = false;
-            let code = Code {
-                is_run,
-                ..code.indirect()
-            };
-            self.files.insert(name, code);
+            self.files.insert(name, Code { is_run, ..code });
             self.grew = true;
         }
     }
@@ -590,11 +557,6 @@ impl<'a> Finder<'a> {
             let Kind::Redirect(redirect) = &node.kind else {
                 continue;
             };
-            // `node 3<<E`: the code decides what becomes of that text.
-            let code = code.map(|code| Code {
-                is_direct: code.is_direct && matches!(&text[redirect.fd.clone()], b"" | b"0"),
-                ..code
-            });
             if let Some(id) = redirect.body {
                 if let Some(body) = self.bodies.get(&(text.as_ptr(), id)).copied() {
                     self.mark(&body.text, text, code);
@@ -619,10 +581,7 @@ impl<'a> Finder<'a> {
         let Some(code) = code else { return };
         let key = std::ptr::from_ref(word);
         let old = self.words.get(&key).copied();
-        let mut new = old.filter(|old| old.is_run || !code.is_run).unwrap_or(code);
-        // Each program that reads it has to be known.
-        new.is_known = code.is_known && old.is_none_or(|old| old.is_known);
-        new.is_direct = code.is_direct && old.is_none_or(|old| old.is_direct);
+        let new = old.filter(|old| old.is_run || !code.is_run).unwrap_or(code);
         if old != Some(new) {
             self.words.insert(key, new);
             self.grew = true;
@@ -651,7 +610,7 @@ impl<'a> Finder<'a> {
                     let short = &raw[..name_len(raw)];
                     let name = name.as_deref().unwrap_or(short);
                     if !name.is_empty() && !self.variables.contains_key(name) {
-                        self.variables.insert(name.to_vec(), known.indirect());
+                        self.variables.insert(name.to_vec(), known);
                         self.grew = true;
                     }
                     self.inside(inner, text, code);
@@ -735,7 +694,10 @@ fn starts(command: &Command, words: &[&Word]) -> bool {
     let has = |word: &[u8]| words.iter().any(|w| *w == word);
     !is_value
         && match &name[..] {
-            b"docker" | b"podman" | b"nerdctl" | b"kubectl" | b"oc" => has(b"exec") || has(b"run"),
+            // One that stays keeps the output: `docker logs c`.
+            b"docker" | b"podman" | b"nerdctl" | b"kubectl" | b"oc" => {
+                has(b"exec") || has(b"run") && has(b"--rm")
+            }
             b"uv" | b"poetry" | b"pipenv" | b"pdm" | b"rye" | b"hatch" => has(b"run"),
             b"npx" | b"bunx" | b"pnpx" => true,
             _ => false,
@@ -767,25 +729,11 @@ fn by_uv<'a>(command: &Command, words: &[&'a Word]) -> Option<Given<'a>> {
     (is_script || reads_input).then(|| Given {
         language: Python,
         is_known: true,
+        args: [first].into_iter().chain(words).collect(),
         code: Vec::new(),
         file: Some(first).filter(|_| !reads_input),
         reads_input,
     })
-}
-
-// Whether a command does nothing with its text but print it: `cat <<E | node`.
-fn only_passes_on(node: &Node, text: &[u8]) -> bool {
-    let Kind::Command(command) = &node.kind else {
-        return false;
-    };
-    let mut args = output::after_name(command);
-    command.trusted
-        && written(&command.nodes, text).next().is_none()
-        && match &command.name {
-            Fact::Known(name) if name == b"cat" => args.all(|w| literal(w) == Some(b"-")),
-            Fact::Known(name) => is_one_of(name, "echo printf"),
-            _ => false,
-        }
 }
 
 // Whether code may run the text of another file, or of its input.
@@ -798,8 +746,6 @@ fn in_file(language: Language) -> Code {
     Code {
         language,
         is_run: false,
-        is_known: true,
-        is_direct: false,
     }
 }
 
@@ -808,9 +754,6 @@ impl Given<'_> {
         Code {
             language: self.language,
             is_run: true,
-            is_known: self.is_known,
-            // `python3 manage.py shell`: that file decides.
-            is_direct: self.file.is_none(),
         }
     }
 }
@@ -829,6 +772,7 @@ fn given<'a>(language: Language, words: &[&'a Word], text: &[u8], from_xargs: bo
     let mut given = Given {
         language,
         is_known: false,
+        args: words.to_vec(),
         code: Vec::new(),
         file: None,
         reads_input: false,

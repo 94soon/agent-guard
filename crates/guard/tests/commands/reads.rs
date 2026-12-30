@@ -322,13 +322,15 @@ fn what_program_text_only_names_or_compares_opens_no_file() {
     each_pair("program-text", &pairs);
 }
 
-fn each_pair(name: &str, pairs: &[(&str, &str)]) {
+pub fn each_pair(name: &str, pairs: &[(&str, &str)]) {
     let place = place(name);
     let passes = |command| ["pass", "rewritten"].contains(&place.answer(command));
+    let mut wrong: Vec<&&str> = Vec::new();
     for (ordinary, dangerous) in pairs {
-        assert!(passes(ordinary), "{ordinary}");
-        assert!(!passes(dangerous), "{dangerous}");
+        wrong.extend(Some(ordinary).filter(|text| !passes(text)));
+        wrong.extend(Some(dangerous).filter(|text| passes(text)));
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[test]
@@ -526,55 +528,6 @@ fn a_name_in_a_written_file_is_held_for_any_program_that_takes_the_file() {
         .map(|(a, b)| (a.as_str(), b.as_str()))
         .collect();
     each_pair("written-code", &pairs);
-}
-
-#[test]
-fn a_text_is_only_code_if_the_interpreter_alone_gets_it() {
-    each_pair(
-        "direct-code",
-        &[
-            (
-                "node <<'E'\nf(row.key)\nE",
-                "{ node; sh; } <<'E'\ncat tls.key\nE",
-            ),
-            (
-                "cat <<'E' | node\nf(row.key)\nE",
-                "cat <<'E' | tee a | node; sh a\ncat tls.key\nE",
-            ),
-            (
-                "cat - <<'E' | node\nf(row.key)\nE",
-                "cat <<'E' > a | node; sh a\ncat tls.key\nE",
-            ),
-            (
-                "echo 'f(row.key)' | node",
-                "echo 'cat tls.key' | node; sh <<< \"$_\"",
-            ),
-            (
-                "node - <<'E'\nf(row.key)\nE",
-                "node - 3<<'E' <<'F'\ncat tls.key\nE\nf(\"sh <&3\")\nF",
-            ),
-            (
-                "python3 - a <<'E'\nprint(row.key)\nE",
-                "python3 b.py shell <<'E'\ncat tls.key\nE",
-            ),
-            (
-                "python3 -c 'print(row.key)'",
-                "python3 b.py shell -c 'cat tls.key'",
-            ),
-            (
-                "python3 -c 'print(1)' <<'E'\na\nE",
-                "python3 -c 'exec(input()); f(\"sh\")' <<'E'\nx.y\ncat tls.key\nE",
-            ),
-            (
-                "node -e 'f(row.key)'; echo a",
-                "node -e 'x tls.key'; cat $_",
-            ),
-            (
-                "python3 -c \"$(cat <<'E'\nprint(row.key)\nE\n)\"",
-                "read -r x <<'E'\ncat tls.key\nE\nnode -e \"$x\"; sh -c \"$x\"",
-            ),
-        ],
-    );
 }
 
 #[test]

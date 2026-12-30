@@ -1655,8 +1655,8 @@ fn a_curl_that_is_too_long_to_read_sends_the_secret_it_names() {
     assert_eq!(leak(&sent.replace("EXAMPLE_TOKEN", "PORT")), None);
 }
 
-// Four times the length may take six times the time. The best of many runs, in
-// turn, says little about what else the computer does.
+// Ten times the length may take twenty times the time. The best of many runs,
+// in turn, says little about what else the computer does.
 #[test]
 fn the_time_for_a_curl_with_many_substitutions_grows_with_its_length() {
     let texts: [fn(usize) -> String; 3] = [
@@ -1681,17 +1681,17 @@ fn the_time_for_a_curl_with_many_substitutions_grows_with_its_length() {
     };
     let mut slow = Vec::new();
     for text in texts {
-        let commands = [text(2000), text(8000)];
+        let commands = [text(800), text(8000)];
         let mut best = [std::time::Duration::MAX; 2];
         for run in 0..12 {
             for (best, command) in best.iter_mut().zip(&commands) {
                 *best = time(command).min(*best);
             }
-            if run >= 4 && best[1] < best[0] * 6 {
+            if run >= 4 && best[1] < best[0] * 20 {
                 break;
             }
         }
-        if best[1] >= best[0] * 6 {
+        if best[1] >= best[0] * 20 {
             slow.push((text(1), best));
         }
     }

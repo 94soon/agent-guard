@@ -35,7 +35,7 @@ use crate::lists::{is_exempt, normalize};
 use crate::names::{Names, unquoted};
 use crate::reading::Reading;
 use crate::rules::code_place::Places;
-use crate::rules::code_text::{Code, Codes, Language, names_interpreter};
+use crate::rules::code_text::{Codes, Language, names_interpreter};
 use crate::rules::env_reads::{hides_all, without_reads, without_texts};
 use crate::rules::program_text::{
     if_it_opens_nothing, without_calls, without_env_calls, without_members,
@@ -1151,10 +1151,10 @@ impl Judge<'_> {
                 .is_some_and(runs_no_word)
     }
 
-    // Whether nothing but the interpreter reads a text. One in a file or in a
-    // variable, `$_` too, can be read as anything else.
-    fn is_only_code(&self, code: &Code) -> bool {
-        code.is_known && code.is_direct && !self.uses.renames && !self.uses.last_word
+    // Whether nothing but its interpreter reads a text. Another program may have
+    // that name, and `$_` holds the text of the last word.
+    fn is_only_code(&self, word: &Word) -> bool {
+        self.codes.is_direct(word) && !self.uses.renames && !self.uses.last_word
     }
 
     // Whether a program opens nothing, and holds no name of a protected file but
@@ -1164,7 +1164,7 @@ impl Judge<'_> {
             return false;
         };
         self.names.are_protected()
-            && self.is_only_code(&code)
+            && self.is_only_code(word)
             && if_it_opens_nothing(&text[word.from..], code.language, self.names.lists)
                 .is_some_and(|text| !self.names.held(&text))
     }
@@ -1514,14 +1514,11 @@ impl Judge<'_> {
                 || self.names.held(&decoded))
             .then_some(shown);
         };
-        let code = self.codes.get(word);
-        let language = code
-            .filter(|code| self.is_only_code(code))
-            .map(|code| code.language);
+        let said = self.codes.get(word).map(|code| code.language);
+        let language = said.filter(|_| self.is_only_code(word));
         let place = self.places.get(word);
         // Only the text of a here-document ends with a line.
         let is_word = !text[..word.span.end].ends_with(b"\n");
-        let said = code.map(|code| code.language);
         let is_js = said == Some(Language::Js) && self.names.are_protected();
         values.iter().find_map(|value| {
             let held = if is_js && hides_all(&value.bytes) {
