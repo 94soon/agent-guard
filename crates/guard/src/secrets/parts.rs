@@ -5,17 +5,15 @@
 //! `VALUE` a second time without that.
 
 use std::ops::Range;
-use std::sync::LazyLock;
 
 use memchr::memchr_iter;
-use regex::bytes::Regex;
 use secret_filter::{Class, FindOptions, Found, Origin};
 
 use super::{Error, Scanner};
 
-/// A `&` as it stands, or percent-encoded once or more.
-static AMPERSAND: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new("&|%(?:25)*26").expect("the pattern can be read"));
+/// How many escapes in each other are read, as `%2526` has two: as many times as
+/// `secret-filter` decodes a text.
+const MOST_ESCAPES: usize = 5;
 
 /// About how many bytes before and behind a value are read with it, up to the end of a
 /// line. Fewer are slower: `secret-filter` searches a short text in another way than a
@@ -60,10 +58,15 @@ fn parts(text: &[u8], found: &[Found]) -> Vec<Part> {
         return Vec::new();
     };
     // All of them at once: thousands of values can lie in each other.
-    let all: Vec<Range<usize>> = AMPERSAND
-        .find_iter(&text[first..])
-        .map(|sign| first + sign.start()..first + sign.end())
-        .collect();
+    let mut all: Vec<Range<usize>> = Vec::new();
+    let mut at = first;
+    while at < text.len() {
+        let len = sign_len(&text[at..], b'&', MOST_ESCAPES);
+        if let Some(len) = len {
+            all.push(at..at + len);
+        }
+        at += len.unwrap_or(1);
+    }
     // An encoded text was also read as it stands.
     let plain = all.iter().filter(|sign| text[sign.start] == b'&');
     let plain: Vec<Range<usize>> = plain.cloned().collect();
@@ -78,6 +81,41 @@ fn parts(text: &[u8], found: &[Found]) -> Vec<Part> {
     parts.sort_unstable_by_key(|(part, _)| (part.start, part.end));
     parts.dedup();
     parts
+}
+
+/// The length of `sign` at the start of the text: as it stands, or in the escapes that
+/// `secret-filter` decodes, which are `%26`, `\u0026`, `\\u0026` and `U+0026 `. The first
+/// character of an escape can be an escape too, as in `%2526` and `%5Cu0026`.
+fn sign_len(text: &[u8], sign: u8, escapes: usize) -> Option<usize> {
+    let (mut read, mut len) = (*text.first()?, 1);
+    for _ in 0..escapes {
+        let rest = &text[len..];
+        let (before, digits) = match read {
+            _ if read == sign => break,
+            b'%' => (0, 2),
+            b'\\' => {
+                let second = sign_len(rest, b'\\', escapes - 1).unwrap_or(0);
+                matches!(rest.get(second), Some(b'u' | b'U')).then_some((second + 1, 4))?
+            }
+            b'U' if rest.first() == Some(&b'+') => (1, 4),
+            _ => return None,
+        };
+        let code = rest.get(before..before + digits)?;
+        let code = code.iter().try_fold(0, |code, digit| {
+            Some((code << 4) | char::from(*digit).to_digit(16)?)
+        })?;
+        len += before + digits;
+        if read == b'U' {
+            // The blank behind it belongs to it.
+            match text.get(len) {
+                Some(b' ' | b'\t' | b'\n' | b'\r' | b'\x0c') => len += 1,
+                Some(_) => return None,
+                None => {}
+            }
+        }
+        read = u8::try_from(code).ok()?;
+    }
+    (read == sign).then_some(len)
 }
 
 /// The lines around the parts with one more `&` behind each part, and where its pieces
@@ -112,4 +150,56 @@ fn set_apart(text: &[u8], parts: &[Part]) -> (Vec<u8>, Vec<(usize, usize)>) {
         apart.extend_from_slice(&text[at..lines.end]);
     }
     (apart, chunks)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sign_is_read_in_each_escape_that_the_search_decodes() {
+        for sign in [
+            "&",
+            "%26",
+            "%2526",
+            "%25252526",
+            r"\u0026",
+            r"\U0026",
+            r"\\u0026",
+            r"\u002526",
+            r"\u005cu0026",
+            r"\%5Cu0026",
+            "%5Cu0026",
+            "%5c%5CU0026",
+            "%255C%255Cu0026",
+            "U+0026 ",
+            "%55+0026\n",
+        ] {
+            let text = format!("{sign}26");
+            let len = sign_len(text.as_bytes(), b'&', MOST_ESCAPES);
+            assert_eq!(len, Some(sign.len()), "{sign}");
+        }
+        assert_eq!(sign_len(b"U+0026", b'&', MOST_ESCAPES), Some(6));
+        for other in [
+            "",
+            "26",
+            "%",
+            "%2",
+            "%27",
+            "%é",
+            r"\",
+            r"\\",
+            r"\x26",
+            r"\u002",
+            r"\u0126",
+            r"\\\u0026",
+            r"\&",
+            "U+0026a",
+            "U0026",
+            "u+0026 ",
+        ] {
+            let len = sign_len(other.as_bytes(), b'&', MOST_ESCAPES);
+            assert_eq!(len, None, "{other}");
+        }
+    }
 }
