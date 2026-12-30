@@ -3,7 +3,7 @@ use std::fs;
 use secret_filter_fake::{Fake, fake, seed};
 
 use super::*;
-use crate::tests::Folder;
+use crate::tests::{Folder, assert_in_proportion};
 
 fn rules(found: Result<Vec<Found>, Error>) -> Vec<String> {
     let found = found.unwrap_or_else(|error| panic!("{error}"));
@@ -609,20 +609,37 @@ fn the_time_of_a_long_line_grows_with_its_length() {
         // without a blank, and also behind a name with another word
         ("token=is:2026:token=is:2026:token=is:2026:", true),
         ("token=ab:token=is:2026:token=ab=token=is:2026:", true),
+        // each value goes on to the end of the line
+        ("token:7&token:7&token:7&token:7&", true),
+        ("token%3A7%26token%3A7%26token%3A7%26", true),
     ] {
-        let time = |names: usize| {
+        println!("{part}");
+        assert_in_proportion(1_500, |names| {
             let text = part.repeat(names);
-            let run = || {
-                let start = std::time::Instant::now();
-                let found = scanner.find_in_output(text.as_bytes(), &[]).unwrap();
-                assert_eq!(!found.is_empty(), is_found);
-                start.elapsed()
-            };
-            (0..3).map(|_| run()).min().unwrap()
-        };
-        let (short, long) = (time(1_500), time(12_000));
-        assert!(long < short * 24, "{part}: {short:?} and {long:?}");
+            let found = scanner.find_in_output(text.as_bytes(), &[]).unwrap();
+            assert_eq!(!found.is_empty(), is_found);
+        });
     }
+}
+
+#[test]
+fn values_in_each_other_are_read_only_so_many_times() {
+    let scanner = Scanner::default();
+    let read = |names: usize| {
+        let text = "token:7&".repeat(names);
+        let found = scanner.find_in_output(text.as_bytes(), &[]).unwrap();
+        let bytes = found.iter().zip(readable(&found));
+        let bytes = bytes.map(|(item, is_readable)| match is_readable {
+            true => item.end - item.start,
+            false => 0,
+        });
+        let all: usize = found.iter().map(|item| item.end - item.start).sum();
+        (bytes.sum::<usize>(), all, text.len())
+    };
+    let (bytes, all, _) = read(12);
+    assert_eq!(bytes, all);
+    let (bytes, all, len) = read(4_000);
+    assert!(bytes < len * 100 && len * 1_000 < all, "{bytes} of {all}");
 }
 
 // Whether output hides the whole value in the place of VALUE, and a prompt stops.

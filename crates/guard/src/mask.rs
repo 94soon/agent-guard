@@ -8,7 +8,7 @@ use regex::Regex;
 use secret_filter::{Found, Origin, secret_values};
 use serde_json::{Map, Value};
 
-use crate::secrets::{Error, Scanner};
+use crate::secrets::{Error, Scanner, readable};
 use crate::starts::Starts;
 use crate::tools::is_figma_key;
 
@@ -155,10 +155,7 @@ impl Scanner {
                 .find_iter(&joined)
                 .map(|field| field.range())
                 .collect();
-            found.retain(|item| {
-                let mut around = fields.iter();
-                !around.any(|field| field.contains(&item.start) && item.end <= field.end)
-            });
+            found.retain(|item| !lies_in_one(&fields, item.start, item.end));
         }
         let ranges = with_copies(joined.as_bytes(), &found, &known.values)?;
 
@@ -381,6 +378,12 @@ fn host_word(path: &[Step<'_>], text: &str) -> Option<bool> {
     Some(words.contains(&text))
 }
 
+/// Whether all of `start..end` lies in one of the fields, which stand in their order.
+fn lies_in_one(fields: &[Range<usize>], start: usize, end: usize) -> bool {
+    let next = fields.partition_point(|field| field.end < end);
+    fields.get(next).is_some_and(|field| field.start <= start)
+}
+
 /// Adds every other place where one of the found values stands. A command often
 /// prints a value a second time without the name that gave it away. The places of
 /// the `known` values are all there already.
@@ -395,7 +398,10 @@ fn with_copies(
         let mut literals = item.literals.iter();
         literals.any(|i| known.values[*i].as_bytes() == value)
     };
-    let found: Vec<&Found> = found.iter().filter(|item| !is_known(item)).collect();
+    let found: Vec<&Found> = (found.iter().zip(readable(found)))
+        .filter(|(item, is_readable)| *is_readable && !is_known(item))
+        .map(|(item, _)| item)
+        .collect();
     // Two rules can take another part of one value each.
     let values = found.iter().map(|item| &text[item.start..item.end]);
     let is_word = |value: &[u8]| value.iter().all(u8::is_ascii_alphabetic);
@@ -567,6 +573,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::tests::assert_in_proportion;
 
     fn with_zone_rule() -> Scanner {
         let mut scanner = Scanner::default();
@@ -627,6 +634,29 @@ mod tests {
     /// A value with a digit. Without one, only a copy that stands apart goes.
     fn made(number: u32) -> String {
         fake("generic-api-key", seed() + number).value().to_owned()
+    }
+
+    #[test]
+    fn values_in_each_other_take_time_in_proportion_and_the_last_has_copies() {
+        let (scanner, value) = (Scanner::default(), made(0));
+        assert_in_proportion(1_500, |names| {
+            let line = format!("{}token:{value}", "token:7&".repeat(names));
+            let masked = scanner.mask_text(format!("{line}\ngot {value}").as_bytes(), &{
+                KnownValues::default()
+            });
+            let (masked, _) = masked.unwrap().expect("the line holds secrets");
+            assert!(masked.ends_with(b"\ngot [REDACTED]"), "seed {}", seed());
+        });
+    }
+
+    #[test]
+    fn many_figma_fields_take_time_in_proportion() {
+        assert_in_proportion(10_000, |count| {
+            let fields: Vec<_> = (0..count).map(|n| n * 40..n * 40 + 30).collect();
+            let starts = std::hint::black_box(0..count).map(|n| n * 40 + 5);
+            assert!(starts.clone().all(|at| lies_in_one(&fields, at, at + 25)));
+            assert!(!starts.clone().any(|at| lies_in_one(&fields, at, at + 26)));
+        });
     }
 
     #[test]

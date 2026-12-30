@@ -5,6 +5,23 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Instant;
+
+/// Runs `work` for a number of things and for eight times as many. The square of
+/// that is 64, and a slow runner has some room.
+#[allow(dead_code, reason = "the tests of the program measure no time")]
+pub fn assert_in_proportion(few: usize, work: impl Fn(usize)) {
+    let time = |things| {
+        let run = || {
+            let start = Instant::now();
+            work(things);
+            start.elapsed()
+        };
+        (0..3).map(|_| run()).min().unwrap()
+    };
+    let (short, long) = (time(few), time(few * 8));
+    assert!(long < short * 24, "{short:?} and {long:?}");
+}
 
 /// A folder of its own for one test, removed with the value.
 pub struct Folder(PathBuf);

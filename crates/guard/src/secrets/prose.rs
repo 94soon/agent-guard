@@ -201,14 +201,16 @@ pub fn says_no_value(text: &[u8], found: &Found, values: &mut Values) -> bool {
         || goes_on || says && SENTENCE.is_match(after) || TICKET.is_match(&text[line..found.end]);
     // With a number, a path in quotes or of random letters can be the value.
     let is_random = |part| MIXED.is_match(part) || JOINED.is_match(part) && UNSPOKEN.is_match(part);
-    let can_be_value = value.iter().any(u8::is_ascii_digit)
-        && !value.ends_with(b"/id_ed25519")
-        && (matches!(before.last(), Some(b'"' | b'\''))
-            || value.split(|b| *b == b'/').any(is_random));
+    let can_be_value = || {
+        value.iter().any(u8::is_ascii_digit)
+            && !value.ends_with(b"/id_ed25519")
+            && (matches!(before.last(), Some(b'"' | b'\''))
+                || value.split(|b| *b == b'/').any(is_random))
+    };
     // Words behind an open path can be a password with blanks.
     let is_alone = || {
         let is_file = ROOT.is_match(value) || !ASSIGNS.is_match(before);
-        (WORDS.is_match(value) && is_file && !can_be_value || says) && ENDS.is_match(after)
+        (WORDS.is_match(value) && is_file && !can_be_value() || says) && ENDS.is_match(after)
     };
     let takes = goes_on && value != b"cannot" && !QUOTED.is_match(before);
     (is_alone() || is_sentence()) && !values.are_behind(text, found.end, takes)

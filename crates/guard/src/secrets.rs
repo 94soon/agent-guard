@@ -17,6 +17,7 @@
 mod config;
 mod prose;
 
+use std::cmp::Reverse;
 use std::fmt;
 use std::fs;
 use std::io::ErrorKind;
@@ -27,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use secret_filter::{Class, Filter, FindOptions, Found, MAX_INPUT_BYTES, Origin};
 
-use crate::lockfile::Kind;
+use crate::lockfile::{Checksums, Kind};
 
 /// Why a check did not finish. It never means that nothing was found.
 #[derive(Debug)]
@@ -114,9 +115,41 @@ pub(crate) fn is_guess(found: &Found) -> bool {
     found.origin != Origin::RuleFile && found.class != Class::Key
 }
 
-fn is_checksum(text: &[u8], path: Option<&str>, found: &Found) -> bool {
-    let lockfile = path.and_then(Kind::of);
-    lockfile.is_some_and(|kind| kind.is_checksum(text, found.start, found.end))
+/// How many found values over the start of a long one leave it unread.
+const MOST_OVER: usize = 16;
+const LONG_VALUE: usize = 100;
+
+/// Tells for each finding whether its value may be read once more.
+///
+/// Thousands of values can lie in each other, each up to the end of a long line, as
+/// in `token:a&token:b&`. To read every one would take the square of its length. So
+/// a long value does not count where `MOST_OVER` others go on over its start, and all
+/// that count hold each byte of the text only so many times.
+pub(crate) fn readable(found: &[Found]) -> Vec<bool> {
+    let place = |at: usize| (found[at].start, Reverse(found[at].end));
+    let mut order: Vec<usize> = (0..found.len()).collect();
+    order.sort_by_key(|at| place(*at));
+    let mut readable = vec![true; found.len()];
+    // The ends of the long values that count and go on.
+    let mut over: Vec<usize> = Vec::with_capacity(MOST_OVER);
+    let mut last = None;
+    for at in order {
+        let Found { start, end, .. } = found[at];
+        // Two rules can find one value.
+        if let Some(last) = last.filter(|last| place(*last) == place(at)) {
+            readable[at] = readable[last];
+            continue;
+        }
+        last = Some(at);
+        if end - start > LONG_VALUE {
+            over.retain(|end| *end > start);
+            readable[at] = over.len() < MOST_OVER;
+            if readable[at] {
+                over.push(end);
+            }
+        }
+    }
+    readable
 }
 
 /// Where a secret value is.
@@ -262,7 +295,10 @@ impl Scanner {
         let options = FindOptions::default();
         let mut found = find(&self.filter, text, &options)?;
         let added = self.find_added(text, &options, &mut found);
-        found.retain(|item| blocks(item) && !is_checksum(text, path, item));
+        let mut checksums = path.and_then(|path| Checksums::of(path, text));
+        let mut is_checksum =
+            |item: &Found| (checksums.as_mut()).is_some_and(|sums| sums.hold(item.start, item.end));
+        found.retain(|item| blocks(item) && !is_checksum(item));
         found.sort_by_key(|item| item.start);
         Ok((found, added))
     }
@@ -337,10 +373,11 @@ impl Scanner {
         for item in &mut found {
             item.line = lines.get(item.line - 1).copied().unwrap_or(item.line);
         }
+        let mut checksums = path.and_then(|path| Checksums::of(path, text));
+        let mut is_checksum =
+            |item: &Found| (checksums.as_mut()).is_some_and(|sums| sums.hold(item.start, item.end));
         found.retain(|item| {
-            blocks(item)
-                && !is_checksum(text, path, item)
-                && !ignored.covers(path.unwrap_or_default(), item)
+            blocks(item) && !is_checksum(item) && !ignored.covers(path.unwrap_or_default(), item)
         });
         Ok((found, added))
     }
@@ -407,8 +444,10 @@ fn find(filter: &Filter, text: &[u8], options: &FindOptions<'_>) -> Result<Vec<F
         let mut found = found.map_err(|error| Error(error.to_string()))?;
         let mut values = prose::Values::default();
         let mut beside = Vec::new();
+        let mut readable = readable(&found).into_iter();
         found.retain(|item| {
-            let says_no_value = prose::says_no_value(text, item, &mut values);
+            let is_readable = readable.next().expect("one for each finding");
+            let says_no_value = is_readable && prose::says_no_value(text, item, &mut values);
             // The name can belong to a value further on in its line.
             beside.extend(values.take_beside().into_iter().map(|word| Found {
                 start: word.start,
