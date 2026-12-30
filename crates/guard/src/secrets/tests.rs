@@ -839,6 +839,17 @@ fn a_configuration_leaves_files_out_by_their_path_in_a_repository() {
 }
 
 #[test]
+fn letters_behind_the_sign_of_a_password_are_no_name_in_code() {
+    let like_code = regex::Regex::new("^[^@]*[0-9][^@]*@[a-z]+[A-Z]+[a-z]*$").unwrap();
+    let mut made = (seed()..).map(|seed| fake("url-login-with-at", seed));
+    let made = made.find(|made| like_code.is_match(made.value())).unwrap();
+    let scanner = Scanner::default();
+    for text in ["`API_KEY=` VALUE", "password: \"\"\nVALUE"] {
+        assert!(finds_value(&scanner, text, made.value()), "{made:?} {text}");
+    }
+}
+
+#[test]
 fn an_added_rule_ends_with_the_time_it_is_given() {
     let mut scanner = Scanner::default();
     scanner.add_rules("rules".to_owned(), ADDED).unwrap();
