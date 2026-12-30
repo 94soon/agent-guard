@@ -1,0 +1,246 @@
+# Lines around a program with a member that reads like a protected name. PY is
+# python3 -c 'f(x.key)'. A line behind `+` passes: all of it is known. A line
+# behind `-` is blocked by one condition of `known_program.rs` or of
+# `with_plain_names`, which every such condition has here. The folder ./e holds
+# files with the names `f(x.key)`, `.p8` and `process.env.PORT`, and the link
+# env.ts to tls.key.
+
+# What the program may still name
++ PY
+- ls\nPY
++ cd ./src && PY
+- cd ./e && PY
++ cd ./src && python3 -c 'f(x == ".p8")'
+- cd ./e && python3 -c 'f(x == ".p8")'
+- python3 -c 'f(x == ".env")'
++ cd ./src && node -e 'f("env.ts")'
+- cd ./e && node -e 'f("env.ts")'
++ node -e 'f("id_*")'
+- node -e "f(/id_*/)"
++ node -e "f(x == '.p8', 'a')"
+- node -e "f(x == '.p8', /id_*/)"
++ bun -e 'f("id_*")'
+- bun -e 'f("id_*")''id_*'
+
+# The names of variables go first
++ node -e 'console.log(process.env.PORT, x.key)'
++ node -e "x.key; f(process.env.PORT)" 2>&1 | head -5
++ node -e 'f(process.env["PORT"], x == ".p8")'
++ bun -e 'f(process.env.PORT, /id_*/)'
++ python3 -c 'f("process.env.PORT", x.key)'
+- node -e 'f(process.env, x.key)'
+- node -e 'f(-process.env.PORT, x.key)'
+- node -e 'f(process.env.PORT); f("$.key b")'
++ node -e "f(Deno.env.get(\"A\"), x.key)"
+- node -e "f(\"process.env.PORT\", x.key)"
+- node -e "f(\"a process.env.PORT\", x.key)"
+- node -e "f(process.env[\"PORT\"], x.key)"
+- bun -e 'f(process.env.npm_execpath, /id_*/)'
+- python3 -c 'f(process.env[], x.key)'
+- python3 -c 'f(process.env[a + b], x.key)'
+- python3 -c 'f(process.env.toJSON, x.key)'
++ python3 -c 'f(process.env.get("A"), x.key)'
+- python3 -c 'f(process.env.open("A"), x.key)'
+- python3 -c 'f(process.env.PORT/a, x.key)'
+- python3 -c 'f("a""process.env.PORT", x.key)'
+- cd ./e && python3 -c 'f("process.env.PORT", x.key())'
+- node -e "f( \"process.env.PORT b\", x.key)"
+- python3 a.py 'process.env.PORT'
+
+# Only the first quotes of a word are read as the program
++ node -e 'f(process.env.PORT, x.key, '\''a'\'')'
++ node -e "f(process.env.PORT, x.key, "'1)'
+- node -e 'f('\''a'\'', process.env.PORT, x.key)'
+- node -e "f(\"\", \"\", \"\", \"\", \"\", \"\", \"\", \"\", x.key, "'process.env.PORT)'
++ bun -e 'f(/id_*/, '\''a'\'')'
+- bun -e 'f(1, '\''a'\'')''/id_*/'
+
+# For these names other commands may stand in a group
++ (node -p 'f(process.env.PORT, "id_*")')
++ { ls; }; node -e 'f(process.env.PORT, '\''a'\'')'
++ ((1)) && node -e 'f(process.env.PORT, '\''a'\'')'
++ (cd ./src); node -e 'f(process.env.PORT, '\''a'\'')'
+- (cd ./c); node -e 'f(process.env.PORT, '\''a'\'')'
+- cd ~; node -e 'f(process.env.PORT, x.key)'
+- (cd $a); node -e 'f(process.env.PORT, '\''a'\'')'
+- a=$((1)); node -e 'f(process.env.PORT, '\''a'\'')'
+
+# A program in quotes from which another command could take a pattern
+- node -e 'f(a.key)'; node -e 'f(/id_*/)'
+- jq '.a' b; node -e 'f(/id_*/)'
+- awk '{print}' b; node -e 'f(/id_*/)'
+
+# The program itself
+- 2>&1 PY
+- 'python3' -c 'f(x.key)'
+- PY > b
++ node -p 'f(x.key)' -r a
+- node -i 'f(x.key)'
++ python -c 'f(x.key)'
++ python3.12 -c 'f(x.key)'
+- python2 -c 'f(x.key)'
+- python3. -c 'f(x.key)'
++ python3 -Bc 'f(x.key)'
+- python3 -W -c 'f(x.key)'
+- python3 b.py -c 'f(x.key)'
+- python3 c 'f(x.key)'
++ python3 -c "f(x.key)$"
+- python3 -c "f(x.key, '$.a')"
+
+# What may stand around it
++ PY; if ls; then ls; fi
+- if ls; then ls; fi; PY
+- PY; if ls; then (ls); fi
+- PY # it's
+- PY & sh b
+- PY |& head
+- ls |& PY
+- PY; ((1))
+- PY; a=(b)
++ PY; ls a{b,c}
+- PY; ls {a,b}
++ echo '<'; PY
+- echo '<<'; PY
+- echo '$('; PY
+- echo '<('; PY
+- echo '>('; PY
+
+# What reads its output
++ PY 2>&1 | head -3 | cat
+- PY | tee b
+- PY 2>&1 | head > b; sh b
+- PY | head & sh b
+- PY | cut --output-delimiter=a -f1
++ PY | grep a=b
+- PY | grep =a
+- PY | head ^a
++ PY | sort -u -k2
+- PY | sort -uo b
+- PY 2>&1 | sort --output=b; sh b
++ PY | uniq -f 1 -
+- PY 2>&1 | uniq - b; sh b
+- PY | uniq -1f a b
++ PY | sed -n -e 1,5p
+- PY | sed -n '1,5w b'
+- PY | sed -i 1,5p b
+- PY | sed -n 1,5p -i
++ PY | sed 's/a\/b/c/'
+- PY 2>&1 | sed 's/^/ /e'
+- PY 2>&1 | sed 's/^/ /w b'; sh b
+- PY | sed 's/a/b'
+- PY | sed 'sqaqbq'
+- PY | sed 's/éa/b/'
+- PY | sed 's/a/b/' -i
++ PY | awk -F : -va=1 'NR > 3'
+- PY | awk -vb 'NR < 3'
+- PY | awk -i b 'NR < 3'
+- PY | awk 'NR < 3' -f b
+- PY 2>&1 | awk '{print > "b"}'; sh b
+- PY 2>&1 | awk '{system("a")}'
+- PY | awk '{while (getline) print}'
+- PY | awk '{print | "sh"}'
+- PY | awk '@load "a"'
+- PY | awk '/`/'
+- PY | awk '{ARGV[1] = "b"}'
+- PY | awk '{ARGC = 2}'
+- PY | awk '{SYMTAB["a"] = 2}'
+- PY | awk '{FUNCTAB["a"] = 2}'
++ PY | rg -A 3 -e a -e b
+- PY | rg
+- PY | rg -e
+- PY | rg a -e b
+- PY | rg -A b a
+- PY 2>&1 | rg -f b a
+- echo RIPGREP_CONFIG_PATH; PY | rg a
+
+# What stands before it
++ ls 2>/dev/null; PY
+- rm b; PY
+- ls > b; PY
++ a=1; PY
+- PATH=.; PY
+- a=1 2>&1; PY
+- a+=b; PY
+- a=b*; PY
++ a=~/b; PY
+- abc=~/b; PY
+- a=~/b*; PY
+- a=~b; PY
++ LC_ALL=C ls | PY
+- LC_=C ls | PY
+- LC_all=C ls | PY
+- A=1 ls | PY
+- LANG='a b' ls | PY
++ cd /tmp; PY
+- cd /tmp 2>/dev/null; PY
+- cd /tmp /b; PY
++ stat -f %z a; PY
+- stat -A a; PY
++ git ls-files '*.md'; PY
+- git ls-files HEAD~1; PY
+- LANG=C git ls-files; PY
+- git log | PY
++ git diff --stat HEAD~1 | PY
+- git diff --output=python3 | PY
+- git diff || PY
+- git diff ^a | PY
+- git diff HEAD^! | PY
++ sed 's/a/b/' a | PY
+- sed -n 1,5p a 2>&1 | PY
+- sed 's/a/b/w c' a | PY
++ sort a | PY
+- sort -uo b a; PY
+- sort --output=b a; PY
++ uniq -c; PY
+- uniq a b; PY
+- uniq --count; PY
++ gh run view 1; PY
+- gh run download 1; PY
+- gh pr checkout 1; PY
+- gh issue develop 1; PY
+- LANG=C gh api a | PY
++ curl --max-time 5 -H 'a: b' -s https://a.b/c | PY
+- curl -s https://a.b/c; PY
+- curl -s https://a.b/c 2>&1 | PY
+- LANG=C curl -s https://a.b/c | PY
+- curl -so b https://a.b/c | PY
+- curl -H @b https://a.b/c | PY
+- curl https://a.b/c -H | PY
+- curl -s https://a@a.b/c | PY
+- curl - https://a.b/c | PY
+- curl -s https://a.b/c https://a.b/d | PY
+
+# Where the line works
++ PY; git -C a status
+- PY; git -C "$a" status
+- PY; git -C ~/a status
+- PY; git -C '' status
+- PY; git -C =a status
+- PY; git -C 'a*' status
+- PY; git -Ca status; git -C b status
++ PY; pushd ./src
+- PY; cd src
+- PY; cd ./src/../b
+- PY; popd
+- PY; . ./a
+- PY; A=1 . ./a
+- PY; command . ./a
+- PY; ls /-execdir
+- stat "$a"; PY
+- PY; echo $a
+- PY; `a`
+- PY; ls "a`b`"
++ PY; sh -c 'if ls'
++ PY; echo 'a b\'
+- PY; echo 'a $b'
+- PY; echo 'a "$b"'
+- PY; echo 'a "b'
+- PY; echo "a 'b"
+- PY; echo "a pushd b"
+- PY; echo "a 'cd b'"
+- PY; echo "a --chdir=b"
+- PY; echo '. ./a'
+- PY; sh -c 'git -Ca status'
++ PY; echo 'a #"b'
+- PY; echo 'a\ #"b'
+- PY; echo 'a {#"c'

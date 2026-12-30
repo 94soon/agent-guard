@@ -2197,6 +2197,39 @@ fn no_added_rule_lets_a_blocked_command_pass() {
     }
 }
 
+#[test]
+fn a_program_is_known_only_with_a_plain_path_and_no_settings_of_rg() {
+    let guard = Guard::new(Host::Claude);
+    let is_set = |name: &[u8]| (name == b"RIPGREP_CONFIG_PATH").then(|| b"a".to_vec());
+    for (command, path, variable, is_blocked) in [
+        (
+            "cd ./b && python3 -c 'f(x.key)'",
+            "/usr/bin:/bin",
+            false,
+            false,
+        ),
+        ("cd ./b && python3 -c 'f(x.key)'", ".:/bin", false, true),
+        (
+            "cd ./b && python3 -c 'f(x.key)'",
+            "/usr/bin::/bin",
+            false,
+            true,
+        ),
+        ("python3 -c 'f(x.key)'", ".:/bin", false, false),
+        ("python3 -c 'f(x.key)' | rg a", "/bin", false, false),
+        ("python3 -c 'f(x.key)' | rg a", "/bin", true, true),
+        ("python3 -c 'f(x.key)' | grep a", "/bin", true, false),
+    ] {
+        let world = World {
+            path: path.as_bytes(),
+            variable: &|name| is_set(name).filter(|_| variable),
+            ..world_in(Path::new("/w"))
+        };
+        let answer = guard.check_command(command, &world);
+        assert_eq!(answer.is_err(), is_blocked, "{command} {path} {variable}");
+    }
+}
+
 // Far above what each takes, and far below what a time that grows with the
 // square of the length would.
 #[test]
@@ -2214,6 +2247,17 @@ fn the_longest_commands_are_judged_in_a_short_time() {
             true,
         ),
         (format!("python3 -c 'x = {name}; f(row.key)'"), false),
+        (
+            format!("python3 -c 'f(x.key)' {}", "a.key ".repeat(40_000)),
+            true,
+        ),
+        (
+            format!(
+                "node -e 'f(process.env.PORT, x.key)' {}",
+                "'process.env.A' ".repeat(15_000)
+            ),
+            true,
+        ),
         (
             format!("node -e '{}'", "f(a.key, x == \".p8\"); ".repeat(10_000)),
             false,

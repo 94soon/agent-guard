@@ -16,8 +16,9 @@ use cmdfacts::{
 use regex::bytes::Regex;
 
 use crate::lists::{Lists, is_exempt, normalize};
+use crate::rules::code_place::{has_such, names_in_strings};
 use crate::rules::code_text::Language;
-use crate::rules::program_text::{Files, what_may_name_a_file, without_globs};
+use crate::rules::program_text::{Files, Held, unexpanded, what_may_name_a_file};
 use crate::world::World;
 
 /// The names of variables that a shell, or a program that it starts, reads as
@@ -52,47 +53,106 @@ fn regex(text: &str) -> Regex {
     Regex::new(text).expect("the pattern can be read")
 }
 
-/// The text of `word` that may still name a file, or None where all of it may.
-pub(crate) fn left(
-    word: &Word,
-    script: &Script,
-    text: &[u8],
-    world: &World<'_>,
-    lists: &Lists,
-) -> Option<Vec<u8>> {
-    let code = literal(word).filter(|_| !text.contains(&b'\n'))?;
-    let known = language_of(word, script, text).and_then(|language| {
-        let folders = folders(word, script, text, world)?;
-        let files = Known {
-            folders,
-            world,
-            lists,
-        };
-        (!files.has(code)).then(|| what_may_name_a_file(code, language, &files))
-    });
-    let known = known.filter(|left| left != code);
-    let raw = &text[word.span.clone()];
-    let is_single = raw.len() == code.len() + 2 && raw[0] == b'\'';
-    let (before, after) = (&text[..word.span.start], &text[word.span.end..]);
-    let Some(known) = known else {
-        return is_single
-            .then(|| without_globs(code, before, after))
-            .flatten();
-    };
-    // Written again in single quotes, a program ends for `without_globs` at the
-    // first quote that it holds itself.
-    let quote = known.iter().position(|b| *b == b'\'');
-    let (first, rest) = known.split_at(quote.unwrap_or(known.len()));
-    let behind = match rest {
-        [] => after.to_vec(),
-        [_, rest @ ..] => {
-            let parts: Vec<&[u8]> = rest.split(|b| *b == b'\'').collect();
-            [b"\\''", &parts.join(&br"'\''"[..])[..], b"'", after].concat()
+/// What the programs of one command may still name, worked out once for all its
+/// words.
+#[derive(Default)]
+pub(crate) struct Line {
+    /// Whether the folders are known and there, also if a shell read the programs
+    /// too, and no file in them has the name of a variable that stands in a string.
+    has_place: bool,
+    /// Where the first program starts, and what is left of it.
+    first: Option<(usize, Vec<u8>)>,
+    /// The programs in single quotes that hold no pattern of file names, by the
+    /// place where each starts.
+    unexpanded: Vec<(usize, Held)>,
+}
+
+impl Line {
+    /// `with_plain_names` gives a program with other names for the variables that
+    /// it reads.
+    pub(crate) fn of(
+        script: &Script,
+        text: &[u8],
+        world: &World<'_>,
+        lists: &Lists,
+        with_plain_names: impl Fn(&Word, &[u8]) -> Vec<u8>,
+    ) -> Self {
+        if text.contains(&b'\n') {
+            return Self::default();
         }
-    };
-    match without_globs(first, before, &behind) {
-        Some(plain) => Some([&plain, rest].concat()),
-        None => Some(known),
+        let is_free =
+            |dir: &Vec<u8>| path(dir).is_dir() && !(names_in_strings(text) && has_such(path(dir)));
+        let has_place = holds(text, b".env")
+            && folders(None, script, text, world).is_some_and(|dirs| dirs.iter().all(is_free));
+        let known = first_program(script, text, world).and_then(|(word, language)| {
+            let code = literal(word)?;
+            let files = Known {
+                folders: folders(Some(word), script, text, world)?,
+                world,
+                lists,
+            };
+            if files.has(code) {
+                return None;
+            }
+            let read = match has_place {
+                true => with_plain_names(word, code),
+                false => code.to_vec(),
+            };
+            let left = what_may_name_a_file(&read, language, &files);
+            (left != read).then_some((word.span.clone(), left))
+        });
+        let Some((span, mut left)) = known else {
+            return Self {
+                has_place,
+                first: None,
+                unexpanded: unexpanded(text),
+            };
+        };
+        // Written again in single quotes, the program ends for `unexpanded` at the
+        // first quote that it holds itself.
+        let parts: Vec<&[u8]> = left.split(|b| *b == b'\'').collect();
+        let shown = [b"'", &parts.join(&br"'\''"[..])[..], b"'"].concat();
+        let line = [&text[..span.start], &shown, &text[span.end..]].concat();
+        let mut found = unexpanded(&line);
+        if let Ok(at) = found.binary_search_by_key(&span.start, |(at, _)| *at) {
+            let end = left.iter().position(|b| *b == b'\'');
+            let end = end.unwrap_or(left.len());
+            let first = found[at].1.taken_from(&left[..end]);
+            left.splice(..end, first);
+        }
+        for (start, _) in found.iter_mut().filter(|(at, _)| *at > span.start) {
+            *start = *start + span.len() - shown.len();
+        }
+        Self {
+            has_place,
+            first: Some((span.start, left)),
+            unexpanded: found,
+        }
+    }
+
+    /// The text of `word` that may still name a file, or None where all of it may.
+    pub(crate) fn left(
+        &self,
+        word: &Word,
+        text: &[u8],
+        with_plain_names: impl Fn(&Word, &[u8]) -> Vec<u8>,
+    ) -> Option<Vec<u8>> {
+        let start = word.span.start;
+        if let Some((_, left)) = self.first.as_ref().filter(|(first, _)| *first == start) {
+            return Some(left.clone());
+        }
+        let code = literal(word)?;
+        let mut left = match self.has_place {
+            true => with_plain_names(word, code),
+            false => code.to_vec(),
+        };
+        if let Ok(at) = self.unexpanded.binary_search_by_key(&start, |(at, _)| *at) {
+            // Only to the end of the first quotes.
+            let end = memchr::memchr(b'\'', &text[start + 1..word.span.end])?;
+            let first = self.unexpanded[at].1.taken_from(&left[..end]);
+            left.splice(..end, first);
+        }
+        (left != code).then_some(left)
     }
 }
 
@@ -118,6 +178,8 @@ impl Files for Known<'_> {
     fn is_harmless(&self, name: &[u8]) -> bool {
         let name = normalize(name, self.world.home);
         let mut folders = self.folders.iter().map(|dir| path(dir));
+        // Any other name that is safe reads like no protected one, so the disk
+        // need not be asked.
         is_exempt(&name) && folders.all(|dir| self.lists.is_safe(&name, dir))
     }
 }
@@ -131,42 +193,55 @@ struct Stage<'a> {
     command: Option<&'a Command>,
     /// Whether a `|` stands behind it.
     is_piped: bool,
-    /// Whether a `&` stands before or behind it.
+    /// Whether a `&` stands behind it, or a `|&` before it.
     is_apart: bool,
 }
 
-// The language of the program, if the line shows all that happens to it.
-fn language_of(word: &Word, script: &Script, text: &[u8]) -> Option<Language> {
-    // Only the first program has nothing but known commands before it.
-    let is_program = |command: &&Command| {
-        let name = words_of(command).next().and_then(literal);
-        name.is_some_and(|name| name.starts_with(b"python") || name.starts_with(b"node"))
-    };
-    let mut commands = script.nodes.iter().filter_map(|node| match &node.kind {
-        Kind::Command(command) => Some(command),
-        _ => None,
-    });
-    let first = commands.find(is_program)?;
-    if !words_of(first).any(|w| std::ptr::eq(w, word)) {
-        return None;
-    }
+// The first program and its language, if the line shows all that happens to it.
+fn first_program<'a>(
+    script: &'a Script,
+    text: &[u8],
+    world: &World<'_>,
+) -> Option<(&'a Word, Language)> {
     // Also in quotes, where a shell that a later command starts may read them.
     let mut substitutions = ["$(", "<<", "<(", ">("].iter();
-    if substitutions.any(|sign| holds(text, sign.as_bytes())) {
+    if substitutions.any(|sign| holds(text, sign.as_bytes())) || holds_a_group(script, text) {
         return None;
     }
     let stages = stages(&script.nodes, text)?;
     for (at, stage) in stages.iter().enumerate() {
         let command = stage.command.filter(|_| !stage.is_apart)?;
-        if words_of(command).any(|w| std::ptr::eq(w, word)) {
-            let is_shown = is_only_filtered(&stages[at..], text);
-            return program(command, word, text).filter(|_| is_shown);
+        let name = words_of(command).next().and_then(literal);
+        if name.is_some_and(|name| name.starts_with(b"python") || name.starts_with(b"node")) {
+            let is_shown = is_only_filtered(&stages[at..], text, world);
+            return program(command, text).filter(|_| is_shown);
         }
-        if !changes_nothing(command, stage.is_piped, text) {
+        if !changes_nothing(command, stage.is_piped, text, world) {
             return None;
         }
     }
     None
+}
+
+// Whether brackets or braces of the shell stand anywhere in the line, or a `case`.
+fn holds_a_group(script: &Script, text: &[u8]) -> bool {
+    let mut holds = false;
+    visit(script, text, &mut |item, text| match item {
+        Item::Piece(piece) => {
+            holds |= matches!(piece.part, Part::Arithmetic(_) | Part::Array(_));
+        }
+        Item::Nodes(nodes) => {
+            holds |= nodes.iter().any(|node| match &node.kind {
+                Kind::Compound(shape, _) => !matches!(shape, Shape::If | Shape::Loop | Shape::Test),
+                // `{a,b}` is several words, or a name that starts with a brace.
+                Kind::Command(command) => {
+                    words_of(command).any(|w| b"{}".contains(&text[w.span.start]))
+                }
+                _ => false,
+            });
+        }
+    });
+    holds
 }
 
 fn stages<'a>(nodes: &'a [Node], text: &[u8]) -> Option<Vec<Stage<'a>>> {
@@ -175,11 +250,11 @@ fn stages<'a>(nodes: &'a [Node], text: &[u8]) -> Option<Vec<Stage<'a>>> {
     for node in nodes {
         let command = match &node.kind {
             Kind::Command(command) => Some(command),
-            Kind::Compound(Shape::If | Shape::Loop | Shape::Test, _) | Kind::Keyword => None,
+            Kind::Compound(..) | Kind::Keyword => None,
             Kind::Blank => continue,
             Kind::Operator => {
                 let sign = &text[node.span.clone()];
-                is_apart = is_one_of(sign, "& |&");
+                is_apart = sign == b"|&";
                 if let Some(last) = stages.last_mut() {
                     last.is_piped = sign.starts_with(b"|") && sign != b"||";
                     last.is_apart |= sign == b"&";
@@ -242,9 +317,9 @@ fn is_quiet(command: &Command, text: &[u8]) -> bool {
     redirects(command, text).all(|redirect| is_one_of(redirect, quiet))
 }
 
-fn program(command: &Command, code: &Word, text: &[u8]) -> Option<Language> {
+// The word with the program of a command, and its language.
+fn program<'a>(command: &'a Command, text: &[u8]) -> Option<(&'a Word, Language)> {
     let words = plain_words(words_of(command), text)?;
-    let at = words_of(command).position(|w| std::ptr::eq(w, code))?;
     let first = matches!(&command.nodes.first()?.kind, Kind::Word(_)).then(|| words_of(command));
     // As it is written, without quotes.
     let name = &text[first?.next()?.span.clone()];
@@ -252,8 +327,9 @@ fn program(command: &Command, code: &Word, text: &[u8]) -> Option<Language> {
         return None;
     }
     if is_one_of(name, "node nodejs") {
-        let is_option = is_one_of(words[1], "-e --eval -p --print -pe");
-        return (at == 2 && is_option).then_some(Language::Js);
+        let is_option = is_one_of(words.get(1)?, "-e --eval -p --print -pe");
+        let code = words_of(command).nth(2).filter(|_| is_option);
+        return Some((code?, Language::Js));
     }
     let version = name.strip_prefix(b"python")?;
     let minor = version.strip_prefix(b"3.");
@@ -263,15 +339,18 @@ fn program(command: &Command, code: &Word, text: &[u8]) -> Option<Language> {
     let is_option = |word: &[u8]| {
         word.len() > 1 && word[0] == b'-' && word[1..].iter().all(|b| b"bBdEIOqsSuvx".contains(b))
     };
-    let (last, options) = words.get(1..at)?.split_last()?;
-    let last = last.strip_suffix(b"c")?;
-    (is_version && (last == b"-" || is_option(last)) && options.iter().all(|w| is_option(w)))
-        .then_some(Language::Python)
+    let options = words[1..].iter().take_while(|w| is_option(w)).count();
+    let last = words.get(1 + options)?.strip_suffix(b"c")?;
+    let code = words_of(command).nth(2 + options);
+    let is_code = is_version && (last == b"-" || is_option(last));
+    Some((code.filter(|_| is_code)?, Language::Python))
 }
 
 // Whether what the first of these prints only goes through programs that filter
 // text and neither run nor open what they read.
-fn is_only_filtered(stages: &[Stage<'_>], text: &[u8]) -> bool {
+fn is_only_filtered(stages: &[Stage<'_>], text: &[u8], world: &World<'_>) -> bool {
+    const SETTINGS: &[u8] = b"RIPGREP_CONFIG_PATH";
+    let has_settings = holds(text, SETTINGS) || world.is_set(SETTINGS);
     let piped = stages.iter().take_while(|stage| stage.is_piped).count();
     let is_filter = |stage: &Stage<'_>| {
         let is_alone = |c: &&Command| !stage.is_apart && redirects(c, text).next().is_none();
@@ -283,7 +362,7 @@ fn is_only_filtered(stages: &[Stage<'_>], text: &[u8]) -> bool {
         let is_known = match *name {
             b"sed" => prints_lines(args) || replaces(args),
             b"awk" => filters_lines(args),
-            b"rg" => reads_its_input(args) && !holds(text, b"RIPGREP_CONFIG_PATH"),
+            b"rg" => reads_its_input(args) && !has_settings,
             b"sort" => !args.iter().any(|arg| has_letter(arg, b"o")),
             b"uniq" => operands_of_uniq(args) < 2,
             name => is_one_of(
@@ -420,7 +499,7 @@ fn reads_its_input(args: &[&[u8]]) -> bool {
 
 // Whether a command before the program neither writes a file nor changes what a
 // name runs.
-fn changes_nothing(command: &Command, is_piped: bool, text: &[u8]) -> bool {
+fn changes_nothing(command: &Command, is_piped: bool, text: &[u8], world: &World<'_>) -> bool {
     let words: Vec<&Word> = words_of(command).collect();
     let (sets, words) = words.split_at(words.iter().take_while(|w| assigns(w, text)).count());
     // The name, and the value after `=`.
@@ -460,7 +539,11 @@ fn changes_nothing(command: &Command, is_piped: bool, text: &[u8]) -> bool {
     }
     let is_bare = sets.is_empty();
     match plain(name, text) {
-        Some(b"cd") => has_no_redirect && args.len() == 1,
+        Some(b"cd") => {
+            // From `.` in the PATH the next command would come from that folder.
+            let mut dirs = world.path.split(|b| *b == b':');
+            has_no_redirect && args.len() == 1 && dirs.all(|dir| dir.starts_with(b"/"))
+        }
         Some(name) if is_inert(name) => true,
         Some(b"stat") => !args
             .iter()
@@ -538,8 +621,14 @@ fn prints_a_page(args: &[&[u8]]) -> bool {
 }
 
 // The folders that the line works in: the one it starts in, and the one that it
-// goes to. None if there are more, or if a word says something only when it runs.
-fn folders(code: &Word, script: &Script, text: &[u8], world: &World<'_>) -> Option<Vec<Vec<u8>>> {
+// goes to. None if there are more, or if a word other than `code` says something
+// only when it runs.
+fn folders(
+    code: Option<&Word>,
+    script: &Script,
+    text: &[u8],
+    world: &World<'_>,
+) -> Option<Vec<Vec<u8>>> {
     let to = moves(script, text, code)?;
     let is_static = |to: &Vec<u8>| {
         !to.is_empty() && !b"-+=~".contains(&to[0]) && !to.iter().any(|b| b"*?[{<>".contains(b))
@@ -553,40 +642,27 @@ fn folders(code: &Word, script: &Script, text: &[u8], world: &World<'_>) -> Opti
 }
 
 // Where the commands of a script go to, or None if that is not clear.
-fn moves(script: &Script, text: &[u8], code: &Word) -> Option<Vec<Vec<u8>>> {
-    words_in(&text[..code.span.start]).and_then(|_| words_in(&text[code.span.end..]))?;
+fn moves(script: &Script, text: &[u8], code: Option<&Word>) -> Option<Vec<Vec<u8>>> {
+    let code_span = code.map_or(text.len()..text.len(), |code| code.span.clone());
+    words_in(&text[..code_span.start]).and_then(|_| words_in(&text[code_span.end..]))?;
     let mut to = Vec::new();
     let mut is_clear = true;
-    visit(script, text, &mut |item, text| {
-        let nodes = match item {
-            Item::Nodes(nodes) => nodes,
-            Item::Piece(piece) => {
-                is_clear &= !matches!(piece.part, Part::Arithmetic(_) | Part::Array(_));
-                return;
-            }
-        };
+    visit(script, text, &mut |item, _| {
+        let Item::Nodes(nodes) = item else { return };
         for node in nodes {
-            is_clear &= match &node.kind {
-                Kind::Command(command) => {
-                    let words = words_of(command).filter(|w| !std::ptr::eq(code, *w));
-                    // `{a,b}` is several words, or a name that starts with a brace.
-                    let is_group = |w: &Word| b"{}".contains(&text[w.span.start]);
-                    goes_to(words.collect(), &mut to) && !words_of(command).any(is_group)
-                }
-                Kind::Compound(shape, _) => {
-                    matches!(shape, Shape::If | Shape::Loop | Shape::Test)
-                }
-                Kind::Unread(_) => false,
-                _ => true,
-            };
+            if let Kind::Command(command) = &node.kind {
+                let is_code = |w: &Word| code.is_some_and(|code| std::ptr::eq(code, w));
+                let words = words_of(command).filter(|w| !is_code(w));
+                is_clear &= goes_to(words.collect(), code.is_some(), &mut to);
+            }
         }
     });
     is_clear.then_some(to)
 }
 
 // Adds where a command goes to. False if that is not clear, also from a text in
-// quotes that a program may run.
-fn goes_to(words: Vec<&Word>, to: &mut Vec<Vec<u8>>) -> bool {
+// quotes that a program may run. `knows_home` is for `cd ~` alone.
+fn goes_to(words: Vec<&Word>, knows_home: bool, to: &mut Vec<Vec<u8>>) -> bool {
     let mut names = words.iter().filter_map(|w| literal(w));
     if names
         .find(|name| !starts_a_command(name))
@@ -607,7 +683,9 @@ fn goes_to(words: Vec<&Word>, to: &mut Vec<Vec<u8>>) -> bool {
         let is_next = is_one_of(said, "--chdir --directory") || said == option;
         let is_cd = is_one_of(basename(said), "cd pushd");
         if is_cd || is_next {
-            let Some(target) = words.next().and_then(literal) else {
+            let is_home = |w: &&Word| w.pieces.iter().any(|p| p.part == Part::Tilde);
+            let target = words.next().filter(|w| is_cd && knows_home || !is_home(w));
+            let Some(target) = target.and_then(literal) else {
                 return false;
             };
             // `CDPATH` can send `cd a` to another folder.
@@ -716,7 +794,7 @@ fn words_in(text: &[u8]) -> Option<Vec<Vec<Vec<u8>>>> {
                 at += 1;
             }
             Some(b'\\') => {
-                add(&[next?]);
+                add(next.as_slice());
                 at += 1;
             }
             Some(b'$') if next.is_some_and(|b| !b" \t;|&)".contains(&b)) => return None,

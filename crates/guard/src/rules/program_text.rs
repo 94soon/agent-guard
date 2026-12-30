@@ -223,10 +223,27 @@ fn strings(code: &[u8], language: Language) -> Option<Vec<Range<usize>>> {
     Some(found)
 }
 
-/// A program in single quotes with nothing in it that reads as a pattern of file
-/// names, or None where something may take such a pattern from it. `before` and
-/// `after` are the rest of the line.
-pub(crate) fn without_globs(code: &[u8], before: &[u8], after: &[u8]) -> Option<Vec<u8>> {
+/// What a program holds that reads as a pattern of file names and is none.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Held {
+    Globs,
+    Subscripts,
+}
+
+impl Held {
+    pub(crate) fn taken_from(self, code: &[u8]) -> Vec<u8> {
+        let plain = |b: &u8| if b"[]*?".contains(b) { 1 } else { *b };
+        match self {
+            Self::Globs => code.iter().map(plain).collect(),
+            Self::Subscripts => without_subscripts(code).unwrap_or_else(|| code.to_vec()),
+        }
+    }
+}
+
+/// The programs of Python and JavaScript in single quotes from which nothing
+/// takes a pattern of file names, by the place where the quote stands. None of
+/// them where a part of the line may do so.
+pub(crate) fn unexpanded(line: &[u8]) -> Vec<(usize, Held)> {
     /// What may run a text or list files, anywhere in the line.
     static MAY_EXPAND: LazyLock<Regex> = LazyLock::new(|| {
         let names = "sh|bash|zsh|dash|ksh|ash|csh|tcsh|fish|eval|source|xargs|read|mapfile\
@@ -238,62 +255,130 @@ pub(crate) fn without_globs(code: &[u8], before: &[u8], after: &[u8]) -> Option<
             r"(?:^|[^[:alnum:]_.-])(?:{names})(?:[^[:alnum:]_.-]|$)|{parts}|<<|\$\(|`|<\(|>\(|[A-Za-z_][A-Za-z0-9_]*[[:space:]]*\(\)[[:space:]]*[{{(]|(?:^|[[:space:];&|(])PATH=|\\[[:space:]]*[;&|(]|(?:^|[[:space:];&|(])\.(?:[[:space:]]|$)"
         ))
     });
-    static START: LazyLock<Regex> = LazyLock::new(|| {
-        regex(
-            r"(?:^|[;&|(])[ \t]*(?:[A-Za-z_][A-Za-z0-9_]*=[^ \t]*[ \t]+)*(?:(?P<python>python[0-9.]*(?:[ \t]+-[A-Za-z]+)*[ \t]+-c)|(?:node|nodejs|bun)(?:[ \t]+-[A-Za-z][-A-Za-z0-9=]*)*[ \t]+(?:-e|-p|-pe|-ep|--eval|--print))[ \t]+$",
-        )
-    });
     static OPENS: LazyLock<Regex> = LazyLock::new(|| {
         regex(r"open|File|ReadStream|readdir|readDir|Glob|Bun\.file|getline|ARGV")
     });
     static LOADS: LazyLock<Regex> =
         LazyLock::new(|| regex("require|import|binding|mainModule|getBuiltinModule|module"));
-    // Another command could run what the program writes.
-    if after.iter().any(|b| b";&<>".contains(b)) {
-        return None;
-    }
-    let start = START.captures(before)?;
-    let line = [before, b"'", code, b"'", after].concat();
-    if MAY_EXPAND.is_match(&line) {
-        return None;
-    }
-    let is_python = start.name("python").is_some();
-    let loads = match is_python {
-        true => !imports_plain_modules(code),
-        false => LOADS.is_match(code),
+    let is_filter = |bar: &usize| {
+        let reader = line[bar + 1..].trim_ascii_start();
+        let is_part = |b: &&u8| is_name_byte(**b) || **b == b'-';
+        let len = reader.iter().take_while(is_part).count();
+        let filters = "wc head tail sort uniq tr cut nl grep column";
+        is_one_of(&reader[..len], filters)
     };
-    let mut readers = pipes(after).skip(1);
-    let is_filter = |reader: &[u8]| {
-        let reader = reader.trim_ascii_start();
-        let len = reader
-            .iter()
-            .take_while(|b| is_name_byte(**b) || **b == b'-')
-            .count();
-        is_one_of(
-            &reader[..len],
-            "wc head tail sort uniq tr cut nl grep column",
-        )
-    };
-    if OPENS.is_match(code) || loads || pipes(before).count() > 1 || !readers.all(is_filter) {
-        return is_python.then(|| without_subscripts(code)).flatten();
+    let first_bar = pipes(line).next().unwrap_or(line.len());
+    let last_reader = pipes(line).filter(|bar| !is_filter(bar)).last();
+    let last_sign = line.iter().rposition(|b| b";&<>".contains(b));
+    let mut found = Vec::new();
+    let mut quote = None;
+    let mut at = 0;
+    while let Some(c) = line.get(at) {
+        let next = line.get(at + 1);
+        match quote {
+            Some(b'\'') if *c == b'\'' => quote = None,
+            Some(b'\'') => {}
+            _ if *c == b'\\' => at += 1,
+            Some(b'"') if *c == b'"' => quote = None,
+            Some(b'$') if *c == b'\'' => quote = None,
+            Some(_) => {}
+            None if *c == b'#' && (at == 0 || b" \t;&|(".contains(&line[at - 1])) => break,
+            None if *c == b'$' && next == Some(&b'\'') => {
+                quote = Some(b'$');
+                at += 1;
+            }
+            None if *c == b'\'' => {
+                quote = Some(b'\'');
+                let len = memchr::memchr(b'\'', &line[at + 1..]);
+                if let Some((starts, len)) = Starts::behind(&line[..at]).zip(len) {
+                    let code = &line[at + 1..at + 1 + len];
+                    let end = at + 1 + len;
+                    let is_kept = OPENS.is_match(code)
+                        || last_reader.is_some_and(|bar| bar > end)
+                        || match starts {
+                            Starts::Python => first_bar < at || !imports_plain_modules(code),
+                            Starts::Js => first_bar < at || LOADS.is_match(code),
+                            Starts::Awk => pipes(code).next().is_some(),
+                            Starts::Jq => false,
+                        };
+                    if !is_kept || starts == Starts::Python {
+                        // Another command could run what the program writes.
+                        if last_sign.is_some_and(|sign| sign > end) {
+                            return Vec::new();
+                        }
+                        match starts {
+                            Starts::Python if is_kept => found.push((at, Held::Subscripts)),
+                            Starts::Python | Starts::Js => found.push((at, Held::Globs)),
+                            Starts::Awk | Starts::Jq => {}
+                        }
+                        quote = None;
+                        at = end;
+                    }
+                }
+            }
+            None if *c == b'"' => quote = Some(b'"'),
+            None => {}
+        }
+        at += 1;
     }
-    let plain = |b: &u8| if b"[]*?".contains(b) { 1 } else { *b };
-    Some(code.iter().map(plain).collect())
+    if quote.is_some() || !found.is_empty() && MAY_EXPAND.is_match(line) {
+        return Vec::new();
+    }
+    found
 }
 
-// The parts of a line between its `|`.
-fn pipes(line: &[u8]) -> impl Iterator<Item = &[u8]> {
-    let is_pipe = |at: usize| {
-        let run = |b: &&u8| **b == b'|';
-        let behind = line[at..].iter().take_while(run).count();
-        let before = line[..at].iter().rev().take_while(run).count();
-        // Of `|||` the first two are one sign.
-        line[at] == b'|' && behind == 1 && before % 2 == 0
-    };
-    let ends = (0..line.len()).filter(move |at| is_pipe(*at));
-    let mut from = 0;
-    ends.chain([line.len()])
-        .map(move |at| &line[std::mem::replace(&mut from, at + 1)..at])
+// Where each `|` of a line stands. Of `|||` the first two are one sign.
+fn pipes(line: &[u8]) -> impl Iterator<Item = usize> {
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        loop {
+            at += memchr::memchr(b'|', line.get(at..)?)? + 1;
+            if line.get(at) != Some(&b'|') {
+                return Some(at - 1);
+            }
+            at += 1;
+        }
+    })
+}
+
+/// What a command starts whose program is its next word.
+#[derive(Clone, Copy, PartialEq)]
+enum Starts {
+    Python,
+    Js,
+    Jq,
+    Awk,
+}
+
+impl Starts {
+    fn behind(before: &[u8]) -> Option<Self> {
+        static START: LazyLock<Regex> = LazyLock::new(|| {
+            regex(
+                r#"(?:^|[;&|(])[ \t]*(?:[A-Za-z_][A-Za-z0-9_]*=[^ \t]*[ \t]+)*(?:(?P<python>python[0-9.]*(?:[ \t]+-[A-Za-z]+)*[ \t]+-c)|(?P<js>(?:node|nodejs|bun)(?:[ \t]+-[A-Za-z][-A-Za-z0-9=]*)*[ \t]+(?:-e|-p|-pe|-ep|--eval|--print))|(?P<jq>jq(?:[ \t]+(?:-[nrjcsSaCMeR]+|--(?:raw-output|compact-output|slurp|null-input|exit-status|sort-keys|join-output|raw-input|ascii-output|tab)))*)|(?:awk|gawk|mawk)(?:[ \t]+-F[^ \t'"]+)*)[ \t]+$"#,
+            )
+        });
+        let is_blank = |b: &u8| b" \t".contains(b);
+        before.last().filter(|b| is_blank(b))?;
+        // Only the words that can belong to the command, for a line may hold many.
+        let mut start = before.len() + 1;
+        let mut has_name = false;
+        for word in before.rsplit(is_blank) {
+            start -= word.len() + 1;
+            let is_setting = word.get(name_len(word)) == Some(&b'=');
+            if has_name && !word.is_empty() && !is_setting {
+                break;
+            }
+            has_name |= !word.is_empty() && word[0] != b'-';
+        }
+        let found = START.captures(&before[start..])?;
+        let is = |name| found.name(name).is_some();
+        Some(match () {
+            () if is("python") => Self::Python,
+            () if is("js") => Self::Js,
+            () if is("jq") => Self::Jq,
+            () => Self::Awk,
+        })
+    }
 }
 
 // Whether all that a program of Python imports only works on values.
@@ -482,10 +567,10 @@ mod tests {
     #[test]
     fn a_program_that_nothing_expands_holds_no_pattern() {
         let left = |line: &str| {
-            let (before, rest) = line.split_once('\'').unwrap();
-            let (code, after) = rest.split_once('\'').unwrap();
-            without_globs(code.as_bytes(), before.as_bytes(), after.as_bytes())
-                .map(|left| String::from_utf8(left).unwrap().replace('\u{1}', "_"))
+            let (at, held) = unexpanded(line.as_bytes()).pop()?;
+            let code = line[at + 1..].split('\'').next()?;
+            let left = held.taken_from(code.as_bytes());
+            Some(String::from_utf8(left).unwrap().replace('\u{1}', "_"))
         };
         for (line, code) in [
             ("node -e 'f(/id[a]*/)'", Some("f(/id_a__/)")),
@@ -505,6 +590,18 @@ mod tests {
             ("node -e 'f(/a*/)' > b", None),
             ("ls | node -e 'f(/a*/)'", None),
             ("timeout 5 node -e 'f(/a*/)'", None),
+            ("ls 'a'; A=1 node -e 'f(/a*/)'", Some("f(/a_/)")),
+            ("jq -r '.a' b; node -e 'f(/a*/)'", None),
+            ("jq '.a' b | sh; node -e 'f(/a*/)'", None),
+            ("awk '{print}' b; node -e 'f(/a*/)'", None),
+            ("awk '/a|b/' b; node -e 'f(/a*/)'", None),
+            ("awk '/a||b/' b | node -e 'f(/a*/)'", None),
+            (
+                "awk '/a[|]/' b; python3 -c 'f(x[\"a\"])'",
+                Some("f(x_\"a\"_)"),
+            ),
+            ("node -e 'f(/a*/)' \"b", None),
+            ("node -e 'f(/a*/)' $'a\\' b' # it's", Some("f(/a_/)")),
         ] {
             assert_eq!(left(line).as_deref(), code, "{line}");
         }

@@ -50,6 +50,9 @@ pub(crate) struct Place {
     /// Whether the interpreter stands first in its command, with nothing but
     /// options before the code, and the code of a word has one line.
     pub is_alone: bool,
+    /// Where the first quotes of such a word end, also if more stands behind them
+    /// or the folder is not known.
+    pub first_end: Option<usize>,
     /// Whether no file here has the name of the object with the variables:
     /// `process.env.local`.
     pub is_free: bool,
@@ -67,6 +70,8 @@ struct Finder<'a> {
     quotes: HashMap<usize, usize>,
     /// Whether the here-documents may stand alone, and None without one.
     documents: Option<bool>,
+    /// Whether the folders that the command works in are known.
+    is_placed: bool,
     is_free: bool,
 }
 
@@ -76,20 +81,20 @@ impl Places {
         if !holds(text, b".env") || script.text.is_some() {
             return Places::default();
         }
+        let documents = holds(text, b"<<").then(|| documents_are_clear(text));
+        let folders = folders(reading);
         let mut finder = Finder {
             text,
             places: HashMap::new(),
             quotes: HashMap::new(),
-            documents: holds(text, b"<<").then(|| documents_are_clear(text)),
+            documents,
+            is_placed: folders.is_some(),
             is_free: false,
         };
-        match folders(reading) {
-            Some(folders) if finder.documents.is_none() => {
-                finder.quotes = quotes(text);
-                finder.is_free = names_in_strings(text) && !folders.iter().any(|dir| has_such(dir));
-            }
-            Some(_) => {}
-            None => finder.documents = Some(false),
+        if documents.is_none() {
+            finder.quotes = quotes(text);
+            finder.is_free = names_in_strings(text)
+                && folders.is_some_and(|all| !all.iter().any(|dir| has_such(dir)));
         }
         finder.nodes(&script.nodes, !changes_what_is_shown(&script.nodes, text));
         Places(finder.places)
@@ -125,7 +130,8 @@ impl Finder<'_> {
                 Kind::Body(body) => {
                     let place = Place {
                         is_shown: shown_bodies.contains(&body.id) && literal(&body.text).is_some(),
-                        is_alone: self.documents == Some(true),
+                        is_alone: self.is_placed && self.documents == Some(true),
+                        first_end: None,
                         is_free: self.is_free,
                     };
                     self.places.insert(&body.text, place);
@@ -136,10 +142,11 @@ impl Finder<'_> {
     }
 
     fn word(&mut self, word: &Word, is_shown: bool) {
-        let is_alone = self.documents.is_none() && self.is_alone(&word.span);
+        let first_end = self.first_end(&word.span);
         let place = Place {
             is_shown,
-            is_alone,
+            is_alone: self.is_placed && first_end.is_some_and(|end| end + 1 == word.span.len()),
+            first_end,
             is_free: self.is_free,
         };
         if place != Place::default() {
@@ -155,14 +162,13 @@ impl Finder<'_> {
         }
     }
 
-    fn is_alone(&self, span: &Range<usize>) -> bool {
+    fn first_end(&self, span: &Range<usize>) -> Option<usize> {
         let word = &self.text[span.clone()];
         let start = word.iter().position(|b| b"'\"".contains(b));
-        let start = start.filter(|_| !word.contains(&b'\n'));
-        start.is_some_and(|at| {
-            self.quotes.get(&(span.start + at)) == Some(&(span.end - 1))
-                && runs_code(&self.text[..span.start + at])
-        })
+        let is_read = self.documents.is_none() && !word.contains(&b'\n');
+        let start = span.start + start.filter(|_| is_read)?;
+        let end = self.quotes.get(&start)?;
+        runs_code(&self.text[..start]).then(|| end - span.start)
     }
 }
 
@@ -249,11 +255,11 @@ fn changes_what_is_shown(nodes: &[Node], text: &[u8]) -> bool {
 // Whether the text before a quote starts a program and gives it code:
 // `env node -e `.
 fn runs_code(before: &[u8]) -> bool {
-    let from = before.iter().rposition(|b| b";|&\n(".contains(b));
-    let part = &before[from.map_or(0, |at| at + 1)..];
-    if part.iter().any(|b| b"'\"\\$`*?".contains(b)) {
+    let from = before.iter().rposition(|b| b";|&\n('\"\\$`*?".contains(b));
+    if from.is_some_and(|at| b"'\"\\$`*?".contains(&before[at])) {
         return false;
     }
+    let part = &before[from.map_or(0, |at| at + 1)..];
     let is_blank = |b: &u8| b" \t".contains(b);
     let words: Vec<&[u8]> = part.split(is_blank).filter(|w| !w.is_empty()).collect();
     let mut words = &words[..];
@@ -361,14 +367,14 @@ fn is_in_the_text(piece: &Piece, text: &[u8]) -> bool {
 
 // Whether a string may start with the object that holds the variables. Only then
 // a folder has to be read, which may be a large one.
-fn names_in_strings(text: &[u8]) -> bool {
+pub(crate) fn names_in_strings(text: &[u8]) -> bool {
     let mut parts = text.split(|b| b"'\"".contains(b)).skip(1);
     parts.any(|part| OBJECTS.iter().any(|name| part.starts_with(name)))
 }
 
 // Whether a file in a folder has the name of such an object. A folder that
 // can't be read may have one.
-fn has_such(dir: &Path) -> bool {
+pub(crate) fn has_such(dir: &Path) -> bool {
     let Ok(mut entries) = std::fs::read_dir(dir) else {
         return true;
     };

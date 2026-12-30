@@ -340,14 +340,6 @@ fn a_member_in_a_program_names_no_file_where_the_whole_line_is_known() {
                 "python3 -c 'print(row.key)'",
                 "python3 -m timeit 'print(row.key)'",
             ),
-            (
-                "python3.12 -c 'print(row[\"a\"].key)' 2>&1 | sed -n 1,5p",
-                "python3.12 -c 'print(row[\"a\"].key)' 2>&1 | sed -n 'w a'",
-            ),
-            (
-                "node -p 'require(\"./a.json\").key'",
-                "node -p 'require(\"./a.json\").key' > a.txt",
-            ),
             ("node -e 'f(row.key)' a -p", "node node -e 'f(row.key)'"),
             (
                 "cat a.json | python3 -c 'print(row.key)' | head -3",
@@ -358,28 +350,12 @@ fn a_member_in_a_program_names_no_file_where_the_whole_line_is_known() {
                 "jq '.[] | $a' a.json | node -e 'f(row.key)'",
             ),
             (
-                "cd /tmp && python3 -c 'print(row.key)'",
-                "cd src && python3 -c 'print(row.key)'",
-            ),
-            (
                 "git diff | python3 -uc 'print(row.key)'; ls",
                 "git diff | timeout 5 python3 -uc 'print(row.key)'; ls",
             ),
             (
-                "curl -s https://example.com/a | python3 -c 'print(row.key)'",
-                "curl -s https://example.com/a -o b | python3 -c 'print(row.key)'",
-            ),
-            (
-                "python3 -c 'print(row.key)' | sort -k2 -n",
-                "python3 -c 'print(row.key)' | sort -o a",
-            ),
-            (
                 "node -e 'f(/id[_a-z]*/)' | column -t",
                 "node -e 'f(/id[_a-z]*/)' | jq .",
-            ),
-            (
-                "node -e 'f(\".p8\" == x); process.env.PORT'",
-                "node -e \"f('.p8' == x); process.env.PORT\"",
             ),
             (
                 "node -e \"g(/id_*/, 'a', \\$.key)\"",
@@ -389,6 +365,30 @@ fn a_member_in_a_program_names_no_file_where_the_whole_line_is_known() {
             ("echo 'f(row.id)' | node", "echo 'f(row.key)' | node"),
         ],
     );
+}
+
+#[test]
+fn each_condition_of_a_known_line_keeps_a_name() {
+    let place = place("known-lines");
+    place.0.write("w/src/a");
+    place.0.write("w/e/f(x.key)");
+    place.0.write("w/e/.p8");
+    place.0.write("w/e/process.env.PORT");
+    place.0.link("tls.key", "w/e/env.ts");
+    let mut others = Vec::new();
+    for line in include_str!("known-lines.txt").lines() {
+        let Some((sign @ ("+" | "-"), command)) = line.split_once(' ') else {
+            continue;
+        };
+        let command = command
+            .replace("PY", "python3 -c 'f(x.key)'")
+            .replace("\\n", "\n");
+        let answer = place.answer(&command);
+        if (answer == "pass") != (sign == "+") {
+            others.push(format!("{answer}: {command}"));
+        }
+    }
+    assert!(others.is_empty(), "{}", others.join("\n"));
 }
 
 #[test]

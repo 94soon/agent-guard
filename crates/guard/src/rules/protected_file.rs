@@ -36,8 +36,8 @@ use crate::names::{Names, unquoted};
 use crate::reading::Reading;
 use crate::rules::code_place::{Place, Places};
 use crate::rules::code_text::{Codes, Language, names_interpreter};
-use crate::rules::env_reads::{hides_all, without_reads, without_texts};
-use crate::rules::known_program;
+use crate::rules::env_reads::{hides_all, with_plain_names, without_reads, without_texts};
+use crate::rules::known_program::Line;
 use crate::rules::program_text::{without_calls, without_env_calls};
 use crate::rules::shell_text::{Scripts, is_shell, runs_words};
 use crate::world::{self, World};
@@ -93,6 +93,7 @@ pub(crate) fn judge<'a>(reading: &'a Reading<'_>, names: Names<'a>) -> Option<Hi
         names_any: None,
         uses,
         whole: (tree, text),
+        line: OnceCell::new(),
         files: OnceCell::new(),
         lower: OnceCell::new(),
         piped: RefCell::default(),
@@ -485,6 +486,7 @@ struct Judge<'a> {
     glob: Option<Vec<u8>>,
     names_any: Option<bool>,
     whole: (&'a Script, &'a [u8]),
+    line: OnceCell<Line>,
     files: OnceCell<Files>,
     lower: OnceCell<(Vec<u8>, Vec<u8>)>,
     // Where what comes through each `|` goes, or None for where the last
@@ -1505,11 +1507,9 @@ impl Judge<'_> {
                     && self.names.held(&value.bytes)
                     && (!self.names.are_protected()
                         || self.names_more(&value.bytes, said, is_word, place)
-                            && self.known_program(word, text).is_none_or(|left| {
-                                // Behind a quote it is not sure what is a read.
-                                let said = said.filter(|_| !left.contains(&b'\''));
-                                self.names_more(&left, said, is_word, place)
-                            }))
+                            && self
+                                .known_program(word, text)
+                                .is_none_or(|left| self.names_more(&left, None, is_word, place)))
             } else {
                 self.names.globs(&live(value))
             };
@@ -1539,9 +1539,15 @@ impl Judge<'_> {
     // Only for a command that is not in a text of another one.
     fn known_program(&self, word: &Word, text: &[u8]) -> Option<Vec<u8>> {
         let (script, whole) = self.whole;
-        std::ptr::eq(text, whole)
-            .then(|| known_program::left(word, script, whole, self.world, self.names.lists))
-            .flatten()
+        if !std::ptr::eq(text, whole) {
+            return None;
+        }
+        let named = |word: &Word, code: &[u8]| {
+            with_plain_names(code, &whole[word.span.clone()], self.places.get(word))
+        };
+        self.line
+            .get_or_init(|| Line::of(script, whole, self.world, self.names.lists, named))
+            .left(word, whole, named)
     }
 
     fn without_calls(&self, text: &[u8]) -> Vec<u8> {

@@ -165,6 +165,75 @@ pub(crate) fn without_texts(text: &[u8], place: Place) -> Option<Vec<u8>> {
     Some(without(text, &reads(text), is_plain))
 }
 
+/// The code of any language with `process_env.PORT`, a name that is not
+/// protected, for each `process.env.PORT` in the first quotes of the word. `raw`
+/// is the word as it is written.
+pub(crate) fn with_plain_names(code: &[u8], raw: &[u8], place: Place) -> Vec<u8> {
+    static OBJECT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?:process|import\.meta|Bun|Deno)\.env").expect("a pattern"));
+    let mut out = code.to_vec();
+    let raw = &raw[..place.first_end.unwrap_or(0)];
+    // Between these a `"` is written `\"`, and does not count as a quote.
+    let is_escaped = raw.iter().find(|b| b"'\"".contains(b)) == Some(&b'"');
+    let mut len = raw.len().saturating_sub(1);
+    let mut signs = raw.iter().filter(|_| is_escaped);
+    while let Some(sign) = signs.next() {
+        if *sign == b'\\' && signs.next().is_some_and(|b| b"$`\"\\".contains(b)) {
+            len -= 1;
+        }
+    }
+    let text = code.get(..len).unwrap_or_default();
+    for object in OBJECT.find_iter(text) {
+        let is_open = |b: Option<&u8>| b.is_some_and(|b| b" \t(,;{=|&!<>".contains(b));
+        let before = match &text[..object.start()] {
+            [] => true,
+            [.., b'"'] if is_escaped => false,
+            [head @ .., b'"' | b'\''] => is_open(head.last()),
+            head => is_open(head.last()),
+        };
+        if before && asks_for_one(&text[object.end()..], is_escaped) {
+            out[object.end() - 4] = b'_';
+        }
+    }
+    out
+}
+
+// Whether only members follow the object that holds the variables, and then a
+// sign that ends them.
+fn asks_for_one(mut rest: &[u8], is_escaped: bool) -> bool {
+    let is_quote = |b: &u8| *b == b'\'' || *b == b'"' && !is_escaped;
+    let mut first: Option<&[u8]> = None;
+    let mut count = 0;
+    loop {
+        let name = match rest {
+            [b'.', tail @ ..] if name_len(tail) > 0 => {
+                let name;
+                (name, rest) = tail.split_at(name_len(tail));
+                name
+            }
+            [b'[', tail @ ..] => {
+                let start = usize::from(tail.first().is_some_and(is_quote));
+                let part = |b: &&u8| is_name_byte(**b);
+                let end = start + tail[start..].iter().take_while(part).count();
+                let close = end + usize::from(tail.get(end).is_some_and(is_quote));
+                if start == end || tail.get(close) != Some(&b']') {
+                    return false;
+                }
+                rest = &tail[close + 1..];
+                &tail[start..end]
+            }
+            _ => break,
+        };
+        first.get_or_insert(name);
+        count += 1;
+    }
+    let is_call = count == 1 && rest.first() == Some(&b'(');
+    let is_end = |b: &u8| b" \t()]},;|&=+!<>".contains(b) || is_quote(b);
+    first.is_some_and(|name| {
+        !is_one_of(name, WHOLE) && (!is_call || is_one_of(name, "get has set delete"))
+    }) && rest.first().is_none_or(is_end)
+}
+
 // Whether backquotes hold more than a value.
 fn has_sentence(text: &[u8]) -> bool {
     let mut parts = text.split(|b| *b == b'`').skip(1).step_by(2).peekable();
@@ -840,6 +909,7 @@ mod tests {
         let place = Place {
             is_shown,
             is_alone,
+            first_end: None,
             is_free: false,
         };
         let left = without_reads(text.as_bytes(), is_word, place);
@@ -908,6 +978,7 @@ mod tests {
                 let place = Place {
                     is_shown: false,
                     is_alone: true,
+                    first_end: None,
                     is_free,
                 };
                 let goes = goes && (is_free || text.contains("\"a "));
@@ -943,6 +1014,7 @@ mod tests {
                 let place = Place {
                     is_shown: true,
                     is_alone: true,
+                    first_end: None,
                     is_free: true,
                 };
                 without_reads(text.as_bytes(), is_word, place);
