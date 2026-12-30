@@ -606,6 +606,9 @@ fn the_time_of_a_long_line_grows_with_its_length() {
     for (part, is_found) in [
         ("password: must be changed, and so on. ", false),
         ("password: must be changed to utf8 or so. ", true),
+        // without a blank, and also behind a name with another word
+        ("token=is:2026:token=is:2026:token=is:2026:", true),
+        ("token=ab:token=is:2026:token=ab=token=is:2026:", true),
     ] {
         let time = |names: usize| {
             let text = part.repeat(names);
@@ -922,6 +925,7 @@ fn a_value_in_a_note_or_after_another_value_is_found() {
     let scanner = Scanner::default();
     let (made, (_, mixed)) = (fake("password", seed()), values());
     for text in [
+        "API_TOKEN=ab== ` VALUE for the server",
         "password: (staging VALUE)",
         "password: [VALUE, until May]",
         "API_TOKEN=first `\n` VALUE",
