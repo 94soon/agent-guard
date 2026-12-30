@@ -15,6 +15,7 @@
 //! built-in one found.
 
 mod config;
+mod parts;
 mod prose;
 
 use std::cmp::Reverse;
@@ -331,13 +332,19 @@ impl Scanner {
             literals: &known,
             ..FindOptions::default()
         };
-        let mut found = find(&self.filter, text, &options)?;
+        let mut found = self.find_built_in(text, &options)?;
+        self.find_added(text, &FindOptions::default(), &mut found)?;
+        Ok(found)
+    }
+
+    /// The same without the rules of the rule files.
+    fn find_built_in(&self, text: &[u8], options: &FindOptions<'_>) -> Result<Vec<Found>, Error> {
+        let mut found = find(&self.filter, text, options)?;
         if let Some(filter) = &self.for_output {
             found.extend(find(filter, text, &FindOptions::default())?);
         }
         let beside_names = self.beside_names.get_or_init(beside_names);
         found.extend(find(beside_names, text, &FindOptions::default())?);
-        self.find_added(text, &FindOptions::default(), &mut found)?;
         Ok(found)
     }
 
