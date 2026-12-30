@@ -11,8 +11,7 @@ use secret_filter::{Class, FindOptions, Found, Origin};
 
 use super::{Error, Scanner};
 
-/// How many escapes in each other are read, as `%2526` has two: as many times as
-/// `secret-filter` decodes a text.
+/// How many escapes in each other are read at most. `%2526` has two.
 const MOST_ESCAPES: usize = 5;
 
 /// About how many bytes before and behind a value are read with it, up to the end of a
@@ -83,9 +82,9 @@ fn parts(text: &[u8], found: &[Found]) -> Vec<Part> {
     parts
 }
 
-/// The length of `sign` at the start of the text: as it stands, or in the escapes that
-/// `secret-filter` decodes, which are `%26`, `\u0026`, `\\u0026` and `U+0026 `. The first
-/// character of an escape can be an escape too, as in `%2526` and `%5Cu0026`.
+/// The length of `sign` at the start of the text: as it stands, or as an escape like
+/// `%26`, `\u0026`, `\\u0026` or `U+0026 `. Escapes in each other are read too, as in
+/// `%2526` and `%5Cu0026`, at most `escapes` deep.
 fn sign_len(text: &[u8], sign: u8, escapes: usize) -> Option<usize> {
     let (mut read, mut len) = (*text.first()?, 1);
     for _ in 0..escapes {
@@ -157,7 +156,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_sign_is_read_in_each_escape_that_the_search_decodes() {
+    fn a_sign_is_read_as_it_stands_and_in_escapes_in_each_other() {
         for sign in [
             "&",
             "%26",
