@@ -850,6 +850,55 @@ fn letters_behind_the_sign_of_a_password_are_no_name_in_code() {
 }
 
 #[test]
+fn a_value_behind_one_quote_is_read_to_its_end() {
+    let scanner = Scanner::default();
+    let (halves, made) = (
+        fake("sidekiq-sensitive-url", seed()),
+        fake("password", seed()),
+    );
+    for (text, value) in [
+        ("API_KEY=\" VALUE", halves.value()),
+        ("password: \"\nVALUE for the server", made.value()),
+        ("password: \"\nthen VALUE for the server", made.value()),
+        ("API_KEY=` VALUE\nnext line", halves.value()),
+        // the quote is a part of the value
+        ("password: \"ab\"VALUE", made.value()),
+        ("password=`\na1b`VALUE", made.value()),
+    ] {
+        assert!(finds_value(&scanner, text, value), "{made:?} {text}");
+    }
+}
+
+#[test]
+fn a_value_is_found_in_usual_formats_and_its_neighbours_stay() {
+    let scanner = Scanner::default();
+    let (value, mixed) = values();
+    for text in [
+        // JSON
+        "{\"user\": \"app\", \"password\": \"VALUE\", \"port\": 5432}",
+        "{\n  \"token\": \"VALUE\",\n  \"email\": \"app1@mail.example\"\n}",
+        "{\"api_key\":\"VALUE\",\"region\":\"eu-west-1\"}",
+        // YAML
+        "db:\n  password: VALUE\n  port: 5432",
+        "client_secret: 'VALUE'\nimage: app:1.2.3",
+        // a log
+        "2026-01-02T03:04:05Z INFO login token=VALUE user=app1",
+        "[warn] access_key: VALUE, retry 3 of 5",
+        // a diff
+        "@@ -1,2 +1,2 @@\n-DB_PASSWORD=\n+DB_PASSWORD=VALUE\n HOST=db1.example",
+        "+  \"secret\": \"VALUE\",\n   \"commit\": \"1a2b3c4\"",
+    ] {
+        for value in [value.value(), mixed.value()] {
+            assert!(finds_value(&scanner, text, value), "{text}");
+            let text = text.replace("VALUE", value);
+            let found = scanner.find_in_output(text.as_bytes(), &[]).unwrap();
+            let is_value = |item: &Found| &text[item.start..item.end] == value;
+            assert!(found.iter().all(is_value), "{text}");
+        }
+    }
+}
+
+#[test]
 fn text_behind_a_quoted_value_is_no_value() {
     let scanner = Scanner::default();
     for text in [
