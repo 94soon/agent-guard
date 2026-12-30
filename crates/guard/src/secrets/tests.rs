@@ -869,6 +869,28 @@ fn text_behind_a_quoted_value_is_no_value() {
 }
 
 #[test]
+fn a_value_in_a_note_or_after_another_value_is_found() {
+    let scanner = Scanner::default();
+    let (made, (_, mixed)) = (fake("password", seed()), values());
+    for text in [
+        "password: (staging VALUE)",
+        "password: [VALUE, until May]",
+        "API_TOKEN=first `\n` VALUE",
+    ] {
+        for value in [made.value(), mixed.value()] {
+            assert!(finds_value(&scanner, text, value), "{made:?} {text}");
+        }
+    }
+    for text in [
+        "password: (the one of the staging server)",
+        "PASSWORD_HASHERS=[\"app.hashers.MD5PasswordHasher\"]",
+    ] {
+        let found = scanner.find_in_output(text.as_bytes(), &[]).unwrap();
+        assert!(found.is_empty(), "{text}");
+    }
+}
+
+#[test]
 fn an_added_rule_ends_with_the_time_it_is_given() {
     let mut scanner = Scanner::default();
     scanner.add_rules("rules".to_owned(), ADDED).unwrap();
