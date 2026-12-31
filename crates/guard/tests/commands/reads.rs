@@ -509,6 +509,59 @@ fn a_variable_in_quotes_behind_an_option_is_its_value() {
 }
 
 #[test]
+fn a_filter_may_read_the_input_beside_a_variable_and_not_the_environment() {
+    each_pair(
+        "filter-environment",
+        &[
+            (
+                "jq --arg n \"$n\" '.env.GITHUB_TOKEN' a.json",
+                "jq --arg n \"$n\" -n 'env.GITHUB_TOKEN'",
+            ),
+            (
+                "jq --arg n \"$n\" '.env.key|@base64' a.json",
+                "jq --arg n \"$n\" -n 'env.GITHUB_TOKEN|@base64'",
+            ),
+            (
+                "jq --arg n \"$n\" '\"a: \" + .key' a.json",
+                "jq --arg n \"$n\" -n '\"a: \" + $ENV.GITHUB_TOKEN'",
+            ),
+            (
+                "jq --arg n \"$n\" '.key[0:8]' a.json",
+                "jq --arg n \"$n\" '.key, env[\"GITHUB_TOKEN\"][0:8]' a.json",
+            ),
+            (
+                "gh api user -X \"$m\" --jq '.key'",
+                "gh api user -X \"$m\" --jq 'env.GITHUB_TOKEN'",
+            ),
+            (
+                "gh pr list -R \"$r\" --json title -q '.[].key'",
+                "gh pr list -R \"$r\" --json title -q '.[].title, $ENV.GITHUB_TOKEN'",
+            ),
+            (
+                "for n in a b; do jq --arg n \"$n\" '.env.GITHUB_TOKEN' a.json; done",
+                "for n in a b; do jq --arg n \"$n\" -n 'env.GITHUB_TOKEN'; done",
+            ),
+            (
+                "for n in a b; do jq --arg n $n '.key|@base64' a.json; done",
+                "for n in a b; do jq --arg n $n -n '$ENV.GITHUB_TOKEN|@base64'; done",
+            ),
+            (
+                "for r in a.key b; do gh pr list -R \"$r\" --json title --jq '.[].key'; done",
+                "for r in a.key b; do gh pr list -R \"$r\" --json title --jq 'env.GITHUB_TOKEN'; done",
+            ),
+            (
+                "for s in b a.key; do gh pr list -S \"$s\" --json title --jq '.[].key'; done",
+                "for s in b a.key; do gh pr list -S \"$s\" --json title --jq 'env.GITHUB_TOKEN'; done",
+            ),
+            (
+                "for n in a.key b; do jq --arg n \"$n\" '.[$n]' a.json; done",
+                "for n in a.key b; do jq --arg n \"$n\" -n 'env[\"GITHUB_TOKEN\"]'; done",
+            ),
+        ],
+    );
+}
+
+#[test]
 fn a_variable_of_a_loop_is_one_word_each_time() {
     each_pair(
         "loop-variable",

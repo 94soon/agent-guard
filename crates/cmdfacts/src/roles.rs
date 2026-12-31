@@ -3,6 +3,7 @@
 use std::sync::OnceLock;
 
 use crate::glob::bracket;
+use crate::jq::{Environment, environment};
 use crate::text::holds;
 
 const TABLE: &str = include_str!("roles.tsv");
@@ -491,8 +492,14 @@ pub fn assign(name: &[u8], args: &[Arg<'_>]) -> Vec<(Role, usize)> {
         })
     };
     if under.iter().any(opens) {
-        // One word behind an option that takes a value is that value.
-        let is_value = |at: usize| out[at].0 == Role::Value && !positional[at];
+        let names_environment = out.iter().zip(words).any(|((role, from), word)| {
+            *role == Role::Program("jq")
+                && word.is_some_and(|word| environment(&word[*from..]) == Environment::Member)
+        });
+        // One word behind an option that takes a value is that value. Beside a
+        // filter that reads a variable of the environment it stays open.
+        let is_value =
+            |at: usize| out[at].0 == Role::Value && !positional[at] && !names_environment;
         let args = args.iter().enumerate().take(out.len());
         let args: Vec<Arg<'_>> = args
             .map(|(at, arg)| match arg {
@@ -821,7 +828,13 @@ mod tests {
             );
             assert_eq!(line("grep -m WORD a b"), [Option, Value, Pattern, Read]);
             assert_eq!(line("grep -f WORD b"), [Option, Read, Read]);
+            assert_eq!(line("jq --arg a WORD .env.b c")[3], Program("jq"));
+            for filter in ["env.B", "$ENV.B", "env[\"B\"]", ".b,env.B"] {
+                assert_eq!(line(&format!("jq --arg a WORD {filter} c"))[3], Unknown);
+            }
         }
+        assert_eq!(roles("gh api a -X WORD --jq .env.b")[5], Program("jq"));
+        assert_eq!(roles("gh api a -X WORD --jq env.B")[5], Unknown);
         assert_eq!(roles("grep WORD a"), [Unknown, Unknown]);
         assert_eq!(roles("grep EACH a"), [Pattern, Read]);
         for line in ["jq --arg a ANY .b c", "jq --arg a MANY .b c"] {
