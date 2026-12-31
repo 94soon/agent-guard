@@ -909,7 +909,8 @@ mod tests {
         let place = Place {
             is_shown,
             is_alone,
-            ..Place::default()
+            first_end: None,
+            is_free: false,
         };
         let left = without_reads(text.as_bytes(), is_word, place);
         left.is_none_or(|left| left == text.as_bytes())
@@ -975,9 +976,10 @@ mod tests {
             let text = text.replace("VALUE", read);
             for is_free in [true, false] {
                 let place = Place {
+                    is_shown: false,
                     is_alone: true,
+                    first_end: None,
                     is_free,
-                    ..Place::default()
                 };
                 let goes = goes && (is_free || text.contains("\"a "));
                 for left in [
@@ -1012,8 +1014,8 @@ mod tests {
                 let place = Place {
                     is_shown: true,
                     is_alone: true,
+                    first_end: None,
                     is_free: true,
-                    ..Place::default()
                 };
                 without_reads(text.as_bytes(), is_word, place);
             }

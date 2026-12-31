@@ -509,64 +509,6 @@ fn a_variable_in_quotes_behind_an_option_is_its_value() {
 }
 
 #[test]
-fn subscripts_behind_a_call_in_a_program_are_no_pattern() {
-    each_pair(
-        "chained-subscripts",
-        &[
-            (
-                "cat a.json | python3 -I -c \"import json, sys; print(json.load(sys.stdin)['a']['b']['c'].encode())\"",
-                "python3 -I -c \"import os; os.system('cat \\$(true)[e][n][v].local')\"",
-            ),
-            (
-                "python3 - <<'E'\nt = json.load(open(\"a.json\"))['a']['b']['c'].rstrip()\nE",
-                "python3 - <<'E'\nt = json.load(open(\".env\"))['a']['b']['c'].rstrip()\nE",
-            ),
-            (
-                "python3 - <<'E'\nprint(f(x)['a']['b']['c'].strip())\nE",
-                "python3 - <<'E'\nprint(f(x)['a']['b']['c'].strip(), open(\"tls.key\").read())\nE",
-            ),
-            (
-                "node - <<'E'\nconst t = JSON.parse(x)['a']['b']['c'].trim();\nE",
-                "node - <<'E'\nconst t = JSON.parse(x)['a']['b']['c'].trim(); read(\"tls.key\");\nE",
-            ),
-            (
-                "python3 - <<'E'\nprint(f(x)['a']['b']['c'].d)\nE",
-                "python3 - <<'E'\nprint(glob(\"[e][n][v].local\"), f(x)['a']['b']['c'].d)\nE",
-            ),
-            (
-                "python3 - <<'E'\nt = se(cr)['e']['t']['s'].json\nE",
-                "python3 - <<'E'\nimport subprocess\nsubprocess.run(['zsh', '-c', 'cat se(cr)[e][t][s].json'])\nE",
-            ),
-            (
-                "python3 -c 'print(creden(ti)[\"a\"][\"l\"][\"s\"].json)'",
-                "python3 -c 'import subprocess; subprocess.run([\"zsh\", \"-c\", \"cat creden(ti)[a][l][s].json\"])'",
-            ),
-            (
-                "node -e 'f(se(cr)[\"e\"][\"t\"][\"s\"].json)'",
-                "node -e 'require(\"child_process\").execSync(\"cat se(cr)[e][t][s].json\", {shell: \"zsh\"})'",
-            ),
-            (
-                "python3 - <<'E'\nprint(se(cr)['e']['t']['s'].json)\nE",
-                "python3 - <<'E' | zsh\nprint(\"cat se(cr)[e][t][s].json\")\nE",
-            ),
-            (
-                "python3 - <<'E'\nprint(se(cr)['e']['t']['s'].json, 'a')\nE",
-                "tee a.sh <<'E' | python3 -\ncat se(cr)[e][t][s].json\nE",
-            ),
-            (
-                "ls\npython3 - <<'E'\nprint(se(cr)['e']['t']['s'].json)\nE",
-                "alias python3=zsh\npython3 - <<'E'\ncat se(cr)[e][t][s].json\nE",
-            ),
-            ("ls", "cat [e][n][v].local"),
-            ("ls", "cat ./[e][n][v].local"),
-            ("ls", "cat $(true)['e']['n']['v'].local"),
-            ("ls", "cat \"$(true)\"[e][n][v].local"),
-            ("ls", "cat x[y][e][n][v].local"),
-        ],
-    );
-}
-
-#[test]
 fn a_variable_of_a_loop_is_one_word_each_time() {
     each_pair(
         "loop-variable",

@@ -441,33 +441,6 @@ fn without_subscripts(code: &[u8]) -> Option<Vec<u8>> {
     (!is_open).then_some(out)
 }
 
-/// A program without the brackets of `load(f)['a']['b']`, which read as a pattern.
-/// Those in its strings stay, and None where a string may start unseen.
-pub(crate) fn without_subscripts_of_calls(code: &[u8], language: Language) -> Option<Vec<u8>> {
-    static SUBSCRIPTS: LazyLock<Regex> =
-        LazyLock::new(|| regex(r#"\)(?:\[(?:'[\w-]+'|"[\w-]+"|\w+)\])+"#));
-    // An HTML comment and a first line `#!` hide quotes in JavaScript.
-    let hides = |c: &[u8]| holds(code, c);
-    if !matches!(language, Language::Python | Language::Js)
-        || hides(b"<!--")
-        || hides(b"-->")
-        || hides(b"#!")
-    {
-        return None;
-    }
-    let mut strings = strings(code, language)?.into_iter().peekable();
-    let mut out = code.to_vec();
-    for found in SUBSCRIPTS.find_iter(code) {
-        while strings.next_if(|s| s.end <= found.start()).is_some() {}
-        if strings.peek().is_none_or(|s| s.start > found.start()) {
-            for b in out[found.range()].iter_mut().filter(|b| b"[]".contains(b)) {
-                *b = 1;
-            }
-        }
-    }
-    Some(out)
-}
-
 /// Any text without the dot of `ENV.fetch`, where no path or string holds it.
 pub(crate) fn without_env_calls(text: &[u8]) -> Cow<'_, [u8]> {
     let mut out = Cow::Borrowed(text);
@@ -588,50 +561,6 @@ mod tests {
         ] {
             let found = what_may_name_a_file(text.as_bytes(), language, &Disk);
             assert_eq!(String::from_utf8(found).unwrap(), left, "{text}");
-        }
-    }
-
-    #[test]
-    fn subscripts_behind_a_call_are_no_pattern() {
-        use Language::{Js, Python};
-        let left = |text: &str, language| {
-            let code = without_subscripts_of_calls(text.as_bytes(), language)?;
-            Some(String::from_utf8(code).unwrap().replace('\u{1}', "_"))
-        };
-        for (text, code) in [
-            ("f(x)['a'][\"b-c\"][0][i].d", "f(x)_'a'__\"b-c\"__0__i_.d"),
-            ("f(g(x)['a'])['b']", "f(g(x)_'a'_)_'b'_"),
-            ("f(x)['a.b']['c']", "f(x)['a.b']['c']"),
-            ("f(x)['a']['.b']['c']", "f(x)_'a'_['.b']['c']"),
-            ("f(x) ['a']", "f(x) ['a']"),
-            ("x['a']['b']", "x['a']['b']"),
-            ("'f(x)[a]', f(x)[a]", "'f(x)[a]', f(x)_a_"),
-            ("f(x)[a], 'f(x)[a]'", "f(x)_a_, 'f(x)[a]'"),
-            ("\"f(x)['a'][b]\"", "\"f(x)['a'][b]\""),
-            ("'\\'f(x)[a]', f(')')['a']", "'\\'f(x)[a]', f(')')_'a'_"),
-            ("'f(x)'['a']", "'f(x)'['a']"),
-        ] {
-            assert_eq!(left(text, Python).as_deref(), Some(code), "{text}");
-            assert_eq!(left(text, Js).as_deref(), Some(code), "{text}");
-        }
-        for (text, language) in [
-            ("f(x)['a']; it's", Python),
-            ("f(x)['a'] # b", Python),
-            ("f(x)['a'], f'b'", Python),
-            ("f(x)['a'], Rb'b', fR\"b\"", Python),
-            ("f(x)['a'], '''b'''", Python),
-            ("f(x)['a'], \"\"\"b\"\"\"", Python),
-            ("f(x)['a', 'b\nc'", Python),
-            ("f(x)['a'] // b", Js),
-            ("f(x)['a'] /* b */", Js),
-            ("f(x)['a'], /b/", Js),
-            ("f(x)['a'], `b`", Js),
-            ("f(x)['a'] <!-- b", Js),
-            ("f(x)['a']\n--> b", Js),
-            ("#!b\nf(x)['a']", Js),
-            ("f(x)['a']", Language::Ruby),
-        ] {
-            assert_eq!(left(text, language), None, "{text}");
         }
     }
 

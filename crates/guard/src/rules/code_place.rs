@@ -56,9 +56,6 @@ pub(crate) struct Place {
     /// Whether no file here has the name of the object with the variables:
     /// `process.env.local`.
     pub is_free: bool,
-    /// Whether it stands alone and nothing in the command may have given the name
-    /// of the interpreter to another program: `node() { a; }`.
-    pub is_certain: bool,
 }
 
 /// The words of a command itself. One that another shell reads, or whose output
@@ -76,14 +73,12 @@ struct Finder<'a> {
     /// Whether the folders that the command works in are known.
     is_placed: bool,
     is_free: bool,
-    changes: bool,
 }
 
 impl Places {
     pub fn of(reading: &Reading<'_>) -> Self {
         let (script, text) = (&reading.script, reading.text);
-        // Only the variables and the subscripts of a call are asked for by place.
-        if !holds(text, b".env") && !holds(text, b")[") || script.text.is_some() {
+        if !holds(text, b".env") || script.text.is_some() {
             return Places::default();
         }
         let documents = holds(text, b"<<").then(|| documents_are_clear(text));
@@ -95,14 +90,13 @@ impl Places {
             documents,
             is_placed: folders.is_some(),
             is_free: false,
-            changes: changes_what_is_shown(&script.nodes, text),
         };
         if documents.is_none() {
             finder.quotes = quotes(text);
             finder.is_free = names_in_strings(text)
                 && folders.is_some_and(|all| !all.iter().any(|dir| has_such(dir)));
         }
-        finder.nodes(&script.nodes, !finder.changes);
+        finder.nodes(&script.nodes, !changes_what_is_shown(&script.nodes, text));
         Places(finder.places)
     }
 
@@ -134,13 +128,11 @@ impl Finder<'_> {
                     self.nodes(inner, is_shown && !redirects(inner, self.text));
                 }
                 Kind::Body(body) => {
-                    let is_alone = self.is_placed && self.documents == Some(true);
                     let place = Place {
                         is_shown: shown_bodies.contains(&body.id) && literal(&body.text).is_some(),
-                        is_alone,
+                        is_alone: self.is_placed && self.documents == Some(true),
                         first_end: None,
                         is_free: self.is_free,
-                        is_certain: is_alone && !self.changes,
                     };
                     self.places.insert(&body.text, place);
                 }
@@ -151,13 +143,11 @@ impl Finder<'_> {
 
     fn word(&mut self, word: &Word, is_shown: bool) {
         let first_end = self.first_end(&word.span);
-        let is_alone = self.is_placed && first_end.is_some_and(|end| end + 1 == word.span.len());
         let place = Place {
             is_shown,
-            is_alone,
+            is_alone: self.is_placed && first_end.is_some_and(|end| end + 1 == word.span.len()),
             first_end,
             is_free: self.is_free,
-            is_certain: is_alone && !self.changes,
         };
         if place != Place::default() {
             self.places.insert(word, place);
