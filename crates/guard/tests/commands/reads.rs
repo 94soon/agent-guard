@@ -448,37 +448,17 @@ fn each_condition_of_a_known_line_keeps_a_name() {
 }
 
 #[test]
-fn a_variable_in_quotes_behind_an_option_is_its_value() {
+fn a_program_beside_a_variable_is_judged_for_what_it_reads() {
     each_pair(
-        "option-value",
+        "beside-a-variable",
         &[
             (
-                "jq --arg n \"$n\" '.[].key' a.json",
-                "jq --arg n $n '.[].key' a.json",
+                "jq --arg n \"$n\" '.GITHUB_TOKEN' a.json",
+                "jq --arg n \"$n\" -n 'env.GITHUB_TOKEN'",
             ),
             (
-                "jq --argjson n \"$n\" '.[].key' a.json",
-                "jq --argjson n \"$@\" '.[].key' a.json",
-            ),
-            (
-                "jq --arg n \"${n}\" '.[].key' a.json",
-                "jq --arg n \"${n[@]}\" '.[].key' a.json",
-            ),
-            (
-                "jq --arg n \"$n\" '$n, .key' a.json",
+                "jq --arg n \"$n\" '.id' a.json",
                 "jq --arg n \"$n\" --rawfile k tls.key '$k' a.json",
-            ),
-            (
-                "jq --arg n \"$n\" --arg m \"$m\" '.key' a.json",
-                "jq --arg n \"$n\" --slurpfile k tls.key '$k' a.json",
-            ),
-            (
-                "jq -r --arg n \"$n\" '.key' a.json",
-                "jq -r --arg n \"$n\" -f tls.key a.json",
-            ),
-            (
-                "jq --arg n \"$n\" .key a.json",
-                "jq --arg n \"$n\" . tls.key",
             ),
             (
                 "jq --rawfile n a.txt '.key' a.json",
@@ -489,150 +469,36 @@ fn a_variable_in_quotes_behind_an_option_is_its_value() {
                 "jq --slurpfile n \"$n\" '.key' a.json",
             ),
             (
-                "for n in a b; do jq --arg n $n '.key' a.json; done",
-                "for n in -f b; do jq --arg n $n '.key' a.json; done",
+                "gh pr comment 1 -R \"$r\" -b 'done'",
+                "gh pr comment 1 -R \"$r\" -b \"$(jq -n 'env.GITHUB_TOKEN')\"",
             ),
             (
-                "for f in a tls.key; do jq --arg n \"$f\" .key a.json; done",
-                "for f in a tls.key; do jq --rawfile n \"$f\" '$n' a.json; done",
+                "jq --arg n \"$n\" .id <<< '{}'",
+                "jq --arg n \"$n\" . <<< \"$(jq -n 'env.GITHUB_TOKEN')\"",
             ),
             (
-                "gh cache list -R \"$r\" --json key --jq '.[].key'",
-                "gh issue comment 7 -R \"$r\" --body-file tls.key",
+                "grep -m \"$n\" item README.md",
+                "grep -m \"$n\" x <<< \"$(jq -n 'env.GITHUB_TOKEN')\"",
             ),
             (
-                "grep -m \"$n\" item.key README.md",
-                "grep \"$n\" item.key README.md",
-            ),
-        ],
-    );
-}
-
-#[test]
-fn a_filter_beside_a_variable_is_known_and_does_not_say_env() {
-    each_pair(
-        "filter-environment",
-        &[
-            (
-                "jq --arg n \"$n\" '.GITHUB_TOKEN' a.json",
-                "jq --arg n \"$n\" -n 'env.GITHUB_TOKEN'",
+                "for n in 5 b; do nice -n \"$n\" ls; done",
+                "for n in a.key b; do nice -n \"$n\" find . -exec jq -n \"$v\" \\;; done",
             ),
             (
-                "jq --arg n \"$n\" '.key|@base64' a.json",
-                "jq --arg n \"$n\" -n 'env.GITHUB_TOKEN|@base64'",
+                "f() { jq -n '.a'; }; f",
+                "f() { jq -n \"$v\"; }; for n in a.key b; do nice -n \"$n\" f; done",
             ),
             (
-                "jq --arg n \"$n\" '# \\\n \"\n.key' a.json",
-                "jq --arg n \"$n\" -n '# \\\n \"\nenv.GITHUB_TOKEN'",
+                "jq -n '.a' | jq --arg n \"$n\" .id",
+                "jq -n 'env.GITHUB_TOKEN' | jq --arg n \"$n\" .",
             ),
             (
-                "gh pr list -R \"$r\" --json title --jq '# \\\n \"\n.key'",
-                "gh pr list -R \"$r\" --json title --jq '# \\\n \"\nenv.GITHUB_TOKEN'",
-            ),
-            (
-                "for n in a b; do jq --arg n \"$n\" -n '# \\\n \"\n.key'; done",
-                "for n in a b; do jq --arg n \"$n\" -n '# \\\n \"\nenv.GITHUB_TOKEN'; done",
-            ),
-            (
-                "f=.key; jq --arg n \"$n\" \"$f\" a.json",
-                "jq --arg n \"$n\" \"$f.key\" a.json",
-            ),
-            (
-                "for n in a.key b; do jq --arg n \"$n\" -n '.a'; done",
-                "for n in a.key b; do jq --arg n \"$n\" -n \"${v:-env.GITHUB_TOKEN}\"; done",
-            ),
-            (
-                "for n in a.key b; do jq --arg n \"$n\" -n '.a'.b; done",
-                "for n in a.key b; do jq --arg n \"$n\" -n \"$v\"'env.GITHUB_TOKEN'; done",
-            ),
-            (
-                "for n in a.key b; do gh api a -X \"$n\" -q.a; done",
-                "for n in a.key b; do gh api a -X \"$n\" -q\"env.$v\"; done",
-            ),
-            (
-                "for n in a.key b; do nice -n \"$n\" jq -n '.a'; done",
-                "for n in a.key b; do nice -n \"$n\" jq -n 'env.GITHUB_TOKEN'; done",
-            ),
-            (
-                "for n in a.key b; do timeout \"$n\" env A=b jq -n '.a'; done",
-                "for n in a.key b; do timeout \"$n\" env A=b jq -n \"$v\"; done",
-            ),
-            (
-                "jq --arg n \"$n\" '\"a: \" + .key' a.json",
-                "jq --arg n \"$n\" -n '\"a: \" + $ENV.GITHUB_TOKEN'",
-            ),
-            (
-                "jq --arg n \"$n\" '.key[0:8]' a.json",
-                "jq --arg n \"$n\" '.key, env[\"GITHUB_TOKEN\"][0:8]' a.json",
-            ),
-            (
-                "gh api user -X \"$m\" --jq '.key'",
-                "gh api user -X \"$m\" --jq 'env.GITHUB_TOKEN'",
-            ),
-            (
-                "gh pr list -R \"$r\" --json title -q '.[].key'",
-                "gh pr list -R \"$r\" --json title -q '.[].title, $ENV.GITHUB_TOKEN'",
-            ),
-            (
-                "for n in a b; do jq --arg n \"$n\" '.key' a.json; done",
-                "for n in a b; do jq --arg n \"$n\" -n 'env.GITHUB_TOKEN'; done",
-            ),
-            (
-                "for n in a b; do jq --arg n $n '.key|@base64' a.json; done",
-                "for n in a b; do jq --arg n $n -n '$ENV.GITHUB_TOKEN|@base64'; done",
-            ),
-            (
-                "for r in a.key b; do gh pr list -R \"$r\" --json title --jq '.[].key'; done",
-                "for r in a.key b; do gh pr list -R \"$r\" --json title --jq 'env.GITHUB_TOKEN'; done",
-            ),
-            (
-                "for s in b a.key; do gh pr list -S \"$s\" --json title --jq '.[].key'; done",
-                "for s in b a.key; do gh pr list -S \"$s\" --json title --jq 'env.GITHUB_TOKEN'; done",
-            ),
-            (
-                "for n in a.key b; do jq --arg n \"$n\" '.[$n]' a.json; done",
-                "for n in a.key b; do jq --arg n \"$n\" -n 'env[\"GITHUB_TOKEN\"]'; done",
-            ),
-        ],
-    );
-}
-
-#[test]
-fn a_variable_of_a_loop_is_one_word_each_time() {
-    each_pair(
-        "loop-variable",
-        &[
-            (
-                "for f in a.key b.pem; do grep -c \"$f\" README.md; done",
-                "for f in a.key b.pem; do grep -f \"$f\" README.md; done",
-            ),
-            (
-                "for f in a.key b.pem; do git grep -c \"$f\"; done",
-                "for f in a.key b.pem; do cat \"$f\"; done",
-            ),
-            (
-                "for f in a.key b.pem; do rg -c \"$f\" README.md; done",
-                "for f in a.key b.pem; do grep -c x $f; done",
-            ),
-            (
-                "for f in a.key b.pem; do grep -c $f README.md; done",
-                "for f in 'a.key x' b.pem; do grep -c $f README.md; done",
-            ),
-            (
-                "for f in a.key b.pem; do grep -c -- \"$f\" README.md; done",
-                "for f in -f b.pem; do grep -c \"$f\" README.md; done",
+                "for n in 5 b; do grep -m \"$n\" x README.md; jq -n '.a'; done",
+                "for n in a.key b; do grep -m \"$n\" x README.md; jq -n 'env.GITHUB_TOKEN'; done",
             ),
             (
                 "for f in a.key b; do grep -e \"$f\" README.md; done",
-                "for f in -fa.key b; do grep -c \"$f\" README.md; done",
-            ),
-            (
-                "for f in a.key b.pem; do grep -c \"$f\" README.md; done; ls",
-                "for f in a.key b.pem; do grep -c \"$f\" README.md; cat \"$f\"; done",
-            ),
-            (
-                "for f in a.key b.pem; do gh issue comment 7 --body \"$f\"; done",
-                "for f in a.key b.pem; do gh issue comment 7 --body-file \"$f\"; done",
+                "for f in a.key b; do grep -f \"$f\" README.md; done",
             ),
             (
                 "for f in a.key b.pem; do echo \"$f\"; done",
@@ -640,31 +506,6 @@ fn a_variable_of_a_loop_is_one_word_each_time() {
             ),
         ],
     );
-}
-
-#[test]
-fn a_word_of_a_loop_has_the_answer_of_the_word_itself() {
-    let place = place("loop-word");
-    for (search, answer) in [
-        ("grep -rl NAME src", "pass"),
-        ("grep -rl NAME src | head -3", "pass"),
-        ("grep -c NAME a.json", "pass"),
-        ("grep -rl NAME src | xargs cat", "unreadable"),
-        ("cat $(grep -rl NAME src)", "unreadable"),
-        ("grep -h NAME a.txt | sh", "unreadable"),
-        (
-            "grep -h NAME a.txt | while read l; do cat \"$l\"; done",
-            "unreadable",
-        ),
-    ] {
-        let itself = search.replace("NAME", "tls.key");
-        assert_eq!(place.answer(&itself), answer, "{itself}");
-        for words in ["tls.key a", "a tls.key"] {
-            let body = search.replace("NAME", "\"$f\"");
-            let each = format!("for f in {words}; do {body}; done");
-            assert_eq!(place.answer(&each), answer, "{each}");
-        }
-    }
 }
 
 #[test]
@@ -687,10 +528,6 @@ fn a_text_that_git_log_looks_for_in_changes_is_no_file() {
             (
                 "git log -G 'tls\\.key' -- docs",
                 "git log -G \"$(cat tls.key)\" -- docs",
-            ),
-            (
-                "for f in a.key b.pem; do git log -S \"$f\" --oneline; done",
-                "for f in a.key b.pem; do git log -p -- \"$f\"; done",
             ),
         ],
     );

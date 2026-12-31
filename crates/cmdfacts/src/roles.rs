@@ -3,7 +3,7 @@
 use std::sync::OnceLock;
 
 use crate::glob::bracket;
-use crate::text::{basename, holds};
+use crate::text::holds;
 
 const TABLE: &str = include_str!("roles.tsv");
 
@@ -278,10 +278,6 @@ pub enum Arg<'a> {
     Known(&'a [u8]),
     /// One word that is no option.
     One,
-    /// One word, which may be an option.
-    Word,
-    /// One word at a time, none of them an option.
-    Each,
     /// Any number of words, none of them an option.
     Many,
     /// Any number of words, options too.
@@ -301,36 +297,6 @@ impl<'a> Arg<'a> {
 /// word where it starts. After a `Command` role the list ends: what follows
 /// belongs to that command.
 pub fn assign(name: &[u8], args: &[Arg<'_>]) -> Vec<(Role, usize)> {
-    roles_of(name, args).0
-}
-
-/// Whether a jq filter of this program, or of one that it starts, may read the
-/// environment.
-pub(crate) fn may_filter<'a>(mut name: &'a [u8], mut args: &[Arg<'a>]) -> bool {
-    const MOST: usize = 32;
-    for _ in 0..MOST {
-        let (roles, is_open) = roles_of(name, args);
-        if is_open || !matches!(roles.last(), Some((Role::Command, _))) {
-            return is_open;
-        }
-        args = &args[roles.len() - 1..];
-        // `env a=1 jq`
-        let is_set = |arg: &&Arg<'_>| arg.known().is_some_and(|word| word.contains(&b'='));
-        args = &args[args.iter().take_while(is_set).count()..];
-        let Some((first, rest)) = args.split_first() else {
-            return false;
-        };
-        let Some(program) = first.known() else {
-            return true;
-        };
-        (name, args) = (basename(program), rest);
-    }
-    true
-}
-
-/// The roles, and whether a jq filter of the command may read the environment.
-/// Beside one, a variable is not taken for one word.
-pub(crate) fn roles_of(name: &[u8], args: &[Arg<'_>]) -> (Vec<(Role, usize)>, bool) {
     let words: Vec<Option<&[u8]>> = args.iter().map(|arg| arg.known()).collect();
     let words = &words[..];
     let is_option = |word: &[u8]| word.len() > 1 && word[0] == b'-';
@@ -346,16 +312,6 @@ pub(crate) fn roles_of(name: &[u8], args: &[Arg<'_>]) -> (Vec<(Role, usize)>, bo
     let all: Vec<&Row> = rows()
         .filter(|row| listed(row.commands, ',', name))
         .collect();
-    let is_filter = |row: &&Row| row.role == Some(Role::Program("jq"));
-    // Where the options are not all known, a filter can stand in any of the words.
-    let may_filter = |rows: &[&Row]| {
-        let is_short = |arg: &Arg<'_>| match arg {
-            Arg::Known(word) => is_option(word) && word.contains(&b'q'),
-            arg => *arg == Arg::Any,
-        };
-        let mut filters = rows.iter().copied().filter(is_filter);
-        filters.any(|row| row.place == "1" || args.iter().any(is_short))
-    };
     let mut out: Vec<(Role, usize)> = Vec::new();
     let mut under: Vec<&Row> = all.iter().filter(|r| r.under == "-").copied().collect();
     if under.len() < all.len() {
@@ -387,7 +343,7 @@ pub(crate) fn roles_of(name: &[u8], args: &[Arg<'_>]) -> (Vec<(Role, usize)>, bo
                     *role = found;
                 }
             }
-            return (roles, may_filter(&all));
+            return roles;
         }
         for len in [3, 2, 1] {
             let sub: Option<Vec<&[u8]>> = words[out.len()..].iter().take(len).copied().collect();
@@ -406,7 +362,7 @@ pub(crate) fn roles_of(name: &[u8], args: &[Arg<'_>]) -> (Vec<(Role, usize)>, bo
     }
     let first = out.len();
     if under.is_empty() || first == 0 && under.len() < all.len() {
-        return (unknown(words), may_filter(&all));
+        return unknown(words);
     }
     let mut given: Vec<&Row> = Vec::new();
     // The operands: their places among the words.
@@ -417,14 +373,12 @@ pub(crate) fn roles_of(name: &[u8], args: &[Arg<'_>]) -> (Vec<(Role, usize)>, bo
         let word = words[out.len()];
         // Before the operands have started, it may be any option. The values of
         // the options before it stay what they are.
-        if matches!(args[out.len()], Arg::Any | Arg::Word)
+        if args[out.len()] == Arg::Any
             && operands.is_empty()
             && under.iter().any(|r| r.place == "1")
         {
             out.extend(unknown(&words[out.len()..]));
-            // What it starts is not known then either.
-            let starts = |row: &&Row| row.role == Some(Role::Command);
-            return (out, under.iter().any(|row| is_filter(row) || starts(row)));
+            return out;
         }
         let Some(word) =
             word.filter(|w| !only_operands && (is_option(w) || option_like(&under, w)))
@@ -481,7 +435,7 @@ pub(crate) fn roles_of(name: &[u8], args: &[Arg<'_>]) -> (Vec<(Role, usize)>, bo
                 operands.push(out.len());
                 out.push((Role::Unknown, 0));
             }
-            Opt::Unlisted => return (unknown(words), may_filter(&under)),
+            Opt::Unlisted => return unknown(words),
         }
     }
     let present = |options: &str| {
@@ -522,19 +476,6 @@ pub(crate) fn roles_of(name: &[u8], args: &[Arg<'_>]) -> (Vec<(Role, usize)>, bo
             *slot = (Role::Unknown, 0);
         }
     }
-    // Every filter is known, and nothing in it can name the environment. One in a
-    // file is not known, and a word that may be an option can hold one.
-    let is_open = under.iter().any(is_filter) && {
-        let needs_one = under.iter().any(|row| is_filter(row) && row.place == "1");
-        let mut filters = (0..out.len()).filter(|at| out[*at].0 == Role::Program("jq"));
-        let first = filters.next();
-        let says_env =
-            |at: usize| words[at].is_none_or(|word| holds(word, b"env") || holds(word, b"ENV"));
-        needs_one && first.is_none()
-            || first.into_iter().chain(filters).any(says_env)
-            || (0..out.len())
-                .any(|at| args[at] == Arg::Any || args[at] == Arg::Word && positional[at])
-    };
     // A word that may be an option can take the one after it, and `-e` makes a
     // file of the first operand of grep.
     let opens = |row: &&Row| {
@@ -546,17 +487,6 @@ pub(crate) fn roles_of(name: &[u8], args: &[Arg<'_>]) -> (Vec<(Role, usize)>, bo
         })
     };
     if under.iter().any(opens) {
-        // One word behind an option that takes a value is that value.
-        let is_value = |at: usize| out[at].0 == Role::Value && !positional[at] && !is_open;
-        let args = args.iter().enumerate().take(out.len());
-        let args: Vec<Arg<'_>> = args
-            .map(|(at, arg)| match arg {
-                Arg::Word | Arg::Each if is_value(at) => Arg::One,
-                Arg::Word => Arg::Any,
-                Arg::Each => Arg::Many,
-                arg => *arg,
-            })
-            .collect();
         for at in 0..out.len() {
             let certain = match out[at].0 {
                 Role::Program("sh") => true,
@@ -582,7 +512,7 @@ pub(crate) fn roles_of(name: &[u8], args: &[Arg<'_>]) -> (Vec<(Role, usize)>, bo
     if out.len() < words.len() {
         out.push((Role::Command, 0));
     }
-    (out, is_open)
+    out
 }
 
 // `!` of find has no dash.
@@ -845,94 +775,20 @@ mod tests {
         }
     }
 
-    fn arg(word: &str) -> Arg<'_> {
-        match word {
-            "ONE" => Arg::One,
-            "WORD" => Arg::Word,
-            "EACH" => Arg::Each,
-            "MANY" => Arg::Many,
-            "ANY" => Arg::Any,
-            word => Arg::Known(word.as_bytes()),
-        }
-    }
-
     fn roles(line: &'static str) -> Vec<Role> {
         let mut words = line.split(' ');
         let name = words.next().unwrap();
+        let arg = |word: &'static str| match word {
+            "ONE" => Arg::One,
+            "MANY" => Arg::Many,
+            "ANY" => Arg::Any,
+            word => Arg::Known(word.as_bytes()),
+        };
         let args: Vec<_> = words.map(arg).collect();
         assign(name.as_bytes(), &args)
             .into_iter()
             .map(|r| r.0)
             .collect()
-    }
-
-    #[test]
-    fn one_word_behind_an_option_is_its_value() {
-        use Role::*;
-        for word in ["WORD", "EACH"] {
-            let line = |line: &str| -> Vec<Role> {
-                roles(Box::leak(line.replace("WORD", word).into_boxed_str()))
-            };
-            assert_eq!(
-                line("jq --arg a WORD .b c"),
-                [Option, Value, Value, Program("jq"), Read]
-            );
-            assert_eq!(line("grep -m WORD a b"), [Option, Value, Pattern, Read]);
-            assert_eq!(line("grep -f WORD b"), [Option, Read, Read]);
-            assert_eq!(line("gh api a -X WORD -q .b")[5], Program("jq"));
-        }
-        for filter in ["env.B", "$ENV.B", ".env", "#env", "ONE", "ANY"] {
-            for line in ["jq --arg a WORD FILTER", "gh api -X WORD -q FILTER"] {
-                let line = line.replace("FILTER", filter);
-                let roles = roles(Box::leak(line.clone().into_boxed_str()));
-                assert_eq!(roles.last(), Some(&Unknown), "{line}");
-            }
-        }
-        for (line, is_open) in [
-            ("jq --arg a EACH .b", false),
-            ("jq --arg a EACH .env", true),
-            ("jq --arg a EACH ONE", true),
-            ("jq --arg a EACH WORD .b", true),
-            ("jq --arg a EACH -f b", true),
-            ("gh api a -X EACH", false),
-            ("gh api a -X EACH -q ONE", true),
-            ("gh api a -X EACH ANY", true),
-            ("gh api a -X EACH -f WORD", false),
-            ("gh api a -X EACH WORD", true),
-            ("jq --arg a EACH --unlisted .b", true),
-            ("gh api a -X EACH --unlisted -q .b", true),
-            ("gh api a -X EACH --unlisted b", false),
-            ("gh --unlisted api a -X EACH -q .b", true),
-            ("gh unlisted -X EACH -q .b", true),
-            ("nice -n EACH ANY .env", true),
-            ("nice -n EACH jq .env", false),
-            ("grep -m EACH env", false),
-        ] {
-            let args: Vec<_> = line.split(' ').skip(1).map(arg).collect();
-            let name = line.split(' ').next().unwrap();
-            assert_eq!(roles_of(name.as_bytes(), &args).1, is_open, "{line}");
-        }
-        let many = format!("nice{} ls", " nice".repeat(100));
-        for (line, is_open) in [
-            ("nice -n EACH jq .env", true),
-            ("nice -n EACH jq .b", false),
-            ("timeout EACH env A=b /usr/bin/jq WORD", true),
-            ("timeout EACH env A=b", false),
-            ("timeout EACH env A=b ls", false),
-            ("timeout EACH ONE", true),
-            ("jq .env", true),
-            ("ls .env", false),
-            (&many, true),
-        ] {
-            let args: Vec<_> = line.split(' ').skip(1).map(arg).collect();
-            let name = line.split(' ').next().unwrap();
-            assert_eq!(may_filter(name.as_bytes(), &args), is_open, "{line}");
-        }
-        assert_eq!(roles("grep WORD a"), [Unknown, Unknown]);
-        assert_eq!(roles("grep EACH a"), [Pattern, Read]);
-        for line in ["jq --arg a ANY .b c", "jq --arg a MANY .b c"] {
-            assert_eq!(roles(line)[3], Unknown, "{line}");
-        }
     }
 
     #[test]

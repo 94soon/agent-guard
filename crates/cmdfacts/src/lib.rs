@@ -21,9 +21,7 @@ mod visit;
 mod tests;
 
 pub use cwd::{Cwd, Disk, Made, clean, walk};
-pub use facts::{
-    Value, World, assigns, enters, is_each, is_inert, literal, makes, names_in, words_of,
-};
+pub use facts::{Value, World, assigns, enters, is_inert, literal, makes, names_in, words_of};
 pub use roles::{Role, can_open, has_option, is_listed, redirect_opens, takes_next};
 pub use tree::{
     Body, Command, Fact, Kind, Node, Part, Piece, Quote, Redirect, Script, Shape, Span, Why, Word,

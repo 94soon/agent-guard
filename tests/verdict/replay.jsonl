@@ -719,7 +719,7 @@
 {"command": "gh cache list --json key | jq -r '.[].key' | sort -u", "answer": "pass"}
 {"command": "gh cache list --json key,id --jq '.[] | select(.key | startswith(\"x\")) | .id'", "answer": "pass"}
 {"command": "gh cache list --json key,id --jq '.[].id' -q '.[].key'", "answer": "pass", "run": true}
-{"command": "gh cache list -R \"$repo\" --json key --jq '.[].key'", "answer": "pass"}
+{"command": "gh cache list -R \"$repo\" --json key --jq '.[].key'", "answer": "unreadable"}
 {"command": "gh cache list -k --jq '.[].key'", "answer": "unreadable"}
 {"command": "gh cache list -k pre -L 50 --json key --jq '.[].key'", "answer": "pass"}
 {"command": "gh envtool --jq=.env", "answer": "unreadable"}

@@ -23,8 +23,8 @@ use cmdfacts::output::{self, Runs};
 use cmdfacts::text::{basename, find, is_name_byte, is_one_of, name_len};
 use cmdfacts::{
     Body, Command, Cwd, Fact, Item, Kind, Made, Node, Part, Piece, Quote, Role, Script, Shape,
-    Value, Word, assigns, braces, can_open, clean, enters, is_each, is_inert, is_listed, literal,
-    names_in, quote, visit, walk, words_of,
+    Value, Word, assigns, braces, can_open, clean, enters, is_inert, is_listed, literal, names_in,
+    quote, visit, walk, words_of,
 };
 use indexmap::IndexSet;
 
@@ -1012,8 +1012,7 @@ impl Judge<'_> {
 
     fn operand(&mut self, word: &Word, command: &Command, text: &[u8], out: &Out, input: &Out) {
         // A word that may become several is not one pattern or program.
-        let several =
-            matches!(&word.value, Fact::Known(_)) && literal(word).is_none() && !is_each(word);
+        let several = matches!(&word.value, Fact::Known(_)) && literal(word).is_none();
         // `git log` gives a message back.
         let kept = word.role == Role::Message && {
             let names = self.files().rest(self.at).names;
