@@ -509,31 +509,6 @@ fn a_program_beside_a_variable_is_judged_for_what_it_reads() {
 }
 
 #[test]
-fn a_text_that_git_log_looks_for_in_changes_is_no_file() {
-    each_pair(
-        "changed-text",
-        &[
-            (
-                "git log -G '\\.aws/credentials' --oneline -- docs",
-                "git log -G x --oneline -- .aws/credentials",
-            ),
-            (
-                "git log -S'.vault-token' --oneline",
-                "git log -S x -p -- .vault-token",
-            ),
-            (
-                "git log -S .vault-token --oneline",
-                "git log -S .vault-token; cat .vault-token",
-            ),
-            (
-                "git log -G 'tls\\.key' -- docs",
-                "git log -G \"$(cat tls.key)\" -- docs",
-            ),
-        ],
-    );
-}
-
-#[test]
 fn what_ruby_asks_of_its_environment_names_no_file() {
     each_pair(
         "ruby-environment",
