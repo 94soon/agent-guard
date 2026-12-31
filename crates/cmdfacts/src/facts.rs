@@ -1582,6 +1582,21 @@ pub fn names_in(word: &Word) -> impl Iterator<Item = &[u8]> {
     })
 }
 
+// Whether a word stays one whatever its variables hold: `$@` and `{a,b}` do not.
+// Without quotes that is so only where the values are known.
+fn is_one_word(word: &Word) -> bool {
+    let is_one = |p: &Piece| matches!(p.part, Part::Text | Part::Mark | Part::Param(Some(_), _));
+    word.pieces.iter().all(is_one)
+}
+
+/// Whether a word has one of several values each time it is read, as the variable
+/// of a loop, and each is one word that is no option and no pattern.
+pub fn is_each(word: &Word) -> bool {
+    let is_plain = |v: &Value| v.globs.is_empty() && !v.bytes.starts_with(b"-");
+    matches!(&word.value, Fact::Known(values) if values.len() > 1 && values.iter().all(is_plain))
+        && is_one_word(word)
+}
+
 // What the word gives its command as an argument.
 pub(crate) fn arg<'a>(word: &'a Word, text: &[u8]) -> Arg<'a> {
     match &word.value {
@@ -1589,12 +1604,15 @@ pub(crate) fn arg<'a>(word: &'a Word, text: &[u8]) -> Arg<'a> {
             // `--include=*.ts` stays as it is where no file has such a name.
             [one] if one.globs.is_empty() || one.bytes.starts_with(b"-") => Arg::Known(&one.bytes),
             _ if values.iter().any(|v| v.bytes.starts_with(b"-")) => Arg::Any,
+            _ if is_each(word) => Arg::Each,
             _ => Arg::Many,
         },
         _ => {
             let first = word.pieces.iter().find(|p| p.part != Part::Mark);
             if first.is_some_and(|p| p.part == Part::Text && text[p.span.start] != b'-') {
                 Arg::One
+            } else if is_one_word(word) && word.pieces.iter().all(|p| p.quote == Quote::Double) {
+                Arg::Word
             } else {
                 Arg::Any
             }

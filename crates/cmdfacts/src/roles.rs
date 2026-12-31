@@ -278,6 +278,10 @@ pub enum Arg<'a> {
     Known(&'a [u8]),
     /// One word that is no option.
     One,
+    /// One word, which may be an option.
+    Word,
+    /// One word at a time, none of them an option.
+    Each,
     /// Any number of words, none of them an option.
     Many,
     /// Any number of words, options too.
@@ -373,7 +377,7 @@ pub fn assign(name: &[u8], args: &[Arg<'_>]) -> Vec<(Role, usize)> {
         let word = words[out.len()];
         // Before the operands have started, it may be any option. The values of
         // the options before it stay what they are.
-        if args[out.len()] == Arg::Any
+        if matches!(args[out.len()], Arg::Any | Arg::Word)
             && operands.is_empty()
             && under.iter().any(|r| r.place == "1")
         {
@@ -487,6 +491,17 @@ pub fn assign(name: &[u8], args: &[Arg<'_>]) -> Vec<(Role, usize)> {
         })
     };
     if under.iter().any(opens) {
+        // One word behind an option that takes a value is that value.
+        let is_value = |at: usize| out[at].0 == Role::Value && !positional[at];
+        let args = args.iter().enumerate().take(out.len());
+        let args: Vec<Arg<'_>> = args
+            .map(|(at, arg)| match arg {
+                Arg::Word | Arg::Each if is_value(at) => Arg::One,
+                Arg::Word => Arg::Any,
+                Arg::Each => Arg::Many,
+                arg => *arg,
+            })
+            .collect();
         for at in 0..out.len() {
             let certain = match out[at].0 {
                 Role::Program("sh") => true,
@@ -780,6 +795,8 @@ mod tests {
         let name = words.next().unwrap();
         let arg = |word: &'static str| match word {
             "ONE" => Arg::One,
+            "WORD" => Arg::Word,
+            "EACH" => Arg::Each,
             "MANY" => Arg::Many,
             "ANY" => Arg::Any,
             word => Arg::Known(word.as_bytes()),
@@ -789,6 +806,27 @@ mod tests {
             .into_iter()
             .map(|r| r.0)
             .collect()
+    }
+
+    #[test]
+    fn one_word_behind_an_option_is_its_value() {
+        use Role::*;
+        for word in ["WORD", "EACH"] {
+            let line = |line: &str| -> Vec<Role> {
+                roles(Box::leak(line.replace("WORD", word).into_boxed_str()))
+            };
+            assert_eq!(
+                line("jq --arg a WORD .b c"),
+                [Option, Value, Value, Program("jq"), Read]
+            );
+            assert_eq!(line("grep -m WORD a b"), [Option, Value, Pattern, Read]);
+            assert_eq!(line("grep -f WORD b"), [Option, Read, Read]);
+        }
+        assert_eq!(roles("grep WORD a"), [Unknown, Unknown]);
+        assert_eq!(roles("grep EACH a"), [Pattern, Read]);
+        for line in ["jq --arg a ANY .b c", "jq --arg a MANY .b c"] {
+            assert_eq!(roles(line)[3], Unknown, "{line}");
+        }
     }
 
     #[test]

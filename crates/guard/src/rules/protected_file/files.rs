@@ -10,7 +10,7 @@ use cmdfacts::output::{self, File, Prints, Row};
 use cmdfacts::text::{basename, find, is_one_of, name_len};
 use cmdfacts::{
     Command, Fact, Kind, Node, Part, Piece, Quote, Role, Script, Shape, Value, Word, assigns,
-    literal, words_of,
+    is_each, literal, words_of,
 };
 
 use super::guess::{self, Guess, Guesses, is_plain};
@@ -1287,7 +1287,7 @@ fn is_process(word: &Word, text: &[u8]) -> bool {
 /// `x='1 FILE'; head -n $x` the value of `-n` and an operand.
 pub(super) fn may_open(word: &Word) -> bool {
     let one_kind = matches!(word.role, Role::Look | Role::Printed | Role::Name);
-    word.role.opens() || !one_kind && splits(word)
+    word.role.opens() || !one_kind && splits(word) && !is_each(word)
 }
 
 fn splits(word: &Word) -> bool {

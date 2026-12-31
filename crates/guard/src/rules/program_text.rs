@@ -441,6 +441,45 @@ fn without_subscripts(code: &[u8]) -> Option<Vec<u8>> {
     (!is_open).then_some(out)
 }
 
+/// Takes the brackets out of `load(f)['a']['b']`, which read as a pattern. Also in
+/// a text for a shell none starts there: the name before the `(` is part of the
+/// word. Behind `$(...)`, `$x(...)` and `\n(...)` one may.
+pub(crate) fn hide_subscripts_of_calls(code: &mut [u8]) {
+    // The end of `['a-b']` or `[0]`. A range in it holds no dot.
+    fn end(code: &[u8]) -> Option<usize> {
+        let inner = code.strip_prefix(b"[")?;
+        let quotes = usize::from(matches!(inner, [b'\'' | b'"', ..]));
+        let name = &inner[quotes..];
+        let is_part = |b: &&u8| is_name_byte(**b) || **b == b'-';
+        let len = name.iter().take_while(is_part).count();
+        let is_name = name.first().is_some_and(|b| is_name_byte(*b));
+        let rest = name[len..].strip_prefix(&inner[..quotes])?;
+        (is_name && rest.first() == Some(&b']')).then_some(1 + quotes * 2 + len)
+    }
+    // For each `(` that is open, whether a name stands before it.
+    let mut calls = Vec::new();
+    // Where the name that ends here starts.
+    let mut name = 0;
+    let mut at = 0;
+    while let Some(&c) = code.get(at) {
+        at += 1;
+        if is_name_byte(c) {
+            continue;
+        }
+        let is_named = name + 1 < at && (name == 0 || !b"$\\%".contains(&code[name - 1]));
+        name = at;
+        if c == b'(' {
+            calls.push(is_named);
+        } else if c == b')' && calls.pop() == Some(true) {
+            while let Some(len) = end(&code[at..]) {
+                (code[at], code[at + len]) = (1, 1);
+                at += len + 1;
+                name = at;
+            }
+        }
+    }
+}
+
 /// Any text without the dot of `ENV.fetch`, where no path or string holds it.
 pub(crate) fn without_env_calls(text: &[u8]) -> Cow<'_, [u8]> {
     let mut out = Cow::Borrowed(text);
@@ -561,6 +600,32 @@ mod tests {
         ] {
             let found = what_may_name_a_file(text.as_bytes(), language, &Disk);
             assert_eq!(String::from_utf8(found).unwrap(), left, "{text}");
+        }
+    }
+
+    #[test]
+    fn subscripts_behind_a_call_are_no_pattern() {
+        for (text, left) in [
+            ("f(x)['a'][\"b-c\"][0][i].d", "f(x)_'a'__\"b-c\"__0__i_.d"),
+            ("f(g(x)['a'])['b']", "f(g(x)_'a'_)_'b'_"),
+            ("f((x))['a']", "f((x))_'a'_"),
+            ("f(x)['a.b']['c']", "f(x)['a.b']['c']"),
+            ("f(x)['a']['.b']['c']", "f(x)_'a'_['.b']['c']"),
+            ("f(x)[+-9][!a]", "f(x)[+-9][!a]"),
+            ("f(x)['a\"][]", "f(x)['a\"][]"),
+            ("f(x) ['a']['b']", "f(x) ['a']['b']"),
+            ("(x)['a']", "(x)['a']"),
+            ("$(f x)['a']", "$(f x)['a']"),
+            ("$f(x)['a']", "$f(x)['a']"),
+            ("\\n(x)['a']", "\\n(x)['a']"),
+            ("x)['a']", "x)['a']"),
+            ("x['a']['b']", "x['a']['b']"),
+            ("f(x)['a", "f(x)['a"),
+        ] {
+            let mut code = text.as_bytes().to_vec();
+            hide_subscripts_of_calls(&mut code);
+            let found = String::from_utf8(code).unwrap().replace('\u{1}', "_");
+            assert_eq!(found, left, "{text}");
         }
     }
 

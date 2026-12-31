@@ -218,7 +218,7 @@ git	add,diff,log,show,status,restore,checkout,rm,mv	*	filter	-
 git	add	-[AuNfvn] --all --update	flag	-
 git	diff,log,show,status,ls-files	-[psbwzuomcdt] --stat --numstat --shortstat --name-only --name-status --cached --staged --no-color --oneline --porcelain --short --others --exclude-standard --graph --all --error-unmatch	flag	-
 git	diff,log,show	-U= -n	value	-
-git	log	--grep --author	pattern	-
+git	log	--grep --author -G -S	pattern	-
 git	log	--since= --until= --after= --before= --max-count= --format= --pretty= --date=	value	-
 git	check-ignore	-[qvn] --quiet --verbose --non-matching --no-index	flag	-
 git	check-ignore	*	look	-

@@ -23,8 +23,8 @@ use cmdfacts::output::{self, Runs};
 use cmdfacts::text::{basename, find, is_name_byte, is_one_of, name_len};
 use cmdfacts::{
     Body, Command, Cwd, Fact, Item, Kind, Made, Node, Part, Piece, Quote, Role, Script, Shape,
-    Value, Word, assigns, braces, can_open, clean, enters, is_inert, is_listed, literal, names_in,
-    quote, visit, walk, words_of,
+    Value, Word, assigns, braces, can_open, clean, enters, is_each, is_inert, is_listed, literal,
+    names_in, quote, visit, walk, words_of,
 };
 use indexmap::IndexSet;
 
@@ -38,7 +38,7 @@ use crate::rules::code_place::{Place, Places};
 use crate::rules::code_text::{Codes, Language, names_interpreter};
 use crate::rules::env_reads::{hides_all, with_plain_names, without_reads, without_texts};
 use crate::rules::known_program::Line;
-use crate::rules::program_text::{without_calls, without_env_calls};
+use crate::rules::program_text::{hide_subscripts_of_calls, without_calls, without_env_calls};
 use crate::rules::shell_text::{Scripts, is_shell, runs_words};
 use crate::world::{self, World};
 
@@ -1012,7 +1012,8 @@ impl Judge<'_> {
 
     fn operand(&mut self, word: &Word, command: &Command, text: &[u8], out: &Out, input: &Out) {
         // A word that may become several is not one pattern or program.
-        let several = matches!(&word.value, Fact::Known(_)) && literal(word).is_none();
+        let several =
+            matches!(&word.value, Fact::Known(_)) && literal(word).is_none() && !is_each(word);
         // `git log` gives a message back.
         let kept = word.role == Role::Message && {
             let names = self.files().rest(self.at).names;
@@ -1532,7 +1533,12 @@ impl Judge<'_> {
             _ => None,
         };
         let left = left.map_or(Cow::Borrowed(text), Cow::Owned);
-        let left = self.without_calls(&without_env_calls(&left));
+        let mut left = without_env_calls(&left);
+        // Before the names of the calls go.
+        if let Some(Language::Python | Language::Js) = self.names.language {
+            hide_subscripts_of_calls(left.to_mut());
+        }
+        let left = self.without_calls(&left);
         self.names.held(&left)
     }
 

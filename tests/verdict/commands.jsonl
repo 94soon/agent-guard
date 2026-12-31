@@ -877,6 +877,10 @@
 {"command": "git log -n 1"}
 {"command": "cd g; echo x >> .env; git log --author nobody; git diff"}
 {"command": "git log --author nobody"}
+{"command": "cd g; echo x >> .env; git log -G nobody; git diff"}
+{"command": "git log -G nobody"}
+{"command": "cd g; echo x >> .env; git log -S nobody; git diff"}
+{"command": "git log -S nobody"}
 {"command": "cd g; echo x >> .env; git log --max-count=1; git diff"}
 {"command": "git log --max-count=1"}
 {"command": "cat \"$(git check-ignore -v -n .env | cut -f2)\""}

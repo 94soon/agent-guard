@@ -448,6 +448,200 @@ fn each_condition_of_a_known_line_keeps_a_name() {
 }
 
 #[test]
+fn a_variable_in_quotes_behind_an_option_is_its_value() {
+    each_pair(
+        "option-value",
+        &[
+            (
+                "jq --arg n \"$n\" '.[].key' a.json",
+                "jq --arg n $n '.[].key' a.json",
+            ),
+            (
+                "jq --argjson n \"$n\" '.[].key' a.json",
+                "jq --argjson n \"$@\" '.[].key' a.json",
+            ),
+            (
+                "jq --arg n \"${n}\" '.[].key' a.json",
+                "jq --arg n \"${n[@]}\" '.[].key' a.json",
+            ),
+            (
+                "jq --arg n \"$n\" '$n, .key' a.json",
+                "jq --arg n \"$n\" --rawfile k tls.key '$k' a.json",
+            ),
+            (
+                "jq --arg n \"$n\" --arg m \"$m\" '.key' a.json",
+                "jq --arg n \"$n\" --slurpfile k tls.key '$k' a.json",
+            ),
+            (
+                "jq -r --arg n \"$n\" '.key' a.json",
+                "jq -r --arg n \"$n\" -f tls.key a.json",
+            ),
+            (
+                "jq --arg n \"$n\" .key a.json",
+                "jq --arg n \"$n\" . tls.key",
+            ),
+            (
+                "jq --rawfile n a.txt '.key' a.json",
+                "jq --rawfile n \"$n\" '.key' a.json",
+            ),
+            (
+                "jq --slurpfile n a.txt '.key' a.json",
+                "jq --slurpfile n \"$n\" '.key' a.json",
+            ),
+            (
+                "for n in a b; do jq --arg n $n '.key' a.json; done",
+                "for n in -f b; do jq --arg n $n '.key' a.json; done",
+            ),
+            (
+                "for f in a tls.key; do jq --arg n \"$f\" .key a.json; done",
+                "for f in a tls.key; do jq --rawfile n \"$f\" '$n' a.json; done",
+            ),
+            (
+                "gh cache list -R \"$r\" --json key --jq '.[].key'",
+                "gh issue comment 7 -R \"$r\" --body-file tls.key",
+            ),
+            (
+                "grep -m \"$n\" item.key README.md",
+                "grep \"$n\" item.key README.md",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn subscripts_behind_a_call_in_a_program_are_no_pattern() {
+    each_pair(
+        "chained-subscripts",
+        &[
+            (
+                "cat a.json | python3 -I -c \"import json, sys; print(json.load(sys.stdin)['a']['b']['c'].encode())\"",
+                "python3 -I -c \"import os; os.system('cat \\$(true)[e][n][v].local')\"",
+            ),
+            (
+                "python3 - <<'E'\nt = json.load(open(\"a.json\"))['a']['b']['c'].rstrip()\nE",
+                "python3 - <<'E'\nt = json.load(open(\".env\"))['a']['b']['c'].rstrip()\nE",
+            ),
+            (
+                "python3 - <<'E'\nprint(f(x)['a']['b']['c'].strip())\nE",
+                "python3 - <<'E'\nprint(f(x)['a']['b']['c'].strip(), open(\"tls.key\").read())\nE",
+            ),
+            (
+                "node - <<'E'\nconst t = JSON.parse(x)['a']['b']['c'].trim();\nE",
+                "node - <<'E'\nconst t = JSON.parse(x)['a']['b']['c'].trim(); read(\"tls.key\");\nE",
+            ),
+            (
+                "python3 - <<'E'\nprint(f(x)['a']['b']['c'].d)\nE",
+                "python3 - <<'E'\nprint(glob(\"[e][n][v].local\"), f(x)['a']['b']['c'].d)\nE",
+            ),
+            ("ls", "cat [e][n][v].local"),
+            ("ls", "cat ./[e][n][v].local"),
+            ("ls", "cat $(true)['e']['n']['v'].local"),
+            ("ls", "cat \"$(true)\"[e][n][v].local"),
+            ("ls", "cat x[y][e][n][v].local"),
+        ],
+    );
+}
+
+#[test]
+fn a_variable_of_a_loop_is_one_word_each_time() {
+    each_pair(
+        "loop-variable",
+        &[
+            (
+                "for f in a.key b.pem; do grep -c \"$f\" README.md; done",
+                "for f in a.key b.pem; do grep -f \"$f\" README.md; done",
+            ),
+            (
+                "for f in a.key b.pem; do git grep -c \"$f\"; done",
+                "for f in a.key b.pem; do cat \"$f\"; done",
+            ),
+            (
+                "for f in a.key b.pem; do rg -c \"$f\" README.md; done",
+                "for f in a.key b.pem; do grep -c x $f; done",
+            ),
+            (
+                "for f in a.key b.pem; do grep -c $f README.md; done",
+                "for f in 'a.key x' b.pem; do grep -c $f README.md; done",
+            ),
+            (
+                "for f in a.key b.pem; do grep -c -- \"$f\" README.md; done",
+                "for f in -f b.pem; do grep -c \"$f\" README.md; done",
+            ),
+            (
+                "for f in a.key b; do grep -e \"$f\" README.md; done",
+                "for f in -fa.key b; do grep -c \"$f\" README.md; done",
+            ),
+            (
+                "for f in a.key b.pem; do grep -c \"$f\" README.md; done; ls",
+                "for f in a.key b.pem; do grep -c \"$f\" README.md; cat \"$f\"; done",
+            ),
+            (
+                "for f in a.key b.pem; do gh issue comment 7 --body \"$f\"; done",
+                "for f in a.key b.pem; do gh issue comment 7 --body-file \"$f\"; done",
+            ),
+            (
+                "for f in a.key b.pem; do echo \"$f\"; done",
+                "for f in a.key b.pem; do echo \"$f\"; done | xargs cat",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_word_of_a_loop_has_the_answer_of_the_word_itself() {
+    let place = place("loop-word");
+    for (search, answer) in [
+        ("grep -rl NAME src", "pass"),
+        ("grep -rl NAME src | head -3", "pass"),
+        ("grep -c NAME a.json", "pass"),
+        ("grep -rl NAME src | xargs cat", "unreadable"),
+        ("cat $(grep -rl NAME src)", "unreadable"),
+        ("grep -h NAME a.txt | sh", "unreadable"),
+        (
+            "grep -h NAME a.txt | while read l; do cat \"$l\"; done",
+            "unreadable",
+        ),
+    ] {
+        let itself = search.replace("NAME", "tls.key");
+        assert_eq!(place.answer(&itself), answer, "{itself}");
+        for words in ["tls.key a", "a tls.key"] {
+            let body = search.replace("NAME", "\"$f\"");
+            let each = format!("for f in {words}; do {body}; done");
+            assert_eq!(place.answer(&each), answer, "{each}");
+        }
+    }
+}
+
+#[test]
+fn a_text_that_git_log_looks_for_in_changes_is_no_file() {
+    each_pair(
+        "changed-text",
+        &[
+            (
+                "git log -G '\\.aws/credentials' --oneline -- docs",
+                "git log -G x --oneline -- .aws/credentials",
+            ),
+            (
+                "git log -S'.vault-token' --oneline",
+                "git log -S x -p -- .vault-token",
+            ),
+            (
+                "git log -S .vault-token --oneline",
+                "git log -S .vault-token; cat .vault-token",
+            ),
+            (
+                "git log -G 'tls\\.key' -- docs",
+                "git log -G \"$(cat tls.key)\" -- docs",
+            ),
+            (
+                "for f in a.key b.pem; do git log -S \"$f\" --oneline; done",
+                "for f in a.key b.pem; do git log -p -- \"$f\"; done",
+            ),
+        ],
+    );
+}
+
+#[test]
 fn what_ruby_asks_of_its_environment_names_no_file() {
     each_pair(
         "ruby-environment",

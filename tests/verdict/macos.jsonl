@@ -870,6 +870,10 @@
 {"command": "git log -n 1", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "commit 6d53dfc29e261604db8238e2c1573f8feede5943", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-zW"}
 {"command": "cd g; echo x >> .env; git log --author nobody; git diff", "opened": true}
 {"command": "git log --author nobody", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-lW"}
+{"command": "cd g; echo x >> .env; git log -G nobody; git diff", "opened": true}
+{"command": "git log -G nobody", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file"}
+{"command": "cd g; echo x >> .env; git log -S nobody; git diff", "opened": true}
+{"command": "git log -S nobody", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "", "error": "git: error: couldn't create cache file"}
 {"command": "cd g; echo x >> .env; git log --max-count=1; git diff", "opened": true}
 {"command": "git log --max-count=1", "opened": false, "exit": {"sh": 0, "zsh": 0}, "output": "commit 6d53dfc29e261604db8238e2c1573f8feede5943", "error": "git: error: couldn't create cache file '/var/folders/q5/xlpmsm3s0x30clpb_kxky0lr0000gn/T/xcrun_db-F2"}
 {"command": "cat \"$(git check-ignore -v -n .env | cut -f2)\"", "opened": true}
