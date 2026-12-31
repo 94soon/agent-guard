@@ -5,22 +5,50 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Instant;
+use std::time::Duration;
+
+/// How long this thread had a processor for `work`. The time that other programs
+/// take meanwhile does not count.
+#[allow(dead_code, reason = "the tests in the folder measure no time")]
+pub fn time_of(work: impl FnOnce()) -> Duration {
+    let now = || {
+        let mut time = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: the call writes to `time` alone.
+        let done = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut time) };
+        assert_eq!(done, 0);
+        Duration::new(time.tv_sec as u64, time.tv_nsec as u32)
+    };
+    let start = now();
+    work();
+    now() - start
+}
 
 /// Runs `work` for a number of things and for eight times as many. The square of
 /// that is 64, and a slow runner has some room.
-#[allow(dead_code, reason = "the tests of the program measure no time")]
+#[allow(dead_code, reason = "the tests in the folder measure no time")]
 pub fn assert_in_proportion(few: usize, work: impl Fn(usize)) {
-    let time = |things| {
-        let run = || {
-            let start = Instant::now();
-            work(things);
-            start.elapsed()
-        };
-        (0..3).map(|_| run()).min().unwrap()
-    };
-    let (short, long) = (time(few), time(few * 8));
-    assert!(long < short * 24, "{short:?} and {long:?}");
+    assert_growth(few, 24, work);
+}
+
+/// The same for work that may take up to `most` times as long. How fast the
+/// computer is does not count, as both are measured on it.
+#[allow(dead_code, reason = "the tests in the folder measure no time")]
+pub fn assert_growth(few: usize, most: u32, work: impl Fn(usize)) {
+    let (mut short, mut long) = (Duration::MAX, Duration::MAX);
+    // What runs beside it can still slow the processor down for one of them.
+    for _ in 0..5 {
+        for _ in 0..3 {
+            short = short.min(time_of(|| work(few)));
+        }
+        long = long.min(time_of(|| work(few * 8)));
+        if long < short * most {
+            return;
+        }
+    }
+    panic!("{short:?} and {long:?}");
 }
 
 /// A folder of its own for one test, removed with the value.

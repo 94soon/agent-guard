@@ -713,7 +713,10 @@ fn texts(code: &[u8]) -> Vec<Started> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::{Language, Started, of};
+    use crate::tests::{assert_in_proportion, time_of};
 
     #[test]
     fn code_starts_the_commands_in_its_calls() {
@@ -990,11 +993,10 @@ mod tests {
     fn a_command_in_a_variable_is_found_behind_any_other_call() {
         use Language::{Js, Perl, Python, Ruby};
         let names = |count| "'b', ".repeat(count);
-        let start = std::time::Instant::now();
         for (language, long, wrong, last) in [
             (
                 Python,
-                format!("for f in [{}]: run(f'b {{f}} {{f}}')\n", names(3000)),
+                "for f in [NAMES]: run(f'b {f} {f}')\n",
                 "cmd = ['b', 'c']\nrun(cmd, 'it\n",
                 &[
                     "cmd = ['a', 'z']\nrun(cmd)",
@@ -1007,10 +1009,7 @@ mod tests {
             ),
             (
                 Js,
-                format!(
-                    "for (const f of [{}]) execSync(`b ${{f}} ${{f}}`);\n",
-                    names(3000)
-                ),
+                "for (const f of [NAMES]) execSync(`b ${f} ${f}`);\n",
                 "cmd = ['b', 'c'];\nexecSync(cmd, 'it\n",
                 &[
                     "cmd = ['z'];\nspawnSync('a', cmd);",
@@ -1019,10 +1018,7 @@ mod tests {
             ),
             (
                 Ruby,
-                format!(
-                    "[{}].each {{ |f| system(\"b #{{f}} #{{f}}\") }}\n",
-                    names(3000)
-                ),
+                "[NAMES].each { |f| system(\"b #{f} #{f}\") }\n",
                 "# the old `system' call\nputs \"#{b}: #{c}\"\n",
                 &[
                     "cmd = %w[a z]\nsystem(*cmd)",
@@ -1032,10 +1028,7 @@ mod tests {
             ),
             (
                 Perl,
-                format!(
-                    "foreach my $f ({}) {{ system(\"b $f $f\"); }}\n",
-                    names(3000)
-                ),
+                "foreach my $f (NAMES) { system(\"b $f $f\"); }\n",
                 "my %b = (\"system\" => 'b');\nprint \"$b: $c\\n\";\n",
                 &[
                     "my @cmd = ('a', 'z');\nsystem(@cmd);",
@@ -1043,21 +1036,26 @@ mod tests {
                 ],
             ),
         ] {
-            let before = [long.clone(), long + &wrong.repeat(30)];
-            let many = [1, 30, 3000].map(|times| wrong.repeat(times));
-            for before in before.iter().chain(&many) {
+            let first = match language {
+                Python => "from subprocess import run\n",
+                _ => "",
+            };
+            let find = |before: &str| {
                 for last in last {
-                    let first = match language {
-                        Python => "from subprocess import run\n",
-                        _ => "",
-                    };
                     let code = [first, before, "\n", last].concat();
                     let found = of(code.as_bytes(), language);
                     let mut sure = found.iter().filter(|one| one.is_sure);
                     let len = before.len();
                     assert!(sure.any(|one| one.text == b"a z"), "{len} {last}");
                 }
-            }
+            };
+            find(wrong);
+            find(&wrong.repeat(30));
+            let long = |count| long.replace("NAMES", &names(count));
+            println!("{language:?}");
+            assert_in_proportion(375, |count| find(&long(count)));
+            assert_in_proportion(375, |count| find(&(long(count) + &wrong.repeat(30))));
+            assert_in_proportion(375, |count| find(&wrong.repeat(count)));
         }
         // A long loop behind many calls.
         let many = format!("files = [{}]\nfor f in files:\n", names(100))
@@ -1065,7 +1063,6 @@ mod tests {
         let last = format!("for x in [{}'z']: run(['a', x])", names(200));
         let code = format!("from subprocess import run\n{many}{last}");
         assert!(said(&of(code.as_bytes(), Language::Python)).contains(&"a z"));
-        assert!(start.elapsed().as_secs() < 60);
     }
 
     // Once too much was read, a call is still read by itself.
@@ -1155,7 +1152,8 @@ mod tests {
         let samples = samples();
         let bits: Vec<&[u8]> = BITS.split(' ').map(str::as_bytes).collect();
         let count = set("DAMAGED_SAMPLES", 10_000);
-        let mut slowest = (std::time::Duration::ZERO, String::new());
+        let mut slowest = (Duration::ZERO, String::new());
+        let mut all = Vec::new();
         for _ in 0..count {
             let (language, code) = samples[below(samples.len())];
             let mut code = code.as_bytes().to_vec();
@@ -1190,16 +1188,22 @@ mod tests {
                 code.truncate(20_000);
             }
             let text = || format!("{language:?}: {:?}", String::from_utf8_lossy(&code));
-            let start = std::time::Instant::now();
-            let read = std::panic::catch_unwind(|| of(&code, language));
-            let took = start.elapsed();
-            assert!(read.is_ok(), "{}", text());
-            assert!(took.as_secs() < 10, "{took:?} {}", text());
+            let took = time_of(|| {
+                let read = std::panic::catch_unwind(|| of(&code, language));
+                assert!(read.is_ok(), "{}", text());
+            });
+            all.push(took);
             if took > slowest.0 {
                 slowest = (took, text());
             }
         }
-        println!("{count} samples, the slowest {:?} {}", slowest.0, slowest.1);
+        let (time, text) = slowest;
+        all.sort();
+        let usual = all[all.len() / 2];
+        println!("{count} samples of {usual:?}, the slowest {time:?} {text}");
+        // Most are read at once, and the slowest takes 10,000 times as long. Where
+        // the calls of a code may use much more, that is 100,000.
+        assert!(time < usual * 40_000, "{time:?} and {usual:?}: {text}");
     }
 
     fn said(found: &[Started]) -> Vec<&str> {

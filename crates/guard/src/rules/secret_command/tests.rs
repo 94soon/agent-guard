@@ -2,6 +2,7 @@ use secret_filter_fake::{fake, seed};
 
 use super::*;
 use crate::lists::Lists;
+use crate::tests::assert_growth;
 use crate::world::World;
 
 fn leak(command: &str) -> Option<Leak> {
@@ -1154,12 +1155,12 @@ fn a_file_that_an_interpreter_runs_is_code() {
 
 #[test]
 fn text_that_is_too_large_to_follow_blocks() {
-    let values: Vec<_> = (0..1000).map(|n| format!("x='echo a{n} b'\n")).collect();
-    let values = values.concat();
-    let run = "eval \"$x $EXAMPLE_TOKEN\"\n".repeat(1000);
-    let start = std::time::Instant::now();
-    assert!(leak(&(values + &run)).is_some());
-    assert!(start.elapsed().as_secs() < 20);
+    assert_growth(125, 24, |count| {
+        let values: Vec<_> = (0..count).map(|n| format!("x='echo a{n} b'\n")).collect();
+        let run = "eval \"$x $EXAMPLE_TOKEN\"\n".repeat(count);
+        let is_blocked = leak(&(values.concat() + &run)).is_some();
+        assert!(is_blocked || count < 1000);
+    });
 }
 
 // Functions that call themselves and each other, and lists that are used again
@@ -1655,8 +1656,6 @@ fn a_curl_that_is_too_long_to_read_sends_the_secret_it_names() {
     assert_eq!(leak(&sent.replace("EXAMPLE_TOKEN", "PORT")), None);
 }
 
-// Ten times the length may take thirty-five times the time: a busy computer
-// takes up to 26, and time that grows with the square of the length 45 or more.
 #[test]
 fn the_time_for_a_curl_with_many_substitutions_grows_with_its_length() {
     let texts: [fn(usize) -> String; 3] = [
@@ -1674,28 +1673,12 @@ fn the_time_for_a_curl_with_many_substitutions_grows_with_its_length() {
         },
         |n| format!("{} echo EXAMPLE_TOKEN", "curl -d \"$(date)\" h; ".repeat(n)),
     ];
-    let time = |command: &str| {
-        let start = std::time::Instant::now();
-        assert_eq!(leak(command), None);
-        start.elapsed()
-    };
-    let mut slow = Vec::new();
     for text in texts {
-        let commands = [text(800), text(8000)];
-        let mut best = [std::time::Duration::MAX; 2];
-        for run in 0..12 {
-            for (best, command) in best.iter_mut().zip(&commands) {
-                *best = time(command).min(*best);
-            }
-            if run >= 4 && best[1] < best[0] * 35 {
-                break;
-            }
-        }
-        if best[1] >= best[0] * 35 {
-            slow.push((text(1), best));
-        }
+        println!("{}", text(1));
+        // It takes 9 times as long, and 27 where each line is searched again for
+        // every substitution.
+        assert_growth(1000, 18, |count| assert_eq!(leak(&text(count)), None));
     }
-    assert!(slow.is_empty(), "{slow:?}");
 }
 
 #[test]

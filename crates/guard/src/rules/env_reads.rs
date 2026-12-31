@@ -770,6 +770,7 @@ fn last_part(name: &[u8]) -> &[u8] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::assert_in_proportion;
 
     #[test]
     fn a_value_is_followed_to_the_screen_a_request_or_a_file() {
@@ -997,30 +998,33 @@ mod tests {
     // The time of each grows with its length alone, or the budget ends it.
     #[test]
     fn a_long_program_is_read_in_a_short_time() {
-        let many = |part: &str| part.repeat(240 * 1024 / part.len());
+        // 240 KB, or some eighths of it.
+        let many = |part: &str, eighths| part.repeat(eighths * 30 * 1024 / part.len());
         let read = "process.env.API_KEY";
-        let start = std::time::Instant::now();
-        for text in [
-            format!("{read}{}f({read})", many("\n")),
-            many("console.log(process.env.API_KEY);"),
-            format!("f({}1)", many("process.env.API_KEY+")),
-            format!("{}{read}{}", "f(".repeat(60_000), ")".repeat(60_000)),
-            format!("{}{read}{}", "`${".repeat(30_000), "}`".repeat(30_000)),
-            format!("f{}({read})", many("[1].a")),
-            format!("{}{read}", many("a=b,")),
-        ] {
-            Flow::of(text.as_bytes());
-            for is_word in [true, false] {
-                let place = Place {
-                    is_shown: true,
-                    is_alone: true,
-                    first_end: None,
-                    is_free: true,
-                };
-                without_reads(text.as_bytes(), is_word, place);
-            }
+        let texts: [&dyn Fn(usize) -> String; 7] = [
+            &|n| format!("{read}{}f({read})", many("\n", n)),
+            &|n| many("console.log(process.env.API_KEY);", n),
+            &|n| format!("f({}1)", many("process.env.API_KEY+", n)),
+            &|n| format!("{}{read}{}", "f(".repeat(n * 7500), ")".repeat(n * 7500)),
+            &|n| format!("{}{read}{}", "`${".repeat(n * 3750), "}`".repeat(n * 3750)),
+            &|n| format!("f{}({read})", many("[1].a", n)),
+            &|n| format!("{}{read}", many("a=b,", n)),
+        ];
+        for text in texts {
+            println!("{:.40}", text(1));
+            assert_in_proportion(1, |eighths| {
+                let text = text(eighths);
+                Flow::of(text.as_bytes());
+                for is_word in [true, false] {
+                    let place = Place {
+                        is_shown: true,
+                        is_alone: true,
+                        first_end: None,
+                        is_free: true,
+                    };
+                    without_reads(text.as_bytes(), is_word, place);
+                }
+            });
         }
-        let time = start.elapsed();
-        assert!(time.as_secs() < 10, "{time:?}");
     }
 }

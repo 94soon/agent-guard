@@ -1,6 +1,6 @@
 use super::*;
 use crate::lists::Lists;
-use crate::tests::Folder;
+use crate::tests::{Folder, assert_growth};
 use crate::{Guard, Host};
 
 fn hit(text: &str) -> Option<Hit> {
@@ -2230,61 +2230,44 @@ fn a_program_is_known_only_with_a_plain_path_and_no_settings_of_rg() {
     }
 }
 
-// Far above what each takes, and far below what a time that grows with the
-// square of the length would.
 #[test]
 fn the_longest_commands_are_judged_in_a_short_time() {
     // What a glob in the code of a program may name is looked up in the folder.
     let folder = Folder::new("long-commands");
     let world = world_in(folder.path());
     let guard = Guard::new(Host::Claude);
-    let name = "a".repeat(240 * 1024);
-    for (command, is_blocked) in [
+    // The command, its part that is there `count` times, and an eighth of the count.
+    for (command, part, eighth, is_blocked) in [
         (
-            format!("python3 - <<'E'\nx = {name}\nprint(row.key)\nE"),
+            "python3 - <<'E'\nx = MANY\nprint(row.key)\nE",
+            "a",
+            30 * 1024,
             true,
         ),
-        (format!("python3 -c 'x = {name}; f(row.key)'"), false),
+        ("python3 -c 'x = MANY; f(row.key)'", "a", 30 * 1024, false),
+        ("python3 -c 'f(x.key)' MANY", "a.key ", 5_000, true),
         (
-            format!("python3 -c 'f(x.key)' {}", "a.key ".repeat(40_000)),
+            "node -e 'f(process.env.PORT, x.key)' MANY",
+            "'process.env.A' ",
+            1_875,
             true,
         ),
-        (
-            format!(
-                "node -e 'f(process.env.PORT, x.key)' {}",
-                "'process.env.A' ".repeat(15_000)
-            ),
-            true,
-        ),
-        (
-            format!("node -e '{}'", "f(a.key, x == \".p8\"); ".repeat(10_000)),
-            false,
-        ),
-        (
-            format!("grep '{}' a | node -e 'f(a.key)'", "a (b) ".repeat(40_000)),
-            false,
-        ),
-        (
-            format!("node -e 'f(process.env{})'", "[a]".repeat(33_000)),
-            false,
-        ),
-        (
-            format!("node -e 'f(process.env{})'", "[\"a\"]".repeat(20_000)),
-            false,
-        ),
-        (format!("claude -p '{}'", "the env. ".repeat(7_000)), false),
-        (format!("claude -p '{}'", "a.key() ".repeat(30_000)), false),
-        (
-            format!("claude -p '{} tls.key'", "the env. ".repeat(7_000)),
-            true,
-        ),
+        ("node -e 'MANY'", "f(a.key, x == \".p8\"); ", 1_250, false),
+        ("grep 'MANY' a | node -e 'f(a.key)'", "a (b) ", 5_000, false),
+        ("node -e 'f(process.envMANY)'", "[a]", 4_125, false),
+        ("node -e 'f(process.envMANY)'", "[\"a\"]", 2_500, false),
+        ("claude -p 'MANY'", "the env. ", 875, false),
+        ("claude -p 'MANY'", "a.key() ", 3_750, false),
+        ("claude -p 'MANY tls.key'", "the env. ", 875, true),
     ] {
-        let start = std::time::Instant::now();
-        let answer = guard.check_command(&command, &world);
-        let time = start.elapsed();
-        let shape = &command[..30];
-        assert_eq!(answer.is_err(), is_blocked, "{shape}");
-        assert!(time.as_secs() < 5, "{shape}: {time:?}");
+        println!("{command}: {part}");
+        // One step of a long chain of brackets reads all of it, quickly.
+        let most = if part.starts_with('[') { 40 } else { 24 };
+        assert_growth(eighth, most, |count| {
+            let command = command.replace("MANY", &part.repeat(count));
+            let answer = guard.check_command(&command, &world);
+            assert_eq!(answer.is_err(), is_blocked);
+        });
     }
 }
 

@@ -1,3 +1,4 @@
+use std::thread;
 use std::time::{Duration, Instant};
 
 use super::*;
@@ -9,17 +10,22 @@ const MANY: usize = 100_001;
 #[test]
 fn a_check_that_gets_no_input_ends_in_time() {
     let session = Session::new("late");
-    // The host stops these hooks after 5 and after 10 seconds.
-    let events = [("hook-session-start", 5), (PROMPT, 10)];
-    let running = events.map(|(event, limit)| (Instant::now(), session.start(event), limit));
-    for (start, mut child, limit) in running {
+    let events = ["hook-session-start", PROMPT];
+    let running = events.map(|event| (event, session.start(event)));
+    let start = Instant::now();
+    for (event, mut child) in running {
         let stdin = child.stdin.take();
+        // They give up after 3 and after 7 seconds, and a busy computer has some
+        // room. That the hosts wait longer is in the tests of `deadline`.
+        while child.try_wait().unwrap().is_none() {
+            assert!(start.elapsed() < Duration::from_secs(60), "{event}");
+            thread::sleep(Duration::from_millis(20));
+        }
         let answer = answer(child);
-        assert!(start.elapsed() < Duration::from_secs(limit));
         drop(stdin);
         let said = answer.stdout.clone() + &answer.stderr;
         assert!(said.contains("did not finish"), "{said}");
-        if limit == 10 {
+        if event == PROMPT {
             assert_eq!(answer.reason(), "check_failed");
             assert!(answer.stderr.contains("retry=same-call"), "{said}");
         }
