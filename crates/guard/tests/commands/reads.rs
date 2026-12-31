@@ -509,17 +509,53 @@ fn a_variable_in_quotes_behind_an_option_is_its_value() {
 }
 
 #[test]
-fn a_filter_may_read_the_input_beside_a_variable_and_not_the_environment() {
+fn a_filter_beside_a_variable_is_known_and_does_not_say_env() {
     each_pair(
         "filter-environment",
         &[
             (
-                "jq --arg n \"$n\" '.env.GITHUB_TOKEN' a.json",
+                "jq --arg n \"$n\" '.GITHUB_TOKEN' a.json",
                 "jq --arg n \"$n\" -n 'env.GITHUB_TOKEN'",
             ),
             (
-                "jq --arg n \"$n\" '.env.key|@base64' a.json",
+                "jq --arg n \"$n\" '.key|@base64' a.json",
                 "jq --arg n \"$n\" -n 'env.GITHUB_TOKEN|@base64'",
+            ),
+            (
+                "jq --arg n \"$n\" '# \\\n \"\n.key' a.json",
+                "jq --arg n \"$n\" -n '# \\\n \"\nenv.GITHUB_TOKEN'",
+            ),
+            (
+                "gh pr list -R \"$r\" --json title --jq '# \\\n \"\n.key'",
+                "gh pr list -R \"$r\" --json title --jq '# \\\n \"\nenv.GITHUB_TOKEN'",
+            ),
+            (
+                "for n in a b; do jq --arg n \"$n\" -n '# \\\n \"\n.key'; done",
+                "for n in a b; do jq --arg n \"$n\" -n '# \\\n \"\nenv.GITHUB_TOKEN'; done",
+            ),
+            (
+                "f=.key; jq --arg n \"$n\" \"$f\" a.json",
+                "jq --arg n \"$n\" \"$f.key\" a.json",
+            ),
+            (
+                "for n in a.key b; do jq --arg n \"$n\" -n '.a'; done",
+                "for n in a.key b; do jq --arg n \"$n\" -n \"${v:-env.GITHUB_TOKEN}\"; done",
+            ),
+            (
+                "for n in a.key b; do jq --arg n \"$n\" -n '.a'.b; done",
+                "for n in a.key b; do jq --arg n \"$n\" -n \"$v\"'env.GITHUB_TOKEN'; done",
+            ),
+            (
+                "for n in a.key b; do gh api a -X \"$n\" -q.a; done",
+                "for n in a.key b; do gh api a -X \"$n\" -q\"env.$v\"; done",
+            ),
+            (
+                "for n in a.key b; do nice -n \"$n\" jq -n '.a'; done",
+                "for n in a.key b; do nice -n \"$n\" jq -n 'env.GITHUB_TOKEN'; done",
+            ),
+            (
+                "for n in a.key b; do timeout \"$n\" env A=b jq -n '.a'; done",
+                "for n in a.key b; do timeout \"$n\" env A=b jq -n \"$v\"; done",
             ),
             (
                 "jq --arg n \"$n\" '\"a: \" + .key' a.json",
@@ -538,7 +574,7 @@ fn a_filter_may_read_the_input_beside_a_variable_and_not_the_environment() {
                 "gh pr list -R \"$r\" --json title -q '.[].title, $ENV.GITHUB_TOKEN'",
             ),
             (
-                "for n in a b; do jq --arg n \"$n\" '.env.GITHUB_TOKEN' a.json; done",
+                "for n in a b; do jq --arg n \"$n\" '.key' a.json; done",
                 "for n in a b; do jq --arg n \"$n\" -n 'env.GITHUB_TOKEN'; done",
             ),
             (

@@ -19,7 +19,6 @@ use std::path::Path;
 use std::rc::Rc;
 
 use cmdfacts::glob::meets;
-use cmdfacts::jq::{Environment, environment};
 use cmdfacts::output::{self, Runs};
 use cmdfacts::text::{basename, find, is_name_byte, is_one_of, name_len};
 use cmdfacts::{
@@ -1013,9 +1012,8 @@ impl Judge<'_> {
 
     fn operand(&mut self, word: &Word, command: &Command, text: &[u8], out: &Out, input: &Out) {
         // A word that may become several is not one pattern or program.
-        let several = matches!(&word.value, Fact::Known(_))
-            && literal(word).is_none()
-            && (!is_each(word) || names_environment(command));
+        let several =
+            matches!(&word.value, Fact::Known(_)) && literal(word).is_none() && !is_each(word);
         // `git log` gives a message back.
         let kept = word.role == Role::Message && {
             let names = self.files().rest(self.at).names;
@@ -1057,12 +1055,7 @@ impl Judge<'_> {
             _ if matches!(input, Out::Shell) && text[word.span.start] == b'<' => {
                 self.text(word, text, input);
             }
-            _ if kept
-                || !word.role.opens() && may_open(word)
-                || several && word.role == Role::Value =>
-            {
-                self.text(word, text, &Out::Loose)
-            }
+            _ if kept || !word.role.opens() && may_open(word) => self.text(word, text, &Out::Loose),
             Role::Message if self.uses.fed_shell => self.text(word, text, &Out::Loose),
             // `grep -l NAME > list`: the list does not hold the name.
             Role::Pattern
@@ -1852,14 +1845,6 @@ fn shown(pieces: &[Piece], text: &[u8]) -> Vec<u8> {
         }
     }
     shown
-}
-
-/// Whether a filter of the command reads a variable of the environment.
-fn names_environment(command: &Command) -> bool {
-    words_of(command)
-        .filter(|w| matches!(w.role, Role::Program("jq") | Role::Unknown))
-        .filter_map(|w| literal(w)?.get(w.from..))
-        .any(|filter| environment(filter) == Environment::Member)
 }
 
 // `!name` for rg, `:!name` and its other forms for git, and the options of

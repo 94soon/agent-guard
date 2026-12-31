@@ -10,7 +10,6 @@ pub mod braces;
 mod cwd;
 mod facts;
 pub mod glob;
-pub mod jq;
 pub mod output;
 pub mod quote;
 pub mod roles;

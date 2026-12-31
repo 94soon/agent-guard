@@ -128,6 +128,8 @@ pub struct Word {
     pub from: usize,
     /// A name in it can stand for another file once the command runs.
     pub hidden: bool,
+    /// A jq filter of its command may read the environment.
+    pub is_open: bool,
     /// The commands, where a shell runs this word.
     pub script: Option<Script>,
 }
@@ -1089,6 +1091,7 @@ fn word(span: Span, pieces: Vec<Piece>) -> Word {
         role: Role::Unknown,
         from: 0,
         hidden: false,
+        is_open: false,
         script: None,
     }
 }

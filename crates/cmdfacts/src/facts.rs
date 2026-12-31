@@ -101,6 +101,7 @@ pub(crate) fn add(script: &mut Script, text: &[u8], around: &World<'_>) {
         all_misread: Rc::new(Cell::new(misread.contains(&""))),
         misread,
         fills: Rc::default(),
+        is_open: Rc::default(),
         looks: Rc::default(),
     };
     if runs_at_once(text) {
@@ -193,6 +194,9 @@ struct State<'a> {
     all_misread: Rc<Cell<bool>>,
     // What xargs puts its input in place of (`-I`).
     fills: Rc<[Vec<u8>]>,
+    // Whether a jq filter in the command that is read now may read the
+    // environment.
+    is_open: Rc<Cell<bool>>,
     looks: Rc<Looks>,
 }
 
@@ -488,6 +492,7 @@ impl State<'_> {
     }
 
     fn command(&mut self, command: &mut Command, text: &[u8], readers: &mut Readers) {
+        let around_is_open = self.is_open.replace(false);
         // `a=x b=$a` gives each its value in turn.
         let in_turn = words_of(command).all(|w| assigns(w, text));
         for node in &mut command.nodes {
@@ -568,6 +573,7 @@ impl State<'_> {
                     }
                     command.name = Fact::Runtime;
                     command.trusted = false;
+                    self.is_open.set(true);
                     break;
                 }
             };
@@ -599,7 +605,16 @@ impl State<'_> {
                 command.cwd = self.here();
             }
             let args: Vec<Arg<'_>> = words[at + 1..].iter().map(|w| arg(w, text)).collect();
-            let mut assigned = roles::assign(if command.trusted { &name } else { b"" }, &args);
+            let (mut assigned, is_open) = roles::roles_of(&name, &args);
+            if is_open {
+                self.is_open.set(true);
+            }
+            if !command.trusted {
+                assigned = roles::assign(b"", &args);
+                if roles::may_filter(&name, &args) {
+                    self.is_open.set(true);
+                }
+            }
             let mut stdin = roles::stdin(&name, &args).filter(|_| command.trusted);
             // What a shell or a wrapper runs is still read.
             let runs = |role: Role| matches!(role, Role::Command | Role::Program("sh"));
@@ -683,6 +698,16 @@ impl State<'_> {
         self.scripts(&mut strings, &Fact::Unread, &cwd);
         self.fills = around;
         self.physical = physical;
+        // The filter can also be that of a program that this one starts.
+        let is_open = self.is_open.get();
+        for node in &mut command.nodes {
+            match &mut node.kind {
+                Kind::Word(word) => word.is_open = is_open,
+                Kind::Redirect(redirect) => redirect.target.is_open = is_open,
+                _ => {}
+            }
+        }
+        self.is_open.set(is_open || around_is_open);
         self.effects(command, text);
     }
 
@@ -1594,6 +1619,7 @@ fn is_one_word(word: &Word) -> bool {
 pub fn is_each(word: &Word) -> bool {
     let is_plain = |v: &Value| v.globs.is_empty() && !v.bytes.starts_with(b"-");
     matches!(&word.value, Fact::Known(values) if values.len() > 1 && values.iter().all(is_plain))
+        && !word.is_open
         && is_one_word(word)
 }
 

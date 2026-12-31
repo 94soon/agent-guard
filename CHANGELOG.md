@@ -11,7 +11,7 @@
   - 비밀을 뜻하는 이름 뒤에 온 보통 글을 비밀 값으로 보지 않습니다. 코드의 함수 호출과 타입, 화살표 함수의 매개변수, 환경 변수와 Kubernetes Secret의 이름, `your-api-key-here` 같은 자리 표시, API 경로, 티켓 번호로 시작하는 문장, 패키지 버전이 그렇습니다. (94S-4244)
   - Codex에서 다른 에이전트에게 글을 넘기는 호출(`spawn_agent`, `send_input`, `send_message`, `followup_task`)의 입력과 결과를 Claude Code의 `Agent`처럼 검사합니다. Codex가 글을 암호화해 넘기면 읽을 수 없습니다. (94S-4064)
   - Linux의 비밀 저장소에서 값을 출력하는 `secret-tool lookup`, `secret-tool search`, `keyctl pipe`, `keyctl print`, `keyctl read`를 macOS의 `security find-generic-password`처럼 막습니다. 저장하거나 이름을 보는 명령은 지나갑니다. (94S-4064)
-  - 옵션의 값으로 준 변수(`jq --arg n "$n"`), 반복문의 변수로 준 검색어, `git log -G`와 `-S`의 검색어를 파일 이름으로 보지 않습니다. 환경 변수를 읽는 jq 필터가 함께 있는 명령은 해당하지 않습니다. (94S-4064)
+  - 옵션의 값으로 준 변수(`jq --arg n "$n"`), 반복문의 변수로 준 검색어, `git log -G`와 `-S`의 검색어를 파일 이름으로 보지 않습니다. jq 필터(`gh --jq` 포함)가 있는 명령은 필터 전체를 알 수 있고 그 안에 `env`나 `ENV`라는 글자가 없을 때만 해당합니다. (94S-4064)
   - 설정이 15개로 줄었습니다. 없어진 설정은 세션을 시작할 때 이름을 알려 주고 무시합니다.
   - `AGENT_GUARD_DENY_BASH_PATTERNS`의 파일은 내장 검사를 대신하지 않고 더해집니다. 가린 보기의 표시는 `[MASKED]`에서 `[REDACTED]`로 바뀌었습니다.
   - 설정을 돕던 플러그인 스킬의 이름이 `doctor`로 바뀌었습니다. Claude Code에서는 `/agent-guard:doctor`, Codex에서는 `$agent-guard:doctor`로 부릅니다. 하는 일은 같고, 옛 이름은 없어졌습니다.
