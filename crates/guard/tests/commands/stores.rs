@@ -145,6 +145,11 @@ fn a_login_in_a_command_blocks_and_an_address_without_a_password_passes() {
             "curl https://example.com/api && date -u +%H:%M",
             "curl https://example.com/api | sort -u a:b",
             "git commit -m 'Reported-by: alice@example.com'",
+            "echo 'https://deploy:$GIT_PW@example.com/acme/api.git'",
+            "git commit -m 'docs: clone with https://deploy:$GIT_PW@example.com'",
+            "gh issue comment 7 --body 'the form is https://deploy:<password>@example.com'",
+            "grep -nE 'https://[^:]+:[^@]+@' README.md",
+            "cat > docs/clone.md <<'E'\nUse https://deploy:<password>@example.com/acme/api.git.\nE",
         ],
     );
 }

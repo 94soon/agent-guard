@@ -322,6 +322,62 @@ fn what_program_text_only_names_or_compares_opens_no_file() {
     each_pair("program-text", &pairs);
 }
 
+#[test]
+fn a_name_that_is_text_opens_no_file_beside_other_commands() {
+    each_pair(
+        "text-beside",
+        &[
+            (
+                "printf '%s\\n' '- rules for *.key and env.*' >> docs/a.md\n\
+                 orca bot item comment 7 --text 'the list has *.key and env.*'",
+                "printf '%s\\n' '- rules for *.key and env.*' >> docs/a.md\n\
+                 orca bot item comment 7 --text \"$(cat tls.key)\"",
+            ),
+            (
+                "grep -rnE '\\.aws/credentials|\\.vault-token|secrets\\.json' docs | head -5",
+                "grep -rnE 'a|b' docs .vault-token | head -5",
+            ),
+            (
+                "git diff | grep -E '^\\+.*(\\.aws/credentials|\\.vault-token)'",
+                "git diff | grep -E -f .vault-token",
+            ),
+            (
+                "pat='\\.vault-token|secrets\\.json'; grep -nE \"$pat\" README.md",
+                "pat='.vault-token'; grep -n x \"$pat\"",
+            ),
+            (
+                "for w in item.id item.key; do echo \"$w\"; done; ls docs",
+                "for w in item.id item.key; do cat \"$w\"; done; ls docs",
+            ),
+            (
+                "curl -s https://example.com/a | jq -r '.[] | [.id, .meta.key] | @tsv' | sort | head -5",
+                "curl -s https://example.com/a | jq -r '.[]' tls.key | sort | head -5",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_script_in_a_here_document_may_read_an_ordinary_variable() {
+    each_pair(
+        "here-document-variables",
+        &[
+            (
+                "node <<'E'\nconst port = process.env.PORT || 3000;\nconsole.log(port);\nE",
+                "node <<'E'\nconst port = process.env.PORT || 3000;\nread(\"tls.key\");\nE",
+            ),
+            (
+                "python3 - <<'E'\nimport os\nprint(os.environ.get(\"PORT\", \"3000\"))\nE",
+                "python3 - <<'E'\nimport os\nprint(os.environ.get(\"PORT\"), open(\"tls.key\").read())\nE",
+            ),
+            (
+                "cat > src/a.mjs <<'E'\nlisten(Number(process.env.PORT ?? 3000));\nE",
+                "cat > src/a.mjs <<'E'\nread(\"tls.key\");\nE\nnode src/a.mjs",
+            ),
+        ],
+    );
+}
+
 fn each_pair(name: &str, pairs: &[(&str, &str)]) {
     let place = place(name);
     let passes = |command| ["pass", "rewritten"].contains(&place.answer(command));
