@@ -533,6 +533,30 @@ fn subscripts_behind_a_call_in_a_program_are_no_pattern() {
                 "python3 - <<'E'\nprint(f(x)['a']['b']['c'].d)\nE",
                 "python3 - <<'E'\nprint(glob(\"[e][n][v].local\"), f(x)['a']['b']['c'].d)\nE",
             ),
+            (
+                "python3 - <<'E'\nt = se(cr)['e']['t']['s'].json\nE",
+                "python3 - <<'E'\nimport subprocess\nsubprocess.run(['zsh', '-c', 'cat se(cr)[e][t][s].json'])\nE",
+            ),
+            (
+                "python3 -c 'print(creden(ti)[\"a\"][\"l\"][\"s\"].json)'",
+                "python3 -c 'import subprocess; subprocess.run([\"zsh\", \"-c\", \"cat creden(ti)[a][l][s].json\"])'",
+            ),
+            (
+                "node -e 'f(se(cr)[\"e\"][\"t\"][\"s\"].json)'",
+                "node -e 'require(\"child_process\").execSync(\"cat se(cr)[e][t][s].json\", {shell: \"zsh\"})'",
+            ),
+            (
+                "python3 - <<'E'\nprint(se(cr)['e']['t']['s'].json)\nE",
+                "python3 - <<'E' | zsh\nprint(\"cat se(cr)[e][t][s].json\")\nE",
+            ),
+            (
+                "python3 - <<'E'\nprint(se(cr)['e']['t']['s'].json, 'a')\nE",
+                "tee a.sh <<'E' | python3 -\ncat se(cr)[e][t][s].json\nE",
+            ),
+            (
+                "ls\npython3 - <<'E'\nprint(se(cr)['e']['t']['s'].json)\nE",
+                "alias python3=zsh\npython3 - <<'E'\ncat se(cr)[e][t][s].json\nE",
+            ),
             ("ls", "cat [e][n][v].local"),
             ("ls", "cat ./[e][n][v].local"),
             ("ls", "cat $(true)['e']['n']['v'].local"),

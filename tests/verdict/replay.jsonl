@@ -3239,7 +3239,7 @@
 {"command": "PRIVATEKEY_B64", "answer": "pass"}
 {"command": "PRIVATE_KEY", "answer": "pass"}
 {"command": "PWD", "answer": "pass"}
-{"command": "PYTHONUTF8=1 python3 -$(:)c 'x(\"a\"\\)[\"result\"][\"snapshot\"][\"treeText\"].splitlines()'", "answer": "pass"}
+{"command": "PYTHONUTF8=1 python3 -$(:)c 'x(\"a\"\\)[\"result\"][\"snapshot\"][\"treeText\"].splitlines()'", "answer": "unreadable"}
 {"command": "REFRESH_TOKEN", "answer": "pass"}
 {"command": "REFRESH_TOKENENCRYPTED__URL", "answer": "pass"}
 {"command": "REFRESH_TOKENPATH", "answer": "pass"}

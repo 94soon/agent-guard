@@ -38,7 +38,7 @@ use crate::rules::code_place::{Place, Places};
 use crate::rules::code_text::{Codes, Language, names_interpreter};
 use crate::rules::env_reads::{hides_all, with_plain_names, without_reads, without_texts};
 use crate::rules::known_program::Line;
-use crate::rules::program_text::{hide_subscripts_of_calls, without_calls, without_env_calls};
+use crate::rules::program_text::{without_calls, without_env_calls, without_subscripts_of_calls};
 use crate::rules::shell_text::{Scripts, is_shell, runs_words};
 use crate::world::{self, World};
 
@@ -1533,12 +1533,10 @@ impl Judge<'_> {
             _ => None,
         };
         let left = left.map_or(Cow::Borrowed(text), Cow::Owned);
-        let mut left = without_env_calls(&left);
-        // Before the names of the calls go.
-        if let Some(Language::Python | Language::Js) = self.names.language {
-            hide_subscripts_of_calls(left.to_mut());
-        }
-        let left = self.without_calls(&left);
+        let left = without_env_calls(&left);
+        let code = language.filter(|_| place.is_certain);
+        let code = code.and_then(|language| without_subscripts_of_calls(&left, language));
+        let left = self.without_calls(&code.map_or(left, Cow::Owned));
         self.names.held(&left)
     }
 
