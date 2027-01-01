@@ -1,7 +1,9 @@
 //! Decides whether a tool call may reveal a secret.
 //!
-//! A command is read once, by `cmdfacts`, and judged by the tree alone. Every
-//! check that cannot be finished ends as a block, never as a pass.
+//! A command is read by `cmdfacts`, and the tree tells what each word does. Where
+//! shells read a text in different ways, or expand it once more, that form is read
+//! too and judged by the same rules. Every check that cannot be finished ends as a
+//! block, never as a pass.
 
 pub mod added;
 mod allow;

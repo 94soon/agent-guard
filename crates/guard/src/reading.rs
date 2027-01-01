@@ -1,4 +1,4 @@
-//! A command, read once for all the rules.
+//! One reading of a command, for all the rules.
 
 use std::cell::OnceCell;
 use std::rc::Rc;

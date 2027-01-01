@@ -6,8 +6,9 @@ in three crates, and each knows only the ones before it:
 - `crates/cmdfacts` reads a shell command and gives a tree of facts: what
   each word is, and what is known only at run time. It starts no process, and it
   knows no protected name and no secret.
-- `crates/guard` decides. It asks the tree, and never reads the text of a command
-  again in another form. It has no knowledge of a host.
+- `crates/guard` decides. It asks the tree what each word does. Where shells read a
+  text in different ways, or expand it once more, it has `cmdfacts` read that form
+  too and judges it by the same rules. It has no knowledge of a host.
 - `crates/cli` translates. It turns the events of Claude Code and Codex, the Git
   hook and the commands of a user into questions for `guard`, and the answers back.
   It decides nothing about a command or a file.
