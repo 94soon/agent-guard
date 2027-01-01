@@ -37,6 +37,26 @@ pub fn name_len(text: &[u8]) -> usize {
     }
 }
 
+/// Where the commands start in what follows a `${`, or None if it is the name of
+/// a variable: `${ date; }`, `${| date; }` and, in zsh, `${{name} date }`.
+pub fn commands_at(inner: &[u8]) -> Option<usize> {
+    let mut at = 0;
+    while inner[at..].starts_with(b"\\\n") {
+        at += 2;
+    }
+    match inner.get(at)? {
+        b' ' | b'\t' | b'\n' => Some(at),
+        b'|' => Some(at + 1),
+        b'{' => {
+            let name = name_len(&inner[at + 1..]);
+            let end = at + 1 + name;
+            let ends = matches!(inner[end..], [b'}', b' ' | b'\t' | b'\n', ..]);
+            (name > 0 && ends).then_some(end + 1)
+        }
+        _ => None,
+    }
+}
+
 /// What follows the last `/`.
 pub fn basename(path: &[u8]) -> &[u8] {
     path.rsplit(|b| *b == b'/').next().unwrap_or(path)

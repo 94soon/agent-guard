@@ -339,7 +339,10 @@ fn in_scripts(
     let mut args = output::after_name(command).filter(|w| w.script.is_none() && !is_text(w.role));
     let more: Vec<&Word> = match name {
         // The shell runs the first word of `trap 'env' EXIT` later.
-        b"trap" => args.take(1).collect(),
+        b"trap" => args
+            .skip_while(|w| literal(w).is_some_and(|w| w.len() > 1 && w.starts_with(b"-")))
+            .take(1)
+            .collect(),
         // `make` takes no text, and one word names no command.
         b"make" | b"gmake" | b"just" => Vec::new(),
         // A shell with words of its own, so its script is not read.
@@ -505,6 +508,8 @@ fn of_command(command: &Command, sort: Sort, after: &[Node], text: &[u8]) -> Opt
             b"printenv" => is_run(),
             // The value of `git rebase -x` ends the command.
             b"env" if words[0] == b"git" && words[at - 1].starts_with(b"-") => is_run(),
+            // A message can name the command.
+            b"env" if args.is_empty() && has_command_env(&words[..at]) => sort != Sort::Guess,
             b"env" => args.is_empty() && is_run(),
             _ => false,
         };
@@ -516,6 +521,21 @@ fn of_command(command: &Command, sort: Sort, after: &[Node], text: &[u8]) -> Opt
         }
         reads_store(&name, args).then_some(Leak::Store)
     })
+}
+
+// Whether `env` behind these words is the command of a program that prints the
+// variables which the program sets or reads: `mise -q env`, `helm env`.
+fn has_command_env(before: &[Vec<u8>]) -> bool {
+    let options = &before[1..];
+    match text::basename(&before[0]) {
+        b"mise" => {
+            let takes = |w: &[u8]| text::is_one_of(w, "-C --cd -E --env -j --jobs");
+            (0..options.len())
+                .all(|at| options[at].starts_with(b"-") || at > 0 && takes(&options[at - 1]))
+        }
+        b"helm" => options.is_empty(),
+        _ => false,
+    }
 }
 
 // Whether the word behind these is a name for sure, and no program that one of
@@ -582,8 +602,9 @@ fn runs_its_words(words: &[Vec<u8>]) -> bool {
             text::is_one_of(program, programs) && words.iter().any(|w| text::is_one_of(w, starts))
         })
         || program == b"git" && starts_a_program(words)
-        // npm has a script of this name, which lists the environment.
-        || program == b"npm" && {
+        // npm has a script of this name, which lists the environment, and bun
+        // starts the program.
+        || text::is_one_of(program, "npm bun") && {
             let at = words.iter().position(|w| text::is_one_of(w, "run run-script"));
             let mut behind = at.map_or(&[][..], |at| &words[at + 1..]).iter();
             at.is_some() && loop {
@@ -609,12 +630,12 @@ fn starts_a_program(words: &[Vec<u8>]) -> bool {
         || has(b"filter-branch") && last.starts_with(b"--") && last.ends_with(b"-filter")
 }
 
-fn is_text(role: Role) -> bool {
+pub(crate) fn is_text(role: Role) -> bool {
     matches!(role, Role::Pattern | Role::Message | Role::Printed)
 }
 
 /// What a word says, with `$` for what only the running shell knows.
-fn outline(word: &Word, text: &[u8]) -> Vec<u8> {
+pub(crate) fn outline(word: &Word, text: &[u8]) -> Vec<u8> {
     filled(word, text, b"$")
 }
 

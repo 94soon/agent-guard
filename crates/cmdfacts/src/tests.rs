@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use crate::roles::{HIDDEN, rows};
 use crate::tree::{MAX_NODES, read};
-use crate::{Command, Disk, Fact, Kind, Node, Part, Piece, Quote, Role, Script, Span, Value, Why};
-use crate::{Word, World};
+use crate::{Command, Disk, Fact, Item, Kind, Node, Part, Piece, Quote, Role, Script, Span, Value};
+use crate::{Why, Word, World, visit};
 
 const GOLDEN: &str = include_str!("golden.txt");
 
@@ -40,6 +40,7 @@ fn full(text: &[u8]) -> Script {
         path: b"/usr/bin:/bin",
         variable: &|_| None,
         is_placed: &|name| name.ends_with(b".example"),
+        names_hold: false,
         disk: &NoDisk,
     };
     crate::read(text, &world)
@@ -447,6 +448,64 @@ fn every_row_has_a_command_that_opened_a_file_and_one_that_did_not() {
         }
     }
     assert!(missing.is_empty(), "{}", missing.join("\n"));
+}
+
+#[test]
+fn commands_in_braces_are_read_and_variables_stay_variables() {
+    // The names of the commands, or None if a part is unread.
+    let names = |text: &str| {
+        check(text);
+        let tree = full(text.as_bytes());
+        let (mut names, mut is_read) = (Vec::new(), true);
+        visit(&tree, text.as_bytes(), &mut |item, _| {
+            let Item::Nodes(nodes) = item else { return };
+            for node in nodes {
+                match &node.kind {
+                    Kind::Command(Command {
+                        name: Fact::Known(name),
+                        ..
+                    }) => names.extend(name),
+                    Kind::Unread(_) => is_read = false,
+                    _ => {}
+                }
+            }
+        });
+        names.sort_unstable();
+        is_read.then(|| String::from_utf8(names).unwrap())
+    };
+    for text in [
+        "a ${ b; }; c",
+        "a \"${\tb; } d\"; c",
+        "a ${\nb\n} d; c",
+        "a ${ b }; c",
+        "a ${|b;}d; c",
+        "a ${{x} b }; c",
+        "a ${\\\n\\\n b; }; c",
+        "a ${ b }}; c",
+        "c; a <<E\n${ b; }\nE",
+        "a $(( ${ b; } )); c",
+        "a `b ${ c; }`",
+        "a ${x:-${ b; }}; c",
+        "a ${ b ${ c; }; }",
+        "a ${ { b; }; c; }",
+        "a ${ (b; c) }",
+        "a ${ b <<E\n}\nE\nc; }",
+    ] {
+        assert_eq!(names(text).as_deref(), Some("abc"), "{text}");
+    }
+    // What cannot be read as commands takes nothing from the rest.
+    for text in ["a ${ b ) }; c", "a \"${ b ;; }\"; c", "a ${{ b.d }}; c"] {
+        assert_eq!(names(text).as_deref(), Some("ac"), "{text}");
+    }
+    assert_eq!(names("a ${ b; c"), None);
+    for text in [
+        "a ${b} ${b:-c d} ${#b} ${!b} ${b: -1} ${b%%|*} ${b%%{*}",
+        "a ${(f)b} ${\\\nb}",
+        "a '${ b; }' \\${ b",
+        "a <<'E'\n${ b; }\nE",
+    ] {
+        assert!(names(text).is_some_and(|names| names.len() == 1), "{text}");
+    }
 }
 
 #[test]

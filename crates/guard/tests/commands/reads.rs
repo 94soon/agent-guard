@@ -574,8 +574,19 @@ fn a_variable_of_javascript_names_no_file_in_a_string_or_in_a_function() {
     place.0.write("w/src/process.env.local");
     place.all("pass", &[reads]);
     place.all("unreadable", &[&below]);
+    let runs = [
+        "python3 -c 'import os; os.system(\"cat process.env.PORT\")'",
+        "node -p process.env.PORT",
+        "node -e 'console.log(process.env.PORT)'",
+        "node -p 'process.env.PORT || 3000'",
+        "bun -e 'console.log(process.env.PORT)'",
+    ];
+    place.all("pass", &runs);
+    place.0.write("w/process.env.PORT");
+    place.all("unreadable", &runs);
+    place.all("pass", &[runs[1].replace("PORT", "HOST")]);
     place.0.write("w/process.env.local");
-    assert_ne!(place.answer(reads), "pass");
+    place.all("unreadable", &[reads]);
 }
 
 #[test]
@@ -906,6 +917,8 @@ fn a_committed_file_may_be_read_while_it_is_what_the_commit_holds() {
             "tail -n 5 \"config/staging.env\"",
             "grep -n name settings.env",
             &format!("cat {top}/config/staging.env"),
+            "cat <<E; cat settings.env\n$a\nE",
+            "cat <<'E'; cat settings.env\n$(make a)\nE",
         ],
     );
     place.all(
@@ -926,6 +939,13 @@ fn a_committed_file_may_be_read_while_it_is_what_the_commit_holds() {
             "cat config/staging.env; cat local.env",
             "cd ../outside && cat settings.env",
             "cat README.md > config/staging.env",
+            "make a; cat settings.env",
+            "cat <<E; cat settings.env\n$(make a)\nE",
+            "cat <<E; cat settings.env\n${ make a; }\nE",
+            "cat <<E; cat settings.env\n${| make a; }\nE",
+            "cat <<E; cat settings.env\n`make a`\nE",
+            "cat <<E; cat settings.env\n${b:-$(make a)}\nE",
+            "bash -c 'cat <<E; cat settings.env\n$(make a)\nE'",
             "sed -i s/a/b/ config/staging.env",
             "uniq README.md settings.env",
             "sort --files0-from config/staging.env",

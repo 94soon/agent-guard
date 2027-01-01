@@ -383,7 +383,11 @@ impl Files {
     // output.tsv says so, or `cat` reads a file the command does not write.
     fn is_outside(&self, script: &Script, raw: &[u8], around: &[u8]) -> bool {
         let text = script.text.as_deref().unwrap_or(around);
-        let is_end = |n: &Node| n.kind == Kind::Operator && &text[n.span.clone()] == b")";
+        // A `;` has to stand before the `}` of `${ date; }`.
+        let ends: &[u8] = if raw.starts_with(b"${") { b";}" } else { b")" };
+        let is_end = |n: &Node| {
+            n.kind == Kind::Operator && text[n.span.clone()].iter().all(|b| ends.contains(b))
+        };
         let mut nodes = script
             .nodes
             .iter()

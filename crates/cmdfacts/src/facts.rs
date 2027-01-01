@@ -38,6 +38,8 @@ pub struct World<'a> {
     /// Whether the caller asks in which folder a file of this name lies. Only a
     /// command that holds such a name is followed into the folders it names.
     pub is_placed: &'a dyn Fn(&[u8]) -> bool,
+    /// Every name runs what it says, whatever ran before.
+    pub names_hold: bool,
     pub disk: &'a dyn Disk,
 }
 
@@ -480,6 +482,9 @@ impl State<'_> {
 
     // Any name may run something else from here on.
     fn distrust(&mut self) {
+        if self.around.names_hold {
+            return;
+        }
         (self.trusted, self.sourced) = (false, false);
         self.forget_all();
         self.cwd.join(Cwd::unknown());
@@ -538,7 +543,8 @@ impl State<'_> {
             .get(at)
             .is_some_and(|w| &text[w.span.clone()] == b"read");
         let is_found = reads || !words[..at].iter().any(|w| finds_programs(w, text));
-        command.trusted = self.trusted && is_found;
+        let names_hold = self.around.names_hold;
+        command.trusted = self.trusted && is_found || names_hold;
         command.sourced = self.sourced && is_found;
         // What xargs fills in: in place of these, or as more words at the end.
         let mut fills = self.fills.to_vec();
@@ -580,7 +586,7 @@ impl State<'_> {
             let is_as_named = is_standard
                 && !self.written.borrow().iter().any(|w| glob::fits(w, &lower))
                 && !self.functions.borrow().contains(&name);
-            command.trusted &= is_as_named;
+            command.trusted &= is_as_named || names_hold;
             command.sourced &= is_as_named;
             let is_shell = is_one_of(&name, "sh bash dash zsh ksh ash");
             let mode = |w: &[u8]| w.ends_with(b"posix") || is_shell && w == b"allexport";
@@ -588,8 +594,9 @@ impl State<'_> {
             if (is_shell || name == b"set") && options.any(mode) {
                 self.all_misread.set(true);
             }
-            let misread =
-                self.all_misread.get() || self.misread.iter().any(|names| is_one_of(&name, names));
+            let misread = !names_hold
+                && (self.all_misread.get()
+                    || self.misread.iter().any(|names| is_one_of(&name, names)));
             command.sourced &= !misread;
             command.name = Fact::Known(name.clone());
             // zsh: `repeat 2 cd x`, and `- cd x`.
@@ -649,7 +656,7 @@ impl State<'_> {
             at = next;
             // `env -u x a=1 cat`, and the same of sudo.
             while words.get(at).is_some_and(|w| assigns(w, text)) {
-                command.trusted &= !finds_programs(words[at], text);
+                command.trusted &= names_hold || !finds_programs(words[at], text);
                 words[at].role = Role::Name;
                 at += 1;
             }
@@ -1050,6 +1057,12 @@ impl State<'_> {
             b"trap" => {
                 // No `cd` leads to this name.
                 let start = Cwd::at(b"/\0");
+                // `trap -- 'cd a' EXIT`
+                let is_option = |w: &[u8]| w.len() > 1 && w.starts_with(b"-");
+                let options = args
+                    .iter()
+                    .take_while(|w| literal(w).is_some_and(is_option));
+                let args = &args[options.count()..];
                 let stays = args.first().and_then(|w| literal(w)).is_some_and(|action| {
                     let end = self.inner(action.to_vec(), start.clone());
                     end.is_some_and(|(_, end)| end == start)

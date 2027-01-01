@@ -4,12 +4,13 @@
 //!
 //! `facts` adds what the words mean.
 
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use crate::cwd::Cwd;
 use crate::facts::Value;
 use crate::roles::Role;
-use crate::text::name_len;
+use crate::text::{commands_at, name_len};
 
 pub type Span = std::ops::Range<usize>;
 
@@ -195,6 +196,8 @@ fn reader(text: &[u8], depth: usize) -> Reader<'_> {
         left: MAX_NODES,
         bodies: 0,
         pending: Vec::new(),
+        in_braces: false,
+        no_commands: HashSet::new(),
     }
 }
 
@@ -230,6 +233,8 @@ fn ends_word(b: Option<u8>) -> bool {
 enum Close {
     End,
     Paren,
+    /// The `}` of `${ date; }`. In ksh and zsh no `;` has to stand before it.
+    Brace,
     /// The items of a `case` branch.
     Branch,
     Word(&'static [u8]),
@@ -265,6 +270,10 @@ struct Reader<'a> {
     left: usize,
     bodies: usize,
     pending: Vec<Pending>,
+    // Whether the commands that are read now end with the `}` of a `${ date }`.
+    in_braces: bool,
+    // Where a `${` stands that holds no commands, though it looks so.
+    no_commands: HashSet<usize>,
 }
 
 impl<'a> Reader<'a> {
@@ -419,9 +428,21 @@ impl<'a> Reader<'a> {
     }
 
     fn list(&mut self, nodes: &mut Vec<Node>, close: Close) -> Read<()> {
+        let outer = std::mem::replace(&mut self.in_braces, close == Close::Brace);
+        let result = self.items(nodes, close);
+        self.in_braces = outer;
+        result
+    }
+
+    fn items(&mut self, nodes: &mut Vec<Node>, close: Close) -> Read<()> {
+        let last = match close {
+            Close::Paren => Some(b')'),
+            Close::Brace => Some(b'}'),
+            _ => None,
+        };
         loop {
             match close {
-                Close::Paren if self.peek(0) == Some(b')') => {
+                _ if last.is_some() && self.peek(0) == last => {
                     return if self.pending.is_empty() {
                         self.push(nodes, 1, Kind::Operator)
                     } else {
@@ -639,6 +660,7 @@ impl<'a> Reader<'a> {
                 None | Some(b'\n' | b';' | b'|' | b')') => break,
                 Some(b'&') if self.peek(1) != Some(b'>') => break,
                 Some(b'#') => break,
+                Some(b'}') if self.in_braces => break,
                 Some(b'(') if words == 1 && self.function_follows() => {
                     self.function(&mut inner)?;
                     let kind = Kind::Compound(Shape::Function, inner);
@@ -963,6 +985,10 @@ impl<'a> Reader<'a> {
             }
             Some(b'(') => return self.substitution(2, quote, out),
             Some(b'{') => {
+                let commands = commands_at(&self.rest()[2..]);
+                if commands.is_some_and(|at| self.in_braces(at, quote, out)) {
+                    return self.whole_line(start);
+                }
                 self.at += 2;
                 let inner_start = self.at;
                 let inner = self.pieces(if quote == Quote::Double {
@@ -1041,6 +1067,38 @@ impl<'a> Reader<'a> {
             part,
         });
         Ok(())
+    }
+
+    // The same with braces, or false where that gives no commands.
+    fn in_braces(&mut self, open: usize, quote: Quote, out: &mut Vec<Piece>) -> bool {
+        let (start, end, left, bodies) = (self.at, self.end, self.left, self.bodies);
+        // What stands around it can be read twice.
+        if self.no_commands.contains(&start) {
+            return false;
+        }
+        self.at += 2;
+        let outer = std::mem::take(&mut self.pending);
+        let mut nodes = Vec::new();
+        let result = self.deeper(|r| {
+            if open > 0 {
+                r.push(&mut nodes, open, Kind::Blank)?;
+            }
+            r.list(&mut nodes, Close::Brace)
+        });
+        let is_read = result.is_ok();
+        self.pending = outer;
+        if is_read {
+            let part = Part::Code(Script { text: None, nodes });
+            out.push(Piece {
+                span: start..self.at,
+                quote,
+                part,
+            });
+        } else {
+            (self.at, self.end, self.left, self.bodies) = (start, end, left, bodies);
+            self.no_commands.insert(start);
+        }
+        is_read
     }
 
     // The shell removes one level of backslashes before it reads the commands.

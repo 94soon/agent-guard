@@ -1646,6 +1646,7 @@ fn a_file_is_looked_for_in_every_folder_a_series_of_cd_may_end_in() {
         "repeat 2 @; cd held",
         "- cd held; @",
         "trap 'cd /w/held' DEBUG; cd /w/plain && @",
+        "trap -- 'cd /w/held' DEBUG; cd /w/plain && @",
         "trap \"$move\" USR1; cd /w/plain && @",
         "chpwd() { cd /w/held; }; cd /w/plain && @",
         "TRAPDEBUG() { cd /w/held; }; cd /w/plain && @",
@@ -1674,6 +1675,7 @@ fn a_file_is_looked_for_in_every_folder_a_series_of_cd_may_end_in() {
         "D=held; D=plain && cd $D && @",
         "trap 'rm -rf \"$tmp\"' EXIT INT TERM; cd /w/plain && cat .env.example",
         "trap 'cd /' EXIT; cd /w/plain && cat .env.example",
+        "trap -- 'cd /' EXIT; cd /w/plain && cat .env.example",
     ];
     for command in ["grep 'tls\\.key' t*", "cat .env.example"] {
         let blocked = may_be_there.iter().map(|text| (text, true));
@@ -2168,6 +2170,64 @@ fn every_sample_command_has_the_stored_answer() {
 }
 
 #[test]
+fn no_harmless_code_in_a_word_lets_a_blocked_command_pass() {
+    let base = sample_folder("harmless");
+    let (folder, home) = (base.path().join("w"), base.path().join("h"));
+    let world = World {
+        home: home.as_os_str().as_bytes(),
+        ..world_in(&folder)
+    };
+    let guard = Guard::new(Host::Claude);
+    let words = [
+        "${ date; }",
+        "\"${| REPLY=1; }\"",
+        "${{x} date }",
+        "${{ github.sha }}",
+        "x='a[$(date)]'",
+        "${(e)x} ${x@P}",
+        "$mapfile[$i]",
+    ];
+    // What follows these may run something else than its name says.
+    let statements = [
+        "PS4='$(date)'",
+        "trap -- 'date' EXIT",
+        "functions[f]='date'",
+        ". ./a.sh",
+    ];
+    let blocks = |command: &str| guard.check_command(command, &world).is_err();
+    let mut passes = Vec::new();
+    for (i, row) in sample_rows("replay.jsonl").iter().enumerate() {
+        let command = row["command"].as_str().unwrap();
+        if ["pass", "rewritten"].contains(&row["answer"].as_str().unwrap()) {
+            continue;
+        }
+        // Each command gets one of them, in turn.
+        let (word, statement) = (words[i % words.len()], statements[i % statements.len()]);
+        let mut all = vec![
+            format!("echo {word}\n{command}"),
+            format!("{statement}\n{command}"),
+        ];
+        // What is open at the end goes on in the next line.
+        let nodes = world.read(command.as_bytes()).nodes;
+        if !matches!(nodes.last(), Some(node) if matches!(node.kind, Kind::Unread(_))) {
+            all.extend([
+                format!("{command}\necho {word}"),
+                format!("{command}\n{statement}"),
+            ]);
+        }
+        // The first line of a here-document that the shell expands.
+        for start in ["<<EOF\n", "<<B\n"] {
+            let line = format!("{start}{word}\n");
+            if command.contains(start) {
+                all.push(command.replacen(start, &line, 1));
+            }
+        }
+        passes.extend(all.into_iter().filter(|command| !blocks(command)));
+    }
+    assert!(passes.is_empty(), "{}", passes.join("\n\n"));
+}
+
+#[test]
 fn no_added_rule_lets_a_blocked_command_pass() {
     let base = sample_folder("added");
     let (folder, home) = (base.path().join("w"), base.path().join("h"));
@@ -2259,6 +2319,11 @@ fn the_longest_commands_are_judged_in_a_short_time() {
         ("claude -p 'MANY'", "the env. ", 875, false),
         ("claude -p 'MANY'", "a.key() ", 3_750, false),
         ("claude -p 'MANY tls.key'", "the env. ", 875, true),
+        // Text that is read again.
+        ("echo MANY", "$mapfile[a ", 1_000, false),
+        ("echo MANY", "$mapfile[a] $(cat a) ", 500, false),
+        ("MANY", "x='a[$(date)]'; ", 750, false),
+        ("echo MANY", "${ date; } ${ a ) } ", 500, false),
     ] {
         println!("{command}: {part}");
         // One step of a long chain of brackets reads all of it, quickly.

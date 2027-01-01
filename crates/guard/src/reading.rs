@@ -3,7 +3,7 @@
 use std::cell::OnceCell;
 use std::rc::Rc;
 
-use cmdfacts::Script;
+use cmdfacts::{Item, Kind, Script, visit};
 
 use crate::lists::Lists;
 use crate::rules::code_text::Codes;
@@ -26,6 +26,25 @@ impl<'a> Reading<'a> {
             lists,
             codes: OnceCell::new(),
         }
+    }
+
+    /// The command as it is if `trap`, `source`, a new PATH and the like change
+    /// nothing that a name runs, where one of them may have. What a command does
+    /// with its words is known only then.
+    pub(crate) fn as_named(&self) -> Option<Reading<'a>> {
+        let mut trusted = true;
+        visit(&self.script, self.text, &mut |item, _| {
+            if let Item::Nodes(nodes) = item {
+                trusted &= nodes
+                    .iter()
+                    .all(|node| !matches!(&node.kind, Kind::Command(command) if !command.trusted));
+            }
+        });
+        (!trusted).then(|| Reading {
+            script: self.world.read_with(self.text, true),
+            codes: OnceCell::new(),
+            ..*self
+        })
     }
 
     /// Which of its texts are code of another language.

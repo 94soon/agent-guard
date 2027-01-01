@@ -75,6 +75,9 @@ fn variables(text: &[u8]) -> impl Iterator<Item = (&[u8], usize)> {
 struct Printed {
     out: bool,
     err: bool,
+    // Whether a pipe right behind the command gets it, whatever its
+    // redirections say.
+    to_pipe: bool,
 }
 
 impl Printed {
@@ -89,7 +92,6 @@ enum Goes {
     Out,
     Err,
     File,
-    Nowhere,
 }
 
 pub struct Spread<'a> {
@@ -109,6 +111,8 @@ pub struct Spread<'a> {
     read: usize,
     // Whether the here-documents of the script that is read now carry it.
     bodies: HashMap<usize, bool>,
+    // Whether the command that is read next has a pipe of its own as its input.
+    is_piped: bool,
     // Which texts of the command that is read now are code of another language.
     codes: Rc<Codes>,
     // Whether a function of the text prints it, and whether the text runs curl
@@ -138,6 +142,7 @@ impl<'a> Spread<'a> {
             depth: 0,
             read: 0,
             bodies: HashMap::new(),
+            is_piped: false,
             codes: reading.codes(),
             from_functions: false,
             has_client: false,
@@ -213,6 +218,7 @@ impl<'a> Spread<'a> {
         let (mut stdin, mut piped) = (input, false);
         for node in nodes {
             let raw = &text[node.span.clone()];
+            self.is_piped = piped;
             let printed = match &node.kind {
                 Kind::Command(command) => self.command(command, text, stdin),
                 Kind::Compound(shape, inner) => self.compound(*shape, inner, text, stdin),
@@ -223,7 +229,7 @@ impl<'a> Spread<'a> {
                 Kind::Operator => {
                     match raw {
                         b"|" | b"|&" => {
-                            stdin = last.out || raw == b"|&" && last.err;
+                            stdin = last.out || last.to_pipe || raw == b"|&" && last.err;
                             all.out = false;
                             piped = true;
                         }
@@ -629,24 +635,40 @@ impl<'a> Spread<'a> {
     }
 
     // Whether the standard input that the redirections leave carries the value.
+    // zsh gives a command all of them, one after the other, and its pipe too.
     fn stdin(&mut self, nodes: &[Node], text: &[u8], input: bool) -> bool {
-        let mut stdin = input;
+        let mut carries = std::mem::take(&mut self.is_piped) && input;
+        let mut is_replaced = false;
         for redirect in redirects(nodes) {
-            stdin = match &text[redirect.op.clone()] {
+            carries |= match &text[redirect.op.clone()] {
                 b"<<" | b"<<-" => redirect
                     .body
                     .and_then(|id| self.bodies.get(&id).copied())
                     .unwrap_or(false),
                 b"<" | b"<<<" => self.word(&redirect.target, text),
-                _ => stdin,
+                _ => continue,
             };
+            is_replaced = true;
         }
-        stdin
+        if is_replaced { carries } else { input }
     }
 
-    // Where the redirections send what a command prints.
+    // Where the redirections send what a command prints. zsh serves all of them.
     fn sent(&mut self, printed: Printed, nodes: &[Node], text: &[u8]) -> Printed {
-        let mut to: HashMap<usize, Goes> = HashMap::from([(1, Goes::Out), (2, Goes::Err)]);
+        let mut to = HashMap::from([(1, vec![Goes::Out]), (2, vec![Goes::Err])]);
+        let mut redirected = HashSet::new();
+        let mut send = |to: &mut HashMap<usize, Vec<Goes>>, from: usize, goes: &[Goes]| {
+            let all = to.entry(from).or_default();
+            if redirected.insert(from) {
+                all.clear();
+            }
+            // Each place once: `>&1 >&1` would double them each time.
+            for one in goes {
+                if !all.contains(one) {
+                    all.push(*one);
+                }
+            }
+        };
         for redirect in redirects(nodes) {
             let op = &text[redirect.op.clone()];
             if !op.contains(&b'>') {
@@ -659,26 +681,32 @@ impl<'a> Spread<'a> {
             let goes = match target {
                 _ if copied.is_some() => to
                     .get(&copied.unwrap_or_default())
-                    .copied()
-                    .unwrap_or(Goes::Nowhere),
-                Some(b"-") if op == b">&" => Goes::Nowhere,
-                Some(b"/dev/stdout") => to[&1],
-                Some(b"/dev/stderr") => to[&2],
-                Some(path) if path.starts_with(b"/dev/") => Goes::Nowhere,
-                _ => Goes::File,
+                    .cloned()
+                    .unwrap_or_default(),
+                Some(b"-") if op == b">&" => Vec::new(),
+                Some(b"/dev/stdout") => to[&1].clone(),
+                Some(b"/dev/stderr") => to[&2].clone(),
+                Some(path) if path.starts_with(b"/dev/") => Vec::new(),
+                _ => vec![Goes::File],
             };
-            to.insert(from.unwrap_or(1), goes);
+            send(&mut to, from.unwrap_or(1), &goes);
             if op.starts_with(b"&") || op == b">&" && copied.is_none() && from.is_none() {
-                to.insert(2, goes);
+                send(&mut to, 2, &goes);
             }
         }
-        let mut left = Printed::default();
-        for (carries, goes) in [(printed.out, to[&1]), (printed.err, to[&2])] {
-            match goes {
-                Goes::Out => left.out |= carries,
-                Goes::Err => left.err |= carries,
-                Goes::File => self.found |= carries && self.sink == Leak::ToFile,
-                Goes::Nowhere => {}
+        // `2>&1 > /dev/null |` is how a command pipes only its errors.
+        let only_errors = self.sink == Leak::ToFile && to[&2].contains(&Goes::Out);
+        let mut left = Printed {
+            to_pipe: printed.out && !only_errors,
+            ..Printed::default()
+        };
+        for (carries, all) in [(printed.out, &to[&1]), (printed.err, &to[&2])] {
+            for goes in all {
+                match goes {
+                    Goes::Out => left.out |= carries,
+                    Goes::Err => left.err |= carries,
+                    Goes::File => self.found |= carries && self.sink == Leak::ToFile,
+                }
             }
         }
         left

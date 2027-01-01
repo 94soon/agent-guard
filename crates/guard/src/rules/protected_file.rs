@@ -36,7 +36,9 @@ use crate::names::{Names, unquoted};
 use crate::reading::Reading;
 use crate::rules::code_place::{Place, Places};
 use crate::rules::code_text::{Codes, Language, names_interpreter};
-use crate::rules::env_reads::{hides_all, with_plain_names, without_reads, without_texts};
+use crate::rules::env_reads::{
+    hides_all, variables, with_plain_names, without_reads, without_texts,
+};
 use crate::rules::known_program::Line;
 use crate::rules::program_text::{without_calls, without_env_calls};
 use crate::rules::shell_text::{Scripts, is_shell, runs_words};
@@ -93,6 +95,7 @@ pub(crate) fn judge<'a>(reading: &'a Reading<'_>, names: Names<'a>) -> Option<Hi
         names_any: None,
         uses,
         whole: (tree, text),
+        code_in_body: OnceCell::new(),
         line: OnceCell::new(),
         files: OnceCell::new(),
         lower: OnceCell::new(),
@@ -159,6 +162,16 @@ enum Out {
     Loose,
     /// To a shell, or to where a command starts, so that one word runs too.
     Shell,
+}
+
+impl Out {
+    // Where text goes that goes to a shell too if `other` is one.
+    fn or_shell(self, other: Out) -> Out {
+        match other {
+            Out::Shell => other,
+            _ => self,
+        }
+    }
 }
 
 /// What the whole command does with the files and variables it writes.
@@ -486,12 +499,13 @@ struct Judge<'a> {
     glob: Option<Vec<u8>>,
     names_any: Option<bool>,
     whole: (&'a Script, &'a [u8]),
+    code_in_body: OnceCell<bool>,
     line: OnceCell<Line>,
     files: OnceCell<Files>,
     lower: OnceCell<(Vec<u8>, Vec<u8>)>,
     // Where what comes through each `|` goes, or None for where the last
-    // command prints to.
-    piped: RefCell<HashMap<*const Node, Option<Out>>>,
+    // command prints to, and whether a command on the way keeps it too.
+    piped: RefCell<HashMap<*const Node, (bool, Option<Out>)>>,
     // Where the part of the whole command starts that is read now.
     at: usize,
     // Where the command that is read now prints to, but for its own files.
@@ -671,12 +685,14 @@ impl Judge<'_> {
         }
     }
 
-    // Where a command with these nodes prints to, with what follows it.
+    // Where a command with these nodes prints to, with what follows it. `tee a |`
+    // and, in zsh, `> a |` serve both the file and the pipe.
     fn flows(&self, out: &Out, own: &[Node], after: &[Node], text: &[u8]) -> Out {
+        let end = self.pipes(out, after, text);
         if self.writes_apart(own, text) {
-            self.pipes(out, after, text)
+            end
         } else {
-            self.into(own, text)
+            self.into(own, text).or_shell(end)
         }
     }
 
@@ -686,13 +702,19 @@ impl Judge<'_> {
         // follows a `|` is read once.
         let mut bars = Vec::new();
         let mut end = None;
+        // How many of them stand before the last command that keeps the text and
+        // passes it on.
+        let mut kept = 0;
         for node in after {
             match &node.kind {
                 Kind::Operator => match &text[node.span.clone()] {
                     b"|" | b"|&" => {
                         let bar = std::ptr::from_ref(node);
-                        if let Some(known) = self.piped.borrow().get(&bar) {
+                        if let Some((is_kept, known)) = self.piped.borrow().get(&bar) {
                             end = known.clone();
+                            if *is_kept {
+                                kept = bars.len() + 1;
+                            }
                             break;
                         }
                         bars.push(bar);
@@ -703,7 +725,13 @@ impl Judge<'_> {
                 Kind::Command(command) => {
                     end = match self.stdin_to(command, &Out::Text) {
                         Out::Text if self.writes_apart(&command.nodes, text) => continue,
-                        Out::Text => Some(self.into(&command.nodes, text)),
+                        Out::Text => match self.into(&command.nodes, text) {
+                            Out::Loose => {
+                                kept = bars.len();
+                                continue;
+                            }
+                            other => Some(other),
+                        },
                         other => Some(other),
                     };
                     break;
@@ -713,7 +741,13 @@ impl Judge<'_> {
                     break;
                 }
                 Kind::Compound(_, inner) => {
-                    end = Some(self.into(inner, text));
+                    end = match self.into(inner, text) {
+                        Out::Loose => {
+                            kept = bars.len();
+                            continue;
+                        }
+                        other => Some(other),
+                    };
                     break;
                 }
                 Kind::Unread(_) => {
@@ -723,9 +757,15 @@ impl Judge<'_> {
                 _ => {}
             }
         }
-        let ends = bars.into_iter().map(|bar| (bar, end.clone()));
+        let ends = bars.into_iter().enumerate();
+        let ends = ends.map(|(at, bar)| (bar, (at < kept, end.clone())));
         self.piped.borrow_mut().extend(ends);
-        end.unwrap_or_else(|| out.clone())
+        let end = end.unwrap_or_else(|| out.clone());
+        if kept > 0 {
+            Out::Loose.or_shell(end)
+        } else {
+            end
+        }
     }
 
     // Where text goes that these nodes take: to a shell among them, as in
@@ -1173,6 +1213,7 @@ impl Judge<'_> {
             && READERS.contains(&&name[..])
             // No command before this one may have changed the file.
             && command.cwd.made == Made::Nothing
+            && !self.code_in_body.get_or_init(|| has_code_in_body(self.whole.0, self.whole.1))
             && self.names.literal(value)
             && self.names.lists.is_committed(&file, self.world.folder(), self.world.path)
     }
@@ -1506,6 +1547,7 @@ impl Judge<'_> {
                 !self.is_exempt(&value.bytes[word.from..])
                     && self.names.held(&value.bytes)
                     && (!self.names.are_protected()
+                        || variables(&value.bytes).any(|name| self.is_there(name))
                         || self.names_more(&value.bytes, said, is_word, place)
                             && self
                                 .known_program(word, text)
@@ -1551,13 +1593,14 @@ impl Judge<'_> {
     }
 
     fn without_calls(&self, text: &[u8]) -> Vec<u8> {
-        let now = &self.dirs.now;
-        let is_file = |name: &[u8]| {
-            let name = OsStr::from_bytes(name);
-            let mut dirs = now.dirs.iter().map(|dir| Path::new(OsStr::from_bytes(dir)));
-            now.unsure || dirs.any(|dir| dir.join(name).symlink_metadata().is_ok())
-        };
-        without_calls(text, is_file)
+        without_calls(text, |name| self.dirs.now.unsure || self.is_there(name))
+    }
+
+    fn is_there(&self, name: &[u8]) -> bool {
+        let dirs = self.dirs.now.dirs.iter();
+        let mut files =
+            dirs.map(|dir| Path::new(OsStr::from_bytes(dir)).join(OsStr::from_bytes(name)));
+        files.any(|file| file.symlink_metadata().is_ok())
     }
 
     // The commands in the substitutions of a word that goes to `out`, and the
@@ -1866,6 +1909,27 @@ fn leaves_out(word: &Word, command: &Command) -> bool {
         marks.iter().any(|m| rest.starts_with(m))
     };
     matches!(&word.value, Fact::Known(values) if values.iter().all(is_marked))
+}
+
+// Whether a here-document has a command in its text. The tree keeps it after the
+// line, but it runs with the command that reads the text.
+fn has_code_in_body(script: &Script, text: &[u8]) -> bool {
+    fn has_code(pieces: &[Piece]) -> bool {
+        pieces.iter().any(|piece| match &piece.part {
+            Part::Code(_) => true,
+            Part::Param(_, inner) | Part::Arithmetic(inner) => has_code(inner),
+            _ => false,
+        })
+    }
+    let mut found = false;
+    visit(script, text, &mut |item, _| {
+        if let Item::Nodes(nodes) = item {
+            found |= nodes
+                .iter()
+                .any(|node| matches!(&node.kind, Kind::Body(body) if has_code(&body.text.pieces)));
+        }
+    });
+    found
 }
 
 fn is_git_grep(command: &Command) -> bool {

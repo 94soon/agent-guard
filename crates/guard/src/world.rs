@@ -25,6 +25,10 @@ impl World<'_> {
     }
 
     pub(crate) fn read(&self, text: &[u8]) -> Script {
+        self.read_with(text, false)
+    }
+
+    pub(crate) fn read_with(&self, text: &[u8], names_hold: bool) -> Script {
         cmdfacts::read(
             text,
             &cmdfacts::World {
@@ -34,6 +38,7 @@ impl World<'_> {
                 variable: self.variable,
                 // Such a name can be a link to a protected file.
                 is_placed: &is_exempt,
+                names_hold,
                 disk: &Files,
             },
         )

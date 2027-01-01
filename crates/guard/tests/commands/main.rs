@@ -5,6 +5,7 @@
 mod common;
 
 mod commits;
+mod expansions;
 mod names;
 mod reads;
 mod searches;

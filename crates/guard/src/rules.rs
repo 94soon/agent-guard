@@ -9,5 +9,6 @@ mod known_js;
 mod known_program;
 mod program_text;
 pub mod protected_file;
+pub mod read_again;
 pub mod secret_command;
 mod shell_text;

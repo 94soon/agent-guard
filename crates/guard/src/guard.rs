@@ -27,7 +27,7 @@ use crate::prompt;
 use crate::reading::Reading;
 use crate::rules::protected_file::{Advice, Hit};
 use crate::rules::secret_command::Leak;
-use crate::rules::{guard_config, protected_file, secret_command};
+use crate::rules::{guard_config, protected_file, read_again, secret_command};
 use crate::secrets::{self, IgnoreList, Scanner, Secret};
 use crate::tools::{self, Read};
 use crate::view::{self, View, ViewRules};
@@ -89,11 +89,21 @@ impl Guard {
         if guard_config::check(reading) {
             return Err(settings_block());
         }
-        if let Some(hit) = protected_file::check(reading) {
-            return Err(self.protected_name(command, &hit));
-        }
-        if let Some(leak) = secret_command::check(reading) {
-            return Err(leak_block(leak));
+        let check = |reading: &Reading<'_>| {
+            if let Some(hit) = protected_file::check(reading) {
+                return Err(self.protected_name(command, &hit));
+            }
+            secret_command::check(reading).map_or(Ok(()), |leak| Err(leak_block(leak)))
+        };
+        check(reading)?;
+        let named = reading.as_named();
+        named.as_ref().map_or(Ok(()), check)?;
+        let readings = [Some(reading), named.as_ref()].into_iter().flatten();
+        let texts: BTreeSet<_> = readings.flat_map(read_again::scripts).collect();
+        for text in texts {
+            let again = Reading::new(&text, reading.world, reading.lists);
+            check(&again)?;
+            again.as_named().as_ref().map_or(Ok(()), check)?;
         }
         if let Some(line) = self.patterns.line_in(command) {
             return Err(Block::new(

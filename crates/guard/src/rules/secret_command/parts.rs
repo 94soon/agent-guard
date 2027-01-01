@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 
 use cmdfacts::quote::join_lines;
-use cmdfacts::text::is_one_of;
+use cmdfacts::text::{commands_at, is_one_of};
 
 use super::Sort;
 
@@ -85,10 +85,16 @@ impl Cutter {
                 (b'\'', _) => self.now.said.push(c),
                 (_, b'`') if self.now.close == b'`' => self.leave(),
                 (_, b'`') => self.enter(c, true),
+                (_, b'}') if self.now.close == b'}' && self.now.braces == 0 => self.leave(),
                 (_, b'$') if next == b'{' => {
-                    self.now.braces += 1;
-                    self.now.said.extend(b"${");
                     at += 1;
+                    if let Some(commands) = commands_at(&text[at..]) {
+                        self.enter(b'}', true);
+                        at += commands;
+                    } else {
+                        self.now.braces += 1;
+                        self.now.said.extend(b"${");
+                    }
                 }
                 (_, b'}') if self.now.braces > 0 => {
                     self.now.braces -= 1;
@@ -206,7 +212,11 @@ mod tests {
 
     #[test]
     fn a_text_is_cut_into_all_that_may_be_a_command() {
-        let cases: [(&str, &[&str]); 19] = [
+        let cases: [(&str, &[&str]); 23] = [
+            ("a ${ b; c; } d; e", &["a _ d", "b", "c", "e"]),
+            ("a \"${| b ${x}; } d\"; e", &["a \"_ d\"", "b ${x}", "e"]),
+            ("a ${{x} b } d; e", &["a _ d", "b", "e"]),
+            ("a ${ b ${ c; }; } d", &["a _ d", "b _", "c"]),
             (r#"a; b 'c; d' "e; f""#, &["a", r#"b 'c; d' "e; f""#]),
             (r#"a "$(b; c) d"; e"#, &[r#"a "$_ d""#, "b", "c", "e"]),
             (r#"a "`b; c` d"; e"#, &[r#"a "$_ d""#, "b", "c", "e"]),

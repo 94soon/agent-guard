@@ -165,6 +165,14 @@ pub(crate) fn without_texts(text: &[u8], place: Place) -> Option<Vec<u8>> {
     Some(without(text, &reads(text), is_plain))
 }
 
+/// Each `process.env.PORT` of a text, which could also be the name of a file.
+pub(crate) fn variables(text: &[u8]) -> impl Iterator<Item = &[u8]> {
+    static VARIABLE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?:process|import\.meta|Bun|Deno)\.env(?:\.[\w$]+)+").expect("a pattern")
+    });
+    VARIABLE.find_iter(text).map(|found| found.as_bytes())
+}
+
 /// The code of any language with `process_env.PORT`, a name that is not
 /// protected, for each `process.env.PORT` in the first quotes of the word. `raw`
 /// is the word as it is written.
