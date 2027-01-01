@@ -694,7 +694,8 @@ impl<'a> Spread<'a> {
                 send(&mut to, 2, &goes);
             }
         }
-        // `2>&1 > /dev/null |` is how a command pipes only its errors.
+        // In bash, `2>&1 > /dev/null |` is how a command pipes only its errors. In
+        // zsh its output goes to the pipe too.
         let only_errors = self.sink == Leak::ToFile && to[&2].contains(&Goes::Out);
         let mut left = Printed {
             to_pipe: printed.out && !only_errors,
