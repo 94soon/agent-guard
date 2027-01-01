@@ -99,7 +99,8 @@ impl Guard {
         let named = reading.as_named();
         named.as_ref().map_or(Ok(()), check)?;
         let readings = [Some(reading), named.as_ref()].into_iter().flatten();
-        let texts: BTreeSet<_> = readings.flat_map(read_again::scripts).collect();
+        let mut texts: BTreeSet<_> = readings.flat_map(read_again::scripts).collect();
+        texts.extend(read_again::without_marks(command));
         for text in texts {
             let again = Reading::new(&text, reading.world, reading.lists);
             check(&again)?;

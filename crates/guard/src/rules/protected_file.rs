@@ -187,6 +187,11 @@ struct Uses {
     reads_variables: bool,
     /// A shell runs what it reads from a pipe.
     fed_shell: bool,
+    /// The same in a function.
+    fed_function: bool,
+    /// The variables that `read` fills, and those that run: `eval "$x"`.
+    read: HashSet<Vec<u8>>,
+    run: HashSet<Vec<u8>>,
     /// Something may run a word, a variable or a file as shell code.
     runs_text: bool,
     /// How many commands `xargs` runs.
@@ -212,10 +217,14 @@ impl Uses {
                     self.command(command, text);
                     self.nodes(&command.nodes, text);
                 }
-                Kind::Compound(shape, inner) => {
-                    self.runs |= *shape == Shape::Function;
+                Kind::Compound(Shape::Function, inner) => {
+                    self.runs = true;
+                    let before = std::mem::take(&mut self.fed_shell);
                     self.nodes(inner, text);
+                    self.fed_function |= self.fed_shell;
+                    self.fed_shell |= before;
                 }
+                Kind::Compound(_, inner) => self.nodes(inner, text),
                 Kind::Word(word) => self.word(word, text),
                 Kind::Redirect(redirect) => self.word(&redirect.target, text),
                 Kind::Body(body) => {
@@ -259,8 +268,28 @@ impl Uses {
         }
     }
 
+    // Whether a shell or a variable among the commands runs what they read.
+    fn runs_input(&self) -> bool {
+        self.fed_shell || !self.read.is_disjoint(&self.run)
+    }
+
     fn command(&mut self, command: &Command, text: &[u8]) {
         self.runs |= may_run(command, text);
+        let is_eval = command.name == Fact::Known(b"eval".to_vec());
+        for word in words_of(command).filter(|w| literal(w).is_none() && !assigns(w, text)) {
+            if is_eval || matches!(word.role, Role::Name | Role::Program("sh")) {
+                let raw = word.pieces.iter().map(|p| &text[p.span.clone()]);
+                let names = raw.filter_map(|raw| raw.strip_prefix(b"$"));
+                let names = names.map(|raw| raw.strip_prefix(b"{").unwrap_or(raw));
+                self.run
+                    .extend(names.map(|raw| raw[..name_len(raw)].to_vec()));
+            }
+        }
+        if command.name == Fact::Known(b"read".to_vec()) {
+            if let Out::Vars(names) = variables_of(command) {
+                self.read.extend(names.iter().cloned());
+            }
+        }
         let redirects = || {
             let redirect = |n: &Node| matches!(n.kind, Kind::Redirect(_));
             command.nodes.iter().any(redirect)
@@ -780,7 +809,7 @@ impl Judge<'_> {
                 || self.uses.scripts.contains(&name)
                 || self.uses.fed_shell && self.uses.shown.contains(&name)
         };
-        if uses.fed_shell || written(nodes, text).any(is_script) {
+        if uses.runs_input() || written(nodes, text).any(is_script) {
             Out::Shell
         } else {
             Out::Loose
@@ -813,6 +842,7 @@ impl Judge<'_> {
         {
             out.clone()
         } else if runs_words(name)
+            || !command.trusted && self.uses.fed_function
             || matches!(name.as_slice(), b"." | b"source" | b"{}")
             // Also `docker exec -i x sh`.
             || words_of(command)
@@ -830,6 +860,9 @@ impl Judge<'_> {
     fn read_by_loop(&self, inner: &[Node], text: &[u8]) -> Out {
         let mut uses = Uses::default();
         uses.nodes(inner, text);
+        if uses.runs_input() {
+            return Out::Shell;
+        }
         let mut reads = inner.iter().filter_map(|n| match &n.kind {
             Kind::Command(c) => Some(c).filter(|c| c.name == Fact::Known(b"read".to_vec())),
             _ => None,
@@ -1116,6 +1149,9 @@ impl Judge<'_> {
                 self.text(word, text, &Out::Shell);
             }
             Role::Name if !alone && literal(word).is_none() => self.text(word, text, &Out::Shell),
+            _ if !self.names.are_protected() && may_be_started(word, command) => {
+                self.text(word, text, &Out::Shell);
+            }
             // The scripts of perl are one program.
             Role::Program(language)
                 if !several
@@ -1680,6 +1716,20 @@ impl Judge<'_> {
             Out::Vars(to) => self.passed_on.push((name[..len].to_vec(), to.clone())),
         }
     }
+}
+
+// Whether a program that starts another one may start this word: `sudo $(a)`.
+// Of a word that only the running shell knows, the table cannot tell it.
+fn may_be_started(word: &Word, command: &Command) -> bool {
+    const STARTERS: &str = "command builtin exec nohup setsid nice sudo doas env";
+    // `command -v a` only looks for it.
+    let ends = |w: &&Word| matches!(literal(w), None | Some(b"-v" | b"-V"));
+    word.role == Role::Unknown
+        && literal(word).is_none()
+        && matches!(&command.name, Fact::Known(name) if is_one_of(name, STARTERS))
+        && output::after_name(command)
+            .find(ends)
+            .is_some_and(|first| first.span == word.span)
 }
 
 // Where the output of a command in a word that names a file goes: into what

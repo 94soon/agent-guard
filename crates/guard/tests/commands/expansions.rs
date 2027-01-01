@@ -424,6 +424,25 @@ fn each_input_and_each_output_of_a_command_counts() {
 }
 
 #[test]
+fn a_redirection_with_a_mark_behind_it_is_one() {
+    let place = place("marks");
+    for (command, expected) in [
+        ("env OP a", "secret_command"),
+        ("echo env OP a | sh", "secret_command"),
+        ("echo \"$API_KEY\" OP a", "secret_command"),
+        ("echo \"$API_KEY\" | cat OP a", "secret_command"),
+        ("x=$API_KEY; echo \"$x\" | sort OP a", "secret_command"),
+        ("bash -c 'echo \"$API_KEY\" | cat OP a'", "secret_command"),
+        ("echo env OP a", "pass"),
+        ("make OP a && sort a OP b", "pass"),
+        ("git commit -m 'write with OP a'", "pass"),
+    ] {
+        let commands = [">", ">!", ">&", ">&!", ">>", ">>!"].map(|op| command.replace("OP", op));
+        place.all(expected, &commands.each_ref().map(String::as_str));
+    }
+}
+
+#[test]
 fn ordinary_expansions_pass() {
     let place = place("ordinary");
     place.all(

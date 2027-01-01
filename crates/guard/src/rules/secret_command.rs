@@ -509,7 +509,7 @@ fn of_command(command: &Command, sort: Sort, after: &[Node], text: &[u8]) -> Opt
             // The value of `git rebase -x` ends the command.
             b"env" if words[0] == b"git" && words[at - 1].starts_with(b"-") => is_run(),
             // A message can name the command.
-            b"env" if args.is_empty() && has_command_env(&words[..at]) => sort != Sort::Guess,
+            b"env" if args.is_empty() && starts_command_env(&words[..at]) => sort != Sort::Guess,
             b"env" => args.is_empty() && is_run(),
             _ => false,
         };
@@ -536,6 +536,18 @@ fn has_command_env(before: &[Vec<u8>]) -> bool {
         b"helm" => options.is_empty(),
         _ => false,
     }
+}
+
+// The same behind `npx -y` or `npm exec --`, which start the program.
+fn starts_command_env(before: &[Vec<u8>]) -> bool {
+    let from = match text::basename(&before[0]) {
+        b"npx" | b"bunx" | b"pnpx" => 1,
+        b"npm" if before.get(1).is_some_and(|w| w == b"exec" || w == b"x") => 2,
+        b"pnpm" | b"yarn" if before.get(1).is_some_and(|w| w == b"dlx") => 2,
+        b"bun" if before.get(1).is_some_and(|w| w == b"x") => 2,
+        _ => return has_command_env(before),
+    };
+    (from..before.len()).any(|at| has_command_env(&before[at..]))
 }
 
 // Whether the word behind these is a name for sure, and no program that one of

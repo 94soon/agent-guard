@@ -3,7 +3,7 @@
 Agent Guard is a boundary guard, not an agent orchestrator. It is one Rust program
 in three crates, and each knows only the ones before it:
 
-- `crates/cmdfacts` reads a shell command once and gives a tree of facts: what
+- `crates/cmdfacts` reads a shell command and gives a tree of facts: what
   each word is, and what is known only at run time. It starts no process, and it
   knows no protected name and no secret.
 - `crates/guard` decides. It asks the tree, and never reads the text of a command

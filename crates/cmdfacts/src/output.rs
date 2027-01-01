@@ -107,6 +107,19 @@ pub fn of(command: &Command, text: &[u8]) -> Option<&'static Row> {
     line(name, &given_of(command))
 }
 
+/// Whether a program of this name prints the text that it reads. It may have
+/// options that no line knows, and something else may have its name.
+pub fn prints_text(command: &Command) -> bool {
+    let Fact::Known(name) = &command.name else {
+        return false;
+    };
+    let mut of_name = rows().iter().filter(|r| listed(r.commands, ',', name));
+    match line(name, &given_of(command)) {
+        Some(row) => row.prints == Prints::Text,
+        None => of_name.next().is_some_and(|r| r.prints == Prints::Text),
+    }
+}
+
 fn line(name: &[u8], given: &[Given<'_>]) -> Option<&'static Row> {
     let of_name: Vec<&Row> = rows()
         .iter()

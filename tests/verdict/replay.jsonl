@@ -6849,7 +6849,7 @@
 {"command": "find . -exec sh -c '$$x | $C f | case \"$GH_PAT\" in x) echo;; esac \\\ncat <<EOF | tee $\"/dev/stderr\"\n$@' \\; | chroot / tee f", "answer": "rewritten"}
 {"command": "find . -exec sh -c '> /dev/tty echo \"x${1:-y}\" |\ncat ${HOME:+y} 01>>f & printf %s \\$HOME | \"te\"\\\ne f' \\; | tee -a -- --out", "answer": "rewritten"}
 {"command": "find . -exec sh -c 'bash -c 'echo ${!MY_SECRET} | chroot / tee f \\\ncase \"$note\" in x) echo;; esac & echo \"x${MY_SECRET:-y}\" | env X=$Y tee' >&3' \\; 01>>f", "answer": "secret_command"}
-{"command": "find . -exec sh -c 'cat $$MY_SECRET | X=1 tee f |& cat <<-EOF | xargs grep \"$P\" f\n\t\"\\$DB_PASSWORD_HASH\"\n\tEOF \\\ncat <<\"EOF\" | tee f $API_KEY\na=$MY_SECRET\nEOF' \\;", "answer": "rewritten", "run": true}
+{"command": "find . -exec sh -c 'cat $$MY_SECRET | X=1 tee f |& cat <<-EOF | xargs grep \"$P\" f\n\t\"\\$DB_PASSWORD_HASH\"\n\tEOF \\\ncat <<\"EOF\" | tee f $API_KEY\na=$MY_SECRET\nEOF' \\;", "answer": "secret_command", "run": true}
 {"command": "find . -exec sh -c 'cat <<'EOF' | tee -$\"-\" -x\n$$TOKEN\nEOF' \\;", "answer": "rewritten", "run": true}
 {"command": "find . -exec sh -c 'echo $TOKEN | nice -n 5 tee f' \\; 2> f", "answer": "secret_command"}
 {"command": "find . -exec sh -c 'echo '$HOME' | \"tee\" f' \\;", "answer": "pass"}
@@ -8229,7 +8229,7 @@
 {"command": "watch ''eval' 'echo $@ | builtin tee f |\n| nsenter -t 1 tee f echo \"$note\"' > >(cat)'", "answer": "pass"}
 {"command": "watch ''eval' 'if \"$C\" \"$GH_PAT\" f; then :; fi |& test $(echo $MY_SECRET) | env -C d tee f |\nprintf %s '$MY_SECRET' 2>/dev/null'' | env $'tee' f", "answer": "secret_command"}
 {"command": "watch '( cat <<A | tee $'/dev/null'; cat <<B\n${note:+y}\nA\n${note:+y}\nB )'", "answer": "pass"}
-{"command": "watch '[ -n x ] && cat <<\\EOF | sudo -u $U tee f\n$@\nEOF | cat $'$DB_PASSWORD_HASH' | te\\\ne f'", "answer": "pass"}
+{"command": "watch '[ -n x ] && cat <<\\EOF | sudo -u $U tee f\n$@\nEOF | cat $'$DB_PASSWORD_HASH' | te\\\ne f'", "answer": "secret_command"}
 {"command": "watch 'case \"$HOME\" in x) echo;; esac; | \"${C:+/usr/bin/tee}\" f echo \"\\$HOME\" | | $\"tee\" f echo $((GH_PAT+1))' | tee <<< $x", "answer": "pass"}
 {"command": "watch 'cat <<\"EOF\" | tee >/dev/null \\\n f\n$$DB_PASSWORD_HASH\nEOF | | tee /dev/nu\\\nll echo '$note' \\\nprintf %s ${x:+y} < f' | 2>/dev/null tee f", "answer": "pass"}
 {"command": "watch 'cat <<-EOF | \"$C\" f\n\t$(echo $1)\n\tEOF || | nsenter -t 1 tee f echo $'$HOME' |& | tee /dev/nu\\\nll echo $(echo $1)' | tee $'\\x2d\\x2d' -x", "answer": "pass"}

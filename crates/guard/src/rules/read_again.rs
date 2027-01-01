@@ -1,6 +1,7 @@
 //! Text that a shell expands once more after it has read the command: the index
 //! of an array, a prompt, and what `${x@P}`, `${(e)x}`, `print -P` and
-//! `compgen -W` get. Quotes do not keep the commands in it from running.
+//! `compgen -W` get. Quotes do not keep the commands in it from running. Also
+//! the command as zsh alone reads it.
 
 use cmdfacts::text::{commands_at, find, holds, is_name_byte, is_one_of, name_len};
 use cmdfacts::{Command, Fact, Item, Kind, Node, Part, Span, assigns, quote, visit, words_of};
@@ -59,6 +60,18 @@ pub fn scripts(reading: &Reading<'_>) -> Vec<Vec<u8>> {
     let files = texts.files.chunk_by(|a, b| std::ptr::eq(a.0, b.0));
     scripts.extend(files.map(with_files));
     scripts
+}
+
+/// The command as zsh reads `>! a` and `>&! a`, which are `>` and `>&` that write
+/// over a file. Other shells write one whose name starts with the mark.
+pub fn without_marks(text: &[u8]) -> Option<Vec<u8>> {
+    let is_mark =
+        |at: usize| text[at] == b'!' && matches!(text[..at], [.., b'>'] | [.., b'>', b'&']);
+    let out: Vec<u8> = (0..text.len())
+        .filter(|at| !is_mark(*at))
+        .map(|at| text[at])
+        .collect();
+    (out.len() < text.len()).then_some(out)
 }
 
 #[derive(Default)]
