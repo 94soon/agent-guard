@@ -188,6 +188,8 @@ pub struct Scanner {
     /// A repository with more new text than this is not looked through.
     pub most_new_bytes: usize,
     filter: Filter,
+    // The files that the user's configuration itself leaves out.
+    left_out: Option<Filter>,
     beside_names: OnceLock<Filter>,
     // The built-in rules, when the user's configuration goes without them.
     // Output is masked by them all the same.
@@ -204,6 +206,7 @@ impl Default for Scanner {
         Scanner {
             most_new_bytes: NEW_BYTES,
             filter: Filter::builtin(),
+            left_out: None,
             beside_names: OnceLock::new(),
             for_output: None,
             added: Vec::new(),
@@ -221,15 +224,18 @@ impl Scanner {
     pub fn with_config(file: &Path, trusted: bool) -> Result<Self, Error> {
         let layers = config::Layers::read(file, trusted)?;
         let texts: Vec<&str> = layers.texts.iter().map(String::as_str).collect();
-        let filter = Filter::with_configs(&texts).map_err(|error| {
-            let file = file.display();
-            Error(format!(
-                "the gitleaks config {file} cannot be used: {error}"
-            ))
-        })?;
+        let filter = |texts: &[&str]| {
+            Filter::with_configs(texts).map_err(|error| {
+                let file = file.display();
+                Error(format!(
+                    "the gitleaks config {file} cannot be used: {error}"
+                ))
+            })
+        };
         Ok(Scanner {
             most_new_bytes: NEW_BYTES,
-            filter,
+            filter: filter(&texts)?,
+            left_out: Some(filter(&[&layers.left_out])?),
             beside_names: OnceLock::new(),
             for_output: (!layers.has_default_rules).then(Filter::builtin),
             added: Vec::new(),
@@ -363,15 +369,23 @@ impl Scanner {
         ignored: &IgnoreList,
         for_added: &mut Duration,
     ) -> Result<(Vec<Found>, Result<(), Error>), Error> {
-        let options = FindOptions {
-            // The rules leave the lockfiles out by their path, for the checksums.
-            path: path.filter(|path| Kind::of(path).is_none()),
+        // The rules leave the lockfiles out by their path, for the checksums.
+        let given = path.filter(|path| Kind::of(path).is_none());
+        let mut options = FindOptions {
+            path: given,
             honor_allow_comments: true,
             ..FindOptions::default()
         };
+        // A file is judged by what is in it, and only the user leaves one out.
+        if let Some(path) = given {
+            if self.excludes_path(path)? && !self.is_left_out_by_user(path)? {
+                options.path = None;
+            }
+        }
         let mut found = find(&self.filter, text, &options)?;
         let start = Instant::now();
         let options = FindOptions {
+            path: given,
             time_limit: *for_added,
             ..options
         };
@@ -389,11 +403,24 @@ impl Scanner {
         Ok((found, added))
     }
 
-    /// Whether the rules leave a file out by its path.
+    /// Whether the rules leave a file out by its path. For a lockfile whose checksums
+    /// are known, only the user can say so.
     pub(crate) fn excludes_path(&self, path: &str) -> Result<bool, Error> {
-        let excludes = self.filter.excludes_path(path);
-        excludes.map_err(|error| Error(format!("{path}: {error}")))
+        match Kind::of(path) {
+            Some(_) => self.is_left_out_by_user(path),
+            None => excludes(&self.filter, path),
+        }
     }
+
+    fn is_left_out_by_user(&self, path: &str) -> Result<bool, Error> {
+        let own = self.left_out.as_ref().map(|own| excludes(own, path));
+        own.unwrap_or(Ok(false))
+    }
+}
+
+fn excludes(filter: &Filter, path: &str) -> Result<bool, Error> {
+    let excludes = filter.excludes_path(path);
+    excludes.map_err(|error| Error(format!("{path}: {error}")))
 }
 
 fn added_filter(text: &str) -> Result<Filter, String> {

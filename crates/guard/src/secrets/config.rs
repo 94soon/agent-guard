@@ -16,6 +16,8 @@ pub struct Layers {
     pub texts: Vec<String>,
     /// Whether one of them asks for the built-in rules.
     pub has_default_rules: bool,
+    /// A configuration that only leaves out the files that these leave out.
+    pub left_out: String,
 }
 
 impl Layers {
@@ -26,14 +28,16 @@ impl Layers {
         let mut layers = Layers {
             texts: Vec::new(),
             has_default_rules: false,
+            left_out: String::new(),
         };
         let mut next = Some(file.to_owned());
         while let Some(file) = next.take() {
             let failed = |why: &str| Error(format!("the gitleaks config {} {why}", file.display()));
             let text =
                 fs::read_to_string(&file).map_err(|e| failed(&format!("cannot be read: {e}")))?;
+            let table: Table = text.parse().map_err(|_| failed("is not valid TOML"))?;
+            layers.left_out += &left_out(&table);
             if layers.texts.len() + 1 < MAX_LAYERS {
-                let table: Table = text.parse().map_err(|_| failed("is not valid TOML"))?;
                 let extend = field(&table, "extend").and_then(Value::as_table);
                 let field = |name| extend.and_then(|extend| field(extend, name));
                 layers.has_default_rules |=
@@ -49,6 +53,32 @@ impl Layers {
         }
         Ok(layers)
     }
+}
+
+// The lists of `table` that leave out a whole file by its path.
+fn left_out(table: &Table) -> String {
+    let lists = ["allowlist", "allowlists"].into_iter();
+    let lists = lists.filter_map(|name| field(table, name));
+    let lists = lists.flat_map(|lists| match lists {
+        Value::Array(lists) => lists.iter().collect(),
+        list => vec![list],
+    });
+    let lists = lists.filter_map(Value::as_table).filter(|list| {
+        let has = |name| field(list, name).is_some();
+        // One for some rules, or for some text.
+        let condition = field(list, "condition").and_then(Value::as_str);
+        let needs_more = condition.is_some_and(|said| said.starts_with(['a', 'A', '&']))
+            && ["regexes", "stopwords", "commits"].into_iter().any(has);
+        !has("targetrules") && !needs_more
+    });
+    let paths = lists.filter_map(|list| field(list, "paths")?.as_array());
+    let paths = paths.filter(|paths| !paths.is_empty());
+    let texts = paths.map(|paths| {
+        let paths: Vec<&str> = paths.iter().filter_map(Value::as_str).collect();
+        // An array of texts is the same in JSON and in TOML.
+        format!("[[allowlists]]\npaths = {}\n", serde_json::json!(paths))
+    });
+    texts.collect()
 }
 
 // gitleaks reads names without regard to case.

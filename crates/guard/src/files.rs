@@ -282,6 +282,7 @@ mod tests {
             "x.tar.old",
             "own.toml",
             "node_modules/x",
+            "yarn.lock",
             "locked",
         ] {
             write(name, b"");
@@ -297,13 +298,13 @@ mod tests {
         let searched = search();
         let place = |name: &str| format!("{}:jwt:2", folder.path().join(name).display());
         let found: Vec<String> = searched.secrets.iter().map(Secret::to_string).collect();
-        assert_eq!(found, [place("a"), place("b/two")]);
+        assert_eq!(found, [place("a"), place("b/two"), place("yarn.lock")]);
         assert_eq!(searched.skipped.len(), 1);
         assert!(searched.skipped[0].contains("locked: "));
 
         let ignored = folder.path().join(".gitleaksignore");
         fs::write(ignored, place("a")).unwrap();
-        assert_eq!(search().secrets.len(), 1);
+        assert_eq!(search().secrets.len(), 2);
     }
 
     #[test]

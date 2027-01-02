@@ -1,15 +1,41 @@
 //! Reads the words of `git add`, `git commit` and `git push`.
 
 use std::ffi::{OsStr, OsString};
+use std::ops::Deref;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
+use cmdfacts::glob::bracket;
 use cmdfacts::text::{holds, is_one_of, name_len};
-use cmdfacts::{Fact, Word};
+use cmdfacts::{Fact, Part, Piece, Quote, Word};
 
 use super::content::{ALL_REFS, Moved, Push, source};
 
 /// A word as git gets it, or None where only the running shell knows it.
-pub type Arg = Option<Vec<u8>>;
+pub type Arg = Option<Given>;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Given {
+    bytes: Vec<u8>,
+    /// The places that stand for more than themselves in some shell.
+    live: Vec<usize>,
+}
+
+impl Deref for Given {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+impl From<&[u8]> for Given {
+    fn from(bytes: &[u8]) -> Self {
+        Given {
+            bytes: bytes.to_vec(),
+            live: Vec::new(),
+        }
+    }
+}
 
 /// What a subcommand does.
 #[derive(Debug, PartialEq)]
@@ -54,21 +80,100 @@ pub struct Globals {
     pub is_unsure: bool,
 }
 
+impl Given {
+    /// What the shell can choose by this word, as paths of git. Git itself reads a
+    /// pattern by other rules: its `*` also stands for a `/`, and a folder that fits
+    /// does not bring what is in it.
+    fn chosen(&self) -> Vec<Vec<u8>> {
+        let Some(first) = self.live.first() else {
+            return Vec::new();
+        };
+        let mut path = b":(glob)".to_vec();
+        let start = path.len();
+        let mut folder = start;
+        let mut name = &self.bytes[..];
+        let mut at = 0;
+        while let Some(byte) = self.bytes.get(at) {
+            let is_live = self.live.binary_search(&at).is_ok();
+            let mut end = at + 1;
+            let mut is_wide = is_live && *byte == b'?';
+            if is_live && !b"*?]".contains(byte) {
+                let len = bracket(&self.bytes[at..]);
+                let len = len.filter(|len| !holds(&self.bytes[at..at + len], b"[:"));
+                let Some(len) = len else {
+                    // The shells differ here, or know more signs than these.
+                    path.truncate(folder);
+                    return vec![[&path, &b"**"[..]].concat()];
+                };
+                end = at + len;
+                let signs = &self.bytes[at + 1..end - 1];
+                is_wide = matches!(signs[0], b'!' | b'^')
+                    || signs.iter().any(|b| *b == b'-' || !b.is_ascii());
+            } else if !is_live && b"*?[]\\".contains(byte) {
+                path.push(b'\\');
+            }
+            if is_wide {
+                // A letter can be more than one byte, which is what git counts, and
+                // the letters of a range depend on the locale.
+                path.extend_from_slice(b"?*");
+            } else {
+                path.extend_from_slice(&self.bytes[at..end]);
+            }
+            if *byte == b'/' && at < *first {
+                folder = path.len();
+                name = &self.bytes[end..];
+            }
+            at = end;
+        }
+        let above = &path[..folder];
+        let inside: &[u8] = match &path[start..] {
+            b"**/" | [.., b'/', b'*', b'*', b'/'] => b"*/**",
+            [.., b'/'] => b"**",
+            _ => b"/**",
+        };
+        let mut paths = vec![[&path, inside].concat()];
+        // In some shells `.*` also names the folder above.
+        let is_above = matches!(name, b".*" | b".?" | b".?*" | b".*?");
+        let last = above[start..].rsplit(|b| *b == b'/').nth(1);
+        if is_above && above.get(start) != Some(&b'/') && last.is_some_and(|last| !is_dots(last)) {
+            paths.push([above, b"../**"].concat());
+        }
+        paths.push(path);
+        paths
+    }
+}
+
+fn is_dots(name: &[u8]) -> bool {
+    matches!(name, b"" | b"." | b"..")
+}
+
+/// The words as git gets them.
 pub fn args(words: &[&Word]) -> Vec<Arg> {
     let mut args = Vec::new();
     for word in words {
-        match &word.value {
-            Fact::Known(values) => {
-                for value in values {
-                    // `-?` can stand for `-a`, and for more than one word. In the
-                    // name of a file, git reads a glob like the shell.
-                    match value.bytes.starts_with(b"-") && !value.globs.is_empty() {
-                        true => args.extend([None, None]),
-                        false => args.push(Some(value.bytes.clone())),
-                    }
-                }
+        let Fact::Known(values) = &word.value else {
+            args.push(None);
+            continue;
+        };
+        let is_bare = |piece: &Piece| piece.part == Part::Text && piece.quote == Quote::None;
+        let is_bare = word.pieces.iter().any(is_bare);
+        for value in values {
+            let is_option = value.bytes.starts_with(b"-");
+            // `-?` can stand for `-a`, and for more than one word.
+            if is_option && !value.globs.is_empty() {
+                args.extend([None, None]);
+                continue;
             }
-            _ => args.push(None),
+            let mut live = value.globs.clone();
+            if is_bare && !is_option {
+                // These are signs of a pattern too where zsh has `extendedglob`.
+                let signs = value.bytes.iter().enumerate();
+                let signs = signs.filter(|(_, byte)| b"^#~".contains(byte));
+                live.extend(signs.map(|(at, _)| at));
+                live.sort_unstable();
+            }
+            let bytes = value.bytes.clone();
+            args.push(Some(Given { bytes, live }));
         }
     }
     args
@@ -82,7 +187,7 @@ pub fn globals(args: &[Arg]) -> (Globals, Option<(&Arg, &[Arg])>) {
     while let Some(arg) = args.get(at) {
         at += 1;
         let option = match arg {
-            Some(option) if option.starts_with(b"-") => option.as_slice(),
+            Some(option) if option.starts_with(b"-") => &option[..],
             _ => return (globals, Some((arg, &args[at..]))),
         };
         let equals = option.iter().position(|b| *b == b'=');
@@ -96,7 +201,8 @@ pub fn globals(args: &[Arg]) -> (Globals, Option<(&Arg, &[Arg])>) {
             Some(equals) => Some(option[equals + 1..].to_vec()),
             None => {
                 at += 1;
-                args.get(at - 1).cloned().flatten()
+                args.get(at - 1)
+                    .and_then(|arg| Some(arg.as_ref()?.to_vec()))
             }
         };
         match (name, value) {
@@ -143,7 +249,7 @@ pub fn act(name: &Arg, args: &[Arg], is_filled: bool) -> Option<(Act, bool)> {
     let Some(name) = name else {
         return Some((Act::Any, args.iter().flatten().any(|arg| skips_hooks(arg))));
     };
-    match name.as_slice() {
+    match &name[..] {
         b"add" | b"stage" => Some((add(args, is_filled), false)),
         b"commit" => Some(commit(args, is_filled)),
         b"push" => Some(push(args, is_filled)),
@@ -161,15 +267,25 @@ fn skips_hooks(option: &[u8]) -> bool {
 #[derive(Default)]
 struct Operands {
     named: Vec<OsString>,
+    /// What the shell can choose by those that are patterns.
+    chosen: Vec<OsString>,
     is_open: bool,
 }
 
 impl Operands {
     fn add(&mut self, arg: &Arg) {
         match arg {
-            Some(name) => self.named.push(OsStr::from_bytes(name).to_owned()),
+            Some(name) => {
+                self.named.push(OsStr::from_bytes(name).to_owned());
+                let chosen = name.chosen().into_iter();
+                self.chosen.extend(chosen.map(OsString::from_vec));
+            }
             None => self.is_open = true,
         }
+    }
+
+    fn files(self) -> Files {
+        Files::Named([self.named, self.chosen].concat())
     }
 }
 
@@ -261,7 +377,7 @@ fn add(args: &[Arg], is_filled: bool) -> Act {
     });
     let files = match operands {
         Operands { is_open: true, .. } => Files::All,
-        Operands { named, .. } if !named.is_empty() && !is_filled => Files::Named(named),
+        operands if !operands.named.is_empty() && !is_filled => operands.files(),
         _ if is_all || !untracked => Files::All,
         _ => Files::None,
     };
@@ -294,7 +410,7 @@ fn commit(args: &[Arg], is_filled: bool) -> (Act, bool) {
     let files = match operands {
         _ if is_all => Files::All,
         Operands { is_open: true, .. } => Files::All,
-        Operands { named, .. } if !named.is_empty() => Files::Named(named),
+        operands if !operands.named.is_empty() => operands.files(),
         _ => Files::None,
     };
     (Act::Commit { files, untracked }, turns_off)
@@ -354,7 +470,7 @@ pub fn note_moves(name: &[u8], args: &[Arg], moved: &mut Moved) {
         b"am" => return moved.is_open = true,
         // What comes from a remote was published there.
         b"fetch" | b"pull" => {
-            moved.is_open |= args.contains(&Some(b".".to_vec()));
+            moved.is_open |= args.iter().any(|arg| arg.as_deref() == Some(b"."));
             return;
         }
         b"checkout" | b"switch" => b"bBcC",
@@ -434,7 +550,7 @@ pub fn sets_hooks(args: &[Arg]) -> bool {
     };
     let unsets = |arg: &Arg| {
         arg.as_ref()
-            .is_some_and(|a| a.starts_with(b"--uns") || a == b"unset")
+            .is_some_and(|a| a.starts_with(b"--uns") || **a == *b"unset")
     };
     at + 1 < args.len() || args.iter().any(unsets)
 }
@@ -451,13 +567,23 @@ fn leads_to_aliases(key: &[u8]) -> bool {
     key.starts_with(b"alias.") || key.starts_with(b"include") || key == b"help.autocorrect"
 }
 
-/// The word as text that a shell reads as this one word.
+/// The word as text that a shell reads as this one word, or as the same pattern.
 pub fn quoted(arg: &Arg) -> Vec<u8> {
     let Some(arg) = arg else {
         return b"\"$word\"".to_vec();
     };
-    let parts: Vec<&[u8]> = arg.split(|b| *b == b'\'').collect();
-    [b"'", &parts.join(&br"'\''"[..])[..], b"'"].concat()
+    let quote = |text: &[u8]| {
+        let parts: Vec<&[u8]> = text.split(|b| *b == b'\'').collect();
+        [b"'", &parts.join(&br"'\''"[..])[..], b"'"].concat()
+    };
+    let (mut text, mut from) = (Vec::new(), 0);
+    for at in &arg.live {
+        text.extend(quote(&arg[from..*at]));
+        text.push(arg[*at]);
+        from = at + 1;
+    }
+    text.extend(quote(&arg[from..]));
+    text
 }
 
 #[cfg(test)]
@@ -467,7 +593,7 @@ mod tests {
     fn args(text: &str) -> Vec<Arg> {
         let words = text.split_whitespace();
         words
-            .map(|word| Some(word.as_bytes().to_vec()).filter(|_| word != "?"))
+            .map(|word| Some(word.as_bytes().into()).filter(|_| word != "?"))
             .collect()
     }
 
@@ -686,6 +812,85 @@ mod tests {
 
     #[test]
     fn a_word_is_quoted_so_that_a_shell_reads_it_as_it_is() {
-        assert_eq!(quoted(&Some(b"it's $x".to_vec())), br"'it'\''s $x'");
+        assert_eq!(quoted(&Some(b"it's $x"[..].into())), br"'it'\''s $x'");
+        let pattern = quoted(&Some(given(r"a*/b\**")));
+        assert_eq!(pattern, b"'a'*'/b*'*''");
+    }
+
+    // A sign of a pattern behind a `\` stands for itself.
+    fn given(text: &str) -> Given {
+        let (mut bytes, mut live) = (Vec::new(), Vec::new());
+        let mut text = text.bytes();
+        while let Some(byte) = text.next() {
+            if b"*?[]^#~".contains(&byte) {
+                live.push(bytes.len());
+            }
+            bytes.push(if byte == b'\\' {
+                text.next().unwrap()
+            } else {
+                byte
+            });
+        }
+        Given { bytes, live }
+    }
+
+    #[test]
+    fn a_pattern_chooses_files_and_folders_with_all_in_them() {
+        for (pattern, paths) in [
+            ("a/b", ""),
+            (r"a\*", ""),
+            ("p/*/src", "p/*/src/** p/*/src"),
+            ("*/", "*/** */"),
+            ("**/", "**/*/** **/"),
+            ("a/**", "a/**/** a/**"),
+            (r"a\[1\]/\?[bc]", r"a\[1\]/\?[bc]/** a\[1\]/\?[bc]"),
+            // Git counts bytes, and a range is another one elsewhere.
+            ("a/?.b", "a/?*.b/** a/?*.b"),
+            ("[^a]/[!b]*", "?*/?**/** ?*/?**"),
+            ("[b-d]/[é]/", "?*/?*/** ?*/?*/"),
+            ("?*/", "?**/** ?**/"),
+            (r"\[*", r"\[*/** \[*"),
+            (r"a\\*", r"a\\*/** a\\*"),
+            // Not read in full.
+            ("^a", "**"),
+            ("a/b/c#/d", "a/b/**"),
+            ("a/*/b~c", "a/**"),
+            (r"a\*/b~", r"a\*/**"),
+            ("../a/[[:alpha:]]*", "../a/**"),
+            ("a/[^]b]", "a/**"),
+            // The folder above.
+            ("a/.*", "a/.*/** a/../** a/.*"),
+            ("a/../.*", "a/../.*/** a/../.*"),
+            (".*", ".*/** .*"),
+            ("a/.?", "a/.?*/** a/../** a/.?*"),
+            ("/a/.?", "/a/.?*/** /a/.?*"),
+            ("a/.b*", "a/.b*/** a/.b*"),
+        ] {
+            let chosen = given(pattern).chosen();
+            let paths: Vec<Vec<u8>> = paths
+                .split_whitespace()
+                .map(|path| format!(":(glob){path}").into_bytes())
+                .collect();
+            assert_eq!(chosen, paths, "{pattern}");
+        }
+    }
+
+    #[test]
+    fn only_a_pattern_that_names_files_chooses_some() {
+        let of = |words: &[&str]| {
+            let args: Vec<Arg> = words.iter().map(|word| Some(given(word))).collect();
+            act(&args[0], &args[1..], false).unwrap().0
+        };
+        let named = |names: &[&str]| Files::Named(names.iter().map(Into::into).collect());
+        for (words, files) in [
+            (&["commit", "-m", "what?"][..], Files::None),
+            (
+                &["commit", "-m", "x", "a?"],
+                named(&["a?", ":(glob)a?*/**", ":(glob)a?*"]),
+            ),
+        ] {
+            let untracked = false;
+            assert_eq!(of(words), Act::Commit { files, untracked }, "{words:?}");
+        }
     }
 }

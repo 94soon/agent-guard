@@ -859,6 +859,54 @@ fn a_configuration_leaves_files_out_by_their_path_in_a_repository() {
 }
 
 #[test]
+fn a_file_of_a_repository_is_judged_by_its_content() {
+    let none = IgnoreList::default();
+    let folder = Folder::new("left-out");
+    let (file, text) = (folder.path().join("a.toml"), token());
+    let of = |config: &str| {
+        fs::write(&file, config).unwrap();
+        Scanner::with_config(&file, false).unwrap()
+    };
+    let default = "[extend]\nuseDefault = true\n";
+    let own = |list: &str| of(&format!("{default}{list}"));
+    let list = "paths = ['''^src/boot''', '''\\.svg$''']";
+    let names = [
+        "src/bootstrap.js",
+        "a.svg",
+        "go.mod",
+        "pnpm-lock.yaml",
+        "node_modules/a/b.js",
+    ];
+    for (scanner, left_out) in [
+        (Scanner::default(), &[][..]),
+        (of(default), &[]),
+        (own(&format!("[allowlist]\n{list}")), &names[..2]),
+        (own(&format!("[[allowlists]]\n{list}")), &names[..2]),
+        (
+            own("[[Allowlists]]\ncondition = \"OR\"\nPaths = ['go']\nregexes = ['!']"),
+            &names[2..3],
+        ),
+        (
+            own("[[allowlists]]\ncondition = \"AND\"\npaths = ['go']\nregexes = ['!']"),
+            &[],
+        ),
+        (
+            own("[[allowlists]]\ntargetRules = [\"github-pat\"]\npaths = ['go']"),
+            &[],
+        ),
+    ] {
+        for name in names {
+            let found = in_repository(&scanner, &text, name, &none);
+            assert_eq!(found.is_empty(), left_out.contains(&name), "{name}");
+        }
+    }
+    let scanner = own("[allowlist]\npaths = ['''yarn''']");
+    for (name, is_left_out) in [("yarn.lock", true), ("go.sum", false), ("go.mod", true)] {
+        assert_eq!(scanner.excludes_path(name).unwrap(), is_left_out, "{name}");
+    }
+}
+
+#[test]
 fn letters_behind_the_sign_of_a_password_are_no_name_in_code() {
     let like_code = regex::Regex::new("^[^@]*[0-9][^@]*@[a-z]+[A-Z]+[a-z]*$").unwrap();
     let mut made = (seed()..).map(|seed| fake("url-login-with-at", seed));

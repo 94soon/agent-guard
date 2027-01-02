@@ -26,7 +26,7 @@ pub use roles::{Role, can_open, has_option, is_listed, redirect_opens, takes_nex
 pub use tree::{
     Body, Command, Fact, Kind, Node, Part, Piece, Quote, Redirect, Script, Shape, Span, Why, Word,
 };
-pub use visit::{Item, visit};
+pub use visit::{Item, Step, visit, walk_through};
 
 /// Reads `text` as the shell in `world` would. The tree covers the whole text.
 pub fn read(text: &[u8], world: &World<'_>) -> Script {

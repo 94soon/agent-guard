@@ -2,7 +2,7 @@
 //! starts git, which most commands need not wait for.
 
 use cmdfacts::text::is_one_of;
-use cmdfacts::{Command, Fact, Item, Kind, literal, visit, words_of};
+use cmdfacts::{Command, Fact, Item, Kind, Redirect, literal, visit, words_of};
 
 use crate::reading::Reading;
 
@@ -21,32 +21,38 @@ pub fn may_change_files(reading: &Reading<'_>) -> bool {
         may_change |= nodes.iter().any(|node| match &node.kind {
             Kind::Unread(_) => true,
             Kind::Command(command) => !only_reads(command),
-            Kind::Redirect(redirect) => {
-                let into = literal(&redirect.target);
-                !text[redirect.op.clone()].starts_with(b"<")
-                    && !into.is_some_and(|name| {
-                        name == b"/dev/null" || name.iter().all(u8::is_ascii_digit)
-                    })
-            }
+            Kind::Redirect(redirect) => writes_to_file(redirect, text),
             _ => false,
         });
     });
     may_change
 }
 
-fn only_reads(command: &Command) -> bool {
+/// Whether the output goes into a file.
+pub(crate) fn writes_to_file(redirect: &Redirect, text: &[u8]) -> bool {
+    let into = literal(&redirect.target);
+    let is_screen = |name: &[u8]| name == b"/dev/null" || name.iter().all(u8::is_ascii_digit);
+    !text[redirect.op.clone()].starts_with(b"<") && !into.is_some_and(is_screen)
+}
+
+/// Whether the subcommand `name` of git changes no file with these words behind it.
+pub(crate) fn git_only_reads<'a>(name: &[u8], mut words: impl Iterator<Item = &'a [u8]>) -> bool {
+    is_one_of(name, GIT_READERS)
+        // `--output=FILE`, and `git grep -O PROGRAM`.
+        && !words.any(|word| {
+            let starts = |option: &str| word.starts_with(option.as_bytes());
+            starts("--ou") || starts("--op") || starts("-O")
+        })
+}
+
+pub(crate) fn only_reads(command: &Command) -> bool {
     let Fact::Known(name) = &command.name else {
         return false;
     };
     let is_git_reader = || {
         let mut words = words_of(command).filter_map(literal);
         words.any(|word| word == b"git")
-            && words.next().is_some_and(|sub| is_one_of(sub, GIT_READERS))
-            // `--output=FILE`, and `git grep -O PROGRAM`.
-            && !words.any(|word| {
-                let starts = |option: &str| word.starts_with(option.as_bytes());
-                starts("--ou") || starts("--op") || starts("-O")
-            })
+            && words.next().is_some_and(|sub| git_only_reads(sub, words))
     };
     command.trusted
         && (name.is_empty()

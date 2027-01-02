@@ -177,6 +177,172 @@ fn a_commit_is_judged_in_the_folder_where_the_shell_goes() {
 }
 
 #[test]
+fn a_pattern_for_every_folder_also_names_the_files_of_its_own() {
+    let repo = Repo::new();
+    let remove = |name: &str| fs::remove_file(repo.place.0.path().join(name)).unwrap();
+    repo.write("w/a.md", "SECRET\n");
+    let of_top = [
+        "git add **/*.md; git commit -m x",
+        "git add **/*.md && git commit -m x",
+        "git add -A **/*.md; git commit -m x",
+        "git add -- **/*.md; git commit -m x",
+        "git add ./**/*.md; git commit -m x",
+        "git add **/*; git commit -m x",
+        "git add sub/a **/*.ts **/*.md; git commit -m x",
+        "git add {,sub/}**/*.md; git commit -m x",
+        "git stage **/a.md; git commit -m x",
+        "git -C . add **/*.md; git commit -m x",
+        "git -C sub add ../**/*.md; git commit -m x",
+        "git -c alias.put=add put **/*.md; git commit -m x",
+        "zsh -c 'git add **/*.md; git commit -m x'",
+    ];
+    repo.stop_at("a.md, line 1", &of_top);
+    repo.pass(&[
+        "git add '**/*.md'; git commit -m x",
+        "git add sub/**/*.md; git commit -m x",
+        "git add **/*.ts; git commit -m x",
+        "git add **/.md; git commit -m x",
+        "git add **/; git commit -m x",
+    ]);
+    remove("w/a.md");
+    repo.pass(&of_top);
+
+    repo.write("w/sub/b.ts", "SECRET\n");
+    repo.stop_at(
+        "sub/b.ts, line 1",
+        &[
+            "git add sub/**/*.ts; git commit -m x",
+            "git add **/sub/**/*.ts; git commit -m x",
+            "git add **/*.ts; git commit -m x",
+            "git add **/; git commit -m x",
+            "git add **/sub; git commit -m x",
+            "git add ./**/sub/; git commit -m x",
+        ],
+    );
+    repo.pass(&[
+        "git add **/su/**/*.ts; git commit -m x",
+        "git add sub/**/ts; git commit -m x",
+        "git add sub/**/; git commit -m x",
+        "git add **/b.ts/; git commit -m x",
+    ]);
+    remove("w/sub/b.ts");
+
+    repo.write("w/clean", "SECRET\n");
+    repo.stop_at(
+        "clean, line 1",
+        &[
+            "git add -u **/clean; git commit -m x",
+            "git commit -m x **/clean",
+        ],
+    );
+    repo.git("commit -qam two");
+    // A push names no files.
+    repo.stop_at("clean, line 1", &["git push **/up", "git push origin"]);
+}
+
+#[test]
+fn a_pattern_that_names_a_folder_names_all_that_is_in_it() {
+    let repo = Repo::new();
+    repo.write("w/p[1]/b/src/u", "SECRET\n");
+    repo.stop_at(
+        "src/u, line 1",
+        &[
+            "git add */; git commit -m x",
+            "git add ?*; git commit -m x",
+            "git add p*/*/src; git commit -m x",
+            "git add 'p[1]'/?; git commit -m x",
+            r"git add p\[1\]/[a-c]/src; git commit -m x",
+            "git add sub/../p*/b; git commit -m x",
+            "cd sub && git add ../p*/b && git commit -m x",
+            "git -C sub add ../p*/b; git commit -m x",
+            "for d in */; do git add \"$d\"; done; git commit -m x",
+            "git -c alias.put=add put p*/b; git commit -m x",
+            // Some shells also give git the folder above.
+            "git add sub/.*; git commit -m x",
+            // The shells read these in more than one way.
+            "git add ^a; git commit -m x",
+            "git add p*~a; git commit -m x",
+            "git add [[:alpha:]]*; git commit -m x",
+            "git -c alias.put=add put ^a; git commit -m x",
+        ],
+    );
+    repo.pass(&[
+        "git add s*/; git commit -m x",
+        "git add */src; git commit -m x",
+        "git add */b/u; git commit -m x",
+        "git add 'p*'/b; git commit -m x",
+        "git add .*; git commit -m x",
+        "git add sub/^a; git commit -m x",
+        "git add '^a' \"a~b\"; git commit -m x",
+        "git add sub/a; git commit -m p?",
+        "git add sub/a; git commit -m fix#1",
+    ]);
+
+    repo.write("w/나.md", "SECRET\n");
+    repo.stop_at(
+        "나.md, line 1",
+        &[
+            "git add ?.md; git commit -m x",
+            "git add [가-힣].md; git commit -m x",
+            "git add [!a].md; git commit -m x",
+        ],
+    );
+    repo.pass(&[
+        "git add [ab].md; git commit -m x",
+        "git add '?.md'; git commit -m x",
+        "git add ?.txt; git commit -m x",
+    ]);
+}
+
+#[test]
+fn behind_a_command_that_may_write_all_that_is_new_is_looked_through() {
+    let repo = Repo::new();
+    repo.write("w/new.md", "SECRET\n");
+    let moves = [
+        "mv new.md b.md && git add b.md && git commit -m x",
+        "mkdir -p docs && mv new.md docs/ && git add docs/ && git commit -m x",
+        "cat new.md >> clean; git add clean; git commit -m x",
+        "(cp new.md b.md); git -C . add b.md; git commit -m x",
+        "sed s/a/b/ new.md > b.md; git add -f b.md; git commit -m x",
+        "mv new.md clean; git add -u; git commit -m x",
+        "cd sub && mv ../new.md . && git add new.md && git commit -m x",
+        "git -c alias.put='!mv new.md b.md; git add b.md' put; git commit -m x",
+        "make && git add clean && git commit -m x",
+    ];
+    repo.stop_at("new.md, line 1", &moves);
+    repo.pass(&[
+        "git status && git add clean && git commit -m x",
+        "cat clean | head -2; git diff; git add clean; git commit -m x",
+        "git add sub/a && git add clean && git commit -m x && make",
+        "make; git commit -m x",
+        "mv new.md b.md",
+    ]);
+    repo.stop_at(
+        "new.md, line 1",
+        &[
+            // Of several looks, only one finds it.
+            "make; cd sub; git add a; git add a; cd ..; git add a; git add new.md; git commit -m x",
+            "git add sub/a; git add sub/a; git add new.md; git commit -m x",
+            "git -C sub add a; git add clean; make; git add clean; git commit -m x",
+        ],
+    );
+    fs::remove_file(repo.place.0.path().join("w/new.md")).unwrap();
+    repo.pass(&moves);
+    repo.pass(&[
+        "make; git add clean; git add clean; git commit -m x; git add clean; git commit -m x",
+    ]);
+
+    repo.write("w/clean", "SECRET\n");
+    repo.stop_at(
+        "clean, line 1",
+        &[
+            "git mv clean b && git add b && git commit -m x",
+            "git mv clean b && git commit -m x b",
+        ],
+    );
+}
+
+#[test]
 fn a_commit_is_judged_by_the_files_its_options_name() {
     let repo = Repo::new();
     for name in ["w/a.conf", "w/sub/b.conf", "w/>", "w/2"] {

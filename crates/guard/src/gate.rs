@@ -6,12 +6,15 @@ pub(crate) mod content;
 mod options;
 #[cfg(test)]
 mod tests;
+mod written;
 
 use std::collections::HashSet;
 use std::collections::hash_map::{Entry, HashMap};
 use std::ffi::{OsStr, OsString};
+use std::iter;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::ptr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::thread;
@@ -82,6 +85,7 @@ pub fn check(reading: &Reading<'_>, scanner: &Scanner) -> Result<(), Stop> {
         aliases: 0,
         config_is_led: false,
         is_guess: false,
+        is_behind_writes: false,
         texts: Vec::new(),
         folders: Vec::new(),
     };
@@ -105,7 +109,13 @@ pub fn check(reading: &Reading<'_>, scanner: &Scanner) -> Result<(), Stop> {
         .iter()
         .any(|call| matches!(call.act, Act::Commit { .. } | Act::Any));
     let mut opened = Opened::new();
+    let mut scanned: Vec<&Call> = Vec::new();
     for call in &gate.calls {
+        // The same look at the same repository has the same answer.
+        if scanned.contains(&call) {
+            continue;
+        }
+        scanned.push(call);
         if !call.is_remote && (has_commit || !matches!(call.act, Act::Add { .. })) {
             match gate.scan(call, scanner, &mut opened) {
                 // Git cannot do it, as far as it was read right.
@@ -222,6 +232,7 @@ impl<'a> Asked<'a> {
 }
 
 /// One use of git that puts something into a commit or sends commits.
+#[derive(PartialEq)]
 struct Call {
     act: Act,
     /// Where it may run. None where only the running shell knows.
@@ -261,6 +272,8 @@ struct Gate<'a> {
     config_is_led: bool,
     /// What is read now may be run by no one.
     is_guess: bool,
+    /// A command before the one that is read now may have written a file.
+    is_behind_writes: bool,
     /// The texts that hold a commit or a push, each with the folders in which a
     /// program could run it.
     texts: Vec<(Vec<u8>, Vec<PathBuf>)>,
@@ -270,6 +283,7 @@ struct Gate<'a> {
 
 impl Gate<'_> {
     fn read(&mut self, script: &Script, text: &[u8], world: &World<'_>) -> Result<(), Stop> {
+        let behind = written::behind_writes(script, text, self.is_behind_writes);
         // The lists of nodes that another machine reads.
         let mut remote: HashSet<*const Node> = HashSet::new();
         let mut found = Ok(());
@@ -291,6 +305,7 @@ impl Gate<'_> {
                                 });
                             }
                         }
+                        self.is_behind_writes = behind.contains(&ptr::from_ref(command));
                         self.command(command, text, is_remote, world)
                     }
                     Kind::Body(body) => {
@@ -319,7 +334,7 @@ impl Gate<'_> {
     fn read_texts(&mut self) {
         let home = self.home;
         let (turns_off, leads_elsewhere) = (self.turns_off, self.leads_elsewhere);
-        self.is_guess = true;
+        (self.is_guess, self.is_behind_writes) = (true, false);
         for (text, folders) in std::mem::take(&mut self.texts) {
             let calls = self.calls.len();
             for folder in &folders {
@@ -455,15 +470,29 @@ impl Gate<'_> {
         if let Act::Push(push) = &mut act {
             push.moved = self.moved.clone();
         }
-        self.calls.push(Call {
-            act,
-            folders,
-            may_be_new,
-            is_remote,
-            is_guess: self.is_guess,
-            options: globals.repository,
-            drops_git_dir: self.drops_git_dir,
+        // What it names may still be in another file.
+        let untracked = match &act {
+            Act::Add { files, .. } if *files != Files::None => Some(true),
+            Act::Commit { files, .. } if *files != Files::None => Some(false),
+            _ => None,
+        };
+        let others = untracked.filter(|_| self.is_behind_writes);
+        let others = others.map(|untracked| Act::Add {
+            files: Files::All,
+            untracked,
+            ignored: false,
         });
+        for act in iter::once(act).chain(others) {
+            self.calls.push(Call {
+                act,
+                folders: folders.clone(),
+                may_be_new,
+                is_remote,
+                is_guess: self.is_guess,
+                options: globals.repository.clone(),
+                drops_git_dir: self.drops_git_dir,
+            });
+        }
         Ok(())
     }
 
@@ -471,7 +500,7 @@ impl Gate<'_> {
     fn guess_alias(&mut self, rest: &[Arg], folders: Option<&[PathBuf]>, globals: &Globals) {
         let folders = folders.map(<[PathBuf]>::to_vec);
         for name in ["commit", "push"] {
-            let act = options::act(&Some(name.into()), rest, false);
+            let act = options::act(&Some(name.as_bytes().into()), rest, false);
             let mut act = act.expect("both record something").0;
             if let Act::Commit { files, untracked } = &mut act {
                 (*files, *untracked) = (Files::All, true);
@@ -777,7 +806,7 @@ fn is_git(name: &[u8]) -> bool {
 fn git_args(words: &[&Word], at: usize) -> Vec<Arg> {
     let name = literal(words[at]).map(basename);
     let sub = name.and_then(|name| name.strip_prefix(b"git-"));
-    let sub = sub.map(|sub| Some(sub.to_vec()));
+    let sub = sub.map(|sub| Some(sub.into()));
     sub.into_iter()
         .chain(options::args(&words[at + 1..]))
         .collect()
