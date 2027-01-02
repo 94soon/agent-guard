@@ -105,6 +105,9 @@ Version 4.0 is a new program in place of the shell scripts. Most users have noth
 to do besides starting a new session and, in Codex, trusting the hooks again.
 `agent-guard doctor` names each old setting that is still there.
 
+To go back, first read [Going back to an older release](#going-back-to-an-older-release).
+With a setting that is new in version 4.0, the older release blocks every call.
+
 | Before | In version 4.0 | What to do |
 | --- | --- | --- |
 | Policy packs | [Two rule files](configuration.md#added-rules), `rules.toml` and `secrets.toml` | Calls are blocked while a pack is there. Run `agent-guard rules check` and move its rules |
@@ -119,10 +122,52 @@ to do besides starting a new session and, in Codex, trusting the hooks again.
 | `[MASKED]` in a masked view | `[REDACTED]` | Change scripts that look for the old mark |
 | The shell integration | Works on, with a new version | Run `agent-guard setup-shell` once when `doctor` says so |
 
-To go back, install the release that you had before by its tag. It reads the log of
-version 4.0. First delete `AGENT_GUARD_DENY_ANY_CASE` and
-`AGENT_GUARD_DENY_GLOB_READS` from your settings, because it blocks calls when a
-setting has a name that it does not know.
+### Going back to an older release
+
+Keep this order. An older release blocks every call while the settings file has a
+name that it does not know, and it needs `gitleaks` and `jq` again.
+
+1. Delete the lines with these names from `~/.config/agent-guard/settings`.
+   Version 3.23.0 does not know them in this file:
+
+   - `AGENT_GUARD_CODEX_TRUST_CHECK`
+   - `AGENT_GUARD_DENY_ANY_CASE`
+   - `AGENT_GUARD_DENY_GLOB_READS`
+   - `AGENT_GUARD_LOG_MODE`
+   - `AGENT_GUARD_MASK_DENY_VALUES`
+   - `AGENT_GUARD_SCAN_INPUT_MAX_BYTES`
+
+   If you set `AGENT_GUARD_DENY_BASH_PATTERNS`, put the built-in patterns of the
+   older release back into that file or delete the setting: there, the file replaces
+   them.
+2. Install the older release by its tag:
+
+   - Plugins: remove the marketplace with
+     `claude plugin marketplace remove agent-guard` or
+     `codex plugin marketplace remove agent-guard`, then add it with the older tag and
+     install the plugin as in [Plugins](#plugins).
+   - Standalone: use the command for
+     [one fixed release](#standalone-installation). It takes the installer of that
+     release too. The installer of version 4.0 does not install an older release. This
+     also sets up the shell integration of the older release.
+   - Homebrew has only the latest release. Uninstall it there and use the standalone
+     installation.
+3. Install `gitleaks` 8.30.1 and `jq`. `agent-guard checksum` of the older release
+   prints the command that installs `gitleaks`. See
+   [Runtime dependencies](https://github.com/94soon/agent-guard/blob/v3.23.0/docs/installation.md#runtime-dependencies)
+   of version 3.23.0. If you have only a plugin, the program is `bin/agent-guard` in
+   the folder of the older version, below
+   `~/.claude/plugins/cache/agent-guard/agent-guard/` or
+   `~/.codex/plugins/cache/agent-guard/agent-guard/`.
+4. Start new sessions. In Codex, trust the hooks again in **Review hooks**: until
+   then Codex runs every command without them.
+
+The shell integration of version 4.0 also works with version 3.23.0. To write the one
+of the older release, run its `agent-guard setup-shell`, with `--no-command-wrapping`
+if you left the wrapping out.
+
+The older release reads the log of version 4.0. It does not read `rules.toml` and
+`secrets.toml`, so the rules in them do not apply there.
 
 ## Removing an installation
 

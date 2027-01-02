@@ -1,4 +1,4 @@
-<!-- translated-from: docs/installation.md; source-blob: 64b974aa2c8319e282ab7b66e0330400b58cf848 -->
+<!-- translated-from: docs/installation.md; source-blob: d12fc4996f8a713c824cdb0e6e01111b24e2fbc4 -->
 
 <a id="installing-agent-guard"></a>
 
@@ -100,6 +100,8 @@ agent-guard version
 
 버전 4.0은 셸 스크립트를 대신하는 새 프로그램입니다. 대부분은 새 세션을 시작하고, Codex에서는 훅을 다시 신뢰하면 끝입니다. 아직 남아 있는 옛 설정은 `agent-guard doctor`가 하나씩 알려 줍니다.
 
+되돌아가려면 먼저 [옛 릴리스로 되돌아가기](#going-back-to-an-older-release)를 읽으세요. 버전 4.0에서 새로 생긴 설정이 남아 있으면 옛 릴리스가 모든 호출을 막습니다.
+
 | 이전 | 버전 4.0 | 할 일 |
 | --- | --- | --- |
 | 정책 묶음(policy pack) | [규칙 파일 두 개](configuration.md#added-rules)(영어), `rules.toml`과 `secrets.toml` | 묶음이 남아 있으면 호출이 막힙니다. `agent-guard rules check`를 실행하고 규칙을 옮기세요 |
@@ -114,7 +116,33 @@ agent-guard version
 | 가린 보기의 `[MASKED]` | `[REDACTED]` | 옛 표시를 찾는 스크립트를 고치세요 |
 | 셸 연동 | 그대로 작동하며 새 버전이 있습니다 | `doctor`가 알리면 `agent-guard setup-shell`을 한 번 실행하세요 |
 
-되돌아가려면 전에 쓰던 릴리스를 그 태그로 설치하세요. 옛 버전은 4.0의 로그를 읽습니다. 다만 모르는 이름의 설정이 있으면 호출을 막으므로, 먼저 설정에서 `AGENT_GUARD_DENY_ANY_CASE`와 `AGENT_GUARD_DENY_GLOB_READS`를 지우세요.
+<a id="going-back-to-an-older-release"></a>
+
+### 옛 릴리스로 되돌아가기
+
+이 순서를 지키세요. 옛 릴리스는 설정 파일에 모르는 이름이 있는 동안 모든 호출을 막고, `gitleaks`와 `jq`가 다시 필요합니다.
+
+1. `~/.config/agent-guard/settings`에서 아래 이름이 있는 줄을 지우세요. 버전 3.23.0은 이 파일에서 이 이름들을 모릅니다.
+
+   - `AGENT_GUARD_CODEX_TRUST_CHECK`
+   - `AGENT_GUARD_DENY_ANY_CASE`
+   - `AGENT_GUARD_DENY_GLOB_READS`
+   - `AGENT_GUARD_LOG_MODE`
+   - `AGENT_GUARD_MASK_DENY_VALUES`
+   - `AGENT_GUARD_SCAN_INPUT_MAX_BYTES`
+
+   `AGENT_GUARD_DENY_BASH_PATTERNS`를 설정했다면 옛 릴리스의 내장 패턴을 그 파일에 다시 넣거나 설정을 지우세요. 옛 릴리스에서는 이 파일이 내장 패턴을 대신합니다.
+2. 옛 릴리스를 그 태그로 설치하세요.
+
+   - 플러그인: `claude plugin marketplace remove agent-guard`나 `codex plugin marketplace remove agent-guard`로 marketplace를 지운 뒤, [플러그인](#plugins)에 적힌 대로 옛 태그로 다시 더하고 플러그인을 설치하세요.
+   - 독립 설치: [정한 릴리스 하나](#standalone-installation)를 설치하는 명령을 쓰세요. 이 명령은 설치 스크립트도 그 릴리스의 것을 받습니다. 버전 4.0의 설치 스크립트는 옛 릴리스를 설치하지 않습니다. 옛 릴리스의 셸 연동도 함께 설정됩니다.
+   - Homebrew에는 최신 릴리스만 있습니다. Homebrew에서 지우고 독립 설치를 쓰세요.
+3. `gitleaks` 8.30.1과 `jq`를 설치하세요. 옛 릴리스의 `agent-guard checksum`이 `gitleaks`를 설치하는 명령을 출력합니다. 버전 3.23.0의 [Runtime dependencies](https://github.com/94soon/agent-guard/blob/v3.23.0/docs/installation.md#runtime-dependencies)(영어)를 보세요. 플러그인만 있다면 프로그램은 `~/.claude/plugins/cache/agent-guard/agent-guard/`나 `~/.codex/plugins/cache/agent-guard/agent-guard/` 아래 옛 버전 폴더의 `bin/agent-guard`입니다.
+4. 새 세션을 시작하세요. Codex에서는 **Review hooks**에서 훅을 다시 신뢰하세요. 그 전까지 Codex는 모든 명령을 훅 없이 실행합니다.
+
+버전 4.0의 셸 연동은 버전 3.23.0에서도 작동합니다. 옛 릴리스의 것으로 쓰려면 그 릴리스의 `agent-guard setup-shell`을 실행하세요. 명령 감싸기를 빼고 쓰고 있었다면 `--no-command-wrapping`을 붙이세요.
+
+옛 릴리스는 버전 4.0의 로그를 읽습니다. `rules.toml`과 `secrets.toml`은 읽지 않으므로, 거기에 적은 규칙은 적용되지 않습니다.
 
 <a id="removing-an-installation"></a>
 

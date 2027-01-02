@@ -2,6 +2,7 @@
 
 - 바뀐 동작: 셸 스크립트로 된 검사를 Rust 프로그램 하나로 바꿨습니다. macOS(Apple silicon, Intel)와 Linux(x86_64, arm64)에서 Claude Code와 Codex의 모든 훅, Git 훅, GitHub Action, CLI가 같은 프로그램으로 판정합니다. `gitleaks`와 `jq`는 필요 없습니다. 옮기는 법은 [설치 안내](https://github.com/94soon/agent-guard/blob/main/docs/installation.ko.md#moving-to-version-40)에 있습니다. (94S-4064, 94S-4022)
   - 먼저 할 일: 정책 묶음(policy pack)이나 `AGENT_GUARD_PII_HOOK_MODE`가 남아 있으면 그 검사가 보던 호출이 막힙니다. `agent-guard rules check`가 옮기는 법을 알려 줍니다. Codex에서는 훅을 한 번 다시 신뢰해야 합니다. 셸 연동을 쓰면 `agent-guard setup-shell`을 한 번 다시 실행하세요.
+  - 되돌아가기 전에 할 일: 4.0에서 새로 생긴 설정이 설정 파일에 남아 있으면 옛 릴리스가 모든 호출을 막습니다. 지울 설정과 순서는 [설치 안내](https://github.com/94soon/agent-guard/blob/main/docs/installation.ko.md#going-back-to-an-older-release)에 있습니다.
   - 보호 파일: 명령을 읽어 낱말마다 맡은 역할로 판정합니다. 파일을 여는 자리면 막고, 검색어나 커밋 메시지 같은 글이면 통과하고, 읽지 못하면 막습니다. 명령의 폴더 옵션(`-C` 등)을 프로그램과 같은 방식으로 읽습니다. 폴더 검색은 보호 파일을 빼고 실행합니다. 이름의 대소문자가 달라도 같은 이름으로 보고, 보호 파일이 있는 폴더에서 `cat *`처럼 읽는 것도 막습니다. 뒤의 둘은 `AGENT_GUARD_DENY_ANY_CASE=off`, `AGENT_GUARD_DENY_GLOB_READS=off`로 끕니다.
   - 끝나지 않은 검사는 막습니다. `AGENT_GUARD_INFRA_FAILURE_MODE`는 없어졌습니다.
   - 차단 메시지의 첫 줄은 `agent-guard: blocked; reason=<이유>; retry=<다시 할 수 있는지>`입니다. 이유는 여덟 가지입니다. 저장소의 검사를 끄는 커밋과 푸시는 `checks_off`입니다.

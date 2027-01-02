@@ -1,4 +1,4 @@
-<!-- translated-from: docs/installation.md; source-blob: 64b974aa2c8319e282ab7b66e0330400b58cf848 -->
+<!-- translated-from: docs/installation.md; source-blob: d12fc4996f8a713c824cdb0e6e01111b24e2fbc4 -->
 
 <a id="installing-agent-guard"></a>
 
@@ -100,6 +100,8 @@ agent-guard version
 
 バージョン4.0は、シェルスクリプトに代わる新しいプログラムです。ほとんどの人は、新しいセッションを始め、Codexではhookを信頼し直すだけで済みます。残っている古い設定は `agent-guard doctor` が一つずつ示します。
 
+戻すときは、先に[以前のリリースに戻す](#going-back-to-an-older-release)を読んでください。バージョン4.0で新しくできた設定が残っていると、以前のリリースはすべての呼び出しをブロックします。
+
 | 以前 | バージョン4.0 | すること |
 | --- | --- | --- |
 | ポリシーパック（policy pack） | [二つのルールファイル](configuration.md#added-rules)（英語）、`rules.toml` と `secrets.toml` | パックが残っていると呼び出しがブロックされます。`agent-guard rules check` を実行し、ルールを移してください |
@@ -114,7 +116,33 @@ agent-guard version
 | マスクした表示の `[MASKED]` | `[REDACTED]` | 古い印を探すスクリプトを直してください |
 | シェル連携 | そのまま動き、新しい版があります | `doctor` が知らせたら `agent-guard setup-shell` を一度実行してください |
 
-戻すには、以前のリリースをそのタグでインストールしてください。以前のバージョンは4.0のログを読めます。ただし、知らない名前の設定があると呼び出しをブロックするので、先に設定から `AGENT_GUARD_DENY_ANY_CASE` と `AGENT_GUARD_DENY_GLOB_READS` を消してください。
+<a id="going-back-to-an-older-release"></a>
+
+### 以前のリリースに戻す
+
+この順番を守ってください。以前のリリースは、設定ファイルに知らない名前がある間はすべての呼び出しをブロックし、`gitleaks` と `jq` がまた必要です。
+
+1. `~/.config/agent-guard/settings` から、次の名前がある行を消してください。バージョン3.23.0は、このファイルでこれらの名前を知りません。
+
+   - `AGENT_GUARD_CODEX_TRUST_CHECK`
+   - `AGENT_GUARD_DENY_ANY_CASE`
+   - `AGENT_GUARD_DENY_GLOB_READS`
+   - `AGENT_GUARD_LOG_MODE`
+   - `AGENT_GUARD_MASK_DENY_VALUES`
+   - `AGENT_GUARD_SCAN_INPUT_MAX_BYTES`
+
+   `AGENT_GUARD_DENY_BASH_PATTERNS` を設定しているなら、以前のリリースの組み込みパターンをそのファイルに戻すか、設定を消してください。以前のリリースでは、このファイルが組み込みのパターンに代わります。
+2. 以前のリリースをそのタグでインストールしてください。
+
+   - プラグイン: `claude plugin marketplace remove agent-guard` または `codex plugin marketplace remove agent-guard` でmarketplaceを削除し、[プラグイン](#plugins)のとおりに以前のタグで追加し直して、プラグインをインストールしてください。
+   - スタンドアロン版: [リリースを一つに固定する](#standalone-installation)コマンドを使ってください。このコマンドは、インストーラーもそのリリースのものを使います。バージョン4.0のインストーラーは以前のリリースをインストールしません。以前のリリースのシェル連携も一緒に設定されます。
+   - Homebrewには最新のリリースしかありません。Homebrewから削除し、スタンドアロン版を使ってください。
+3. `gitleaks` 8.30.1と `jq` をインストールしてください。以前のリリースの `agent-guard checksum` が、`gitleaks` をインストールするコマンドを出力します。バージョン3.23.0の[Runtime dependencies](https://github.com/94soon/agent-guard/blob/v3.23.0/docs/installation.md#runtime-dependencies)（英語）を見てください。プラグインだけの場合、プログラムは `~/.claude/plugins/cache/agent-guard/agent-guard/` または `~/.codex/plugins/cache/agent-guard/agent-guard/` の下にある、以前のバージョンのフォルダーの `bin/agent-guard` です。
+4. 新しいセッションを始めてください。Codexでは **Review hooks** でhookを信頼し直してください。それまでCodexはすべてのコマンドをhookなしで実行します。
+
+バージョン4.0のシェル連携は、バージョン3.23.0でも動きます。以前のリリースのものにするには、そのリリースの `agent-guard setup-shell` を実行してください。コマンドのラップを外していた場合は `--no-command-wrapping` を付けてください。
+
+以前のリリースはバージョン4.0のログを読めます。`rules.toml` と `secrets.toml` は読まないので、そこに書いたルールは適用されません。
 
 <a id="removing-an-installation"></a>
 
