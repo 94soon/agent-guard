@@ -162,9 +162,10 @@ name that it does not know, and it needs `gitleaks` and `jq` again.
 4. Start new sessions. In Codex, trust the hooks again in **Review hooks**: until
    then Codex runs every command without them.
 
-The shell integration of version 4.0 also works with version 3.23.0. To write the one
-of the older release, run its `agent-guard setup-shell`, with `--no-command-wrapping`
-if you left the wrapping out.
+The shell integration of version 4.0 also works with version 3.23.0. But that release
+can warn at the start of a Claude Code session that the integration no longer loads, so
+run its `agent-guard setup-shell` once, with `--no-command-wrapping` if you left the
+wrapping out.
 
 The older release reads the log of version 4.0. It does not read `rules.toml` and
 `secrets.toml`, so the rules in them do not apply there.

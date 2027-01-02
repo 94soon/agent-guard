@@ -1,4 +1,4 @@
-<!-- translated-from: docs/installation.md; source-blob: d12fc4996f8a713c824cdb0e6e01111b24e2fbc4 -->
+<!-- translated-from: docs/installation.md; source-blob: b60f7e9964c45784958fe6bc495d3d6724ee5afa -->
 
 <a id="installing-agent-guard"></a>
 
@@ -140,7 +140,7 @@ agent-guard version
 3. `gitleaks` 8.30.1과 `jq`를 설치하세요. 옛 릴리스의 `agent-guard checksum`이 `gitleaks`를 설치하는 명령을 출력합니다. 버전 3.23.0의 [Runtime dependencies](https://github.com/94soon/agent-guard/blob/v3.23.0/docs/installation.md#runtime-dependencies)(영어)를 보세요. 플러그인만 있다면 프로그램은 `~/.claude/plugins/cache/agent-guard/agent-guard/`나 `~/.codex/plugins/cache/agent-guard/agent-guard/` 아래 옛 버전 폴더의 `bin/agent-guard`입니다.
 4. 새 세션을 시작하세요. Codex에서는 **Review hooks**에서 훅을 다시 신뢰하세요. 그 전까지 Codex는 모든 명령을 훅 없이 실행합니다.
 
-버전 4.0의 셸 연동은 버전 3.23.0에서도 작동합니다. 옛 릴리스의 것으로 쓰려면 그 릴리스의 `agent-guard setup-shell`을 실행하세요. 명령 감싸기를 빼고 쓰고 있었다면 `--no-command-wrapping`을 붙이세요.
+버전 4.0의 셸 연동은 버전 3.23.0에서도 작동합니다. 다만 그 릴리스는 Claude Code 세션을 시작할 때 셸 연동을 더는 불러올 수 없다고 경고할 수 있으므로, 그 릴리스의 `agent-guard setup-shell`을 한 번 실행하세요. 명령 감싸기를 빼고 쓰고 있었다면 `--no-command-wrapping`을 붙이세요.
 
 옛 릴리스는 버전 4.0의 로그를 읽습니다. `rules.toml`과 `secrets.toml`은 읽지 않으므로, 거기에 적은 규칙은 적용되지 않습니다.
 

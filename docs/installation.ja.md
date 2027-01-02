@@ -1,4 +1,4 @@
-<!-- translated-from: docs/installation.md; source-blob: d12fc4996f8a713c824cdb0e6e01111b24e2fbc4 -->
+<!-- translated-from: docs/installation.md; source-blob: b60f7e9964c45784958fe6bc495d3d6724ee5afa -->
 
 <a id="installing-agent-guard"></a>
 
@@ -140,7 +140,7 @@ agent-guard version
 3. `gitleaks` 8.30.1と `jq` をインストールしてください。以前のリリースの `agent-guard checksum` が、`gitleaks` をインストールするコマンドを出力します。バージョン3.23.0の[Runtime dependencies](https://github.com/94soon/agent-guard/blob/v3.23.0/docs/installation.md#runtime-dependencies)（英語）を見てください。プラグインだけの場合、プログラムは `~/.claude/plugins/cache/agent-guard/agent-guard/` または `~/.codex/plugins/cache/agent-guard/agent-guard/` の下にある、以前のバージョンのフォルダーの `bin/agent-guard` です。
 4. 新しいセッションを始めてください。Codexでは **Review hooks** でhookを信頼し直してください。それまでCodexはすべてのコマンドをhookなしで実行します。
 
-バージョン4.0のシェル連携は、バージョン3.23.0でも動きます。以前のリリースのものにするには、そのリリースの `agent-guard setup-shell` を実行してください。コマンドのラップを外していた場合は `--no-command-wrapping` を付けてください。
+バージョン4.0のシェル連携は、バージョン3.23.0でも動きます。ただし、そのリリースはClaude Codeのセッションを始めるときに、シェル連携をもう読み込めないと警告することがあるので、そのリリースの `agent-guard setup-shell` を一度実行してください。コマンドのラップを外していた場合は `--no-command-wrapping` を付けてください。
 
 以前のリリースはバージョン4.0のログを読めます。`rules.toml` と `secrets.toml` は読まないので、そこに書いたルールは適用されません。
 
