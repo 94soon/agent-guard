@@ -174,8 +174,16 @@ hook itself cannot run.
   that opens a protected file by itself is not seen before it runs.
 - Changed files are found with Git. A file that Git ignores, or one outside the
   repository, is checked only when an edit tool names it.
-- The check before a commit sees the files as they are when the command starts. If
-  the same command writes a file and commits it, only the Git hook sees the result.
+- The check before a commit looks through every new or changed file that the line can
+  record, whatever its name is. Only the paths that an allowlist in your own gitleaks
+  configuration names are left out.
+- If a command in front of `git add` may write files, the check looks through all new
+  and changed files of the repository that Git does not ignore. It sees them as they
+  are when the line starts. What the line itself writes is seen by the Git hook.
+- If this check cannot finish, the line is blocked. That happens when a new file cannot
+  be read, or when there is more new text than `AGENT_GUARD_SCAN_INPUT_MAX_BYTES`
+  allows. The message names the reason. See
+  [Troubleshooting](operations.md#troubleshooting) for what to do then.
 - When another program, a script or an alias may run the commit or the push, the
   same check runs. It then looks at every file that the commit could take in.
 - The check before a push covers the commits that the remote does not have yet.

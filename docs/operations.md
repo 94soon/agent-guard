@@ -94,7 +94,8 @@ Start with `agent-guard doctor`. It names what is wrong and how to repair it.
 | `reason=unreadable` | Agent Guard cannot tell what the command opens, for example because a program name comes out of a variable. Write the name out, or use the tool that the message names |
 | A blocked `git commit` or `git push` whose folder is not known | Run it as its own call, as `git -C <absolute path>` with the arguments written out. Create a new repository in one call and commit in the next |
 | `git finds no repository in …` | There is a `.git`, or the command names a repository, and git still finds none, so the changes were not checked. Run `git status` in that folder: git may not trust its owner, or the `.git` is broken or left over |
-| `more than … bytes are new in this repository` | Name large generated files in `.gitignore`, or raise `AGENT_GUARD_SCAN_INPUT_MAX_BYTES` |
+| `more than … bytes are new in this repository` | Name large generated files in `.gitignore`, or raise `AGENT_GUARD_SCAN_INPUT_MAX_BYTES`. If a command in front of `git add` writes files, run it as its own call and commit in the next: then only the files that you add are looked through |
+| `… cannot be read` before a commit | A new or changed file cannot be opened, so it was not checked. Make it readable, or name it in `.gitignore` if it does not belong in the repository |
 | The output of a search is withheld | Another hook changed the search and dropped the names to leave out. Let that hook keep the input that it gets |
 | A probe prints its raw value | The host did not start the hook. Check that the plugin is on and, in Codex, that its hooks are trusted. Then start a new session |
 | `codex exec` prints `Blocked` and no reason | `codex exec` does not show the message of a hook. `agent-guard logs` counts the reasons |
