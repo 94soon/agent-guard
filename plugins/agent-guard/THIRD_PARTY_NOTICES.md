@@ -3,236 +3,202 @@
 Agent Guard's source and bundled plugin payload are licensed under the MIT
 License in [LICENSE](LICENSE).
 
-Agent Guard integrates with, but does not vendor, the following independently
-installed software:
+The programs of a release also hold the work below. Agent Guard starts `git`,
+which users install themselves, and holds nothing of it.
 
-- [gitleaks](https://github.com/gitleaks/gitleaks), used for secret detection.
-  Agent Guard's approval-gated installer downloads the versioned upstream
-  release archive and verifies a user-supplied published SHA-256. gitleaks is
-  distributed under its own
-  [MIT License](https://github.com/gitleaks/gitleaks/blob/v8.30.1/LICENSE).
-- [jq](https://github.com/jqlang/jq), used for JSON processing. Agent Guard does
-  not install jq automatically; users obtain it from their operating system or
-  another trusted distributor under jq's own license terms.
+## gitleaks 8.30.1
 
-No gitleaks or jq executable is included in the Agent Guard repository, plugin,
-or release archive. Their names and links are provided for attribution and do
-not imply endorsement.
+The rules for secret values, and the way to decode text, are those of
+[gitleaks](https://github.com/gitleaks/gitleaks). They come with
+[secret-filter](https://github.com/94soon/secret-filter), which is part of this
+project. No gitleaks program is included.
 
-## Optional warm gitleaks helper (separate release asset)
+    MIT License
 
-`native/gitleaks-helper` is published as a separate per-platform release
-asset, `agent-guard-gitleaks-helper-<target>.tar.gz`, which is downloaded only
-by `agent-guard setup --install-gitleaks-helper`; no helper binary is included
-in the repository, plugin or release archive.
+    Copyright (c) 2019 Zachary Rice
 
-Each archive carries `THIRD_PARTY_LICENSES.txt`: the name, version, license
-and full license text of every Go module linked into its two binaries, of the
-Go standard library and runtime, and of the code compiled into the WebAssembly
-regular-expression engine that the go-re2 module carries (RE2, Abseil and the
-wasi-sdk runtime libraries). The build writes that file from the modules
-recorded in the built binaries and fails when one of them has no license
-recorded or no license file, and a release publishes an archive only when its
-file names every module. The archive also carries this file and Agent Guard's
-`LICENSE`.
+The text of the license is the one [below](#mit-license).
 
-The helper links the gitleaks 8.30.1 Go module (MIT License) and the modules
-it depends on at the versions of the official gitleaks release. The license
-of each is listed in
-[`native/gitleaks-helper/module-licenses.txt`](https://github.com/94soon/agent-guard/blob/main/native/gitleaks-helper/module-licenses.txt),
-and the notices for the WebAssembly engine are in
-[`native/gitleaks-helper/embedded-licenses.txt`](https://github.com/94soon/agent-guard/blob/main/native/gitleaks-helper/embedded-licenses.txt).
-Two small formatting functions are copied from gitleaks 8.30.1 `cmd/root.go`
-under its MIT License. The client links only the Go standard library and
-`golang.org/x/sys` (BSD-3-Clause).
+## SCOWL 2020.12.07
 
-## Prebuilt Rust literal-replacement helper
+A list of common English words tells which values are too ordinary to be a secret.
+It is made from [SCOWL](http://wordlist.aspell.net) and comes with secret-filter.
 
-Release archives include `agent-guard-redact` binaries. They link the following
-locked Cargo dependencies: serde_json 1.0.145, serde_core 1.0.229, indexmap
-2.11.4, equivalent 1.0.3, hashbrown 0.16.1, itoa 1.0.18, memchr 2.8.3 and ryu
-1.0.23. Their upstream license texts are reproduced below (MIT for the
-MIT/Apache or MIT/Unlicense alternatives, Boost Software License for ryu).
+    Copyright 2000-2018 by Kevin Atkinson
 
-The binaries use the Rust 1.85.1 standard library. Linux targets also link musl
-1.2.3 as supplied and patched by Rust 1.85.1. The Rust distribution's copyright
-and license notices, and musl's complete copyright notice, follow the crate
-licenses. These notices do not imply that the Rust compiler is shipped or
-required at runtime. macOS system libraries are supplied by the operating system.
+    Permission to use, copy, modify, distribute and sell these word
+    lists, the associated scripts, the output created from the scripts,
+    and its documentation for any purpose is hereby granted without fee,
+    provided that the above copyright notice appears in all copies and
+    that both that copyright notice and this permission notice appear in
+    supporting documentation. Kevin Atkinson makes no representations
+    about the suitability of this array for any purpose. It is provided
+    "as is" without express or implied warranty.
 
-The dependency versions can be reproduced with `cargo tree --locked --edges
-normal --manifest-path native/redaction-core/Cargo.toml`. Rust's musl build is
-recorded in https://github.com/rust-lang/rust/blob/1.85.1/src/ci/docker/scripts/musl.sh.
+The words of the sizes 10 and 20 come from the MWords package and from the "UK
+English Wordlist With Frequency Classification", which are in the public domain.
 
-## Bundled license texts
+The VarCon package was used to create the American and British word lists:
 
-### serde_json-1.0.145 — LICENSE-MIT
+    Copyright 2000-2016 by Kevin Atkinson
 
-    Permission is hereby granted, free of charge, to any
-    person obtaining a copy of this software and associated
-    documentation files (the "Software"), to deal in the
-    Software without restriction, including without
-    limitation the rights to use, copy, modify, merge,
-    publish, distribute, sublicense, and/or sell copies of
-    the Software, and to permit persons to whom the Software
-    is furnished to do so, subject to the following
-    conditions:
+    Permission to use, copy, modify, distribute and sell this array, the
+    associated software, and its documentation for any purpose is hereby
+    granted without fee, provided that the above copyright notice appears
+    in all copies and that both that copyright notice and this permission
+    notice appear in supporting documentation. Kevin Atkinson makes no
+    representations about the suitability of this array for any
+    purpose. It is provided "as is" without express or implied warranty.
 
-    The above copyright notice and this permission notice
-    shall be included in all copies or substantial portions
-    of the Software.
+    Copyright 2016 by Benjamin Titze
 
-    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-    ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-    TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-    PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-    SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-    CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-    OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-    IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-    DEALINGS IN THE SOFTWARE.
+    Permission to use, copy, modify, distribute and sell this array, the
+    associated software, and its documentation for any purpose is hereby
+    granted without fee, provided that the above copyright notice appears
+    in all copies and that both that copyright notice and this permission
+    notice appear in supporting documentation. Benjamin Titze makes no
+    representations about the suitability of this array for any
+    purpose. It is provided "as is" without express or implied warranty.
 
-### serde_core-1.0.229 — LICENSE-MIT
+    Since the original words lists come from the Ispell distribution:
 
-    Permission is hereby granted, free of charge, to any
-    person obtaining a copy of this software and associated
-    documentation files (the "Software"), to deal in the
-    Software without restriction, including without
-    limitation the rights to use, copy, modify, merge,
-    publish, distribute, sublicense, and/or sell copies of
-    the Software, and to permit persons to whom the Software
-    is furnished to do so, subject to the following
-    conditions:
+    Copyright 1993, Geoff Kuenning, Granada Hills, CA
+    All rights reserved.
 
-    The above copyright notice and this permission notice
-    shall be included in all copies or substantial portions
-    of the Software.
+    Redistribution and use in source and binary forms, with or without
+    modification, are permitted provided that the following conditions
+    are met:
 
-    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-    ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-    TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-    PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-    SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-    CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-    OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-    IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-    DEALINGS IN THE SOFTWARE.
+    1. Redistributions of source code must retain the above copyright
+       notice, this list of conditions and the following disclaimer.
+    2. Redistributions in binary form must reproduce the above copyright
+       notice, this list of conditions and the following disclaimer in the
+       documentation and/or other materials provided with the distribution.
+    3. All modifications to the source code must be clearly marked as
+       such.  Binary redistributions based on modified source code
+       must be clearly marked as modified versions in the documentation
+       and/or other materials provided with the distribution.
+    (clause 4 removed with permission from Geoff Kuenning)
+    5. The name of Geoff Kuenning may not be used to endorse or promote
+       products derived from this software without specific prior
+       written permission.
 
-### indexmap-2.11.4 — LICENSE-MIT
+    THIS SOFTWARE IS PROVIDED BY GEOFF KUENNING AND CONTRIBUTORS ``AS IS'' AND
+    ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+    IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+    ARE DISCLAIMED.  IN NO EVENT SHALL GEOFF KUENNING OR CONTRIBUTORS BE LIABLE
+    FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+    DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+    OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+    HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+    LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+    OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+    SUCH DAMAGE.
 
-    Copyright (c) 2016--2017
+## Rust crates
 
-    Permission is hereby granted, free of charge, to any
-    person obtaining a copy of this software and associated
-    documentation files (the "Software"), to deal in the
-    Software without restriction, including without
-    limitation the rights to use, copy, modify, merge,
-    publish, distribute, sublicense, and/or sell copies of
-    the Software, and to permit persons to whom the Software
-    is furnished to do so, subject to the following
-    conditions:
+- aho-corasick and memchr: Copyright (c) 2015 Andrew Gallant
+- regex, regex-automata, regex-syntax and libc: Copyright (c) 2014 The Rust
+  Project Developers
+- toml, toml_parser, toml_datetime and serde_spanned: Copyright (c) Individual
+  contributors
+- hashbrown: Copyright (c) 2016 Amanieu d'Antras
+- indexmap: Copyright (c) 2016--2017
+- equivalent: Copyright (c) 2016--2023
+- serde, serde_core and serde_json (https://github.com/serde-rs), itoa and zmij
+  (https://github.com/dtolnay) and winnow (https://github.com/winnow-rs/winnow)
+  name no copyright holder.
+- foldhash: Copyright (c) 2024 Orson Peters, under the
+  [zlib license](#zlib-license)
 
-    The above copyright notice and this permission notice
-    shall be included in all copies or substantial portions
-    of the Software.
+`cargo tree --locked --package agent-guard --edges normal,no-proc-macro` lists
+them with their versions. All but foldhash can be used under the MIT license. The
+tables of regex-syntax have the [license of Unicode](#unicode-license).
 
-    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-    ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-    TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-    PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-    SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-    CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-    OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-    IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-    DEALINGS IN THE SOFTWARE.
+The programs also hold the standard library of Rust 1.85.1 and, on Linux, musl
+1.2.3 as that release of Rust builds it. Their notices are at the end.
 
-### equivalent-1.0.3 — LICENSE-MIT
+### zlib license
 
-    Copyright (c) 2016--2023
+    This software is provided 'as-is', without any express or implied warranty. In
+    no event will the authors be held liable for any damages arising from the use of
+    this software.
 
-    Permission is hereby granted, free of charge, to any
-    person obtaining a copy of this software and associated
-    documentation files (the "Software"), to deal in the
-    Software without restriction, including without
-    limitation the rights to use, copy, modify, merge,
-    publish, distribute, sublicense, and/or sell copies of
-    the Software, and to permit persons to whom the Software
-    is furnished to do so, subject to the following
-    conditions:
+    Permission is granted to anyone to use this software for any purpose, including
+    commercial applications, and to alter it and redistribute it freely, subject to
+    the following restrictions:
 
-    The above copyright notice and this permission notice
-    shall be included in all copies or substantial portions
-    of the Software.
+    1. The origin of this software must not be misrepresented; you must not claim
+        that you wrote the original software. If you use this software in a product,
+        an acknowledgment in the product documentation would be appreciated but is
+        not required.
 
-    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-    ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-    TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-    PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-    SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-    CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-    OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-    IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-    DEALINGS IN THE SOFTWARE.
+    2. Altered source versions must be plainly marked as such, and must not be
+        misrepresented as being the original software.
 
-### hashbrown-0.16.1 — LICENSE-MIT
+    3. This notice may not be removed or altered from any source distribution.
 
-    Copyright (c) 2016 Amanieu d'Antras
+### Unicode license
 
-    Permission is hereby granted, free of charge, to any
-    person obtaining a copy of this software and associated
-    documentation files (the "Software"), to deal in the
-    Software without restriction, including without
-    limitation the rights to use, copy, modify, merge,
-    publish, distribute, sublicense, and/or sell copies of
-    the Software, and to permit persons to whom the Software
-    is furnished to do so, subject to the following
-    conditions:
+    UNICODE, INC. LICENSE AGREEMENT - DATA FILES AND SOFTWARE
 
-    The above copyright notice and this permission notice
-    shall be included in all copies or substantial portions
-    of the Software.
+    Unicode Data Files include all data files under the directories
+    http://www.unicode.org/Public/, http://www.unicode.org/reports/,
+    http://www.unicode.org/cldr/data/, http://source.icu-project.org/repos/icu/, and
+    http://www.unicode.org/utility/trac/browser/.
 
-    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-    ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-    TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-    PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-    SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-    CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-    OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-    IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-    DEALINGS IN THE SOFTWARE.
+    Unicode Data Files do not include PDF online code charts under the
+    directory http://www.unicode.org/Public/.
 
-### itoa-1.0.18 — LICENSE-MIT
+    Software includes any source code published in the Unicode Standard
+    or under the directories
+    http://www.unicode.org/Public/, http://www.unicode.org/reports/,
+    http://www.unicode.org/cldr/data/, http://source.icu-project.org/repos/icu/, and
+    http://www.unicode.org/utility/trac/browser/.
 
-    Permission is hereby granted, free of charge, to any
-    person obtaining a copy of this software and associated
-    documentation files (the "Software"), to deal in the
-    Software without restriction, including without
-    limitation the rights to use, copy, modify, merge,
-    publish, distribute, sublicense, and/or sell copies of
-    the Software, and to permit persons to whom the Software
-    is furnished to do so, subject to the following
-    conditions:
+    NOTICE TO USER: Carefully read the following legal agreement.
+    BY DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING UNICODE INC.'S
+    DATA FILES ("DATA FILES"), AND/OR SOFTWARE ("SOFTWARE"),
+    YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+    TERMS AND CONDITIONS OF THIS AGREEMENT.
+    IF YOU DO NOT AGREE, DO NOT DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE
+    THE DATA FILES OR SOFTWARE.
 
-    The above copyright notice and this permission notice
-    shall be included in all copies or substantial portions
-    of the Software.
+    COPYRIGHT AND PERMISSION NOTICE
 
-    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-    ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-    TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-    PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-    SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-    CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-    OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-    IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-    DEALINGS IN THE SOFTWARE.
+    Copyright © 1991-2018 Unicode, Inc. All rights reserved.
+    Distributed under the Terms of Use in http://www.unicode.org/copyright.html.
 
-### memchr-2.8.3 — LICENSE-MIT
+    Permission is hereby granted, free of charge, to any person obtaining
+    a copy of the Unicode data files and any associated documentation
+    (the "Data Files") or Unicode software and any associated documentation
+    (the "Software") to deal in the Data Files or Software
+    without restriction, including without limitation the rights to use,
+    copy, modify, merge, publish, distribute, and/or sell copies of
+    the Data Files or Software, and to permit persons to whom the Data Files
+    or Software are furnished to do so, provided that either
+    (a) this copyright and permission notice appear with all copies
+    of the Data Files or Software, or
+    (b) this copyright and permission notice appear in associated
+    Documentation.
 
-    The MIT License (MIT)
+    THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF
+    ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+    WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+    NONINFRINGEMENT OF THIRD PARTY RIGHTS.
+    IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS
+    NOTICE BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL
+    DAMAGES, OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE,
+    DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+    TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+    PERFORMANCE OF THE DATA FILES OR SOFTWARE.
 
-    Copyright (c) 2015 Andrew Gallant
+    Except as contained in this notice, the name of a copyright holder
+    shall not be used in advertising or otherwise to promote the sale,
+    use or other dealings in these Data Files or Software without prior
+    written authorization of the copyright holder.
+
+### MIT license
 
     Permission is hereby granted, free of charge, to any person obtaining a copy
     of this software and associated documentation files (the "Software"), to deal
@@ -252,31 +218,7 @@ recorded in https://github.com/rust-lang/rust/blob/1.85.1/src/ci/docker/scripts/
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
     THE SOFTWARE.
 
-### ryu-1.0.23 — LICENSE-BOOST
-
-    Boost Software License - Version 1.0 - August 17th, 2003
-
-    Permission is hereby granted, free of charge, to any person or organization
-    obtaining a copy of the software and accompanying documentation covered by
-    this license (the "Software") to use, reproduce, display, distribute,
-    execute, and transmit the Software, and to prepare derivative works of the
-    Software, and to permit third-parties to whom the Software is furnished to
-    do so, all subject to the following:
-
-    The copyright notices in the Software and this entire statement, including
-    the above license grant, this restriction and the following disclaimer,
-    must be included in all copies of the Software, in whole or in part, and
-    all derivative works of the Software, unless such copies or derivative
-    works are solely in the form of machine-executable object code generated by
-    a source language processor.
-
-    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-    FITNESS FOR A PARTICULAR PURPOSE, TITLE AND NON-INFRINGEMENT. IN NO EVENT
-    SHALL THE COPYRIGHT HOLDERS OR ANYONE DISTRIBUTING THE SOFTWARE BE LIABLE
-    FOR ANY DAMAGES OR OTHER LIABILITY, WHETHER IN CONTRACT, TORT OR OTHERWISE,
-    ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-    DEALINGS IN THE SOFTWARE.
+## Rust and musl
 
 ### Rust 1.85.1 — COPYRIGHT
 

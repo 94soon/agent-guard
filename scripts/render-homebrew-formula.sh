@@ -20,9 +20,6 @@ class AgentGuard < Formula
   license "MIT"
 
   depends_on "git"
-  depends_on "gitleaks"
-  depends_on "jq"
-  depends_on "perl"
 
   def install
     libexec.install Dir["*"]
@@ -31,18 +28,6 @@ class AgentGuard < Formula
       #!/bin/sh
       exec "#{libexec}/bin/agent-guard" "\$@"
     SH
-  end
-
-  def caveats
-    on_macos do
-      on_intel do
-        <<~EOS
-          Intel Mac (x86_64) support ended after Agent Guard v3.8.2.
-          Later releases ship no Intel native helper and are not tested on Intel;
-          redaction uses the shell/jq fallback.
-        EOS
-      end
-    end
   end
 
   test do

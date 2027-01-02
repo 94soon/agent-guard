@@ -1,4 +1,4 @@
-<!-- translated-from: README.md; source-blob: f21fc7ddecac24f26288a72e20f6ec452c6f16e7 -->
+<!-- translated-from: README.md; source-blob: 8fbdca3e8422a5199ba94f042bd170075a739617 -->
 
 <p align="center">
   <a href="https://github.com/94soon/agent-guard/releases"><img src="docs/assets/icon.png" alt="Agent Guard icon" width="128" height="128"></a>
@@ -15,89 +15,60 @@
 
 [English](README.md) · 한국어 · [日本語](README.ja.md)
 
-**AI 코딩 에이전트의 비밀 정보 유출을 막는 로컬 우선 보호 도구입니다.**
+**AI 코딩 에이전트가 비밀 정보를 흘리지 않게 막는 로컬 보호 도구입니다.**
 
-> 위험한 `.env` 읽기를 차단하고, 비밀 정보로 보이는 출력을 마스킹하며, 변경 내용이 Git에 들어가기 전에 검사합니다. 호스팅 계정과 원격 분석 수집 기능이 없습니다.
+> 위험한 `.env` 읽기를 막고, 출력에 든 비밀 값을 가리고, 변경 내용이 Git에 들어가기 전에 검사합니다. 계정도 원격 수집도 없습니다.
 
-이 문서는 [영어 정본](README.md)의 한국어 번역입니다. 아래 설치·검증 안내는 한국어로 제공하며, 그 외 상세 문서는 영어로 연결됩니다.
+이 문서는 [영어 정본](README.md)의 한국어 번역입니다. 설치와 검증 안내는 한국어로 있고, 나머지 안내는 영어입니다.
 
 ---
 
-Agent Guard는 Claude Code, Codex, Git hook, GitHub Actions와 직접 실행하는 shell 명령에 적용하는 로컬 우선 보호 도구입니다. 지원하는 도구의 실행 전에 흔한 비밀 정보 노출 경로를 차단하고, 지원하는 도구 출력을 마스킹하며, 파일을 수정한 뒤 변경 파일을 검사합니다. `gitleaks`와 이식 가능한 shell을 사용하며, 호스팅 계정·원격 분석 수집기·개발자 서비스가 없습니다.
+Agent Guard는 Claude Code, Codex, Git hook, GitHub Actions, 터미널에서 쓸 수 있습니다. 뒤에 다른 서비스가 없는 프로그램 하나이며, 아무것도 컴퓨터 밖으로 보내지 않습니다.
 
-여러 방어 계층 중 하나로 사용하세요. GitHub Secret Scanning, Push Protection, 리뷰와 일반적인 자격 증명 관리도 계속 유지해야 합니다. Agent Guard는 비밀 저장소, DLP 시스템, EDR 또는 자격 증명 교체 도구가 아닙니다.
+- **도구를 실행하기 전에**, 보호 파일을 열거나 비밀 값을 출력하거나 보내거나 파일에 쓰는 호출을 막습니다.
+- **도구를 실행한 뒤에**, 모델이 읽기 전에 출력에 든 비밀 값을 가립니다. `API_TOKEN` 같은 변수의 값은 홀로 있어도 가리지만, [몇 가지 예외](docs/configuration.md#values-of-secret-variables)(영어)가 있습니다.
+- **커밋이나 push 전에**, Git에 들어갈 내용에서 비밀 값을 찾습니다.
+
+여러 보호 방법 가운데 하나로 쓰세요. GitHub Secret Scanning, Push Protection, 리뷰, 올바른 자격 증명 관리는 계속 필요합니다. Agent Guard는 비밀 저장소, DLP, EDR이 아닙니다.
+
+**실수로 새는 것을 줄이는 도구이고, 모두 막지는 못합니다.** 호스트가 훅에 맡기지 않아 가릴 수 없는 곳이 있습니다.
+
+| 호스트 | 모델이 그대로 보는 것 |
+| --- | --- |
+| Claude Code | 실패한 호출의 출력. 이때 Agent Guard는 변수나 규칙의 이름을 알리고 키를 바꾸라고 말합니다 |
+| Codex | 명령이 아직 실행되는 동안 찍은 출력과, 실패한 MCP 호출의 결과 |
+
+찾지 못하는 값까지 포함한 전체 목록은 [출력 가리기의 범위](docs/integrations.md#output-masking-coverage)(영어)에 있습니다.
 
 ![Claude Code의 Agent Guard: 에이전트가 Bash의 `cat`과 Read로 비밀 키가 든 .env를 읽으려 하면 차단되며, shell integration을 활성화한 상태에서 사용자가 직접 실행한 `! cat .env`는 키를 [REDACTED]로 표시합니다](docs/demo.gif)
 
-<a id="keep-secrets-out-of-git"></a>
+<a id="quick-start"></a>
 
-## 비밀 정보가 Git에 들어가기 전에 차단
+## 빠른 시작
 
-키가 커밋에 들어가면 파일에서 지워도 Git 이력에 오래 남습니다. Agent Guard는 hook이 적용되는 커밋 경로 앞에서 gitleaks 검사를 실행합니다. API 키, 토큰 또는 `.env` 값이 탐지되면 이력에 들어가기 전에 차단하고, CI가 그 뒤에서 추가 방어를 제공합니다.
+Claude Code나 Codex에서 `vX.Y.Z` 자리에 원하는 릴리스를 넣어 실행하세요.
 
-| 커밋 주체 | 유출을 막는 방식 |
-| --- | --- |
-| Claude Code 또는 Codex의 에이전트 | 에이전트의 `git commit` 또는 `git push` 실행 전에 스테이징된 추가 줄을 검사하고, 비밀 정보로 보이는 값이 있으면 명령을 차단합니다. 해당 명령에서 저장소 자체의 Git hook이나 서명을 건너뛰는 옵션도 거부합니다: `--no-verify`, `--no-gpg-sign`, `git commit -n`, 그 약어, 명령에 지정한 `core.hooksPath`. |
-| 사용자 또는 에이전트가 실행하는 모든 로컬 커밋 | [네이티브 pre-commit hook](docs/integrations.md#native-git-hook)을 설치하면 Git이 커밋 대상 전체를 스테이징한 뒤 추가 줄을 검사하며, 탐지되거나 검사를 실행할 수 없으면 커밋을 중단합니다. Git은 `git commit --no-verify`에서 hook을 건너뜁니다. 플러그인은 에이전트의 해당 플래그 사용을 거부하고, 나머지는 CI가 보완합니다. |
-| 누구든 push한 뒤 | [GitHub Action](docs/integrations.md#github-actions)이 실행 대상 push 또는 pull request에서 체크아웃된 파일을 저장소의 추가 방어 계층으로 검사합니다. |
+```sh
+claude plugin marketplace add 94soon/agent-guard@vX.Y.Z --scope user
+claude plugin install agent-guard@agent-guard --scope user
 
-플러그인은 커밋에 포함될 내용을 검사합니다. 인덱스뿐 아니라 `git commit -a`, `--patch`, `git commit <path>` 같은 pathspec, `--include`, `--only`에서 Git이 직접 스테이징하는 추적 파일 변경과 `--interactive`로 추가할 수 있는 미추적 파일도 포함합니다. `git commit $FLAGS`처럼 인자가 실행 시점에 결정되거나 같은 명령이 먼저 `git add`를 실행하면, 추적 파일의 모든 변경과 미추적 파일을 검사합니다. `git add -f`로 추가하는 무시 파일도 포함합니다. `bash -c`, `sh -c`, here-string, `env -S`, `eval`에 전달한 shell 코드도 명령 자체처럼 검사합니다. Git alias가 확장하는 명령은 해당 실행이 읽을 설정에서 가져와 검사합니다. 코드, Git 하위 명령, alias 또는 작업 디렉터리가 실행 시점에만 결정되면 커밋 대상을 판단할 수 없으므로 아래 인프라 정책을 적용합니다. `!` shell alias, `help.autoCorrect`가 실행할 수 있는 추정 명령, 같은 명령의 앞부분에서 변경했을 수 있는 alias도 여기에 해당하며, 이때도 open 정책에서 hook이 실행되는 디렉터리의 스테이징된 변경은 검사합니다. `timeout`, `sudo`, `doas`, `env`, `nice`, `nohup`, `stdbuf`, `flock`, `xargs` 같은 흔한 wrapper 뒤의 git은 git 명령까지 따라가 검사합니다. `find -exec`, `ssh host git push`, `watch`, `su -c`, `fish -c`처럼 플러그인이 따라가지 않는 명령 뒤의 commit이나 push도 `--no-verify`는 거부하며, 그 밖에는 인프라 정책을 적용합니다. open 정책에서도 hook이 실행되는 디렉터리의 스테이징된 변경은 검사합니다. `ssh host 'git push'`처럼 그런 명령의 따옴표로 묶은 인자 하나 안에 든 git 명령은 보지 못합니다.
+codex plugin marketplace add 94soon/agent-guard@vX.Y.Z
+codex plugin add agent-guard@agent-guard
+```
 
-플러그인은 명령이 시작될 때의 파일을 검사합니다. 같은 명령의 앞부분에서 파일을 쓰거나 다른 저장소로 이동하면 그 결과를 보지 못하므로 네이티브 hook도 설치하세요. push 검사는 이미 존재하는 커밋 대신 스테이징된 내용을 확인합니다. 이 hook 밖에서 커밋된 비밀 정보는 체크아웃된 트리에 남아 있는 동안 CI가 탐지합니다.
-
-검사를 실행하지 못한 상태를 정상으로 취급하지 않습니다. Claude Code와 Codex 플러그인은 비밀 스캔을 실행하지 못하면 기본으로 차단합니다. 도구 호출이나 프롬프트를 거부하면서 무엇이 실패했고 어떻게 고치는지 알려 주며, Claude Code의 `PostToolUse` hook은 검사하지 못한 출력도 내보내지 않습니다. 검사하지 않은 글이 에이전트에 닿으면 되돌릴 수 없기 때문입니다. `AGENT_GUARD_INFRA_FAILURE_MODE=open`을 설정하면 차단하는 대신 경고하고 계속 실행합니다. 경고는 무엇이 없는지 알려 주고, 문제가 계속되는 동안 10분마다 다시 나옵니다([설정](docs/configuration.md) 참고). `open` 값은 더 이상 권장하지 않으며, 다음 정식 릴리스에서 없어집니다. `open`에서 gitleaks나 그 설정 파일만 없을 때는 PreToolUse의 보호 경로 검사와 deny 패턴 검사를 계속 실행하고 그 비밀 스캔만 건너뜁니다. 다른 hook은 검사 없이 통과합니다. 디렉터리를 알아낼 수 없는 `git commit`처럼 비밀 스캔 누락이 아닌 인프라 장애는 기본으로 여전히 경고하고 계속 실행합니다. 네이티브 hook과 Action은 이 설정과 무관하게 검사를 실행할 수 없으면 실패합니다. Claude Code 2.1.295 이상에서는 검사 결정 전에 hook이 시간 초과되거나 비정상 종료되어도 두 모드 모두 도구 호출을 차단합니다.
-
-출력 마스킹은 자격 증명처럼 보이는 키 이름만으로는 가리지 않습니다. diff의 `credential: CredentialSchema,` 줄처럼 값이 필드 이름을 되풀이하는 식별자이면 그대로 보입니다. 따옴표 문자열이나 `password=hunter2` 같은 맨 값은 계속 가립니다. 이런 식별자도 가리려면 `AGENT_GUARD_KEY_NAME_REDACT=on`을 설정하세요([설정](docs/configuration.md#output-and-prompt-handling), 영어).
-
-리뷰로 표시된 세션(환경에 `AGENT_GUARD_SESSION_ROLE=review`가 있거나, 타입 이름에 review가 들어간 Claude Code 에이전트)은 다른 세션이 소유한 컨테이너에 들어가지 못합니다. 이런 세션에서는 `$HOME/.config/agent-guard/protected-containers.txt`에 적힌 스택을 가리키는 `docker`, `podman`, `nerdctl` 명령과, 컨테이너 `exec`로 데이터베이스 클라이언트를 실행하는 명령이 거부됩니다. 그 밖의 세션에는 영향이 없습니다([설정](docs/configuration.md#containers-other-sessions-own), 영어).
-
-<a id="protected-files-in-shell-commands"></a>
-
-## shell 명령 속의 보호 파일
-
-`.env` 같은 보호 파일의 이름이 든 shell 명령은 이렇게 처리합니다.
-
-| 명령 | 결과 |
-| --- | --- |
-| 파일을 열거나 밖으로 보낸다 | 차단 |
-| 검색 패턴이나 커밋 메시지처럼 이름이 글로만 있다 | 글이 어디에 있든 통과 |
-| `grep -r`처럼 보호 파일이 있는 폴더를 뒤진다 | 보호 파일을 빼고 실행 |
-| 판단할 만큼 읽어 낼 수 없다 | 차단 |
-| 검사가 답을 주지 않는다 | 차단 |
-
-macOS arm64의 Claude Code에서는 기본으로 네이티브 코어가 이렇게 판단합니다. 그 밖에서, 그리고 `AGENT_GUARD_NATIVE_HOOKS=off`이면 shell 엔진이 명령의 글자를 맞춰 보므로, 이름이 글로만 있는 명령도 일부 차단하고, 폴더를 뒤지는 검색은 보호 파일까지 읽습니다. 규칙과 한계, shell 엔진으로 되돌리는 방법은 [설정](docs/configuration.md#protected-names-in-shell-commands)(영어)에 있습니다.
-
-<a id="choose-your-path"></a>
-
-## 필요한 안내 선택
-
-| 필요한 작업 | 시작할 문서 |
-| --- | --- |
-| Claude Code·Codex 플러그인, CLI, Git hook 또는 Action 설치 | [설치](docs/installation.ko.md) |
-| 다음 메이저 버전에서 빠지는 것과 옮기는 법 확인 | [다음 메이저 버전에서 바뀌는 것](docs/installation.ko.md#before-the-next-major-version) |
-| host별 지원 범위와 연동 설정 이해 | [연동](docs/integrations.md) |
-| 출력 마스킹이 적용되는 도구 경로와 host별 차이 확인 | [출력 마스킹 범위](docs/integrations.md#output-masking-coverage) |
-| 설치 검증과 결과가 입증하는 범위 이해 | [검증](docs/verification.ko.md) |
-| 정책·PII·마스킹·인프라 동작 설정 | [설정](docs/configuration.md) |
-| 조직 배포 또는 환경 문제 해결 | [운영](docs/operations.md). [한국어·일본어 배포 안내](https://agent-guard-guide.jaesoon.chatgpt.site/)는 현재 공개된 보조 설명입니다. |
-
-<a id="quick-use"></a>
-
-## 빠른 사용
-
-플러그인 설치 후 안내형 설정을 실행하세요.
+새 세션을 시작하고, `doctor` 스킬로 훅이 도는지 확인합니다.
 
 ```text
 # Claude Code
-/agent-guard:setup-agent-guard
+/agent-guard:doctor
 
 # Codex
-$agent-guard:setup-agent-guard
+$agent-guard:doctor
 ```
 
-이 설정은 로컬 의존성을 확인하고 합성 검사를 실행합니다. 현재 host의 도구 경로가 hook을 호출한다는 증거는 아닙니다. 플러그인의 보호 경계에 의존하기 전에 [검증](docs/verification.ko.md)의 무해한 실제 호출 검사를 완료하세요.
+이름을 모두 입력하세요. `/doctor`만 입력하면 Claude Code가 자기 자신을 점검합니다. `agent-guard doctor` 명령은 설정과 규칙을 확인하고, 스킬은 여기에 더해 smoke test와 시험 명령 두 개를 지금 세션에서 실행합니다.
 
-저장소를 직접 검사하려면 다음을 실행합니다.
+터미널에서 저장소를 검사하려면 [독립 설치](docs/installation.ko.md#standalone-installation)를 쓰세요.
 
 ```sh
 agent-guard scan-working-tree
@@ -105,31 +76,50 @@ agent-guard scan-staged
 agent-guard scan-path .
 ```
 
-<a id="support-log"></a>
+<a id="protected-files-in-shell-commands"></a>
 
-## 지원용 로그
+## 셸 명령에 든 보호 파일
 
-다음 명령으로 메타데이터만 담긴 로컬 지원 로그를 저장합니다.
+Agent Guard는 명령을 읽고 각 부분이 하는 일로 판정합니다. `.env` 같은 보호 파일의 이름이 든 명령은 이렇게 됩니다.
 
-```sh
-agent-guard logs export --output agent-guard-support.jsonl
-```
+| 명령 | 결과 |
+| --- | --- |
+| 파일을 열거나 밖으로 보낸다 | 막음 |
+| 검색어나 커밋 메시지처럼 이름이 글로만 있다 | 통과 |
+| `grep -r`처럼 보호 파일이 있는 폴더를 검색한다 | 보호 파일을 빼고 실행 |
+| 판정할 만큼 읽을 수 없다 | 막음 |
+| 검사가 답하지 않는다 | 막음 |
 
-상위 디렉터리가 미리 존재해야 합니다. Agent Guard는 권한이 0600인 새 파일을 만들고 기존 파일이나 심볼릭 링크를 덮어쓰지 않습니다. 플러그인만 설치해 `PATH`에서 `agent-guard`를 찾을 수 없으면 설정 스킬이 출력하는 플러그인 내부 실행 파일을 사용하세요. 제출할 정보는 [지원 안내](SUPPORT.md)를 참고하세요.
+보호 파일의 목록과 바꾸는 방법은 [설정](docs/configuration.md#protected-files)(영어)에 있습니다.
 
-<a id="requirements-and-scope"></a>
+<a id="keep-secrets-out-of-git"></a>
 
-## 요구 사항과 범위
+## 비밀 값이 Git에 들어가지 않게
 
-릴리스 아카이브와 Homebrew 패키지는 체크섬 검증과 셸 복귀를 갖춘 사전 빌드 Rust 문자열 치환기를 사용합니다. Rust는 실행 의존성이 아니며 탐지·정책·호스트 어댑터는 셸에 남습니다. Git marketplace 플러그인은 소스로만 배포합니다. 플랫폼 조건, 명시적 셸 선택과 사전 빌드 치환기 사용은 [설치 안내](docs/installation.ko.md)를 참고하세요.
+커밋에 들어간 키는 파일을 지운 뒤에도 기록에 오래 남습니다. 그 전에 검사가 세 번 있습니다.
 
-지원 플랫폼은 arm64(Apple silicon)의 macOS와 x64·arm64의 Linux입니다. Intel Mac(x86_64)은 지원하지 않습니다. 릴리스는 Intel용 네이티브 helper를 배포하지 않으며 Intel에서 검사하지 않습니다. 이미 설치한 Intel 환경은 셸/jq 복귀로 계속 동작합니다. 실행 의존성은 `sh`, `awk`, `git`, `jq`, gitleaks 8.30 이상입니다. 현재 Windows는 지원하지 않습니다. gitleaks 버전 확인을 별도 프로세스 그룹에서 실행하려면 Linux `util-linux`의 `setsid` 또는 Perl 중 하나도 필요합니다. `agent-guard doctor`는 격리 도구가 없으면 플랫폼별 설치 명령을 표시합니다.
+| 누가 커밋하나 | 무엇이 막나 |
+| --- | --- |
+| Claude Code나 Codex의 에이전트 | 플러그인이 `git commit`이나 `git push`가 더할 내용을 검사하고, 비밀 값이 있으면 명령을 막습니다. Git hook이나 서명을 건너뛰는 옵션도 막습니다 |
+| 이 컴퓨터의 누구나 | [Git hook](docs/integrations.md#native-git-hook)(영어)이 모든 커밋의 스테이징된 변경을 검사합니다 |
+| push한 뒤의 누구나 | [GitHub Action](docs/integrations.md#github-actions)(영어)이 저장소의 파일을 검사합니다 |
 
-기본 처리는 로컬에서 일시적으로 이루어집니다. 엔드포인트를 사용하는 PII 제공자를 활성화하기 전에 [개인정보 처리](PRIVACY.md)를 읽으세요. 책임 있는 취약점 제보는 [보안 정책](SECURITY.md), 안전한 문제 보고는 [지원 안내](SUPPORT.md)를 참고하세요.
+끝나지 않은 검사는 깨끗하다고 보지 않습니다. 그때 도구 호출, 프롬프트, 커밋은 막히고, 출력은 통째로 가려집니다.
 
-<a id="project-documents"></a>
+<a id="documentation"></a>
 
-## 프로젝트 문서
+## 문서
+
+| 하고 싶은 일 | 안내 |
+| --- | --- |
+| Agent Guard를 설치하거나 업데이트하거나 지우기 | [설치](docs/installation.ko.md) |
+| 버전 3에서 옮겨 오기 | [버전 4.0으로 옮기기](docs/installation.ko.md#moving-to-version-40) |
+| 호스트마다 무엇을 검사하고 무엇을 못 하는지 알기 | [연동](docs/integrations.md)(영어) |
+| 내 설치가 작동하는지 보기 | [검증](docs/verification.ko.md) |
+| 설정을 바꾸거나 회사의 규칙을 더하기 | [설정](docs/configuration.md)(영어) |
+| 팀에 배포하거나 문제를 풀기 | [운영](docs/operations.md)(영어) |
+
+Agent Guard는 arm64와 x86_64의 macOS와 Linux에서 돌고, `git`만 있으면 됩니다. Windows는 지원하지 않습니다.
 
 - [개인정보와 데이터 처리](PRIVACY.md)
 - [보안 정책](SECURITY.md)
@@ -138,4 +128,4 @@ agent-guard logs export --output agent-guard-support.jsonl
 - [변경 이력](CHANGELOG.md)
 - [알려진 한계](docs/integrations.md#limits-and-backstops)
 
-Agent Guard가 대화 기록에 비밀 정보가 남는 일을 막아 줬다면 [개발 후원](https://github.com/sponsors/JeongJaeSoon)을 고려해 주세요.
+Agent Guard가 대화 기록에 비밀 정보가 남는 일을 막아 주었다면 [개발을 후원](https://github.com/sponsors/JeongJaeSoon)할 수 있습니다.

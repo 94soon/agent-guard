@@ -1,14 +1,19 @@
 name: Native platform artifacts
-# Daily, at the release verification SHA, and on a pull request that changes
-# what these jobs cover (.github/scripts/heavy-scope.sh). The workflow starts on
-# every pull request so the gate always reports; the jobs skip when nothing
-# they cover changed.
+# Builds the program of each platform and runs the tests on that platform. A
+# release takes its programs from the run at its own commit
+# (scripts/commit-release-programs.sh).
 on:
-  schedule:
-    - cron: '03 18 * * *'
   workflow_dispatch:
   pull_request:
     branches: [main]
+    paths:
+      - .github/actions/build-program/**
+      - .github/workflows/native-platforms.yml
+      - Cargo.lock
+      - bootstrap.sh
+      - scripts/build-program.sh
+      - scripts/build-release-tarball.sh
+      - tests/bootstrap.sh
 # Only an older run of the same pull request is replaced.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
@@ -16,429 +21,49 @@ concurrency:
 permissions:
   contents: read
 jobs:
-  scope:
-    name: Native platforms scope
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      run: ${{ steps.scope.outputs.run }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          # A pull request checks out its merge commit; its first parent is the base.
-          fetch-depth: 2
-          persist-credentials: false
-      - id: scope
-        run: |
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed"
-          else
-            : > "$RUNNER_TEMP/changed"
-          fi
-          sh .github/scripts/heavy-scope.sh native-platforms "$GITHUB_EVENT_NAME" < "$RUNNER_TEMP/changed" >> "$GITHUB_OUTPUT"
-  gate:
-    # Passes when the jobs ran and passed, or when the scope skipped them all.
-    name: Native platforms gate
-    # The parts of the hook core comparison reach it through hook-core, which
-    # fails unless every part passed.
-    needs: [scope, platform, installation, hook-core-build, hook-core]
-    if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Require the jobs the scope selected
-        env:
-          SCOPE_RESULT: ${{ needs.scope.result }}
-          RUN: ${{ needs.scope.outputs.run }}
-          RESULTS: >-
-            ${{ needs.platform.result }} ${{ needs.installation.result }}
-            ${{ needs.hook-core-build.result }} ${{ needs.hook-core.result }}
-        run: sh .github/scripts/heavy-gate.sh
-  platform:
-    name: Native execution (${{ matrix.target }})
-    needs: scope
-    if: needs.scope.outputs.run == 'true'
+  program:
+    name: Program (${{ matrix.platform }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04
-            target: x86_64-unknown-linux-musl
-          - os: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-musl
-          - os: macos-15
-            target: aarch64-apple-darwin
+          - {platform: Darwin arm64, os: macos-15}
+          - {platform: Darwin x86_64, os: macos-15-intel}
+          - {platform: Linux x86_64, os: ubuntu-24.04}
+          - {platform: Linux aarch64, os: ubuntu-24.04-arm}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Install pinned Rust toolchain
-        timeout-minutes: 5
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          rustup toolchain install 1.85.1 --profile minimal --target "$TARGET"
-      # Keep repository refresh and package installation visible separately.
-      # A stalled runner/mirror must fail within the original job budget and
-      # must not consume it silently before any native contract can execute.
-      - name: Refresh Linux package metadata
+      - uses: ./.github/actions/build-program
+        with:
+          platform: ${{ matrix.platform }}
+      - name: Install zsh, for the tests of the shell integration
         if: runner.os == 'Linux'
-        timeout-minutes: 4
         run: |
-          sudo apt-get -o Acquire::Retries=0 \
-            -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 \
-            -o DPkg::Lock::Timeout=30 update --error-on=any
-      - name: Install Linux musl tools
-        if: runner.os == 'Linux'
-        timeout-minutes: 4
-        run: |
-          sudo apt-get -o Acquire::Retries=0 \
-            -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 \
-            -o DPkg::Lock::Timeout=30 install -y musl-tools tini
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with:
-          go-version-file: native/gitleaks-helper/go.mod
-          cache: false
-      - name: Build and execute release artifact
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          sh scripts/build-native-artifact.sh "$TARGET" "$RUNNER_TEMP/artifacts"
-          cargo +1.85.1 build --release --locked --manifest-path native/devtools/Cargo.toml
-          sh scripts/install-native-test-tools.sh "$RUNNER_TEMP/test-bin"
-      # The warm gitleaks helper is a release asset too (#569). The build
-      # fails unless both binaries equal the checksums the CLI pins, so the
-      # asset users download is the one this commit's CLI accepts.
-      - name: Build the warm gitleaks helper against its pinned checksums
-        env:
-          TARGET: ${{ matrix.target }}
-        run: sh scripts/build-gitleaks-helper.sh "$RUNNER_TEMP/gitleaks-helper-build" "$TARGET" "$RUNNER_TEMP/artifacts"
-      - name: Warm gitleaks helper from the release archive
-        env:
-          TARGET: ${{ matrix.target }}
-          AGENT_GUARD_TEST_HELPER_DIR: ${{ runner.temp }}/gitleaks-helper
-          AGENT_GUARD_TEST_REAL_GITLEAKS: ${{ runner.temp }}/test-bin/gitleaks
-        run: |
-          set -o pipefail
-          # The archive's files, not the build directory: what a user installs.
-          mkdir "$AGENT_GUARD_TEST_HELPER_DIR"
-          tar -xzf "$RUNNER_TEMP/artifacts/agent-guard-gitleaks-helper-$TARGET.tar.gz" -C "$AGENT_GUARD_TEST_HELPER_DIR"
-          export PATH="$RUNNER_TEMP/test-bin:$PATH"
-          date -u
-          sh tests/gitleaks-helper.sh 2>&1 | tee "$RUNNER_TEMP/artifacts/gitleaks-helper.log"
-          date -u
-          sh tests/gitleaks-helper-corpus.sh 2>&1 | tee "$RUNNER_TEMP/artifacts/gitleaks-helper-corpus.log"
-          date -u
-      - name: Compiler-free differential
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          export PATH="$RUNNER_TEMP/test-bin:/usr/bin:/bin:/usr/sbin:/sbin"
-          if command -v cargo || command -v rustc; then
-            echo 'Rust compiler unexpectedly visible on runtime test PATH' >&2
-            exit 1
-          fi
-          date -u
-          native/devtools/target/release/agent-guard-devtools native-redaction --core "$RUNNER_TEMP/artifacts/agent-guard-redact-$TARGET" > "$RUNNER_TEMP/artifacts/differential.json"
-          date -u
-      - name: Compiler-free integration
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          export PATH="$RUNNER_TEMP/test-bin:/usr/bin:/bin:/usr/sbin:/sbin"
-          if command -v cargo || command -v rustc; then
-            echo 'Rust compiler unexpectedly visible on runtime test PATH' >&2
-            exit 1
-          fi
-          date -u
-          native/devtools/target/release/agent-guard-devtools native-integration --core "$RUNNER_TEMP/artifacts/agent-guard-redact-$TARGET" --scanner "$RUNNER_TEMP/test-bin/gitleaks" > "$RUNNER_TEMP/artifacts/integration.json"
-          date -u
-      - name: Compiler-free audit contracts
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          set -o pipefail
-          export PATH="$RUNNER_TEMP/test-bin:/usr/bin:/bin:/usr/sbin:/sbin"
-          if command -v cargo || command -v rustc; then
-            echo 'Rust compiler unexpectedly visible on runtime test PATH' >&2
-            exit 1
-          fi
-          date -u
-          AGENT_GUARD_RUST_CORE_BIN="$RUNNER_TEMP/artifacts/agent-guard-redact-$TARGET" sh tests/native-suite.sh audit 2>&1 | tee "$RUNNER_TEMP/artifacts/audit.log"
-          date -u
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always()
-        with:
-          name: native-${{ matrix.target }}
-          path: ${{ runner.temp }}/artifacts/
-          if-no-files-found: error
-  # The hook core of this SHA, for a later release step to pick up. A core that
-  # differs from the CLI fails the run.
-  # The hook core is built once, compared with the CLI in three parts at once
-  # (the whole comparison took 27 minutes for 522 cases on 2026-12-21, over
-  # the 15 a heavy job may take), and the parts' reports are merged into the
-  # artifact a release reads.
-  # The build waits for the other macOS jobs of this run, so the run holds at
-  # most the three parts' shared macOS runners at a time; a failed job before
-  # it does not skip it.
-  hook-core-build:
-    name: Native hook core build (aarch64-apple-darwin)
-    needs: [scope, platform, installation]
-    if: ${{ !cancelled() && needs.scope.outputs.run == 'true' }}
-    runs-on: macos-15
-    timeout-minutes: 15
-    outputs:
-      built: ${{ steps.build.outputs.built }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          # bash-parity-build-status.sh diffs the merge result with its base.
-          fetch-depth: 2
-          persist-credentials: false
-      - name: Install the pinned compiler, scanner and jq
-        timeout-minutes: 5
-        run: |
-          rustup toolchain install 1.85.1 --profile minimal --target aarch64-apple-darwin
-          sh scripts/install-native-test-tools.sh "$RUNNER_TEMP/native-bin"
-          # The pin and prune checks drive hooks that find the scanner on PATH.
-          echo "$RUNNER_TEMP/native-bin" >> "$GITHUB_PATH"
-      - name: Build the hook core
-        id: build
-        run: |
-          set -euo pipefail
-          status=0
-          sh scripts/build-hook-core.sh aarch64-apple-darwin plugins/agent-guard/libexec || status=$?
-          # Fails unless the build succeeded, or exit 3 (no reviewed core) does
-          # not come from this pull request's own change.
-          sh .github/scripts/bash-parity-build-status.sh "$GITHUB_EVENT_NAME" "$status" >> "$GITHUB_OUTPUT"
-          [ "$status" -eq 0 ] || exit 0
-          out="$RUNNER_TEMP/hook-core"
-          mkdir "$out"
-          cp plugins/agent-guard/libexec/agent-guard-hook plugins/agent-guard/libexec/agent-guard-hook.sha256 "$out/"
-          {
-            git rev-parse HEAD
-            uname -srm
-            echo "runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
-            echo "MACOSX_DEPLOYMENT_TARGET=14.0"
-            rustc +1.85.1 -vV
-            cargo +1.85.1 -V
-            file "$out/agent-guard-hook"
-            otool -L "$out/agent-guard-hook"
-            vtool -show-build "$out/agent-guard-hook"
-          } > "$out/agent-guard-hook.build.txt"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: steps.build.outputs.built == 'true'
-        with:
-          name: hook-core-build-aarch64-apple-darwin
-          path: ${{ runner.temp }}/hook-core/
-          if-no-files-found: error
-  hook-core-part:
-    name: Native hook core part ${{ matrix.part }} of 3 (aarch64-apple-darwin)
-    needs: [scope, hook-core-build]
-    if: ${{ !cancelled() && needs.scope.outputs.run == 'true' && needs.hook-core-build.outputs.built == 'true' }}
-    runs-on: macos-15
-    # Part 1 took 27 to 34 minutes while it compared all 4,000 Bash commands;
-    # each part now takes a third of them, so the longest should take about 20.
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2, 3]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Install the pinned compiler, scanner and jq
-        timeout-minutes: 5
-        run: |
-          rustup toolchain install 1.85.1 --profile minimal --target aarch64-apple-darwin
-          sh scripts/install-native-test-tools.sh "$RUNNER_TEMP/native-bin"
-          # The pin and prune checks drive hooks that find the scanner on PATH.
-          echo "$RUNNER_TEMP/native-bin" >> "$GITHUB_PATH"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: hook-core-build-aarch64-apple-darwin
-          path: ${{ runner.temp }}/hook-core
-      - name: Put the built core in the plugin
-        run: |
-          set -euo pipefail
-          [ "$(head -n 1 "$RUNNER_TEMP/hook-core/agent-guard-hook.build.txt")" = "$(git rev-parse HEAD)" ]
-          mkdir -p plugins/agent-guard/libexec
-          cp "$RUNNER_TEMP/hook-core/agent-guard-hook" "$RUNNER_TEMP/hook-core/agent-guard-hook.sha256" plugins/agent-guard/libexec/
-          chmod 755 plugins/agent-guard/libexec/agent-guard-hook
-          (cd plugins/agent-guard/libexec && shasum -a 256 -c agent-guard-hook.sha256)
-      - name: The core ends every corpus call of this part as the CLI alone does
-        id: differential
-        env:
-          AGENT_GUARD_DIFFERENTIAL_SHARD: ${{ matrix.part }}/3
-        run: |
-          set -euo pipefail
-          cargo +1.85.1 build --manifest-path native/devtools/Cargo.toml --release --locked
-          mkdir "$RUNNER_TEMP/evidence"
-          date -u
-          sh tests/native-hook-differential.sh "$PWD/native/devtools/target/release/agent-guard-devtools" \
-            "$RUNNER_TEMP/native-bin/gitleaks" "$RUNNER_TEMP/native-bin/jq" "$RUNNER_TEMP/evidence"
-          date -u
-      - name: The Bash engine ends the calls it answers as the CLI does
-        if: matrix.part == 1
-        run: sh tests/native-hook-bash-engine.sh "$PWD/plugins/agent-guard"
-      # The same core scans a Bash command's text and shares the CLI's
-      # clean-verdict cache.
-      - name: The Bash engine scans a command as the CLI does
-        if: matrix.part == 1
-        run: sh tests/native-hook-bash-scan.sh "$PWD/plugins/agent-guard"
+          # Nothing here comes from this source, and it answers 403 now and then.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends zsh
+      - run: cargo +1.85.1 test --locked
+      - name: Install and update with the program
+        run: sh tests/bootstrap.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: hook-core-part-${{ matrix.part }}
-          path: ${{ runner.temp }}/evidence/native-hook-*.json
-          if-no-files-found: error
-      # A part that did not pass uploads its reports apart, under a name
-      # neither the merging job nor the installation job's native-* matches.
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: failure()
-        with:
-          name: failed-hook-core-differential-aarch64-apple-darwin-part-${{ matrix.part }}
-          path: |
-            ${{ runner.temp }}/evidence/native-hook-*.json
-            ${{ runner.temp }}/evidence/native-hook-*.err
-          if-no-files-found: warn
-  hook-core:
-    name: Native hook core (aarch64-apple-darwin)
-    needs: [scope, installation, hook-core-build, hook-core-part]
-    if: ${{ !cancelled() && needs.scope.outputs.run == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Require the build and every part
-        id: parts
-        env:
-          BUILD: ${{ needs.hook-core-build.result }}
-          BUILT: ${{ needs.hook-core-build.outputs.built }}
-          PARTS: ${{ needs.hook-core-part.result }}
-        run: |
-          test "$BUILD" = success
-          if [ "$BUILT" = false ]; then
-            echo '::warning::bin/agent-guard or bin/lib changed since the native hook core was reviewed; no core built for this SHA'
-            echo 'merge=false' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          test "$PARTS" = success
-          echo 'merge=true' >> "$GITHUB_OUTPUT"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        if: steps.parts.outputs.merge == 'true'
-        with:
-          name: hook-core-build-aarch64-apple-darwin
-          path: ${{ runner.temp }}/hook-core
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        if: steps.parts.outputs.merge == 'true'
-        with:
-          pattern: hook-core-part-*
-          path: ${{ runner.temp }}/parts
-      # One report of every corpus case, each compared once, beside the
-      # reports the parts alone write; the release reads them from here.
-      - name: Merge the parts' reports
-        if: steps.parts.outputs.merge == 'true'
-        run: sh .github/scripts/merge-hook-core-parts.sh tests/fixtures/native-hook-differential.json 3 "$RUNNER_TEMP/parts" "$RUNNER_TEMP/hook-core"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: steps.parts.outputs.merge == 'true'
-        with:
-          name: native-hook-core-aarch64-apple-darwin
-          path: ${{ runner.temp }}/hook-core/
-          if-no-files-found: error
-  installation:
-    name: Native installation (${{ matrix.os }})
-    needs: [scope, platform]
-    if: needs.scope.outputs.run == 'true'
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          pattern: native-*
-          path: ${{ runner.temp }}/downloaded
-      - name: Prepare qualified artifacts and runtime dependencies
-        run: |
-          mkdir -p "$RUNNER_TEMP/native" "$RUNNER_TEMP/install-evidence"
-          for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl aarch64-apple-darwin; do
-            dir="$RUNNER_TEMP/downloaded/native-$target"
-            cp "$dir"/agent-guard-redact-* "$dir"/agent-guard-gitleaks-helper-*.tar.gz* "$RUNNER_TEMP/native/"
-          done
-          chmod 755 "$RUNNER_TEMP/native"/agent-guard-redact-*
-          sh scripts/install-native-test-tools.sh "$RUNNER_TEMP/test-bin"
-      - name: Compiler-free fresh install, published update and failure recovery
-        run: |
-          export PATH="$RUNNER_TEMP/test-bin:/usr/bin:/bin:/usr/sbin:/sbin"
-          if command -v cargo || command -v rustc; then
-            echo 'Rust compiler unexpectedly visible on runtime test PATH' >&2
-            exit 1
-          fi
-          export AGENT_GUARD_NATIVE_ARTIFACT_DIR="$RUNNER_TEMP/native"
-          sh tests/packaged-performance-gate.sh > "$RUNNER_TEMP/install-evidence/performance-gate.log" 2>&1
-          sh tests/native-release.sh > "$RUNNER_TEMP/install-evidence/release-selection.log" 2>&1
-          sh tests/tempdir-failure.sh > "$RUNNER_TEMP/install-evidence/tempdir-failure.log" 2>&1
-          sh tests/native-install.sh > "$RUNNER_TEMP/install-evidence/install.log" 2>&1
-          sh tests/native-install.sh 3.7.1 > "$RUNNER_TEMP/install-evidence/install-from-3.7.1.log" 2>&1
-          sh tests/bootstrap-update.sh > "$RUNNER_TEMP/install-evidence/bootstrap.log" 2>&1
-          # The released helper archive, installed under the pins and
-          # answering a hook: on by default, off by the switch, helper missing.
-          AGENT_GUARD_TEST_REAL_GITLEAKS="$RUNNER_TEMP/test-bin/gitleaks" \
-            sh tests/gitleaks-helper-install.sh > "$RUNNER_TEMP/install-evidence/gitleaks-helper-install.log" 2>&1
-          case "$(uname -s):$(uname -m)" in
-            Linux:x86_64) target=x86_64-unknown-linux-musl ;;
-            Linux:aarch64) target=aarch64-unknown-linux-musl ;;
-            Darwin:arm64) target=aarch64-apple-darwin ;;
-            *) exit 2 ;;
-          esac
-          sh tests/native-packaged.sh "$RUNNER_TEMP/native/agent-guard-redact-$target" "$RUNNER_TEMP/test-bin/gitleaks" > "$RUNNER_TEMP/install-evidence/fallback.log" 2>&1
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always()
-        with:
-          name: native-install-${{ matrix.os }}
-          path: ${{ runner.temp }}/install-evidence/
+          name: program ${{ matrix.platform }}
+          path: plugins/agent-guard/libexec/${{ matrix.platform }}/agent-guard
           if-no-files-found: error
   complete:
+    # A release waits for this name.
     name: Native platform artifacts
-    if: always() && github.event_name != 'pull_request'
-    # Performance measurement runs in performance.yml (nightly, manual and
-    # release PRs), so this run's conclusion is the release qualification.
-    # Release verification waits on this check, and publish then downloads the
-    # hook core from the completed run, so this job must wait for every job.
-    # A pull request run qualifies no release; the gate judges it.
-    # hook-core succeeds only when the build and every part did (or no core
-    # was built for this SHA).
-    needs: [scope, platform, installation, hook-core-build, hook-core-part, hook-core, gate]
+    if: always()
+    needs: program
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - name: Require all three native executions
+      - name: Require the program of every platform
         env:
-          SCOPE: ${{ needs.scope.result }}
-          GATE: ${{ needs.gate.result }}
-          RESULT: ${{ needs.platform.result }}
-          INSTALL: ${{ needs.installation.result }}
-          HOOK_CORE: ${{ needs.hook-core.result }}
-          HOOK_CORE_BUILD: ${{ needs.hook-core-build.result }}
-          HOOK_CORE_PART: ${{ needs.hook-core-part.result }}
-        run: |
-          # One test per line: -e ignores a failure on the left of &&.
-          test "$SCOPE" = success
-          test "$GATE" = success
-          test "$HOOK_CORE" = success
-          test "$HOOK_CORE_BUILD" = success
-          # Parts skip only when no core was built; hook-core checked that.
-          case "$HOOK_CORE_PART" in success|skipped) ;; *) exit 1 ;; esac
-          test "$RESULT" = success && test "$INSTALL" = success
+          RESULT: ${{ needs.program.result }}
+        run: test "$RESULT" = success

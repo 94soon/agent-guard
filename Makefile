@@ -1,37 +1,33 @@
-# Agent Guard — make targets for the test suite, CI and marketplace submission.
-# Each target is a thin pass-through to an existing script or the CLI.
+# Agent Guard: make targets for the tests and the checks before a pull request.
 
-.PHONY: help precheck test test-unit test-pleno-integration smoke-test submission-check submission-artifact
+.PHONY: help precheck test test-scripts smoke-test
+
+CARGO = cargo +1.85.1
 
 help:
-	@printf 'Agent Guard — make targets\n'
+	@printf 'Agent Guard: make targets\n'
 	@printf '\n'
 	@printf '  make help          Show this list (default).\n'
 	@printf '  make precheck      Run the checks to run before opening a pull request.\n'
-	@printf '  make test          Run the test suite (uses a mock gitleaks).\n'
-	@printf '  make test-unit     Run fast direct contracts (the unit suites in tests/levels.tsv).\n'
-	@printf '  make test-pleno-integration  Run opt-in tests against a real pleno endpoint.\n'
-	@printf '  make smoke-test    Run real git/jq/gitleaks end-to-end checks.\n'
-	@printf '  make submission-check  Validate plugin disclosures and marketplace metadata.\n'
-	@printf '  make submission-artifact SHA=<merged-main-sha>  Render an optional SHA-pinned marketplace entry.\n'
+	@printf '  make test          Run the tests of the program.\n'
+	@printf '  make test-scripts  Build the program and run the tests of the installer and release scripts.\n'
+	@printf '  make smoke-test    Ask the built program whether it blocks and masks.\n'
 
 precheck:
-	@scripts/precheck.sh $(BASE)
+	git fetch -q origin main
+	@git merge-base --is-ancestor origin/main HEAD || { echo 'this branch lacks origin/main; run: git merge origin/main' >&2; exit 1; }
+	$(CARGO) fmt --check
+	$(CARGO) clippy --locked --all-targets -- -D warnings
+	$(CARGO) test --locked
+	sh tests/repo-rules.sh
+	scripts/validate-plugin-layout.sh
 
 test:
-	@tests/run.sh
+	$(CARGO) test --locked
 
-test-unit:
-	@for suite in $$(awk -F'\t' '$$2 == "unit" { print "tests/" $$1 }' tests/levels.tsv); do sh "$$suite" || exit 1; done
-
-test-pleno-integration:
-	@tests/run-pleno-integration.sh
+test-scripts:
+	sh scripts/build-program.sh
+	@for test in tests/*.sh; do echo "== $$test"; sh "$$test" || exit 1; done
 
 smoke-test:
 	@plugins/agent-guard/bin/agent-guard smoke-test
-
-submission-check:
-	@scripts/validate-submission-readiness.sh
-
-submission-artifact:
-	@AGENT_GUARD_SUBMISSION_SHA="$(SHA)" scripts/render-submission-entry.sh

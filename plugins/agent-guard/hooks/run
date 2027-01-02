@@ -1,0 +1,66 @@
+#!/bin/sh
+# run HOST EVENT [PLUGIN]: answers one hook with the program built for this
+# computer, or with a fixed answer when the program is not there or ends in the
+# middle. The shell of a hook reads this file itself and names the plugin folder,
+# because the start of another shell takes as long as the check.
+root=${3:-${0%/*}/..}
+# The bash that is `sh` on macOS knows what it was built for.
+# shellcheck disable=SC3028
+case ${BASH_VERSION:+$MACHTYPE} in
+  arm64-apple-darwin*) system='Darwin arm64' ;;
+  x86_64-apple-darwin*) system='Darwin x86_64' ;;
+  # The folders of the system, whatever PATH a project sets.
+  *) system=$(PATH=/usr/bin:/bin:/run/current-system/sw/bin uname -sm) ;;
+esac
+# Only the program itself ends with 10. A shell ends with 0 for a file that is
+# empty or holds other text.
+"$root/libexec/$system/agent-guard" hook "$1" "$2" 10
+code=$?
+case $code in
+  10) exit 0 ;;
+  2) exit 2 ;;
+  0) why="the program for $system in this installation is damaged; install the agent-guard plugin again" ;;
+  126 | 127) why="there is no program for $system in this installation; install the agent-guard plugin again, or build the program with scripts/build-program.sh" ;;
+  *) why="the program ended with status $code" ;;
+esac
+why="agent-guard: the check did not finish: $why"
+echo "$why" >&2
+# A host that cannot write its whole input may ignore the answer and run the
+# tool. The answer does not wait for a host that keeps the input open.
+if [ "$1:$2" != claude:hook-post-tool ]; then
+  # A shell gives a command behind `&` no input of its own accord.
+  { PATH=/usr/bin:/bin:/run/current-system/sw/bin cat <&3 >/dev/null & } 2>/dev/null 3<&0
+fi
+case $1:$2 in
+  *:hook-stop | *:hook-session-start)
+    printf '{"systemMessage":"%s"}\n' "$why"
+    exit 0
+    ;;
+  *:hook-post-tool-failure)
+    printf '{"hookSpecificOutput":{"hookEventName":"PostToolUseFailure","additionalContext":"%s"}}\n' \
+      "$why. The output of this failed call may hold a secret value: do not repeat it."
+    exit 0
+    ;;
+  claude:hook-post-tool)
+    # The host keeps the old result if the new one has the form of another tool.
+    # The input that no program took names the tool.
+    tool=$(PATH=/usr/bin:/bin:/run/current-system/sw/bin \
+      sed -n 's/.*"tool_name" *: *"\([A-Za-z0-9_-]*\)".*/\1/p')
+    case $tool in
+      Read) result='{"type":"text","file":{"filePath":"","content":"[REDACTED]","numLines":1,"startLine":1,"totalLines":1}}' ;;
+      Write) result='{"type":"create","filePath":"","content":"[REDACTED]","structuredPatch":[],"originalFile":null,"userModified":false}' ;;
+      Edit) result='{"filePath":"","oldString":"","newString":"[REDACTED]","originalFile":null,"structuredPatch":[],"userModified":false,"replaceAll":false}' ;;
+      Grep) result='{"mode":"content","numFiles":0,"filenames":[],"content":"[REDACTED]","numLines":0,"totalLines":0}' ;;
+      Glob) result='{"filenames":["[REDACTED]"],"durationMs":0,"numFiles":1,"truncated":false,"totalMatches":1,"countIsComplete":true}' ;;
+      mcp__*) result='[{"type":"text","text":"[REDACTED]"}]' ;;
+      # Most calls are shell commands.
+      *) result='{"stdout":"[REDACTED]","stderr":"","interrupted":false,"isImage":false,"noOutputExpected":false}' ;;
+    esac
+    printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s","updatedToolOutput":%s}}\n' \
+      "$why. The output of this tool is withheld." "$result"
+    ;;
+  codex:hook-post-tool)
+    printf '{"decision":"block","reason":"%s"}\n' "$why. The output of this tool is withheld."
+    ;;
+esac
+exit 2

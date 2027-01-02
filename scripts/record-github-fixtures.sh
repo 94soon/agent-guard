@@ -10,19 +10,6 @@ REPO=94soon/agent-guard
 OUT="$ROOT/tests/fixtures/github-api"
 mkdir -p "$OUT"
 
-# The tests read these fields of a workflow run; everything else is dropped.
-gh api "repos/$REPO/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=3" --jq '{
-  total_count,
-  workflow_runs: [.workflow_runs[] | {id, name, head_sha, head_branch, event, status,
-    conclusion, run_attempt, html_url, head_repository: {full_name: .head_repository.full_name}}]
-}' | jq . >"$OUT/actions-runs.json"
-
-# A dispatched run that failed, for tests/pr-dispatch.sh.
-gh run list -R "$REPO" --workflow native-platforms.yml --event workflow_dispatch --status failure \
-  --limit 1 --json databaseId,conclusion,url >"$OUT/dispatch-runs.json"
-gh run view -R "$REPO" "$(jq '.[0].databaseId' "$OUT/dispatch-runs.json")" --json conclusion,url,jobs \
-  | jq '.jobs |= map({name, conclusion, url})' >"$OUT/dispatch-run-view.json"
-
 # The pull_request runs and first-attempt jobs of one merged PR's head, for
 # tests/pr-ci-time.sh, which runs the run block of pr-ci-time.yml against them
 # (its assertions name this commit's times).
@@ -87,65 +74,22 @@ gh api "repos/$REPO/branches/main" --jq '{protection: {required_status_checks: {
   | jq . >"$OUT/release/main-branch.json"
 gh api "repos/$REPO/actions/runs?head_sha=$(jq -r '.[0].headSha' "$OUT/release/candidate-runs.json")&event=pull_request&per_page=100" \
   --jq '{workflow_runs: [.workflow_runs[] | {id, name, status, conclusion}]}' | jq . >"$OUT/release/pr-runs.json"
-# One failed attempt per gate step, a failure with no missing runner, and the
+# A failed attempt of a gate job, a failure with no missing runner, and the
 # release run.
 while read -r name id; do
   gh api "repos/$REPO/actions/runs/$id/attempts/1/jobs?per_page=100" \
     --jq '{jobs: [.jobs[] | {name, conclusion, steps: [.steps[] | {name, conclusion}]}]}' >"$OUT/release/jobs-$name.json"
 done <<RUNS
 shards 51227529072
-native-platforms 51121418068
-scope-gate 51121351952
-native-hook-core 51409473185
 real-failure 50994461457
 release $RELEASE_RUN
 RUNS
-
-# A complete measurement over the performance threshold, on release v3.22.6.
-# Artifacts expire: with these gone, choose another such run.
-PERFORMANCE_RUN=51530069908
-mkdir -p "$OUT/release/performance"
-gh api "repos/$REPO/actions/runs/$PERFORMANCE_RUN/attempts/1" \
-  --jq '{workflow_runs: [{id, head_sha, event, status, conclusion}]}' | jq . >"$OUT/release/performance/runs.json"
-gh api "repos/$REPO/actions/runs/$PERFORMANCE_RUN/attempts/1/jobs?per_page=100" \
-  --jq '[{jobs: [.jobs[] | {id, name, run_id, run_attempt, head_sha, status, conclusion, check_run_url}]}]' \
-  | jq . >"$OUT/release/performance/jobs.json"
-zip=$(mktemp)
-while read -r name id; do
-  gh api "repos/$REPO/actions/artifacts/$id/zip" >"$zip"
-  mkdir -p "$OUT/release/performance/$name"
-  for file in $(unzip -Z1 "$zip" | grep -E '^(verdict\.txt|source\.json|over-limit\.txt|.*confirmation\.json)$'); do
-    unzip -p "$zip" "$file" >"$OUT/release/performance/$name/$file"
-    case $file in *confirmation.json)
-      jq '{complete, passed, confirmed: [.confirmed[] | {host, name, latency_change_percent, cpu_change_percent}]}' \
-        "$OUT/release/performance/$name/$file" >"$zip.json"
-      mv "$zip.json" "$OUT/release/performance/$name/$file" ;;
-    esac
-  done
-done <<ARTIFACTS
-packaged-performance 17746237886
-instruction-count 17745056859
-ARTIFACTS
-rm -f "$zip"
 
 cat >"$OUT/README.txt" <<README
 Recorded GitHub API responses
 
 Recorded on $(date -u +%Y-%m-%d) by scripts/record-github-fixtures.sh from the
 public repository $REPO. Re-record by hand; CI never calls the API.
-
-actions-runs.json
-  Command: gh api 'repos/$REPO/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=3' --jq <filter>
-  Every row is a successful push run on main; suites patch the row they need.
-  Kept per run: id name head_sha head_branch event status conclusion
-  run_attempt html_url head_repository.full_name; and total_count.
-  Removed: every other field (actor, repository, pull_requests, API URLs,
-  timestamps, check suite ids).
-
-dispatch-runs.json, dispatch-run-view.json
-  Commands: gh run list --workflow native-platforms.yml --event workflow_dispatch
-  --status failure --limit 1 --json databaseId,conclusion,url; gh run view <id>
-  --json conclusion,url,jobs (jobs cut to name, conclusion, url).
 
 pr-ci-time/runs.json, pr-ci-time/jobs-<run id>.json
   Commands: gh api 'repos/$REPO/actions/runs?head_sha=$PR_CI_SHA&event=pull_request&per_page=100'
@@ -167,10 +111,6 @@ release/
                        (id, name, status, conclusion)
   jobs-<case>.json     gh api 'repos/$REPO/actions/runs/<id>/attempts/1/jobs?per_page=100'
                        (job name, conclusion and steps cut to name, conclusion)
-  performance/         run $PERFORMANCE_RUN, attempt 1, whose measurement was complete and over the
-                       threshold: gh api 'repos/$REPO/actions/runs/<id>/attempts/1' and '.../jobs',
-                       and the files release-performance.sh reads of its artifacts (each
-                       confirmation cut to its confirmed rows)
 
 Suites that need other values (a failed or foreign run, a chosen commit) patch
 these rows with jq. A response the real API cannot produce sits beside its

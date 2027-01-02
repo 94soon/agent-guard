@@ -1,23 +1,20 @@
 #!/bin/sh
-# scripts/release.sh stops on a bad argument, an unknown check state or a
-# hash mismatch, never dispatches or merges before its preflight passes, reruns
-# only a runner shortage, and continues a release that stopped at any step.
-# gh is a stub over a small model of a release; job lists, required checks and
-# held runs are recorded responses (tests/fixtures/github-api/release).
+# scripts/release.sh stops on a bad argument or an unknown check state, never
+# dispatches or merges before its preflight passes, reruns only a runner
+# shortage, and continues a release that stopped at any step. gh is a stub over
+# a small model of a release; job lists, required checks and held runs are
+# recorded responses (tests/fixtures/github-api/release).
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 case_dir=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-release-script.XXXXXX")
 trap 'rm -rf "$case_dir"' EXIT INT TERM
 
-# A tiny repository that holds the script, a pinned file and the plugin version.
+# A tiny repository that holds the script, the workflows and the plugin version.
 repo="$case_dir/repo"
-mkdir -p "$repo/scripts" "$repo/native/hook-core" "$repo/plugins/agent-guard/bin" \
-  "$repo/plugins/agent-guard/.claude-plugin" "$case_dir/bin"
+mkdir -p "$repo/scripts" "$repo/.github" "$repo/plugins/agent-guard/.claude-plugin" "$case_dir/bin"
 cp "$ROOT/scripts/release.sh" "$ROOT/scripts/collecting-steps.awk" "$repo/scripts/"
-mkdir "$repo/.github"
-cp -R "$ROOT/.github/workflows" "$ROOT/.github/scripts" "$repo/.github/"
-printf 'cli\n' >"$repo/plugins/agent-guard/bin/agent-guard"
-(cd "$repo" && shasum -a 256 plugins/agent-guard/bin/agent-guard >native/hook-core/reviewed-cli.sha256 && git init -q)
+cp -R "$ROOT/.github/workflows" "$repo/.github/"
+git -C "$repo" init -q
 # main_at VERSION: the checkout and main are at a commit of this version.
 main_at() {
   printf '{"version":"%s"}\n' "$1" >"$repo/plugins/agent-guard/.claude-plugin/plugin.json"
@@ -86,14 +83,7 @@ case " $* " in
     if has merged && [ "${STUB_PUBLISH:-1}" = 1 ]; then echo "[$(look 2001)]"; else echo '[]'; fi | emit ;;
   *" run list "*" --branch "*)
     { for id in 1101 1102; do look "$id"; done; echo '{"databaseId":1100,"status":"completed","conclusion":"failure","old":1}'; } \
-      | jq -sc 'map(. + {headSha: (if .old then "older" else "ba6a52e87793467257599610d5baa60e4de039d0" end), workflowName: (if .databaseId == 1101 then env.STUB_WORKFLOW else null end // "workflow \(.databaseId)")})' | emit ;;
-  # The recorded measurement; $STUB_VERDICT replaces the verdict it left.
-  *"/performance.yml/runs?"*) emit <"$FIXTURES/performance/runs.json" ;;
-  *"/jobs?filter=all"*) emit <"$FIXTURES/performance/jobs.json" ;;
-  *" run download "*)
-    while [ "$1" != --name ]; do shift; done
-    cp -R "$FIXTURES/performance/$2" "$4"
-    [ -z "${STUB_VERDICT:-}" ] || printf '%s\n' "$STUB_VERDICT" >"$4/verdict.txt" ;;
+      | jq -sc 'map(. + {headSha: (if .old then "older" else "ba6a52e87793467257599610d5baa60e4de039d0" end), workflowName: "workflow \(.databaseId)"})' | emit ;;
   *" run view "*)
     case " $* " in
       *" attempt "*) printf '{"attempt":%s}' "$(cat "$STUB_STATE/attempt-$3" 2>/dev/null || echo 1)" | emit ;;
@@ -159,6 +149,12 @@ expect() { # NAME COMMAND...
   shift
   if "$@"; then printf 'ok - %s\n' "$name"; else printf 'not ok - %s:\n%s\n' "$name" "$(cat "$STUB_CALLS")"; failed=1; fi
 }
+# recorded NAME: a recorded job list, with the names that the steps have now.
+recorded() {
+  jq '(.jobs[].steps[].name) |= ({
+    "Require every test shard to pass": "Require the tests to pass",
+    "Wait for candidate checks and measurement": "Wait for the checks"}[.] // .)' "$FIXTURES/jobs-$1.json"
+}
 # reset_state RELEASE_RUN_STATE [JOBS]: no release has started; candidate run
 # 1101 failed with the recorded JOBS, if named, and 1102 is still running.
 reset_state() {
@@ -168,10 +164,10 @@ reset_state() {
   printf 'completed success\n' >"$STUB_STATE/run-2001"
   printf 'completed success\n' >"$STUB_STATE/run-1101"
   printf 'in_progress \ncompleted success\n' >"$STUB_STATE/run-1102"
-  cp "$FIXTURES/jobs-release.json" "$STUB_STATE/jobs-1001.json"
+  recorded release >"$STUB_STATE/jobs-1001.json"
   [ -z "${2:-}" ] || {
     printf 'completed failure\n' >"$STUB_STATE/run-1101"
-    cp "$FIXTURES/jobs-$2.json" "$STUB_STATE/jobs-1101.json"
+    recorded "$2" >"$STUB_STATE/jobs-1101.json"
   }
 }
 # jobs_1101 JQ: change the job list of candidate run 1101.
@@ -197,67 +193,42 @@ touch "$STUB_STATE/dispatched"
 check 'preflight names an open release PR' 0 'continuing the unfinished release: a release PR is open' sh "$release" patch --preflight
 check 'a bump that does not fit the open release PR halts' 1 'v3.22.2, which is not a minor release' sh "$release" minor
 
-# A runner shortage, as recorded from four runs.
+# A runner shortage.
 forbidden=
-for jobs in shards scope-gate native-platforms native-hook-core; do
-  reset_state 'completed failure' "$jobs"
-  check "a runner shortage is rerun ($jobs)" 0 'tag: v3.22.2' sh "$release" patch
-  expect "the release run is rerun after the candidate ($jobs)" \
-    awk '/^run rerun 1101/ { first = NR } /^run rerun 1001/ { last = NR } END { exit !(first && last > first) }' "$STUB_CALLS"
-done
-# The last shortage run approved the held runs: exactly those of the workflows
-# that hold a required check of main.
+reset_state 'completed failure' shards
+check 'a runner shortage is rerun' 0 'tag: v3.22.2' sh "$release" patch
+expect 'the release run is rerun after the candidate' \
+  awk '/^run rerun 1101/ { first = NR } /^run rerun 1001/ { last = NR } END { exit !(first && last > first) }' "$STUB_CALLS"
+# That run approved the held runs: exactly those of the workflows that hold a
+# required check of main. CI has the check that the performance workflow had
+# when these were recorded.
 jq -r '.[] | .name' "$FIXTURES/required-checks.json" | sort >"$case_dir/recorded"
 jq -r '.protection.required_status_checks.contexts[]' "$FIXTURES/main-branch.json" | sort >"$case_dir/required"
 expect 'the recorded pull request reports every required check' cmp -s "$case_dir/recorded" "$case_dir/required"
-jq -r '.[].workflow' "$FIXTURES/required-checks.json" | sort -u >"$case_dir/want"
+jq -r '.[].workflow | sub("^Performance evidence$"; "CI")' "$FIXTURES/required-checks.json" | sort -u >"$case_dir/want"
 sed -n 's|.*/runs/\([0-9]*\)/approve$|\1|p' "$STUB_CALLS" | while read -r id; do
   jq -r --argjson id "$id" '.workflow_runs[] | select(.id == $id) | .name' "$FIXTURES/pr-runs.json"
 done | sort >"$case_dir/approved"
 expect 'every held run with a required check is approved' cmp -s "$case_dir/want" "$case_dir/approved"
 
-# A complete measurement over the performance threshold is a warning that names
-# its numbers, and is not measured again.
-export STUB_WORKFLOW='Performance evidence'
-forbidden='^run rerun 1101'
-reset_state 'completed failure' real-failure
-check 'a performance threshold warns with its numbers' 0 \
-  'warning: Threshold exceeded .*runs/51530069908 (.*legacy claude/small-clean: latency +11.9%, CPU +0.3%' sh "$release" patch
-expect 'and the release goes on after the warning' grep -q '^pr merge 120 ' "$STUB_CALLS"
-reset_state 'completed failure' real-failure
-check 'the API limit during the look at the numbers is waited for' 0 'tag: v3.22.2' \
-  env STUB_LIMIT='*/performance.yml/runs*' sh "$release" patch
-
 # Anything else halts, and the candidate is not rerun.
 forbidden='^(run rerun|pr merge)'
-reset_state 'completed failure' real-failure
-check 'a broken measurement halts' 1 'HALT: candidate run 1101 ' env STUB_VERDICT=measurement_error sh "$release" patch
-reset_state 'completed failure' real-failure
-check 'a measurement that GitHub does not return halts' 1 'HALT: candidate run 1101 ' \
-  env STUB_FAIL='run download *' STUB_FAIL_AT=1 sh "$release" patch
-unset STUB_WORKFLOW
 reset_state 'completed failure' real-failure
 check 'a failure without a missing runner halts' 1 'HALT: candidate run 1101 .*no job was cancelled without a runner' sh "$release" patch
 reset_state 'completed failure' shards
 jobs_1101 '.jobs += [{"name":"Shard","conclusion":"failure","steps":[{"name":"Run tests","conclusion":"failure"}]}]'
 check 'a failed test beside a missing runner halts' 1 'HALT: candidate run 1101 .*(Shard)' sh "$release" patch
-for job in 'Native hook core build' 'Native hook core part'; do
-  reset_state 'completed failure' native-hook-core
-  jobs_1101 '(.jobs[] | select(.name | startswith("'"$job"'"))) |=
-    (.conclusion = "failure" | .steps = [{name: "Run tests", conclusion: "failure"}])'
-  check "a failure beside a missing runner halts ($job)" 1 "HALT: candidate run 1101 .*($job [^,]*)\$" sh "$release" patch
-done
-reset_state 'completed failure' native-hook-core
-jobs_1101 '(.jobs[] | select(.name == "Native hook core (aarch64-apple-darwin)").steps) += [{name: "Merge the parts'"'"' reports", conclusion: "failure"}]'
-check 'a job that also fails outside its collecting step halts' 1 'HALT: candidate run 1101 .*(Native hook core (aarch64-apple-darwin))$' sh "$release" patch
-reset_state 'completed failure' scope-gate
-jobs_1101 '(.jobs[].steps[] | select(.conclusion == "failure").name) = "Another step"'
-check 'a gate job that fails in another step halts' 1 'HALT: candidate run 1101 .*(Gitleaks helper gate)' sh "$release" patch
+reset_state 'completed failure' shards
+jobs_1101 '(.jobs[] | select(.name == "Test (macos-latest)").steps) += [{name: "Another step", conclusion: "failure"}]'
+check 'a job that also fails outside its collecting step halts' 1 'HALT: candidate run 1101 .*(Test (macos-latest))$' sh "$release" patch
+reset_state 'completed failure' shards
+jobs_1101 '(.jobs[] | select(.name == "Test (ubuntu-latest)").steps[] | select(.conclusion == "failure").name) = "Another step"'
+check 'a gate job that fails in another step halts' 1 'HALT: candidate run 1101 .*(Test (ubuntu-latest))$' sh "$release" patch
 reset_state 'completed failure' shards
 echo 10 >"$STUB_STATE/attempt-1101"
 check 'a run out of attempts halts' 1 'HALT: run 1101 still fails after 10 attempts' sh "$release" patch
 reset_state 'completed failure'
-jq '(.jobs[].steps[] | select(.conclusion == "failure").name) = "Another step"' "$FIXTURES/jobs-release.json" >"$STUB_STATE/jobs-1001.json"
+recorded release | jq '(.jobs[].steps[] | select(.conclusion == "failure").name) = "Another step"' >"$STUB_STATE/jobs-1001.json"
 check 'a release run that fails in another step halts' 1 'HALT: release run 1001 failed (verify: Another step)' sh "$release" patch
 
 enter_lane() { # NAME: a lane has its own checkout, calls and state
@@ -372,11 +343,6 @@ reset_state 'completed success'
 printf '%s\n' "$STUB_MAIN" >"$STUB_STATE/dispatched"
 main_at 3.22.1
 check 'a continued release PR behind main halts' 1 "$moved" sh "$release" patch
-
-forbidden='^(workflow run|pr merge|run rerun)'
-reset_state 'completed success'
-printf 'changed\n' >"$repo/plugins/agent-guard/bin/agent-guard"
-check 'a hash mismatch halts' 1 'reviewed-cli.sha256 does not match' sh "$release" patch --preflight
 
 # The script must not push, tag, force or bypass checks.
 if grep -nE 'git +(push|tag)|--force|--admin|--no-verify' "$ROOT/scripts/release.sh" >/dev/null; then

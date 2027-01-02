@@ -2,11 +2,11 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash|apply_patch|Agent|Task|mcp__.*",
+        "matcher": "Bash|apply_patch|Agent|Task|mcp__.*|.*(spawn_agent|send_input|send_message|followup_task)$",
         "hooks": [
           {
             "type": "command",
-            "command": "sh -c 'r=${PLUGIN_ROOT:-}; [ -n \"$r\" ] && for q in \"$r\" \"${r%/*}/current\" \"${r%/*}\"/[0-9]*.[0-9]*.[0-9]*; do [ -f \"$q/hooks/launch.sh\" ] && exec sh \"$q/hooks/launch.sh\" codex hook-pre-tool \"$r\"; done; while read -r l; do :; done; m=${AGENT_GUARD_INFRA_FAILURE_MODE:-}; case $m:hook-pre-tool in closed:*) ;; *:hook-s*) m=open ;; *) m=unset ;; esac; a=blocking; [ $m = open ] && a=continuing; echo \"agent-guard: PLUGIN_ROOT env not set or no hook launcher was found; $a because AGENT_GUARD_INFRA_FAILURE_MODE=$m\" >&2; [ $m = open ] && exit 0; exit 2'",
+            "command": "sh -c 'r=${PLUGIN_ROOT:-}; [ -f \"$r/hooks/run\" ] || r=${r%/*}/current; [ -f \"$r/hooks/run\" ] && set -- codex hook-pre-tool \"$r\" && . \"$r/hooks/run\"; cat >/dev/null; echo \"agent-guard: the plugin is not where PLUGIN_ROOT says, so nothing was checked; start a new session or install the plugin again\" >&2; exit 2'",
             "timeout": 60,
             "statusMessage": "agent-guard: checking tool call"
           }
@@ -15,11 +15,11 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "Bash|apply_patch|Agent|Task|mcp__.*",
+        "matcher": "Bash|apply_patch|Agent|Task|mcp__.*|.*(spawn_agent|send_input|send_message|followup_task)$",
         "hooks": [
           {
             "type": "command",
-            "command": "sh -c 'r=${PLUGIN_ROOT:-}; [ -n \"$r\" ] && for q in \"$r\" \"${r%/*}/current\" \"${r%/*}\"/[0-9]*.[0-9]*.[0-9]*; do [ -f \"$q/hooks/launch.sh\" ] && exec sh \"$q/hooks/launch.sh\" codex hook-post-tool \"$r\"; done; while read -r l; do :; done; m=${AGENT_GUARD_INFRA_FAILURE_MODE:-}; case $m:hook-post-tool in closed:*) ;; *:hook-s*) m=open ;; *) m=unset ;; esac; a=blocking; [ $m = open ] && a=continuing; echo \"agent-guard: PLUGIN_ROOT env not set or no hook launcher was found; $a because AGENT_GUARD_INFRA_FAILURE_MODE=$m\" >&2; [ $m = open ] && exit 0; exit 2'",
+            "command": "sh -c 'r=${PLUGIN_ROOT:-}; [ -f \"$r/hooks/run\" ] || r=${r%/*}/current; [ -f \"$r/hooks/run\" ] && set -- codex hook-post-tool \"$r\" && . \"$r/hooks/run\"; cat >/dev/null; echo \"agent-guard: the plugin is not where PLUGIN_ROOT says, so nothing was checked; start a new session or install the plugin again\" >&2; exit 2'",
             "timeout": 20,
             "statusMessage": "agent-guard: scanning tool output"
           }
@@ -32,7 +32,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh -c 'r=${PLUGIN_ROOT:-}; [ -n \"$r\" ] && for q in \"$r\" \"${r%/*}/current\" \"${r%/*}\"/[0-9]*.[0-9]*.[0-9]*; do [ -f \"$q/hooks/launch.sh\" ] && exec sh \"$q/hooks/launch.sh\" codex hook-stop \"$r\"; done; while read -r l; do :; done; m=${AGENT_GUARD_INFRA_FAILURE_MODE:-}; case $m:hook-stop in closed:*) ;; *:hook-s*) m=open ;; *) m=unset ;; esac; a=blocking; [ $m = open ] && a=continuing; echo \"agent-guard: PLUGIN_ROOT env not set or no hook launcher was found; $a because AGENT_GUARD_INFRA_FAILURE_MODE=$m\" >&2; [ $m = open ] && exit 0; exit 2'",
+            "command": "sh -c 'r=${PLUGIN_ROOT:-}; [ -f \"$r/hooks/run\" ] || r=${r%/*}/current; [ -f \"$r/hooks/run\" ] && set -- codex hook-stop \"$r\" && . \"$r/hooks/run\"; cat >/dev/null; echo \"agent-guard: the plugin is not where PLUGIN_ROOT says, so nothing was checked; start a new session or install the plugin again\" >&2; exit 0'",
             "timeout": 20,
             "statusMessage": "agent-guard: scanning changes"
           }
@@ -45,7 +45,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh -c 'r=${PLUGIN_ROOT:-}; [ -n \"$r\" ] && for q in \"$r\" \"${r%/*}/current\" \"${r%/*}\"/[0-9]*.[0-9]*.[0-9]*; do [ -f \"$q/hooks/launch.sh\" ] && exec sh \"$q/hooks/launch.sh\" codex hook-session-start \"$r\"; done; while read -r l; do :; done; m=${AGENT_GUARD_INFRA_FAILURE_MODE:-}; case $m:hook-session-start in closed:*) ;; *:hook-s*) m=open ;; *) m=unset ;; esac; a=blocking; [ $m = open ] && a=continuing; echo \"agent-guard: PLUGIN_ROOT env not set or no hook launcher was found; $a because AGENT_GUARD_INFRA_FAILURE_MODE=$m\" >&2; [ $m = open ] && exit 0; exit 2'",
+            "command": "sh -c 'r=${PLUGIN_ROOT:-}; [ -f \"$r/hooks/run\" ] || r=${r%/*}/current; [ -f \"$r/hooks/run\" ] && set -- codex hook-session-start \"$r\" && . \"$r/hooks/run\"; cat >/dev/null; echo \"agent-guard: the plugin is not where PLUGIN_ROOT says, so nothing was checked; start a new session or install the plugin again\" >&2; exit 0'",
             "timeout": 5,
             "statusMessage": "agent-guard: checking setup"
           }
@@ -58,7 +58,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh -c 'r=${PLUGIN_ROOT:-}; [ -n \"$r\" ] && for q in \"$r\" \"${r%/*}/current\" \"${r%/*}\"/[0-9]*.[0-9]*.[0-9]*; do [ -f \"$q/hooks/launch.sh\" ] && exec sh \"$q/hooks/launch.sh\" codex hook-user-prompt \"$r\"; done; while read -r l; do :; done; m=${AGENT_GUARD_INFRA_FAILURE_MODE:-}; case $m:hook-user-prompt in closed:*) ;; *:hook-s*) m=open ;; *) m=unset ;; esac; a=blocking; [ $m = open ] && a=continuing; echo \"agent-guard: PLUGIN_ROOT env not set or no hook launcher was found; $a because AGENT_GUARD_INFRA_FAILURE_MODE=$m\" >&2; [ $m = open ] && exit 0; exit 2'",
+            "command": "sh -c 'r=${PLUGIN_ROOT:-}; [ -f \"$r/hooks/run\" ] || r=${r%/*}/current; [ -f \"$r/hooks/run\" ] && set -- codex hook-user-prompt \"$r\" && . \"$r/hooks/run\"; cat >/dev/null; echo \"agent-guard: the plugin is not where PLUGIN_ROOT says, so nothing was checked; start a new session or install the plugin again\" >&2; exit 2'",
             "timeout": 10,
             "statusMessage": "agent-guard: scanning prompt"
           }

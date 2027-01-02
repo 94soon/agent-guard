@@ -60,7 +60,7 @@ brew install JeongJaeSoon/tap/agent-guard</pre>
 <p data-panel="codex" hidden>ターミナルに貼り付けると、GitHubから直接インストールされます</p>
 <p data-panel="codex" hidden>Codexは、hookを確認して信頼した後にのみ実行します。</p>
 <p data-panel="brew" hidden>CLIのみ入ります。エージェントの保護にはプラグインも必要です</p>
-<p>macOS（Apple silicon）、Linux（x64・arm64）対応。MITライセンス、無料。</p>
+<p>macOS、Linux（x64・arm64）対応。MITライセンス、無料。</p>
 </div>
 </div>
 </div>
@@ -71,7 +71,7 @@ brew install JeongJaeSoon/tap/agent-guard</pre>
 <div class="checks">
 <div><h3>ツールの実行前</h3><p>保護されたパスを読もうとするコマンドを、実行前に止めます。</p><p class="result"><code>cat .env</code> <b>ブロック</b></p></div>
 <div><h3>モデルが出力を見る前</h3><p>対応するツールの出力から、秘密情報らしい値をマスクします。</p><p class="result"><code>password=hunter2</code> <b>マスク</b></p></div>
-<div><h3>ファイルの変更後</h3><p>エージェントが変更したファイルをgitleaksで検査します。</p><p class="result"><code>Edit, Write, apply_patch</code> <b>検査</b></p></div>
+<div><h3>ファイルの変更後</h3><p>エージェントが変更したファイルから秘密の値を探します。</p><p class="result"><code>Edit, Write, apply_patch</code> <b>検査</b></p></div>
 <div><h3>Gitに入る前</h3><p>ステージングされた行を検査し、検査を飛ばすオプションは拒否します。</p><p class="result"><code>git commit --no-verify</code> <b>拒否</b></p></div>
 </div>
 </section>
@@ -89,12 +89,11 @@ brew install JeongJaeSoon/tap/agent-guard</pre>
 <section class="wrap section">
 <h2>インストール後にすること</h2>
 <div class="steps">
-<div><h3>ガイドに沿って設定する</h3><p>エージェントを再起動し、次のコマンドを入力してください。<code>jq</code> や <code>gitleaks</code> がなければ、許可を得てからインストールします。設定が終わるまでは、普通のコマンドもブロックされることがあります。</p><pre># Claude Code
-/agent-guard:setup-agent-guard
+<div><h3>ガイドに沿って設定する</h3><p>エージェントを再起動し、次のコマンドを入力してください。hookが動くことを確認します。<code>git</code> のほかにインストールするものはありません。<code>/doctor</code> だけだとClaude Codeが自分自身を点検するので、名前は全部入力してください。</p><pre># Claude Code
+/agent-guard:doctor
 # Codex
-$agent-guard:setup-agent-guard</pre></div>
-<div><h3>本当に止まるか確かめる</h3><p>この無害なコマンドの実行をエージェントに頼んでください。文字が出力される前にブロックされれば正常です。</p><pre>printf '%s\n' \
-  'AGENT_GUARD_LIVE_PRE_TOOL_PROBE'</pre></div>
+$agent-guard:doctor</pre></div>
+<div><h3>本当に止まるか確かめる</h3><p>この無害なコマンドの実行をエージェントに頼んでください。存在しないファイルですが、実行前にブロックされれば正常です。</p><pre>cat agent-guard-probe.pem</pre></div>
 </div>
 <div class="more">
 <p><b>人によるコミットとCIも守るには、</b>pre-commit hookとGitHub Actionを追加してください。プラグインを通らないコミットも検査します。</p>
@@ -106,13 +105,13 @@ $agent-guard:setup-agent-guard</pre></div>
 <div class="wrap scope">
 <div>
 <h2>検査は自分のマシンの中で<wbr>完結します</h2>
-<p>アカウントの作成は不要で、利用状況も収集しません。既定の設定では、すべての処理がローカルで行われます。</p>
-<p>秘密情報の検査を実行できなかったときは、安全とは見なしません。既定でブロックし、何が失敗したかと直し方を示します。</p>
+<p>アカウントの作成は不要で、利用状況も収集しません。外部には何も送りません。</p>
+<p>秘密情報の検査を実行できなかったときは、安全とは見なしません。ブロックし、何が失敗したかと直し方を示します。</p>
 </div>
 <div>
 <h2>これらの代わりにはなりません</h2>
 <p>多層防御の一つです。GitHub Secret Scanning、Push Protection、コードレビューは引き続き使ってください。秘密情報の保管庫や鍵のローテーションツールでもありません。</p>
-<p>WindowsとIntel Macには対応していません。検査が届かない経路は<a href="https://github.com/94soon/agent-guard/blob/main/docs/integrations.md#limits-and-backstops">既知の制限</a>にまとめています。</p>
+<p>Windowsには対応していません。検査が届かない経路は<a href="https://github.com/94soon/agent-guard/blob/main/docs/integrations.md#limits-and-backstops">既知の制限</a>にまとめています。</p>
 </div>
 </div>
 </section>

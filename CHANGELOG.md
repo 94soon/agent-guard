@@ -1,3 +1,23 @@
+## Unreleased
+
+- 바뀐 동작: 셸 스크립트로 된 검사를 Rust 프로그램 하나로 바꿨습니다. macOS(Apple silicon, Intel)와 Linux(x86_64, arm64)에서 Claude Code와 Codex의 모든 훅, Git 훅, GitHub Action, CLI가 같은 프로그램으로 판정합니다. `gitleaks`와 `jq`는 필요 없습니다. 옮기는 법은 [설치 안내](https://github.com/94soon/agent-guard/blob/main/docs/installation.ko.md#moving-to-version-40)에 있습니다. (94S-4064, 94S-4022)
+  - 먼저 할 일: 정책 묶음(policy pack)이나 `AGENT_GUARD_PII_HOOK_MODE`가 남아 있으면 그 검사가 보던 호출이 막힙니다. `agent-guard rules check`가 옮기는 법을 알려 줍니다. Codex에서는 훅을 한 번 다시 신뢰해야 합니다. 셸 연동을 쓰면 `agent-guard setup-shell`을 한 번 다시 실행하세요.
+  - 되돌아가기 전에 할 일: 4.0에서 새로 생긴 설정이 설정 파일에 남아 있으면 옛 릴리스가 모든 호출을 막습니다. 지울 설정과 순서는 [설치 안내](https://github.com/94soon/agent-guard/blob/main/docs/installation.ko.md#going-back-to-an-older-release)에 있습니다.
+  - 보호 파일: 명령을 읽어 낱말마다 맡은 역할로 판정합니다. 파일을 여는 자리면 막고, 검색어나 커밋 메시지 같은 글이면 통과하고, 읽지 못하면 막습니다. 명령의 폴더 옵션(`-C` 등)을 프로그램과 같은 방식으로 읽습니다. 폴더 검색은 보호 파일을 빼고 실행합니다. 이름의 대소문자가 달라도 같은 이름으로 보고, 보호 파일이 있는 폴더에서 `cat *`처럼 읽는 것도 막습니다. 뒤의 둘은 `AGENT_GUARD_DENY_ANY_CASE=off`, `AGENT_GUARD_DENY_GLOB_READS=off`로 끕니다.
+  - 끝나지 않은 검사는 막습니다. `AGENT_GUARD_INFRA_FAILURE_MODE`는 없어졌습니다.
+  - 차단 메시지의 첫 줄은 `agent-guard: blocked; reason=<이유>; retry=<다시 할 수 있는지>`입니다. 이유는 여덟 가지입니다. 저장소의 검사를 끄는 커밋과 푸시는 `checks_off`입니다.
+  - 회사와 개인이 규칙을 더할 수 있습니다. `rules.toml`은 명령, 도구, 파일마다 막기, 묻기, 알리기를 정하고, `secrets.toml`은 찾을 비밀 값을 정합니다. `agent-guard rules check 폴더 --try '명령'`으로 쓰기 전에 시험합니다.
+  - 바뀐 파일의 검사는 변경이 많은 저장소에서도 빨리 답합니다. 비밀 값이 없던 파일의 해시를 상태 폴더의 `checked-files`에 일주일 동안 두고, 내용이나 규칙, 설정이 달라진 파일만 다시 찾습니다. 글이나 경로는 남기지 않으며, 사용자가 지우면 다음 검사가 전부 다시 봅니다. 에이전트는 여기에 쓰거나 지울 수 없습니다.
+  - 이름이 비밀을 뜻하는 환경 변수(`API_TOKEN`, `DB_PASSWORD` 등)의 값은 모양과 상관없이 도구 출력에서 가립니다. 짧은 값, 흔한 낱말, 경로는 가리지 않습니다. `/`로 시작하고 `+`나 `=`가 없는 값은 키라도 경로로 봅니다. Claude Code에서 실패한 호출의 출력은 바꿀 수 없으므로, 경고가 변수의 이름을 알리고 키를 바꾸라고 말합니다. 실수로 새는 것을 줄이는 기능이고 모두 막지는 못합니다. [가리지 못하는 것](https://github.com/94soon/agent-guard/blob/main/docs/configuration.md#values-of-secret-variables)을 확인하세요. 끄려면 개인 설정 파일에 `AGENT_GUARD_KNOWN_VALUE_REDACT=off`를 적습니다. `node`, `deno`, `bun`에 준 코드에서 이런 변수가 있는지 확인하거나 값을 화면에 그대로 보이는 것은 통과하고, 보인 값은 출력에서 가립니다. `fetch`나 `writeFileSync`처럼 아는 방법으로 값을 보내거나 파일에 쓰면 막습니다. 다른 언어의 코드는 판정이 다를 수 있습니다. (94S-4206, 94S-4244)
+  - 비밀을 뜻하는 이름 뒤에 온 보통 글을 비밀 값으로 보지 않습니다. 코드의 함수 호출과 타입, 화살표 함수의 매개변수, 환경 변수와 Kubernetes Secret의 이름, `your-api-key-here` 같은 자리 표시, API 경로, 티켓 번호로 시작하는 문장, 패키지 버전이 그렇습니다. (94S-4244)
+  - Codex에서 다른 에이전트에게 글을 넘기는 호출(`spawn_agent`, `send_input`, `send_message`, `followup_task`)의 입력과 결과를 Claude Code의 `Agent`처럼 검사합니다. Codex가 글을 암호화해 넘기면 읽을 수 없습니다. (94S-4064)
+  - Linux의 비밀 저장소에서 값을 출력하는 `secret-tool lookup`, `secret-tool search`, `keyctl pipe`, `keyctl print`, `keyctl read`를 macOS의 `security find-generic-password`처럼 막습니다. 저장하거나 이름을 보는 명령은 지나갑니다. (94S-4064)
+  - 이름이 비밀을 뜻하는 환경 변수의 값을 `nc`, `ncat`, `netcat`, `socat`, `telnet`, `openssl s_client`, `mail`이나 `/dev/tcp`, `/dev/udp`로 보내는 명령을 `curl`로 보내는 것처럼 막습니다. 포트가 열렸는지 보거나 비밀이 아닌 글을 보내는 명령은 지나갑니다. (94S-4064)
+  - 설정이 15개로 줄었습니다. 없어진 설정은 세션을 시작할 때 이름을 알려 주고 무시합니다.
+  - `AGENT_GUARD_DENY_BASH_PATTERNS`의 파일은 내장 검사를 대신하지 않고 더해집니다. 가린 보기의 표시는 `[MASKED]`에서 `[REDACTED]`로 바뀌었습니다.
+  - 설정을 돕던 플러그인 스킬의 이름이 `doctor`로 바뀌었습니다. Claude Code에서는 `/agent-guard:doctor`, Codex에서는 `$agent-guard:doctor`로 부릅니다. 하는 일은 같고, 옛 이름은 없어졌습니다.
+  - 없앤 동작(Removed): `setup --install`, `setup --install-gitleaks-helper`, `checksum`, `agent-guard plugin …`, 컨테이너 보호, 이름 가리기(`KEY_NAME_REDACT`), 쓰기 제안(`WRITE_SECRET_MODE`), 정책 묶음의 `read` 예외와 `value_shape` 예외.
+
 ## v3.23.0 - 2026-12-27
 
 - 폐기 예정: 다음 메이저 버전에서 아래 기능이 빠지거나 바뀝니다. 켜 둔 기능이 있으면 세션을 시작할 때 버전마다 한 번 알리고, 없으면 아무것도 나오지 않습니다. 이번 릴리스의 판정과 가리기는 그대로입니다. 옮기는 법은 [설치 안내](https://github.com/94soon/agent-guard/blob/main/docs/installation.ko.md#before-the-next-major-version)에 있습니다. (94S-4065)

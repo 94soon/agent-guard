@@ -1,0 +1,7 @@
+interface:
+  display_name: "Agent Guard Doctor"
+  short_description: "Verify Agent Guard setup and live hooks"
+  default_prompt: "Use $agent-guard:doctor to check the plugin's own Agent Guard program, confirm Codex hook trust, and prove live protection."
+
+policy:
+  allow_implicit_invocation: false

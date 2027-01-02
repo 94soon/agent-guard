@@ -1,0 +1,23 @@
+name: Build the program
+description: >-
+  Builds the agent-guard program. A checkout has none: only the commit of a
+  release tag holds the built programs.
+
+inputs:
+  platform:
+    description: What `uname -sm` prints on the computer that is to run it. The runner's own when empty.
+    default: ""
+  folder:
+    description: The folder that gets the program. The plugin's libexec when empty.
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        PLATFORM: ${{ inputs.platform }}
+        FOLDER: ${{ inputs.folder }}
+      run: |
+        rustup toolchain install 1.85.1 --profile minimal
+        sh scripts/build-program.sh "${PLATFORM:-$(uname -sm)}" ${FOLDER:+"$FOLDER"}

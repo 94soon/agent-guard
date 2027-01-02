@@ -1,466 +1,121 @@
-#!/usr/bin/env sh
-set -eu
-
-ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
-PLUGIN_ROOT="$ROOT/plugins/agent-guard"
-tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-layout.XXXXXX")
-trap 'rm -rf "$tmpdir"' EXIT INT TERM
-
+#!/bin/sh
+# Checks the files of the plugin that a host reads: the manifests, the hook
+# commands, the skills and commands, the disclosures, and the release archive.
+set -u
+cd "$(dirname -- "$0")/.." || exit 1
+P=plugins/agent-guard
+work=$(mktemp -d "${TMPDIR:-/tmp}/agent-guard-layout.XXXXXX") || exit 1
+trap 'rm -rf "$work"' EXIT HUP INT TERM
 failures=0
-run_codex=0
-run_claude=0
-run_marketplace=0
-run_archive=0
-run_disclosures=0
 
-usage() {
-  printf 'usage: %s [--all|--codex|--claude|--marketplace|--archive|--disclosures]\n' "$0" >&2
-}
-
-ok() {
-  printf 'ok: %s\n' "$1"
-}
-
-fail() {
-  printf 'not ok: %s\n' "$1" >&2
-  failures=$((failures + 1))
-}
-
-require_file() {
-  if [ -f "$1" ]; then
-    ok "$1 exists"
+# check NAME COMMAND...: the command says whether NAME holds.
+check() {
+  name=$1
+  shift
+  if "$@" >/dev/null 2>&1; then
+    printf 'ok: %s\n' "$name"
   else
-    fail "$1 exists"
+    printf 'not ok: %s\n' "$name" >&2
+    failures=$((failures + 1))
   fi
 }
-
-require_json() {
-  require_file "$1"
-  if [ -f "$1" ] && jq -e . "$1" >/dev/null; then
-    ok "$1 is valid JSON"
-  else
-    fail "$1 is valid JSON"
-  fi
+json() { # FILE FILTER [JQ-OPTION...]
+  file=$1 filter=$2
+  shift 2
+  jq -e "$@" "$filter" "$file"
 }
 
-contains_shell_variable_reference() {
-  value=$1
-  name=$2
-  pattern=$(printf '\\$\\{%s([^A-Za-z0-9_]|$)|\\$%s([^A-Za-z0-9_]|$)' "$name" "$name")
+version=$(sed -n 's/^version = "\([0-9]*\.[0-9]*\.[0-9]*\)"$/\1/p' Cargo.toml)
+check 'Cargo.toml names a version X.Y.Z' [ -n "$version" ]
+for host in claude codex; do
+  check "the $host manifest names version $version, the owner, the license and what the hooks do" \
+    json "$P/.$host-plugin/plugin.json" '
+      .name == "agent-guard" and .version == $v and .license == "MIT"
+      and .homepage == "https://github.com/94soon/agent-guard" and .repository == .homepage
+      and .author.url == "https://github.com/JeongJaeSoon"
+      and (.description | contains("no-telemetry") and contains("every enabled"))' --arg v "$version"
+done
+# Only the commit of a release tag holds the programs.
+source='{source: "git-subdir", url: "https://github.com/94soon/agent-guard.git", path: $path, ref: "v\($v)"}'
+check 'the Claude marketplace fetches the plugin from the release tag' \
+  json .claude-plugin/marketplace.json \
+  ".plugins[] | select(.name == \"agent-guard\") | .version == \$v and .source == $source" \
+  --arg v "$version" --arg path plugins/agent-guard
+check 'the Codex marketplace fetches the plugin from the release tag' \
+  json .agents/plugins/marketplace.json ".plugins[] | select(.name == \"agent-guard\") | .source == $source" \
+  --arg v "$version" --arg path ./plugins/agent-guard
+check 'the managed settings name the release tag' \
+  json deployment/claude-managed-settings.example.json \
+  '.extraKnownMarketplaces["agent-guard"].source.ref == "v\($v)"' --arg v "$version"
 
-  printf '%s\n' "$value" | grep -Eq "($pattern)"
-}
+# Codex lists a hook that has no statusMessage as "Unnamed hook".
+hooks='[.hooks[][].hooks[]] | length > 0
+  and all(.[]; .type == "command" and (.command | contains($root)) and (.command | length <= 600)
+    and (.command | contains("set -- " + $host + " hook-"))
+    and (.command | contains(" \"$r\" && . \"$r/hooks/run\";")))
+  and ([.[].statusMessage] | all(.[]; startswith("agent-guard: ")) and (unique | length) == length)'
+check 'each Claude hook has a name and starts hooks/run' \
+  json "$P/hooks/hooks.json" "$hooks" --arg host claude --arg root 'r=${CLAUDE_PLUGIN_ROOT:-}'
+check 'each Codex hook has a name and starts hooks/run' \
+  json "$P/hooks.json" "$hooks" --arg host codex --arg root 'r=${PLUGIN_ROOT:-}'
+check 'the Codex manifest names its hooks and skills' \
+  json "$P/.codex-plugin/plugin.json" '.hooks == "./hooks.json" and .skills == "./codex-skills/"'
+# A link could lead out of the folder that Codex hashes when the user trusts it.
+check 'the plugin holds no link' [ -z "$(find "$P" -type l)" ]
+check 'hooks/run is a shell script' sh -n "$P/hooks/run"
+check 'bin/agent-guard is a program' [ -x "$P/bin/agent-guard" ]
 
-validate_hook_commands() {
-  manifest=$1
-  host=$2
-  required=$3
-
-  command_list="$tmpdir/$host-commands.txt"
-  jq -r '.hooks | to_entries[] | .value[] | .hooks[]? | select(.type == "command") | .command' "$manifest" >"$command_list"
-  if [ -s "$command_list" ]; then
-    ok "$host hook commands are declared"
-  else
-    fail "$host hook commands are declared"
-    return
-  fi
-
-  # Codex lists a hook without statusMessage as "Unnamed hook" in /hooks.
-  if jq -e '[.hooks[][] | .hooks[]? | .statusMessage] as $names
-            | ($names | length) > 0
-              and all($names[]; type == "string" and startswith("agent-guard: "))
-              and ($names | unique | length) == ($names | length)' "$manifest" >/dev/null; then
-    ok "$host hooks each declare a distinct agent-guard statusMessage"
-  else
-    fail "$host hooks each declare a distinct agent-guard statusMessage"
-  fi
-
-  while IFS= read -r command; do
-    # One short reviewable line that hands the host-selected root to the
-    # shipped launcher; the resolver and policy live in hooks/launch.sh.
-    case "$command" in
-      *'exec sh "$q/hooks/launch.sh" '*' "$r";'*)
-        ok "$host hook command delegates to hooks/launch.sh" ;;
-      *) fail "$host hook command delegates to hooks/launch.sh" ;;
+# front FILE LINE...: the front matter of FILE. A line may end in *.
+front() {
+  file=$1
+  shift
+  number=1
+  for want in --- "$@" ---; do
+    line=$(sed -n "${number}p" "$file")
+    case $want in
+      *'*') case $line in "${want%?}"?*) ;; *) return 1 ;; esac ;;
+      *) [ "$line" = "$want" ] || return 1 ;;
     esac
-    if [ "$(printf '%s' "$command" | wc -c | tr -d ' ')" -le 600 ]; then
-      ok "$host hook command stays within 600 bytes"
-    else
-      fail "$host hook command stays within 600 bytes"
-    fi
-    case "$required" in
-      PLUGIN_ROOT)
-        if contains_shell_variable_reference "$command" PLUGIN_ROOT; then
-          ok "$host hook command uses PLUGIN_ROOT"
-        else
-          fail "$host hook command uses PLUGIN_ROOT"
-        fi
-        if contains_shell_variable_reference "$command" CLAUDE_PLUGIN_ROOT || contains_shell_variable_reference "$command" CODEX_PLUGIN_ROOT; then
-          fail "$host hook command avoids CLAUDE_PLUGIN_ROOT and CODEX_PLUGIN_ROOT"
-        else
-          ok "$host hook command avoids CLAUDE_PLUGIN_ROOT and CODEX_PLUGIN_ROOT"
-        fi
-        ;;
-      *)
-        if contains_shell_variable_reference "$command" "$required"; then
-          ok "$host hook command uses $required"
-        else
-          fail "$host hook command uses $required"
-        fi
-        if contains_shell_variable_reference "$command" CODEX_PLUGIN_ROOT; then
-          fail "$host hook command avoids CODEX_PLUGIN_ROOT"
-        else
-          ok "$host hook command avoids CODEX_PLUGIN_ROOT"
-        fi
-        if contains_shell_variable_reference "$command" PLUGIN_ROOT; then
-          fail "$host hook command avoids generic PLUGIN_ROOT"
-        else
-          ok "$host hook command avoids generic PLUGIN_ROOT"
-        fi
-        ;;
-    esac
-  done <"$command_list"
-}
-
-# Both hosts' manifest commands exec this launcher, so it must ship as a plain
-# file the host's `sh` can parse. A symlink could point outside the plugin
-# payload that Codex hashes for trust.
-validate_hook_launcher() {
-  launcher="$PLUGIN_ROOT/hooks/launch.sh"
-  if [ -f "$launcher" ] && [ ! -L "$launcher" ]; then
-    ok "$1 hook launcher hooks/launch.sh is a regular file"
-  else
-    fail "$1 hook launcher hooks/launch.sh is a regular file"
-    return
-  fi
-  if sh -n "$launcher"; then
-    ok "$1 hook launcher passes sh -n"
-  else
-    fail "$1 hook launcher passes sh -n"
-  fi
-}
-
-validate_archive_contains() {
-  archive=$1
-  path=$2
-
-  if grep -Fxq "$path" "$archive.list"; then
-    ok "release archive includes $path"
-  else
-    fail "release archive includes $path"
-  fi
-}
-
-# Codex starts a plugin skill only by its full name, $agent-guard:<skill>, so a
-# default prompt with the bare name would start nothing.
-validate_codex_setup_skill() {
-  skill="$PLUGIN_ROOT/codex-skills/setup-agent-guard/SKILL.md"
-  metadata="$PLUGIN_ROOT/codex-skills/setup-agent-guard/agents/openai.yaml"
-
-  require_file "$skill"
-  require_file "$metadata"
-  if [ -f "$skill" ] \
-     && [ "$(sed -n '1p' "$skill")" = "---" ] \
-     && [ "$(sed -n '2p' "$skill")" = "name: setup-agent-guard" ] \
-     && sed -n '3p' "$skill" | grep -Eq '^description: .+' \
-     && [ "$(sed -n '4p' "$skill")" = "---" ] \
-     && grep -Fq '../../skills/setup-agent-guard/SKILL.md' "$skill"; then
-    ok "Codex setup-agent-guard wrapper has valid frontmatter and canonical reference"
-  else
-    fail "Codex setup-agent-guard wrapper has valid frontmatter and canonical reference"
-  fi
-  if [ -f "$metadata" ] \
-     && grep -Eq '^[[:space:]]*display_name:[[:space:]]+"?.+"?$' "$metadata" \
-     && grep -Eq '^[[:space:]]*short_description:[[:space:]]+"?.+"?$' "$metadata" \
-     && grep -Fq '$agent-guard:setup-agent-guard' "$metadata" \
-     && grep -Fxq '  allow_implicit_invocation: false' "$metadata"; then
-    ok "Codex setup-agent-guard UI metadata is explicit-only"
-  else
-    fail "Codex setup-agent-guard UI metadata is explicit-only"
-  fi
-}
-
-validate_codex_shell_setup_skill() {
-  skill="$PLUGIN_ROOT/codex-skills/setup-shell/SKILL.md"
-  metadata="$PLUGIN_ROOT/codex-skills/setup-shell/agents/openai.yaml"
-  legacy_command="$PLUGIN_ROOT/commands/setup-shell.md"
-
-  require_file "$skill"
-  require_file "$metadata"
-  if [ -f "$skill" ] \
-     && [ "$(sed -n '1p' "$skill")" = "---" ] \
-     && [ "$(sed -n '2p' "$skill")" = "name: setup-shell" ] \
-     && sed -n '3p' "$skill" | grep -Eq '^description: .+' \
-     && [ "$(sed -n '4p' "$skill")" = "---" ] \
-     && grep -Fq '../../skills/setup-shell/SKILL.md' "$skill"; then
-    ok "Codex setup-shell wrapper has valid frontmatter and canonical reference"
-  else
-    fail "Codex setup-shell wrapper has valid frontmatter and canonical reference"
-  fi
-  if [ -f "$metadata" ] \
-     && grep -Eq '^[[:space:]]*display_name:[[:space:]]+"?.+"?$' "$metadata" \
-     && grep -Eq '^[[:space:]]*short_description:[[:space:]]+"?.+"?$' "$metadata" \
-     && grep -Fq '$agent-guard:setup-shell' "$metadata" \
-     && grep -Fxq '  allow_implicit_invocation: false' "$metadata"; then
-    ok "Codex setup-shell UI metadata is explicit-only"
-  else
-    fail "Codex setup-shell UI metadata is explicit-only"
-  fi
-  if [ ! -e "$legacy_command" ]; then
-    ok "setup-shell has a single skill implementation"
-  else
-    fail "setup-shell has a single skill implementation"
-  fi
-}
-
-validate_claude_setup_skill() {
-  skill="$PLUGIN_ROOT/skills/setup-agent-guard/SKILL.md"
-
-  require_file "$skill"
-  if [ -f "$skill" ] \
-     && [ "$(sed -n '1p' "$skill")" = "---" ] \
-     && [ "$(sed -n '2p' "$skill")" = "name: setup-agent-guard" ] \
-     && sed -n '3p' "$skill" | grep -Eq '^description: .+' \
-     && [ "$(sed -n '4p' "$skill")" = "disable-model-invocation: true" ] \
-     && [ "$(sed -n '5p' "$skill")" = "---" ]; then
-    ok "Claude setup-agent-guard skill is explicit-only"
-  else
-    fail "Claude setup-agent-guard skill is explicit-only"
-  fi
-}
-
-validate_claude_shell_setup_skill() {
-  skill="$PLUGIN_ROOT/skills/setup-shell/SKILL.md"
-
-  require_file "$skill"
-  if [ -f "$skill" ] \
-     && [ "$(sed -n '1p' "$skill")" = "---" ] \
-     && [ "$(sed -n '2p' "$skill")" = "name: setup-shell" ] \
-     && sed -n '3p' "$skill" | grep -Eq '^description: .+' \
-     && [ "$(sed -n '4p' "$skill")" = "disable-model-invocation: true" ] \
-     && [ "$(sed -n '5p' "$skill")" = "---" ]; then
-    ok "Claude setup-shell skill is explicit-only"
-  else
-    fail "Claude setup-shell skill is explicit-only"
-  fi
-}
-
-validate_versions() {
-  cli_version=$(sed -n 's/^VERSION=//p' "$PLUGIN_ROOT/bin/agent-guard")
-  claude_version=$(jq -r '.version // ""' "$PLUGIN_ROOT/.claude-plugin/plugin.json")
-  codex_version=$(jq -r '.version // ""' "$PLUGIN_ROOT/.codex-plugin/plugin.json")
-  marketplace_version=$(jq -r '.plugins[] | select(.name == "agent-guard") | .version // ""' "$ROOT/.claude-plugin/marketplace.json")
-  managed_claude_ref=$(jq -r '.extraKnownMarketplaces["agent-guard"].source.ref // ""' "$ROOT/deployment/claude-managed-settings.example.json")
-  lib_versions_ok=yes
-  for lib_file in "$PLUGIN_ROOT"/bin/lib/*.sh; do
-    [ -e "$lib_file" ] || continue
-    [ "$(sed -n 's/^AG_LIB_VERSION=//p' "$lib_file")" = "$cli_version" ] || lib_versions_ok=no
-  done
-  if [ -n "$cli_version" ] && [ "$lib_versions_ok" = yes ]; then
-    ok "bin/lib files name the CLI version ($cli_version)"
-  else
-    fail "bin/lib files name the CLI version ($cli_version)"
-  fi
-
-  if printf '%s\n' "$cli_version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-    ok "Agent Guard CLI version is plain semver"
-  else
-    fail "Agent Guard CLI version is plain semver"
-  fi
-  if [ -n "$cli_version" ] \
-     && [ "$claude_version" = "$cli_version" ] \
-     && [ "$codex_version" = "$cli_version" ] \
-     && [ "$marketplace_version" = "$cli_version" ] \
-     && [ "$managed_claude_ref" = "v$cli_version" ]; then
-    ok "CLI, Claude, Codex, marketplace, and managed settings versions match ($cli_version)"
-  else
-    fail "CLI, Claude, Codex, marketplace, and managed settings versions match"
-  fi
-}
-
-validate_codex() {
-  require_json "$PLUGIN_ROOT/.codex-plugin/plugin.json"
-  require_json "$PLUGIN_ROOT/hooks.json"
-  validate_codex_setup_skill
-  validate_codex_shell_setup_skill
-
-  if jq -e '.hooks == "./hooks.json" and .skills == "./codex-skills/"' "$PLUGIN_ROOT/.codex-plugin/plugin.json" >/dev/null; then
-    ok "Codex plugin manifest declares hook and skill paths"
-  else
-    fail "Codex plugin manifest declares hook and skill paths"
-  fi
-
-  validate_hook_commands "$PLUGIN_ROOT/hooks.json" "Codex" "PLUGIN_ROOT"
-  validate_hook_launcher Codex
-}
-
-validate_claude() {
-  require_json "$PLUGIN_ROOT/.claude-plugin/plugin.json"
-  require_json "$PLUGIN_ROOT/hooks/hooks.json"
-  validate_claude_setup_skill
-  validate_claude_shell_setup_skill
-  if jq -e 'has("skills") | not' "$PLUGIN_ROOT/.claude-plugin/plugin.json" >/dev/null; then
-    ok "Claude manifest uses the additive default skills directory"
-  else
-    fail "Claude manifest uses the additive default skills directory"
-  fi
-  validate_hook_commands "$PLUGIN_ROOT/hooks/hooks.json" "Claude" "CLAUDE_PLUGIN_ROOT"
-  validate_hook_launcher Claude
-
-  command_count=0
-  for command_file in "$PLUGIN_ROOT"/commands/*.md; do
-    [ -e "$command_file" ] || continue
-    command_count=$((command_count + 1))
-    if grep -Eq '(\$\{CLAUDE_PLUGIN_ROOT([^A-Za-z0-9_]|$)|\$CLAUDE_PLUGIN_ROOT([^A-Za-z0-9_]|$))' "$command_file"; then
-      ok "$command_file uses CLAUDE_PLUGIN_ROOT"
-    else
-      fail "$command_file uses CLAUDE_PLUGIN_ROOT"
-    fi
-    if [ "$(grep -c '^allowed-tools:' "$command_file")" = 1 ] \
-       && grep -Eq '^allowed-tools: Bash\((sh )?"\$\{CLAUDE_PLUGIN_ROOT\}/[^"]+"[^),]*\)$' "$command_file"; then
-      ok "$command_file allows only its plugin script"
-    else
-      fail "$command_file allows only its plugin script"
-    fi
-    # Version input check: arguments appear only in the tagged line.
-    if ! grep -E '\$(ARGUMENTS|[0-9])' "$command_file" | grep -qvFx '<version-input>$ARGUMENTS</version-input>' \
-       && { ! grep -Fq '$ARGUMENTS' "$command_file" || grep -Fq 'run nothing' "$command_file"; }; then
-      ok "$command_file keeps the version input check"
-    else
-      fail "$command_file keeps the version input check"
-    fi
-  done
-
-  if [ "$command_count" -gt 0 ]; then
-    ok "Claude slash command markdown files are present"
-  else
-    fail "Claude slash command markdown files are present"
-  fi
-}
-
-validate_marketplace() {
-  require_json "$ROOT/.agents/plugins/marketplace.json"
-  require_json "$ROOT/.claude-plugin/marketplace.json"
-  validate_versions
-
-  # Both catalogs fetch the plugin from the release tag, the commit beside
-  # main that adds the hook core; main itself holds no binary.
-  cli_version=$(sed -n 's/^VERSION=//p' "$PLUGIN_ROOT/bin/agent-guard")
-  if jq -e --arg ref "v$cli_version" '.plugins[] | select(.name == "agent-guard") | .source
-      == {source: "git-subdir", url: "https://github.com/94soon/agent-guard.git", path: "./plugins/agent-guard", ref: $ref}' \
-      "$ROOT/.agents/plugins/marketplace.json" >/dev/null; then
-    ok "Codex marketplace fetches ./plugins/agent-guard from tag v$cli_version"
-  else
-    fail "Codex marketplace fetches ./plugins/agent-guard from tag v$cli_version"
-  fi
-
-  if jq -e --arg ref "v$cli_version" '.plugins[] | select(.name == "agent-guard") | .source
-      == {source: "git-subdir", url: "https://github.com/94soon/agent-guard.git", path: "plugins/agent-guard", ref: $ref}' \
-      "$ROOT/.claude-plugin/marketplace.json" >/dev/null; then
-    ok "Claude marketplace fetches plugins/agent-guard from tag v$cli_version"
-  else
-    fail "Claude marketplace fetches plugins/agent-guard from tag v$cli_version"
-  fi
-}
-
-# The repo root and the shipped plugin each carry their own copy of these
-# disclosures: GitHub reads the root ones, the plugin ships its own so a
-# standalone install is self-contained. They must stay byte-identical — an edit
-# to one and not the other publishes two different policies under one name.
-# Links in them must be absolute, since the plugin copy is installed outside
-# the repo.
-SHARED_DISCLOSURES='LICENSE PRIVACY.md SECURITY.md SUPPORT.md THIRD_PARTY_NOTICES.md'
-
-validate_shared_disclosures() {
-  for doc in $SHARED_DISCLOSURES; do
-    if cmp -s "$ROOT/$doc" "$PLUGIN_ROOT/$doc"; then
-      ok "$doc is identical at the repo root and in the plugin"
-    else
-      fail "$doc is identical at the repo root and in the plugin"
-    fi
+    number=$((number + 1))
   done
 }
-
-validate_archive() {
-  validate_shared_disclosures
-
-  archive="$tmpdir/agent-guard-validation.tar.gz"
-
-  "$ROOT/scripts/build-release-tarball.sh" 0.0.0 "$archive"
-  tar -tzf "$archive" | sed 's#^\./##' >"$archive.list"
-
-  validate_archive_contains "$archive" ".codex-plugin/plugin.json"
-  validate_archive_contains "$archive" ".claude-plugin/plugin.json"
-  validate_archive_contains "$archive" "hooks.json"
-  validate_archive_contains "$archive" "hooks/hooks.json"
-  validate_archive_contains "$archive" "hooks/launch.sh"
-  validate_archive_contains "$archive" "README.md"
-  for doc in $SHARED_DISCLOSURES; do
-    validate_archive_contains "$archive" "$doc"
-  done
-  validate_archive_contains "$archive" "codex-skills/setup-agent-guard/SKILL.md"
-  validate_archive_contains "$archive" "codex-skills/setup-agent-guard/agents/openai.yaml"
-  validate_archive_contains "$archive" "codex-skills/setup-shell/SKILL.md"
-  validate_archive_contains "$archive" "codex-skills/setup-shell/agents/openai.yaml"
-  validate_archive_contains "$archive" "skills/setup-agent-guard/SKILL.md"
-  validate_archive_contains "$archive" "skills/setup-shell/SKILL.md"
-  validate_archive_contains "$archive" "deployment/claude-managed-settings.example.json"
-
-  if [ -d "$PLUGIN_ROOT/commands" ]; then
-    archive_command_count=$(find "$PLUGIN_ROOT/commands" -type f -name '*.md' | wc -l | tr -d ' ')
-  else
-    archive_command_count=0
-  fi
-  if [ "$archive_command_count" -gt 0 ]; then
-    for command_file in "$PLUGIN_ROOT"/commands/*.md; do
-      command_name=${command_file#"$PLUGIN_ROOT/"}
-      validate_archive_contains "$archive" "$command_name"
-    done
-  else
-    fail "release archive has command markdown files to validate"
-  fi
+# Codex starts a skill of a plugin only by its full name.
+codex_prompt() { grep -Fq "\$agent-guard:$2" "$1" && grep -Fxq '  allow_implicit_invocation: false' "$1"; }
+for skill in doctor setup-shell; do
+  check "only the user starts the Claude skill $skill" \
+    front "$P/skills/$skill/SKILL.md" "name: $skill" 'description: *' 'disable-model-invocation: true'
+  check "the Codex skill $skill has its front matter" \
+    front "$P/codex-skills/$skill/SKILL.md" "name: $skill" 'description: *'
+  check "the Codex skill $skill leads to the Claude one" \
+    grep -Fq "../../skills/$skill/SKILL.md" "$P/codex-skills/$skill/SKILL.md"
+  check "only the user starts the Codex skill $skill" \
+    codex_prompt "$P/codex-skills/$skill/agents/openai.yaml" "$skill"
+done
+one_program() {
+  [ "$(grep -c '^allowed-tools:' "$1")" = 1 ] \
+    && grep -Eq '^allowed-tools: Bash\("\$\{CLAUDE_PLUGIN_ROOT\}/[^"]+"[^),]*\)$' "$1"
 }
-
-if [ "$#" -eq 0 ]; then
-  run_codex=1
-  run_claude=1
-  run_marketplace=1
-  run_archive=1
-fi
-
-for mode in "$@"; do
-  case "$mode" in
-    --all)
-      run_codex=1
-      run_claude=1
-      run_marketplace=1
-      run_archive=1
-      ;;
-    --codex) run_codex=1 ;;
-    --claude) run_claude=1 ;;
-    --marketplace) run_marketplace=1 ;;
-    --archive) run_archive=1 ;;
-    --disclosures) run_disclosures=1 ;;
-    -h|--help)
-      usage
-      exit 0
-      ;;
-    *)
-      usage
-      exit 2
-      ;;
-  esac
+# What the user types would reach the shell line of a command unquoted.
+no_arguments() { ! grep -Eq '\$(ARGUMENTS|[0-9])' "$1"; }
+for command in "$P"/commands/*.md; do
+  check "${command##*/} may run only the plugin's program" one_program "$command"
+  check "${command##*/} takes no arguments" no_arguments "$command"
 done
 
-[ "$run_codex" -eq 1 ] && validate_codex
-[ "$run_claude" -eq 1 ] && validate_claude
-[ "$run_marketplace" -eq 1 ] && validate_marketplace
-[ "$run_archive" -eq 1 ] && validate_archive
-[ "$run_disclosures" -eq 1 ] && [ "$run_archive" -eq 0 ] && validate_shared_disclosures
+# The plugin is installed without the rest of the repository.
+for document in LICENSE PRIVACY.md SECURITY.md SUPPORT.md THIRD_PARTY_NOTICES.md; do
+  check "$document is the same in the repository and in the plugin" cmp "$document" "$P/$document"
+done
+for event in $(jq -r '.hooks | keys[]' "$P/hooks/hooks.json" "$P/hooks.json" | sort -u); do
+  check "PRIVACY.md names the hook $event" grep -Fq "\`$event\`" PRIVACY.md
+done
 
-if [ "$failures" -eq 0 ]; then
-  printf 'plugin layout validation passed\n'
-else
-  printf 'plugin layout validation failed: %s issue(s)\n' "$failures" >&2
-  exit 1
-fi
+check 'the release archive is built' scripts/build-release-tarball.sh "$version" "$work/archive.tar.gz"
+tar -tzf "$work/archive.tar.gz" | sed 's|^\./||' >"$work/list"
+for file in README.md install.sh hooks.json hooks/hooks.json hooks/run bin/agent-guard \
+  .claude-plugin/plugin.json .codex-plugin/plugin.json LICENSE THIRD_PARTY_NOTICES.md; do
+  check "the release archive holds $file" grep -Fxq "$file" "$work/list"
+done
+
+[ "$failures" -eq 0 ] || { echo "plugin layout: $failures failed" >&2; exit 1; }
+echo 'plugin layout: passed'

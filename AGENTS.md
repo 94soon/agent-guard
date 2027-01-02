@@ -1,30 +1,42 @@
 # Agent Guard contributor rules
 
-Agent Guard is a boundary guard, not an agent orchestrator. Keep these layers
-separate:
+Agent Guard is a boundary guard, not an agent orchestrator. It is one Rust program
+in three crates, and each knows only the ones before it:
 
-- the portable shell CLI owns policy evaluation, scanning, redaction, exit
-  codes, and dependency diagnostics;
-- the native core (`native/hook-core`, macOS arm64) decides Claude's Bash calls
-  by default and leaves to the CLI any call it cannot answer. The CLI decides
-  Bash everywhere else, so a check that both hold changes in both;
-- host adapters (Claude, Codex, Git hooks, and GitHub Actions) translate their
-  native event into the CLI contract and must not duplicate policy logic;
-- sub-agent and legacy Task events are inputs to the same boundary checks, not
-  permission to bypass them.
+- `crates/cmdfacts` reads a shell command and gives a tree of facts: what
+  each word is, and what is known only at run time. It starts no process, and it
+  knows no protected name and no secret.
+- `crates/guard` decides. It asks the tree what each word does. Where shells read a
+  text in different ways, or expand it once more, it has `cmdfacts` read that form
+  too and judges it by the same rules. It has no knowledge of a host.
+- `crates/cli` translates. It turns the events of Claude Code and Codex, the Git
+  hook and the commands of a user into questions for `guard`, and the answers back.
+  It decides nothing about a command or a file.
 
-Before adding code, follow this minimum-complexity ladder: reuse an existing
-path, use POSIX shell or an installed system tool, use a host-native feature,
-and add a new dependency only when the preceding options cannot provide the
-required security guarantee. Never simplify away validation, redaction,
-fail-closed behavior, or cleanup merely to reduce lines.
+The hooks start `plugins/agent-guard/hooks/run`, which starts the program. The only
+other program that a check starts is `git`.
 
-Every adapter change must preserve safe pass-through behavior for unknown
-events, explicit infrastructure-failure policy, and the distinction between a
-clean scan and a scan that could not run. Add a fixture for each supported host
-and run `tests/run.sh` before declaring the change complete. A change to a
-document, the `make test-unit` list or a plugin prompt also runs
-`sh tests/repo-rules.sh`; CI runs it in the Lint job.
+## Before you add code
+
+Reuse what is there. Then use the standard library, then a crate that is already a
+dependency. Add a dependency only if nothing else gives the security that is
+needed. Never drop a validation, a mask or a clean-up to save lines.
+
+- What a command does with a word belongs in the tables `roles.tsv` and
+  `output.tsv`, not in code. A new row needs a command that opens a file and one
+  that does not in `tests/verdict/commands.jsonl`, run on macOS and Linux.
+- What cannot be read is blocked with `unreadable`. It is never guessed.
+- A check that did not finish is `check_failed`. It must never look like a clean
+  one, on any event of any host.
+- An unknown event passes. A sub-agent is judged like the main agent.
+- A test makes the secret values that it needs when it runs, with
+  `secret-filter-fake`. No file holds a value that looks like a secret.
+
+Sample commands are run only by `tests/verdict/answers.py` on a GitHub runner,
+never on your computer.
+
+Run `make precheck` before a pull request. [CONTRIBUTING.md](CONTRIBUTING.md) tells
+more about the tests.
 
 ## Documentation languages
 

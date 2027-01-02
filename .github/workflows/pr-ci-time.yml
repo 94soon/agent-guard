@@ -14,20 +14,13 @@ name: PR CI time
 on:
   workflow_run:
     workflows:
-      - Bash parity
       - CI
-      - Experimental native redactor
       - HOL Plugin Scanner
-      - Hook instruction count
-      - Legacy jq and awk contracts
       - Native platform artifacts
-      - Performance evidence
       - Plugin Validation
       - PR ticket
       - release
-      - Rule mutation check
       - Secret scan
-      - Warm gitleaks helper
     types: [completed]
 
 permissions:
@@ -60,10 +53,9 @@ jobs:
           # fetch writes, as JSON lines, the first-attempt jobs of the
           # pull_request runs that the push of SHA started: the runs created
           # within two minutes of the first one, so a later PR body edit, a
-          # closing event or a dispatch on the same commit
-          # (scripts/pr-dispatch.sh) is not counted. A run that has not
-          # completed adds a line of its own, so a run with no jobs listed yet
-          # still counts as running. Each gh call ends after
+          # closing event or a dispatch on the same commit is not counted. A run
+          # that has not completed adds a line of its own, so a run with no
+          # jobs listed yet still counts as running. Each gh call ends after
           # PR_CI_TIME_GH_SECONDS (60).
           # report exits 3 with "pending N" while a run or job has not
           # completed. Otherwise it prints the wall time from the first job
